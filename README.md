@@ -3,8 +3,8 @@
 **Efficient, Reactive, Native UI, Written in Blood**
 
 clots turns a small UI component into a native desktop app. You describe the screen and what each
-button does. clots generates the program that draws it and keeps it up to date, changing only what
-a click touched.
+button does. clots generates a program that builds the initial screen, then sends edits to the UI
+library as the data changes.
 
 **Status: experimental.** macOS only. It handles a limited set of app shapes and refuses the rest
 by name.
@@ -181,24 +181,21 @@ todo.rx ──▶ checked plan ──▶ generated Blood ──▶ clots UI libr
 Rows have identity. Each row is tied to its key (`id` above), so a row that moves is moved, not
 destroyed and rebuilt, and it keeps its focus and hover state.
 
-## Why it's fast
+## How much work does an update do?
 
-- **The compiler does the tracking.** A reactive UI normally finds out at run time which parts of
-  the screen depend on which state, by building a graph of subscriptions as the app runs. clots
-  works this out while generating the code. The running app has no dependency graph, no
-  subscriptions and no tree to compare.
-- **Work follows the change.** Toggling one todo re-runs that row's two expressions and sends one
-  text edit. The other rows are not visited, however long the list is.
-- **Nothing is rebuilt.** Layout, drawing commands, hit-testing data and accessibility nodes are
-  kept between updates and patched in place.
+- **It depends on the component.** For an ordinary list, the generator writes code that decides
+  which rows to check. Toggling one todo checks just that row and sends one text edit. Changing a
+  filter can make the app check every row, even if only one appears or disappears.
+- **Apps without a list track dependencies at run time.** Their generated code keeps a graph of
+  subscriptions. For example, when a calculation reads a different signal, the graph updates
+  which changes will make it run again.
+- **The UI library keeps the screen between updates.** It applies edits to existing elements and
+  updates their layout, drawing commands, hit-testing data and accessibility nodes.
 - **Templates are fixed up front.** The structure of a row is decided when the code is generated.
   At run time only the holes are filled in.
 - **Long lists can be virtualized.** The library can build only the rows on screen and keep the
   rest as data. The generator can use this for a narrow set of apps today.
 - **It is native code.** The generated app is ordinary compiled Blood.
-
-Changes that touch every row, such as the first load or clearing a filter, still cost a pass over
-every row.
 
 ## How it differs from Blood's stock UI
 
@@ -209,7 +206,7 @@ bet on how updates should work, and it is much narrower.
 |---|---|---|
 | What you write | Blood: a `draw` function that describes the whole window from your state, and an `on` function that handles messages | RX: a component with state, markup and handlers. The Blood is generated |
 | After a change | `draw` runs again, and the toolkit works out the new layout, drawing and accessibility for the scene, reusing what it can | the generated code sends a few edits for the rows that changed |
-| Who knows what changed | the toolkit finds out by running your `draw` again | the generator knew before the app started |
+| Who knows what changed | the toolkit finds out by running your `draw` again | the generated app decides what to check and sends edits to the library |
 | What is kept between updates | the toolkit's scene | every element, with its layout, drawing and accessibility records |
 | What you can build | anything the toolkit offers, on desktop, iOS and the web | lists of rows with text, buttons and inputs, on macOS, in the shapes listed below |
 | If it can't do something | you write more Blood | it stops and names the problem |
