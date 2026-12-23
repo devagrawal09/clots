@@ -81,6 +81,10 @@ Some smaller limits, each refused by name:
   `App.new` still takes a `wrapping` argument. Leave it out: passing `true` turns on a mode that has
   never been checked for an ordinary list.
 
+The generator checks the keys in the starting list. If a later edit would give two rows the
+same key, an ordinary list refuses it at runtime and `App.stop_reason()` can say why.
+The issue tracker still ignores a duplicate row added by its host without giving a reason.
+
 `scripts/build-app.mjs` always builds every row. The generator can also build only the visible rows
 of an ordinary list, see [docs/generator.md](docs/generator.md). That works for 9 of the 10 apps, all
 but mapped-addresses. If the rows have a conditional part, every change to the list works out the

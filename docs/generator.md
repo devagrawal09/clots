@@ -29,7 +29,8 @@ There are three kinds of app, chosen from the plan:
   value, a text field, and requests to the program around it.
 
 The rows in the starting data must have unique keys, or the generator refuses the app. It does not
-prove that later writes keep them unique: see known defect 3 in the README.
+prove that later writes keep them unique. A write that would repeat a key is refused when it
+happens: see known defect 3 in the README.
 
 ## What the generated code offers
 
@@ -41,6 +42,11 @@ For an app without a list and for an ordinary list:
 | `app_catalog()` | the fixed templates and styles, for the library |
 | `App.emit(tape)` | writes the edits since the last call. Returns false if there are none |
 | `App.route(records, event, bytes)` | runs the handler for an event that the library reported |
+
+For an ordinary list, check the return value first. If `App.route` or `App.input` returns false
+because of a duplicate key, `App.stop_reason()` gives `clots: two rows would have the same key`.
+Other refusals can return `.None`. Ask before the next call to `route` or `input`, since either
+clears the reason. The tracker's `App.stop_reason(site)`, below, is a different function.
 
 [`examples/window/main.blood`](../examples/window/main.blood) is a complete, small program that uses
 them. The tracker has more functions, for the program around it to change rows and answer requests.

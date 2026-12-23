@@ -102,7 +102,7 @@ priv fn dispatch(mut app: App, b: clots.Binding, local: u32) -> bool {
         value.r#done = !((item).r#done)
         app.input(.Patch(move value))
     }
-// … 106 lines omitted …
+// … 124 lines omitted …
 priv fn allocate(mut app: App, move row: SourceRow, mut t: clots.Tape) -> u32 {
     let slot = next_slot(mut app)
     let id = if FILTERED { clots.Inst {} } else { next_instance(app, slot) }
@@ -141,7 +141,7 @@ pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     t.commit()
     true
 }
-// … 140 lines omitted …
+// … 141 lines omitted …
 ```
 
 `source state` became `SourceRow` and `seed()`, each `<p>` is created by `allocate`, and `draw_row`
@@ -150,7 +150,7 @@ it changes one row, then `App.emit` calls `draw_row` for that row and sends only
 changed. What is not there is a re-render of the whole list on a toggle: the loop over every row
 in `App.emit` is skipped.
 
-The [full file](examples/todo/generated.blood) is 501 lines. A small style sheet next to `todo.rx`,
+The [full file](examples/todo/generated.blood) is 520 lines. A small style sheet next to `todo.rx`,
 [`todo.json`](examples/todo/todo.json), gives the font size, the row heights and the key field
 (`id`).
 
@@ -283,9 +283,11 @@ a feature. The build here refuses, among others:
    leaves a little bookkeeping behind that is never released. It affects apps whose rows come from
    the host, and the per-row bookkeeping when every row is built. With text keys, or number keys
    that skip values, the key of every deleted row is kept too. A fix is in progress.
-3. **A second row with the same key is ignored.** If a click adds a row whose key is already in
-   the list, or changes a key to one that is taken, nothing happens and there is no message. The
-   same goes for a row that the program around the issue tracker adds. Solid shows both rows.
+3. **A second row with the same key is refused.** If a click adds a row whose key is already in
+   the list, or changes a key to one that is taken, nothing changes on screen. Solid shows both
+   rows. In an ordinary list, `App.stop_reason()` then says why. The program around the app has to
+   ask, and the example window here does not. If the program around the issue tracker adds such a
+   row, it is ignored with no reason given.
    In a tracker that adds rows itself, appending a row from the host when no save is open can
    reset the next issue number to one already in use. New then does nothing. The
    [tracker example](examples/tracker) gets its numbers from the host instead.
