@@ -16,7 +16,7 @@ Three things are involved. You don't need to know any of them to read on.
 - **[Blood](https://github.com/anomalyco/blood)** is a compiled programming language. Programs
   build to native binaries, and the language ships with its own UI toolkit for opening windows,
   drawing, text and accessibility.
-- **[ReactiveScript](https://github.com/ryansolid/reactivescript)** (RX) is a small language for
+- **[ReactiveScript](https://github.com/solidjs/reactivescript)** (RX) is a small language for
   writing UI components, from the Solid.js world. It looks like JavaScript with HTML-like markup.
   You declare state with `source`, change it with `:=`, and anything on screen that reads the state
   follows it.

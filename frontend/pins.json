@@ -1,6 +1,6 @@
 {
   "reactivescript": {
-    "repo": "https://github.com/ryansolid/reactivescript",
+    "repo": "https://github.com/solidjs/reactivescript",
     "commit": "fdbcad921c6bc1cae59cbebe9905eeabc480e88f"
   }
 }

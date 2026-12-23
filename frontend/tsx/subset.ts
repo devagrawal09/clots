@@ -2,7 +2,7 @@
 import type { Node, Span } from "oxc-parser/src-js/index";
 
 type Ast = { type: string; start: number; end: number; [key: string]: any };
-const ISSUE = "https://github.com/ryansolid/reactivescript/issues/20";
+const ISSUE = "https://github.com/solidjs/reactivescript/issues/20";
 export const ASYNC_CALLBACK =
   "Ordinary async callbacks are refused for now (" +
   ISSUE +

@@ -14,7 +14,7 @@ Nothing else is vendored. No ReactiveScript or Solid source is copied.
 
 | What | Version | Licence |
 |---|---|---|
-| [ReactiveScript](https://github.com/ryansolid/reactivescript) | `fdbcad92` | MIT, © 2026 Ryan Carniato |
+| [ReactiveScript](https://github.com/solidjs/reactivescript) | `fdbcad92` | MIT, © 2026 Ryan Carniato |
 | `@solidjs/compiler`, with its platform binary | 2.0.0-rc.21 | MIT, © Ryan Carniato |
 | `oxc-parser`, with its platform binary, and `@oxc-project/types` | 0.155.0 | MIT |
 | `entities` | 8.1.0 | BSD-2-Clause |

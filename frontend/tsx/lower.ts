@@ -353,10 +353,10 @@ export function lowerTsx(
       n.type === "AwaitExpression" || Object.values(node).some(hasLexicalAwait)
     );
   };
-  // Temporary TSX boundary while https://github.com/ryansolid/reactivescript/issues/20 is open: an authored ordinary
+  // Temporary TSX boundary while https://github.com/solidjs/reactivescript/issues/20 is open: an authored ordinary
   // async callback is refused at its async node, never lowered or silently converted to an action. This covers
   // callbacks only; async computations are refused by the subset boundary.
-  const asyncIssue = "https://github.com/ryansolid/reactivescript/issues/20";
+  const asyncIssue = "https://github.com/solidjs/reactivescript/issues/20";
   const asyncCallback = (n: Span): never =>
     fail(
       n,
