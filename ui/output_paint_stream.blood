@@ -1,0 +1,358 @@
+namespace clots
+
+// A glyph address belongs to one presentation, never just to a recycled slot.
+@derive(Copy)
+struct PaintLabel {
+    stamp: u64 = 0
+    id: Handle = Handle {}
+    token: u32 = 0
+    run: u64 = 0
+    bottom: f32 = 0.0
+}
+
+fn paint_depth(r: Records, id: Handle) -> u64 {
+    let h = id
+    let depth = 0u64
+    while h.slot != 0 { depth += 1; h = r.nodes[h.slot.to_u64()-1].parent }
+    depth
+}
+
+// Only a changed leaf, not a layout transform or a new draw/clip slot.
+// If every quad begins below all previous ink, varying the glyph width
+// cannot change a draw band (even after stock's 16-box coalescing).
+fn Paint.patch_label(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection,
+    e: Editor, d: Changes, mut fb: ui.engine.FrameBuffers) -> bool {
+    if !a.valid || !a.stream || !a.vertical || !p.has_spans || a.edited || e.id.slot != 0 ||
+        d.full || d.theme_changed || d.dirty.len() != 1 || !d.retired.is_empty() || !d.splices.is_empty() ||
+        !l.heights.is_empty() || !p.ax_ranges.is_empty() || p.eph != a.state || p.scroll_moved { return false }
+    let id = d.dirty[0].node
+    if (d.dirty[0].mask & (ORDER | SCROLL | ROUTES)) != 0 || !output_live(r, id) { return false }
+    for h in l.moved { if h != id { return false } }
+    for h in p.changed { if h != id { return false } }
+    let i = id.slot.to_u64()-1
+    if i >= a.labels.len() { return false }
+    let label = a.labels[i]
+    let n = r.nodes[i]
+    if label.stamp != a.stamp || label.id != id || label.token != n.style_token ||
+        !(n.kind is .Text) || n.first.slot != 0 || n.text.slot == 0 || !output_string(r, n.text) { return false }
+    let row = Handle {}
+    let shifted = false
+    if a.run.valid && p.spans.len() == 1 && project_span_contains(r, p.spans[0], id) {
+        row = r.instances[n.instance.slot.to_u64()-1].nodes[0]
+        let .Some(at) = r.rank(a.run.range, n.instance) else { return false }
+        let base = a.rows[row.slot.to_u64()-1].glyph
+        let current = a.addresses[at.rank].before.g
+        shifted = base != current
+        label.run = current + (label.run-base)
+    }
+    let old = a.runs[label.run]
+    let len = output_len(r, n.text)
+    if len == 0 || (len-1)/16 != (old.len.to_u64()-1)/16 { return false }
+    // resolve_geometry constructs one frame at each level, not all siblings.
+    a.poses_visited += paint_depth(r, id)
+    a.span_resolved += 1
+    let .Some((pose, clip)) = p.resolve_geometry(r, l, id) else { return false }
+    let st = output_style(r, c, i)
+    let line = output_inset(pose.presented, output_layout_pad(l, r, i, st.pad))
+    if pose.clip != 0 || old.at.clip != clip.rect || pose.alpha != old.at.alpha ||
+        (!shifted && line.bottom() != label.bottom) ||
+        (shifted && (pose.presented.y != old.at.y || line.y-pose.presented.y != old.recipe.local.y ||
+            line.h != old.recipe.local.h)) || !paint_touches(line, clip.rect, 16.0 * st.font.effective_scale()) { return false }
+    if row.slot != 0 {
+        a.edge(row)
+        a.edge(a.rows[row.slot.to_u64()-1].next)
+    }
+    let box = pose.presented
+    let recipe = GlyphRecipe { local: line.offset(-box.x, -box.y), ..old.recipe }
+    let at = Placement { x: box.x, y: box.y, ..old.at }
+    a.g = label.run
+    a.end = old.start.to_u64()
+    a.glyph(recipe, at, r.strings[n.text.slot.to_u64()-1].bytes.view_of(), mut fb)
+    a.changed = a.rewritten != 0
+    true
+}
+
+@derive(Copy, Eq)
+struct PaintCursor {
+    q: u64 = 0
+    g: u64 = 0
+    end: u64 = 0
+    layers: u8 = 0
+    bottom: f32 = 0.0
+}
+
+@derive(Copy)
+struct PaintRow {
+    id: Handle = Handle {}
+    next: Handle = Handle {}
+    glyph: u64 = 0
+}
+
+// The ABI is indexed by physical position, not row key. Retain the
+// exact stream cursors and f32 fold there; a key finds them by AVL rank.
+@derive(Copy)
+struct PaintAddress {
+    prefix: f32
+    before: PaintCursor
+}
+
+fn Paint.edge(mut a: Paint, h: Handle) {
+    if !a.sparse || h.slot == 0 { return }
+    for id in a.edges { if id == h { return } }
+    if a.edges.len() >= 32 { a.sparse = false; return }
+    a.edges.push(h)
+}
+
+// Adjacent rows with identical draw inputs can trade absolute slots. No
+// StringId/hash shortcut: pooled storage and generations can both change.
+fn paint_same_row(r: Records, l: Layout, left: Handle, right: Handle) -> bool {
+    let x = r.nodes[left.slot.to_u64()-1].instance.slot.to_u64()-1
+    let y = r.nodes[right.slot.to_u64()-1].instance.slot.to_u64()-1
+    if r.instances[x].template != r.instances[y].template { return false }
+    for k in 0..r.instances[x].nodes.len() {
+        let i = r.instances[x].nodes[k].slot.to_u64()-1
+        let j = r.instances[y].nodes[k].slot.to_u64()-1
+        let b = r.nodes[i]
+        let d = r.nodes[j]
+        let u = l.cells[i].target
+        let v = l.cells[j].target
+        if u.x != v.x || u.w != v.w || u.h != v.h || b.style_token != d.style_token ||
+            b.flags != d.flags || b.action is .Field || d.action is .Field { return false }
+        if b.text == d.text { continue }
+        if b.text.slot == 0 || d.text.slot == 0 ||
+            !std.bytes.eq(r.strings[b.text.slot.to_u64()-1].bytes.view_of(),
+                r.strings[d.text.slot.to_u64()-1].bytes.view_of()) { return false }
+    }
+    true
+}
+
+// Keep the boundary budget about the current list, not how many times an
+// item was inserted and then removed. Prune *after* replay: the old slot at
+// a disappearing boundary may still need to be overwritten on this turn.
+fn Paint.prune_edges(mut a: Paint, r: Records, l: Layout, s: ProjectSpan) {
+    let kept = 0u64
+    for j in 0..a.edges.len() {
+        let h = a.edges[j]
+        if h == s.first || !project_span_contains(r, s, h) { continue }
+        if paint_same_row(r, l, r.nodes[h.slot.to_u64()-1].prev, h) { continue }
+        a.edges[kept] = h
+        kept += 1
+    }
+    a.edges.truncate(kept)
+}
+
+@derive(Copy)
+struct PaintRun {
+    valid: bool = false
+    range: Hole = Hole { instance: Inst {}, local: 0 }
+    parent: Handle = Handle {}
+    parent_token: u32 = 0
+    alpha: f32 = 0.0
+    target: ui.Rect = ui.Rect.zero()
+    origin: f32 = 0.0
+    gap: f32 = 0.0
+    before: PaintCursor = PaintCursor {}
+    after: PaintCursor = PaintCursor {}
+}
+
+fn Paint.cursor(a: Paint, fb: ui.engine.FrameBuffers) -> PaintCursor {
+    PaintCursor { q: a.q, g: a.g, end: a.end, layers: fb.glyph_layers, bottom: a.ink_bottom }
+}
+
+fn Paint.resume(mut a: Paint, at: PaintCursor, mut fb: ui.engine.FrameBuffers) {
+    a.q = at.q
+    a.g = at.g
+    a.end = at.end
+    a.ink_bottom = at.bottom
+    fb.glyph_layers = at.layers
+}
+
+// The old position of the earlier endpoint gives both the stream cursors
+// and the exact left fold. A move may rejoin the unchanged suffix.
+@derive(Copy)
+struct PaintInterval {
+    start: PaintAddress
+    row: Handle
+    rank: u64
+    stop: Handle = Handle {}
+}
+
+fn Paint.interval(a: Paint, r: Records, l: Layout, p: Projection, d: Changes) -> Option<PaintInterval> {
+    if !a.valid || !a.stream || !a.vertical || !a.run.valid || a.edited ||
+        d.full || d.theme_changed || d.splices.len() != 1 || p.spans.len() != 1 ||
+        p.eph != a.state || p.scroll_moved { return .None }
+    let op = d.splices[0]
+    let s = p.spans[0]
+    let old = a.run
+    if op.parent != old.parent || s.order.range != old.range || s.origin != old.origin || s.gap != old.gap ||
+        s.parent.alpha != old.alpha || r.nodes[op.parent.slot.to_u64()-1].style_token != old.parent_token ||
+        s.parent.target.x != old.target.x || s.parent.target.y != old.target.y ||
+        s.parent.target.w != old.target.w || r.nodes[s.first.slot.to_u64()-1].parent != old.parent { return .None }
+    let insert = op.kind is .Insert
+    let remove = op.kind is .Remove
+    if !remove && !project_span_contains(r, s, op.root) { return .None }
+    let child = if insert { r.nodes[op.root.slot.to_u64()-1].instance } else { Inst {} }
+    for dirty in d.dirty {
+        if dirty.node != op.parent && (!insert || r.nodes[dirty.node.slot.to_u64()-1].instance != child) { return .None }
+    }
+    for h in l.moved {
+        if project_span_contains(r, s, h) && r.nodes[h.slot.to_u64()-1].instance != child { return .None }
+    }
+    for height in l.heights { if height.child != child { return .None } }
+    let row = if remove { op.before } else { op.root }
+    let rank = s.order.count
+    if project_span_contains(r, s, row) {
+        let .Some(at) = r.rank(old.range, r.nodes[row.slot.to_u64()-1].instance) else { return .None }
+        rank = at.rank
+    } else { row = Handle {} }
+    let stop = Handle {}
+    if !insert {
+        if op.root.slot.to_u64() > a.rows.len() { return .None }
+        let src = a.rows[op.root.slot.to_u64()-1]
+        if src.id != op.root { return .None }
+        if !remove {
+            stop = src.next
+            if project_span_contains(r, s, src.next) {
+                let .Some(next) = r.rank(old.range, r.nodes[src.next.slot.to_u64()-1].instance) else { return .None }
+                if next.rank < rank { rank = next.rank; row = src.next; stop = op.before }
+            }
+        }
+    }
+    if rank > a.addresses.len() { return .None }
+    let addr = if rank == a.addresses.len() { PaintAddress { before: old.after,
+        prefix: project_row_prefix(r, r.nodes[op.root.slot.to_u64()-1]) } } else { a.addresses[rank] }
+    .Some(PaintInterval { rank, start: addr, row, stop })
+}
+
+// A single insertion shifts the old rank by one. Thus a formerly equal
+// adjacent pair needs no emission. The old boundary now lies one position
+// earlier on insertion. Always emit the final slot (growth).
+fn Paint.next_edge(a: Paint, r: Records, s: ProjectSpan, rank: u64, insert: bool) -> (Handle, u64) {
+    let at = s.order.count-1
+    let row = s.last
+    for h in a.edges {
+        if !project_span_contains(r, s, h) { continue }
+        let n = r.nodes[h.slot.to_u64()-1]
+        let .Some(pos) = r.rank(s.order.range, n.instance) else { continue }
+        if insert && pos.rank > rank && pos.rank-1 < at { row = n.prev; at = pos.rank-1 }
+        if pos.rank >= rank && pos.rank < at { at = pos.rank; row = h }
+    }
+    (row, at)
+}
+
+// Project one proven row into scratch, then discard it. Ordinary entries
+// stay ordered relative to spans. No persistent pose array per logical row.
+fn Paint.stream_frame(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e: Editor,
+    d: Changes, pal: ui.Theme, mut fb: ui.engine.FrameBuffers) -> bool {
+    let interval: Option<PaintInterval> = if e.id.slot == 0 && fb.clips.is_empty() { a.interval(r, l, p, d) } else { .None }
+    if interval is .None {
+        a.stamp += 1
+        a.edges.clear()
+        a.addresses.clear()
+        a.sparse = p.spans.len() == 1 && p.eph == ProjectState {} && l.ready
+    }
+    a.stream = true
+    a.vertical = true
+    a.ink_bottom = -3.4e38f32
+    fb.glyph_layers = 0
+    let band = InkBand {}
+    let previous = a.run
+    a.run = PaintRun {}
+    let base = ProjectContext {}
+    for entry in p.entries {
+        if entry.span == 0 {
+            let i = entry.id.slot.to_u64()-1
+            let pose = p.poses[i]
+            a.poses_visited += 1
+            if pose.id != entry.id || pose.overlay { return false }
+            while a.expanded_at.len() <= i { a.expanded_at.push(0) }
+            a.expanded_at[i] = 0
+            let clip = if pose.clip == 0 { base.clip } else { p.clips[pose.clip.to_u64()-1] }
+            if !a.node(r, c, l, p, e, i, pose, clip, pal, false, mut band, mut fb) { return false }
+            continue
+        }
+        let s = p.spans[entry.span.to_u64()-1]
+        let row = s.first
+        let rank = 0u64
+        let jump = false
+        let insert = false
+        let prefix = 0.0f32
+        let stop = Handle {}
+        a.run = PaintRun { valid: p.spans.len() == 1, range: s.order.range,
+            parent: r.nodes[row.slot.to_u64()-1].parent, target: s.parent.target,
+            alpha: s.parent.alpha, origin: s.origin, gap: s.gap, before: a.cursor(fb) }
+        a.run.parent_token = r.nodes[a.run.parent.slot.to_u64()-1].style_token
+        if !l.ready || !l.cells[a.run.parent.slot.to_u64()-1].integral { a.sparse = false }
+        if interval is .Some(edit) {
+            if previous.before != a.run.before || !a.vertical || !a.clips.is_empty() { return false }
+            row = edit.row
+            rank = edit.rank
+            prefix = edit.start.prefix
+            stop = edit.stop
+            let op = d.splices[0]
+            insert = op.kind is .Insert
+            if op.kind is .Move { a.edge(a.rows[op.root.slot.to_u64()-1].next) }
+            if !(op.kind is .Remove) { a.edge(op.root) }
+            if project_span_contains(r, s, op.before) { a.edge(op.before) }
+            jump = a.sparse && !(op.kind is .Move)
+            // The predecessor is retained, but its successor link isn't.
+            // A later forward move starts at precisely that successor.
+            let prev = if row.slot == 0 { s.last } else { r.nodes[row.slot.to_u64()-1].prev }
+            if project_span_contains(r, s, prev) { a.rows[prev.slot.to_u64()-1].next = row }
+            a.resume(edit.start.before, mut fb)
+        }
+        while row.slot != 0 {
+            if jump && rank < a.addresses.len() && a.addresses[rank].before == a.cursor(fb) &&
+                prefix.to_bits() == a.addresses[rank].prefix.to_bits() {
+                let (next, dest) = a.next_edge(r, s, rank, insert)
+                if dest > rank {
+                    row = next
+                    rank = dest
+                    if dest == a.addresses.len() {
+                        prefix = project_row_prefix(r, r.nodes[row.slot.to_u64()-1])
+                        a.resume(previous.after, mut fb)
+                    } else {
+                        prefix = a.addresses[dest].prefix
+                        a.resume(a.addresses[dest].before, mut fb)
+                    }
+                }
+            }
+            let i = row.slot.to_u64()-1
+            if row == stop && a.addresses[rank].before == a.cursor(fb) && prefix == a.addresses[rank].prefix {
+                a.resume(previous.after, mut fb)
+                break
+            }
+            if a.run.valid {
+                if interval is .None && rank != 0 && a.sparse && !paint_same_row(r, l, r.nodes[i].prev, row) {
+                    a.edge(row)
+                }
+                let at = PaintAddress { prefix, before: a.cursor(fb) }
+                if rank == a.addresses.len() { a.addresses.push(at) } else { a.addresses[rank] = at }
+            }
+            let next = if row == s.last { Handle {} } else { r.nodes[i].next }
+            while a.rows.len() <= i { a.rows.push(PaintRow {}) }
+            a.rows[i] = PaintRow { id: row, next, glyph: a.g }
+            a.expanded.clear()
+            project_expand_row(p, r, l, row, s.parent, prefix, mut a.expanded)
+            a.span_expanded += a.expanded.len()
+            a.poses_visited += r.instances[r.nodes[i].instance.slot.to_u64()-1].nodes.len()
+            for j in 0..a.expanded.len() {
+                let item = a.expanded[j]
+                let k = item.pose.id.slot.to_u64()-1
+                a.poses_visited += 1
+                while a.expanded_at.len() <= k { a.expanded_at.push(0) }
+                a.expanded_at[k] = (j+1).to_u32()
+                if !a.node(r, c, l, p, e, k, item.pose, item.clip, pal, false, mut band, mut fb) { return false }
+            }
+            prefix = prefix + l.boxes[i].local.h + s.gap
+            rank += 1
+            row = next
+        }
+        if a.run.valid { a.addresses.truncate(s.order.count) }
+        if a.sparse && interval is .Some(_) { a.prune_edges(r, l, s) }
+        a.run.after = a.cursor(fb)
+    }
+    // A skipped prefix is safe only while no quad needs the missing
+    // horizontal band history. On failure replay the complete frame.
+    interval is .None || (a.vertical && a.clips.is_empty())
+}

@@ -1,0 +1,77 @@
+namespace tracker_stock
+
+const OVER: f32 = 48.0
+
+fn empty_list() -> ui.VList {
+    ui.VList.from(0, 0, [], [], ROW * PAGE.to_f32(), OVER)
+}
+
+// All seeded title characters are ASCII with a monospace face. Use a cheap
+// line-count guess, not native text measurement for every offscreen title.
+fn estimate(t: Tracker, id: u64) -> f32 {
+    if t.heights[id] > 0 { return ui.engine.points(t.heights[id]) }
+    let columns = (title_width(t) / 7.5).to_u64()
+    let bytes = t.issues[id].title.len()
+    let lines = (bytes + columns - 1) / columns
+    std.num.max(ROW, 16.0 * lines.to_f32())
+}
+
+fn rebuild_list(mut t: Tracker, cap: u64, reset: bool) {
+    let before = if reset { 0i64 } else { t.list.offset() }
+    let heights: Vec<i64> = Vec.with_capacity(t.visible.len())
+    for id in t.visible { heights.push(ui.engine.units(estimate(t, id))) }
+    t.list = ui.VList.from(cap, 0, heights, Vec.filled(t.visible.len(), false), ROW * PAGE.to_f32(), OVER)
+    let _ = t.list.scroll_to(before)
+}
+
+fn tail(mut t: Tracker) { let _ = t.list.scroll_to(1_000_000_000i64) }
+
+fn prepare_virtual(mut t: Tracker, step: str, cap: u64) {
+    match step {
+        "first" | "filter-open" | "filter-all" | "search-1" | "search-2" | "search-3" |
+        "search-4" | "search-5" | "search-clear" | "clear" => rebuild_list(mut t, cap, true),
+        "swap" | "move-top" | "delete-top" | "delete-middle" => rebuild_list(mut t, cap, false),
+        "append-offscreen" | "append-bottom" | "append-1000" => {
+            let from = t.list.len()
+            for i in from..t.visible.len() {
+                let h = estimate(t, t.visible[i])
+                assert t.list.push(h, false)
+            }
+            if step == "append-bottom" { tail(mut t) }
+        }
+        "scroll-bottom" => tail(mut t),
+        "scroll-top" => { let _ = t.list.scroll_to(0) }
+        "scroll-page" => { let _ = t.list.scroll_by(ROW * PAGE.to_f32()) }
+        "resize-narrow" => {
+            for i in 0..t.heights.len() { t.heights[i] = 0 }
+            rebuild_list(mut t, cap, false)
+        }
+        "title-grow" => {
+            let id = t.visible[0]
+            t.heights[id] = 0
+            let h = estimate(t, id)
+            let _ = t.list.resize(0, h)
+        }
+        _ => {}
+    }
+}
+
+// Learn only the rows actually laid out. Store corrections by issue id so
+// structural rebuilds keep them, and let stock VList compensate at its anchor.
+fn learn_heights(mut t: Tracker, w: ui.Scene<Msg>, feed: u64, step: str) -> bool {
+    let d = w.slab.v.decl
+    let laid = w.slab.laid
+    let .List { at } = d.kind[feed] else { assert false; return false }
+    let slice = d.lists[at.to_u64()]
+    let j = feed + 1
+    for i in slice.first..slice.end {
+        let id = t.visible[i]
+        t.heights[id] = ui.engine.units(laid.target[j].h)
+        j = d.end[j].to_u64()
+    }
+    let changed = t.list.measured(d, laid, feed.to_u32())
+    if changed && (step == "scroll-bottom" || step == "append-bottom") { tail(mut t) }
+    let next = t.list.shown()
+    changed && (next.first != slice.first || next.end != slice.end ||
+        next.anchor != slice.anchor || next.top != slice.top)
+}

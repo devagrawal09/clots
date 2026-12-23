@@ -1,0 +1,134 @@
+/// Single writer; publish a revision only after all dependent outputs agree.
+/// The working columns are private to a turn, not snapshots of the last frame.
+namespace clots
+
+pub struct Loop {
+    revision: u64 = 0
+    r: Records
+    layout: Layout = Layout.new()
+    layout_refusal: LayoutRefusal = .None
+    changes: Changes = Changes {}
+    p: Projection = Projection {}
+    input: Interaction = Interaction {}
+    editor: Editor = Editor.new()
+    ax: Semantics = Semantics.new()
+    paint: Paint
+    fb: ui.engine.FrameBuffers
+    // A failed phase invalidates working storage, not the published revision.
+    // A failed native write instead keeps a complete pending frame to retry.
+    priv rebuilding: bool = false
+    priv pending: u64 = 0
+    priv pending_host: u64 = 0
+}
+
+pub fn Loop.new() -> Loop {
+    Loop { r: Records.new(), paint: Paint.new(), fb: ui.engine.FrameBuffers.new() }
+}
+
+pub fn Loop.ready(w: Loop) -> bool {
+    w.revision != 0 && w.revision == w.r.revision && !w.rebuilding && w.pending == 0
+}
+
+pub fn Loop.needs_delivery(w: Loop) -> bool { w.pending != 0 }
+
+/// An editor can outlive its visible row (tab focus, capture or a pending
+/// composition after blur). Refresh just the matching pose, not the list.
+priv fn sync_editor(mut w: Loop, catalog: Catalog, host: u64) -> Status needs { ui.WindowHost } {
+    // A pointer or Tab can focus a compressed field between publications.
+    // Resolve that field against the displayed revision before the editor
+    // consumes the first click or a composition arriving in the same turn.
+    let focus = w.input.focus
+    if focus != w.p.eph.focus && project_live(w.r, focus) && w.r.nodes[focus.slot.to_u64()-1].action is .Field {
+        if !(w.p.keep_editor_pose(w.r, w.layout, focus) is .Ok) { return .Rebuild }
+    }
+    let id = w.editor.id
+    if id != w.input.focus && id.slot != 0 && id.slot.to_u64() <= w.r.nodes.len() {
+        let i = id.slot.to_u64() - 1
+        if w.r.nodes[i].id == id && w.r.nodes[i].action is .Field {
+            if !(w.p.keep_editor_pose(w.r, w.layout, id) is .Ok) { return .Rebuild }
+        }
+    }
+    w.editor.sync(host, w.r, catalog, w.p, w.input)
+}
+
+/// Diagnostic entry shared with the real turn. Does not publish or route.
+pub fn Loop.measure(mut w: Loop, catalog: Catalog, tape: Tape, limits: Constraints)
+    -> Status needs { ui.WindowHost } {
+    w.layout_refusal = .None
+    if w.rebuilding || w.pending != 0 { return .Rebuild }
+    if tape.sealed_revision() <= w.revision || tape.sealed_revision() <= w.r.revision { return .Invalid }
+    w.rebuilding = true
+    let applied = w.r.apply_layout(catalog, tape, mut w.changes, mut w.layout_refusal)
+    // Invalid records tapes are rejected by atomic preflight, so the last
+    // displayed revision remains routable. Later phase failures are different:
+    // the columns already changed, and we must rebuild before routing again.
+    if applied is .Invalid { w.rebuilding = false; return .Invalid }
+    if !(applied is .Ok) { return applied }
+    let solved = w.layout.solve(w.r, catalog, limits, w.changes)
+    if !(solved is .Ok) { return solved }
+    let updated = w.r.set_heights(w.layout.heights)
+    if !(updated is .Ok) { return updated }
+    w.rebuilding = false
+    .Ok
+}
+
+pub fn Loop.turn(mut w: Loop, catalog: Catalog, tape: Tape, limits: Constraints, force: bool)
+    -> Status needs { ui.WindowHost } {
+    let measured = w.measure(catalog, tape, limits)
+    if !(measured is .Ok) { return measured }
+    w.rebuilding = true
+    let projected = w.p.project_indexed(w.r, catalog, w.layout, w.changes, mut w.input)
+    if !(projected is .Ok) { return projected }
+    let synced = sync_editor(mut w, catalog, limits.host)
+    if !(synced is .Ok) { return synced }
+    let semantic = w.ax.sync_with_catalog(w.r, catalog, w.layout, w.p, w.input, w.editor, w.changes)
+    if !(semantic is .Ok) { return semantic }
+    let encoded = w.paint.assemble(w.r, catalog, w.layout, w.p, w.editor, w.changes, mut w.fb)
+    if !(encoded is .Ok) { return encoded }
+    w.rebuilding = false
+    w.pending = tape.sealed_revision()
+    w.pending_host = limits.host
+    if limits.host != 0 {
+        if !deliver(limits.host, w.ax.delta, w.editor.cursor) { return .Rebuild }
+        if force || w.paint.changed || w.revision == 0 {
+            if !submit(limits.host, w.fb, ui.PRESENT_SYNC_TX) { return .Rebuild }
+        }
+    }
+    publish(mut w)
+    .Ok
+}
+
+priv fn publish(mut w: Loop) {
+    w.revision = w.pending
+    w.pending = 0
+    w.pending_host = 0
+}
+
+/// A host retry never invokes a handler, consumes input or reapplies a tape.
+pub fn Loop.retry(mut w: Loop) -> Status needs { ui.WindowHost } {
+    if w.pending == 0 || w.pending_host == 0 { return .Invalid }
+    let packet = AxPacket {}
+    w.ax.pack_full(mut packet)
+    for key in w.ax.delta.removed { packet.removed.push(key) }
+    packet.focus_changed = true
+    if !deliver(w.pending_host, packet, w.editor.cursor) { return .Rebuild }
+    if !submit(w.pending_host, w.fb, ui.PRESENT_SYNC_TX) { return .Rebuild }
+    publish(mut w)
+    .Ok
+}
+
+pub fn Loop.event(mut w: Loop, catalog: Catalog, host: u64, ev: ui.engine.HostEvent, mut out: Events)
+    -> Status needs { ui.WindowHost } {
+    if !w.ready() { return .Invalid }
+    let target = if ev.kind == ui.engine.EV_DOWN {
+        w.p.pick_layout(w.r, w.layout, .Control, ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+    } else { Option<Pick>.None }
+    if w.editor.handle(host, target, ev, w.revision, mut out) { return .Ok }
+    let before = w.input.focus
+    let status = w.p.route_layout(w.r, w.layout, mut w.input, ev, mut out)
+    if !(status is .Ok) { return status }
+    if before != w.input.focus || ev.kind == ui.engine.EV_BLUR {
+        return sync_editor(mut w, catalog, host)
+    }
+    .Ok
+}

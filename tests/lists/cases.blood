@@ -1,0 +1,242 @@
+namespace lists
+
+fn board_turn(mut app: board_clots.App, mut e: Engine, c: clots.Catalog, cp: str, s: Stock,
+    counts: [u64; 6], wrong: bool = false) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let tape = clots.Tape.new()
+    assert app.emit(mut tape) && !app.emit(mut tape)
+    if !tally(tape, cp, counts)? { return false }
+    e.turn(c, tape)
+    let fresh = clots.Tape.new()
+    app.fresh(mut fresh)
+    compare(cp, e, c, fresh, s, wrong)?
+}
+
+fn board_seed() -> Stock {
+    Stock { board: true, rows: [
+        Row { key: "a", title: "Alpha" },
+        Row { key: "b", title: "Beta", checked: true },
+        Row { key: "c", title: "Gamma" },
+    ] }
+}
+
+fn board_case(wrong: bool) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let app = board_clots.App.new(0, false)
+    let c = board_clots.app_catalog()
+    let e = Engine {}
+    let s = board_seed()
+    if !board_turn(mut app, mut e, c, "board.mount", s, [4, 6, 3, 3, 0, 0], wrong)? { return false }
+    let a = e.button("a")
+    let b = e.button("b")
+    let click = clots.Routed { revision: e.records.revision, target: a, kind: .Activate }
+    assert app.route(e.records, click, []) && !app.route(e.records, click, [])
+    s.rows[0].checked = true
+    if !board_turn(mut app, mut e, c, "board.toggle", s, [0, 1, 0, 0, 0, 0])? { return false }
+    assert !app.route(e.records, click, [])
+    assert e.button("a").id == a.id && e.button("b").id == b.id
+
+    assert app.input(.Patch(board_clots.SourceRow { code: "b", title: "Bêta", checked: true }))
+    s.rows[1].title = "Bêta"
+    if !board_turn(mut app, mut e, c, "board.patch", s, [0, 1, 0, 0, 0, 0])? { return false }
+
+    assert app.input(.Insert(1, board_clots.SourceRow { code: "d", title: "Delta", checked: false }))
+    s.rows = [s.rows[0].clone(), Row { key: "d", title: "Delta" }, s.rows[1].clone(), s.rows[2].clone()]
+    if !board_turn(mut app, mut e, c, "board.insert-middle", s, [1, 2, 1, 1, 0, 0])? { return false }
+    assert e.button("a").id == a.id && e.button("b").id == b.id
+
+    assert app.input(.Remove("a"))
+    s.rows = [s.rows[1].clone(), s.rows[2].clone(), s.rows[3].clone()]
+    if !board_turn(mut app, mut e, c, "board.remove", s, [0, 0, 0, 0, 0, 1])? { return false }
+    let retired = clots.Routed { revision: e.records.revision, target: a, kind: .Activate }
+    assert !app.route(e.records, retired, [])
+
+    assert app.input(.Replace([
+        board_clots.SourceRow { code: "c", title: "Gamma", checked: false },
+        board_clots.SourceRow { code: "d", title: "Delta", checked: false },
+        board_clots.SourceRow { code: "b", title: "Bêta", checked: true },
+    ]))
+    s.rows = [s.rows[2].clone(), s.rows[0].clone(), s.rows[1].clone()]
+    if !board_turn(mut app, mut e, c, "board.replace-order", s, [0, 0, 0, 0, 1, 0])? { return false }
+    assert e.button("b").id == b.id
+
+    assert app.input(.Insert(0, board_clots.SourceRow { code: "a", title: "Again", checked: false }))
+    s.rows = [Row { key: "a", title: "Again" }, s.rows[0].clone(), s.rows[1].clone(), s.rows[2].clone()]
+    if !board_turn(mut app, mut e, c, "board.reinsert", s, [1, 2, 1, 1, 0, 0])? { return false }
+    let live = e.button("a")
+    assert live.id != a.id && live.key == a.key
+    assert live.binding.instance.slot == a.binding.instance.slot
+    assert live.binding.instance.generation > a.binding.instance.generation
+    assert !app.route(e.records, clots.Routed { revision: e.records.revision, target: a, kind: .Activate }, [])
+    let forged = clots.Pick { binding: a.binding, ..live }
+    assert !app.route(e.records, clots.Routed { revision: e.records.revision, target: forged, kind: .Activate }, [])
+    assert app.route(e.records, clots.Routed { revision: e.records.revision, target: live, kind: .Activate }, [])
+    s.rows[0].checked = true
+    if !board_turn(mut app, mut e, c, "board.toggle-reinserted", s, [0, 1, 0, 0, 0, 0])? { return false }
+
+    assert app.input(.Insert(4, board_clots.SourceRow { code: "e", title: "Echo", checked: false }))
+    s.rows.push(Row { key: "e", title: "Echo" })
+    if !board_turn(mut app, mut e, c, "board.insert-end", s, [1, 2, 1, 1, 0, 0])? { return false }
+
+    let tape = clots.Tape.new()
+    assert !app.input(.Patch(board_clots.SourceRow { code: "missing", title: "No", checked: false }))
+    assert !app.input(.Insert(0, board_clots.SourceRow { code: "a", title: "Duplicate", checked: false }))
+    assert !app.input(.Insert(6, board_clots.SourceRow { code: "z", title: "Past end", checked: false }))
+    assert !app.input(.Remove("missing"))
+    assert !app.input(.Replace([
+        board_clots.SourceRow { code: "a", title: "Duplicate", checked: false },
+        board_clots.SourceRow { code: "a", title: "Twice", checked: true },
+    ]))
+    assert !app.emit(mut tape)
+    app.fresh(mut tape)
+    if !compare("board.rejected", e, c, tape, s, false)? { return false }
+
+    assert app.input(.Replace([]))
+    s.rows.clear()
+    board_turn(mut app, mut e, c, "board.empty", s, [0, 0, 0, 0, 0, 5])?
+}
+
+fn groups_turn(mut app: groups_clots.App, mut e: Engine, c: clots.Catalog, cp: str, s: Stock,
+    counts: [u64; 6]) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let tape = clots.Tape.new()
+    assert app.emit(mut tape) && !app.emit(mut tape)
+    if !tally(tape, cp, counts)? { return false }
+    e.turn(c, tape)
+    let fresh = clots.Tape.new()
+    app.fresh(mut fresh)
+    compare(cp, e, c, fresh, s, false)?
+}
+
+fn groups_case() -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let app = groups_clots.App.new(0, false)
+    let c = groups_clots.app_catalog()
+    let e = Engine {}
+    let s = Stock { board: false, rows: [
+        Row { key: "-3", title: "Oak" },
+        Row { key: "8", title: "Maple" },
+        Row { key: "42", title: "Elm" },
+    ] }
+    if !groups_turn(mut app, mut e, c, "groups.mount", s, [4, 3, 0, 3, 0, 0])? { return false }
+    assert app.input(.Patch(groups_clots.SourceRow { serial: -3, name: "Ash" }))
+    s.rows[0].title = "Ash"
+    if !groups_turn(mut app, mut e, c, "groups.patch", s, [0, 1, 0, 0, 0, 0])? { return false }
+    assert app.input(.Insert(1, groups_clots.SourceRow { serial: 0, name: "Lime" }))
+    s.rows = [s.rows[0].clone(), Row { key: "0", title: "Lime" }, s.rows[1].clone(), s.rows[2].clone()]
+    if !groups_turn(mut app, mut e, c, "groups.insert-zero", s, [1, 1, 0, 1, 0, 0])? { return false }
+    assert app.input(.Remove(8))
+    s.rows = [s.rows[0].clone(), s.rows[1].clone(), s.rows[3].clone()]
+    if !groups_turn(mut app, mut e, c, "groups.remove", s, [0, 0, 0, 0, 0, 1])? { return false }
+    assert app.input(.Replace([
+        groups_clots.SourceRow { serial: 42, name: "Elm" },
+        groups_clots.SourceRow { serial: -3, name: "Ash" },
+        groups_clots.SourceRow { serial: 0, name: "Lime" },
+    ]))
+    s.rows = [s.rows[2].clone(), s.rows[0].clone(), s.rows[1].clone()]
+    if !groups_turn(mut app, mut e, c, "groups.replace-order", s, [0, 0, 0, 0, 1, 0])? { return false }
+    assert app.input(.Replace([
+        groups_clots.SourceRow { serial: 42, name: "Elm" },
+        groups_clots.SourceRow { serial: -3, name: "Ash" },
+        groups_clots.SourceRow { serial: 0, name: "Lime" },
+    ]))
+    if !groups_turn(mut app, mut e, c, "groups.replace-equal", s, [0, 0, 0, 0, 0, 0])? { return false }
+    assert app.input(.Insert(0, groups_clots.SourceRow { serial: -9, name: "Pine" }))
+    s.rows = [Row { key: "-9", title: "Pine" }, s.rows[0].clone(), s.rows[1].clone(), s.rows[2].clone()]
+    if !groups_turn(mut app, mut e, c, "groups.insert-start", s, [1, 1, 0, 1, 0, 0])? { return false }
+    assert app.input(.Insert(4, groups_clots.SourceRow { serial: 55, name: "Birch" }))
+    s.rows.push(Row { key: "55", title: "Birch" })
+    if !groups_turn(mut app, mut e, c, "groups.insert-end", s, [1, 1, 0, 1, 0, 0])? { return false }
+    assert app.input(.Replace([
+        groups_clots.SourceRow { serial: -9, name: "Pine" },
+        groups_clots.SourceRow { serial: 42, name: "Elm" },
+        groups_clots.SourceRow { serial: 99, name: "Cedar" },
+        groups_clots.SourceRow { serial: 0, name: "Lime" },
+        groups_clots.SourceRow { serial: 55, name: "Birch" },
+    ]))
+    s.rows[2] = Row { key: "99", title: "Cedar" }
+    groups_turn(mut app, mut e, c, "groups.replace-mixed", s, [1, 1, 0, 1, 0, 1])?
+}
+
+fn assert_row_run(e: clots.Loop, range: clots.Hole, rows: u64) {
+    let .Some((order, first, last)) = e.r.row_run(range) else { assert false; return }
+    assert order.range == range && order.count == rows && first.slot != 0 && last.slot != 0
+}
+
+fn counts(mut app: board_clots.App, mut e: clots.Loop, c: clots.Catalog, range: clots.Hole, n: u64,
+    step: str, expected: [u64; 5]) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    assert e.turn(c, t, clots.Constraints { width: WIDTH, height: HEIGHT }, false) is .Ok
+    assert_row_run(e, range, app.source_length())
+    let records = [e.changes.dirty.len(), e.changes.retired.len(), e.changes.removed_keys.len(), e.changes.splices.len()]
+    let got: [u64; 5] = [t.calls.len(), records[0], records[1], records[2], records[3]]
+    std.sys.Stdio.write_out("counts $n $step ${got[0]} ${got[1]} ${got[2]} ${got[3]} ${got[4]}\n")?
+    report_work(e, "", n, step)?
+    for i in 0..5u64 { if got[i] != expected[i] { return false } }
+    true
+}
+
+fn counts_case(n: u64) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let app = board_clots.App.new(0, false)
+    let c = board_clots.app_catalog()
+    let engine = clots.Loop.new()
+    let rows = Vec.with_capacity<board_clots.SourceRow>(n)
+    for i in 0..n {
+        rows.push(board_clots.SourceRow { code: "card-$i", title: "Ready", checked: false })
+    }
+    let t = clots.Tape.new()
+    assert app.input(.Replace(move rows)) && app.emit(mut t)
+    // Use the emitted Rows hole, not a fixed template or port number.
+    let range = for call in t.calls {
+        if call is .Insert { hole, .. } { break Option<clots.Hole>.Some(hole) }
+    } else { Option<clots.Hole>.None }
+    let .Some(range) = range else { assert false; return false }
+    assert engine.turn(c, t, clots.Constraints { width: WIDTH, height: HEIGHT }, false) is .Ok
+    assert_row_run(engine, range, n)
+    assert app.source_length() == n
+    let mid = n / 2
+    assert app.input(.Patch(board_clots.SourceRow { code: "card-$mid", title: "Changed", checked: false }))
+    if !counts(mut app, mut engine, c, range, n, "patch", [3, 1, 0, 0, 0])? { return false }
+    assert app.input(.Insert(mid, board_clots.SourceRow { code: "new", title: "Inserted", checked: false }))
+    if !counts(mut app, mut engine, c, range, n, "insert", [7, 4, 0, 0, 1])? { return false }
+    assert app.source_length() == n + 1
+    assert app.input(.Remove("new"))
+    if !counts(mut app, mut engine, c, range, n, "remove", [3, 1, 3, 3, 1])? { return false }
+    assert app.source_length() == n
+    true
+}
+
+fn report_work(e: clots.Loop, prefix: str, n: u64, step: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    // Capture counters before any fresh replay, frame serialization, or hit probes.
+    std.sys.Stdio.write_out("${prefix}work $n $step ${e.layout.measured} ${e.layout.placed} ${e.layout.moved.len()} ${e.p.nodes_visited} ${e.p.nodes_projected}\n")?
+    std.sys.Stdio.write_out("${prefix}ax $n $step ${e.ax.rebuilt} ${e.ax.delta.nodes.len()} ${e.ax.delta.removed.len()} ${e.ax.delta.bytes.len()}\n")?
+    std.sys.Stdio.write_out("${prefix}span $n $step ${e.layout.indexed_runs} ${e.layout.fallback_runs} ${e.paint.span_expanded} ${e.paint.span_resolved}\n")?
+    std.sys.Stdio.write_out("${prefix}paint $n $step ${e.fb.quads.len()} ${e.fb.runs.len()} ${e.fb.text.len()} ${e.paint.repacked} ${e.paint.rewritten} ${e.paint.poses_visited}\n")?
+}
+
+// An ordinary list with two buttons in each row.
+fn work_turn(mut app: warehouse_clots.App, mut e: clots.Loop, c: clots.Catalog, n: u64, step: str, counts: [u64; 6]) -> bool
+    needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let tape = clots.Tape.new()
+    assert app.emit(mut tape)
+    if !tally(tape, "work.$step", counts)? { return false }
+    assert e.turn(c, tape, clots.Constraints { width: WIDTH, height: HEIGHT }, false) is .Ok
+    report_work(e, "warehouse-", n, step)?
+    true
+}
+
+fn work_case(n: u64) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let app = warehouse_clots.App.new(0, false)
+    let c = warehouse_clots.app_catalog()
+    let e = clots.Loop.new()
+    let rows: Vec<warehouse_clots.SourceRow> = []
+    for i in 0..n { rows.push(warehouse_clots.SourceRow { sku: "sku-$i", name: "Cans", units: 3 }) }
+    assert app.input(.Replace(move rows))
+    let first = clots.Tape.new()
+    assert app.emit(mut first)
+    assert e.turn(c, first, clots.Constraints { width: WIDTH, height: HEIGHT }, false) is .Ok
+    let i = n / 2
+    assert app.input(.Patch(warehouse_clots.SourceRow { sku: "sku-$i", name: "Jars", units: 3 }))
+    if !work_turn(mut app, mut e, c, n, "patch", [0,1,0,0,0,0])? { return false }
+    assert app.input(.Insert(i, warehouse_clots.SourceRow { sku: "new", name: "Cans", units: 3 }))
+    if !work_turn(mut app, mut e, c, n, "insert", [1,3,2,1,0,0])? { return false }
+    assert app.input(.Remove("new"))
+    work_turn(mut app, mut e, c, n, "remove", [0,0,0,0,0,1])?
+}

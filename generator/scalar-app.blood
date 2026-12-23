@@ -1,0 +1,115 @@
+priv struct ScalarState {
+    wrapping: bool
+    live: Vec<clots.Inst> = []
+    free: Vec<u32> = []
+    generations: Vec<u32> = []
+    texts: Vec<str> = []
+    arms: Vec<u32> = []
+}
+
+priv fn scalar_state(wrapping: bool) -> ScalarState {
+    let s = ScalarState { wrapping }
+    for _ in 0..SCALAR_TEMPLATES.to_u64() { s.live.push(clots.Inst {}) }
+    for _ in 0..SCALAR_TEXTS { s.texts.push("") }
+    for _ in 0..SCALAR_REGIONS { s.arms.push(0) }
+    move s
+}
+
+priv fn scalar_alloc(mut s: ScalarState) -> clots.Inst {
+    if s.free.try_pop() is .Some(slot) {
+        let i = slot.to_u64() - 1
+        assert s.generations[i] < 0xffff_ffffu32
+        s.generations[i] += 1
+        return clots.Inst { slot, generation: s.generations[i] }
+    }
+    s.generations.push(1)
+    clots.Inst { slot: s.generations.len().to_u32(), generation: 1 }
+}
+
+priv fn scalar_hole(instance: clots.Inst, local: u32) -> clots.Hole { clots.Hole { instance, local } }
+
+priv fn scalar_literal(mut t: clots.Template, s: str) -> clots.Span {
+    let at = t.bytes.len()
+    t.bytes.push_str(s)
+    clots.Span { at, len: s.len }
+}
+
+priv fn scalar_styles(theme: ui.Theme, size_pt: f32) -> Vec<ui.Style> {
+    let ink = ui.Style { color: .Some(theme.text), font: ui.Font.sized(size_pt, ui.FACE_REGULAR) }
+    [ink, ui.Style { bg: .Some(theme.surface), ..ink }]
+}
+
+pub struct App {
+    priv g: Graph
+    priv state: ScalarState
+    priv revision: u64 = 0
+    priv ready: bool = true
+}
+
+pub fn App.new(n: u64, wrapping: bool = WRAP) -> App {
+    App { g: scalar_init(), state: scalar_state(wrapping) }
+}
+
+pub fn App.emit(mut app: App, mut tape: clots.Tape) -> bool {
+    if !app.ready { return false }
+    assert app.revision < 0xffff_ffff_ffff_ffffu64
+    app.revision += 1
+    tape.begin(app.revision)
+    let _ = draw_1(mut app.g, mut app.state, mut tape, ui.key("root"))
+    tape.commit()
+    app.ready = false
+    true
+}
+
+// For a new Records, not a patch to the displayed Records. Allocator slots
+// in a fresh tape are deliberately compact and can differ from live slots.
+pub fn App.fresh(mut app: App, mut tape: clots.Tape) {
+    assert !app.ready
+    let s = scalar_state(app.state.wrapping)
+    tape.begin(app.revision)
+    let _ = draw_1(mut app.g, mut s, mut tape, ui.key("root"))
+    tape.commit()
+}
+
+pub fn App.route(mut app: App, r: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
+    if app.ready || !(event.kind is .Activate) || event.revision != app.revision || event.revision != r.revision { return false }
+    let target = event.target
+    let id = target.id
+    let b = target.binding
+    if id.slot == 0 || id.generation == 0 || id.slot.to_u64() > r.nodes.len() { return false }
+    if b.instance.slot == 0 || b.instance.generation == 0 || b.instance.slot.to_u64() > r.instances.len() { return false }
+    let node = r.nodes[id.slot.to_u64() - 1]
+    let inst = r.instances[b.instance.slot.to_u64() - 1]
+    if node.id != id || node.key.bits != target.key || target.action != 1 || !(node.action is .Press)
+        || (node.flags & ui.DISABLED) != 0 || node.instance != b.instance || inst.id != b.instance
+        || b.owner != inst.owner || b.owner != b.instance.slot.to_u64() || b.occurrence != 0
+        || b.site != node.binding.site || b.owner != node.binding.owner
+        || b.instance != node.binding.instance || b.occurrence != node.binding.occurrence
+        || node.local == 0 || node.local.to_u64() > inst.nodes.len()
+        || inst.nodes[node.local.to_u64() - 1] != id { return false }
+    if !scalar_dispatch(mut app.g, app.state, b, node.local) { return false }
+    app.ready = true
+    true
+}
+
+pub fn App.latest_call(app: App, host: str = SCALAR_HOST) -> u64 {
+    let .Some(id) = scalar_host(host) else { return 0 }
+    app.g.actions.calls[id]
+}
+
+pub fn App.reply(mut app: App, call: u64, value: Option<i64>, host: str = SCALAR_HOST) -> bool {
+    if app.ready { return false }
+    let .Some(id) = scalar_host(host) else { return false }
+    let reply = if value is .Some(n) {
+        if n < -9007199254740991 || n > 9007199254740991 { return false }
+        Option<Value>.Some(Value.Num(n))
+    } else { Option<Value>.None }
+    for flight in app.g.actions.flights {
+        if flight.host == id && flight.call == call {
+            answer(mut app.g, id, call, reply)
+            app.ready = true
+            return true
+        }
+    }
+    false
+}

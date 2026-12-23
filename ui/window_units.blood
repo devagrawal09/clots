@@ -1,0 +1,43 @@
+/// VList rounds each height *before* summing. Keep its selection metric
+/// separate from the raw f32 geometry used by ListAt and resident layout.
+namespace clots
+
+fn window_unit_add(a: i64, b: i64) -> i64 {
+    if a > ui.engine.I64_MAX - b { ui.engine.I64_MAX } else { a + b }
+}
+
+fn window_unit_sum(left: i64, right: i64, height: f32) -> i64 {
+    window_unit_add(window_unit_add(left, right), ui.engine.height_units(height))
+}
+
+/// Count complete rows before y. At the leading edge, advance past the
+/// positive row ending there, but not past any following zero-height rows.
+/// At the trailing edge, advance through the entire seam.
+fn window_unit_seek(run: WindowRun, y: i64, trailing: bool) -> u64 {
+    if y < 0 || (y == 0 && !trailing) { return 0 }
+    let slot = run.root
+    let rank = 0u64
+    let prefix: i64 = 0
+    while slot != 0 {
+        let n = window_index_node(run, slot)
+        let left = window_index_node(run, n.left)
+        let top = window_unit_add(prefix, left.units)
+        if top > y || (top == y && !trailing) {
+            slot = n.left
+        } else {
+            rank += left.count.to_u64()
+            let bottom = window_unit_add(top, ui.engine.height_units(n.row.height))
+            if bottom > y { return rank }
+            rank += 1
+            // Fenwick.seek clamps to the last row when the final positive
+            // row ends exactly at the leading edge. A positive sub-unit
+            // viewport can reach this point because its unit height is 0.
+            if bottom == y && !trailing {
+                return if rank == run.len() { rank - 1 } else { rank }
+            }
+            prefix = bottom
+            slot = n.right
+        }
+    }
+    rank
+}

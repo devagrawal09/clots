@@ -1,0 +1,423 @@
+/// Layout-aware projection boundary. Eager frames and indexed spans share
+/// the same exact pose and clip representation at the output boundary.
+namespace clots
+
+@derive(Copy)
+pub struct ProjectionVisible {
+    pose: Pose
+    clip: Clip
+    compressed: bool = false
+}
+
+@derive(Copy)
+struct ProjectSpan {
+    order: Order
+    first: Handle
+    last: Handle
+    parent: ProjectContext
+    origin: f32
+    gap: f32
+    sequence: u64
+}
+
+@derive(Copy)
+struct ProjectSpanProof { generation: u32 = 0, good: u64 = 0, bad: u64 = 0 }
+
+@derive(Copy)
+struct ProjectSpanRow {
+    epoch: u64 = 0
+    range: Option<Hole> = .None
+    good: bool = false
+    key: u64 = 0
+}
+
+fn project_span_catalog(c: Catalog) -> bool {
+    for st in c.light { if st.overlay { return false } }
+    for st in c.dark { if st.overlay { return false } }
+    for t in c.templates {
+        for s in t.nodes { if s.tier != 0 || s.z != 0 || s.blocks_input { return false } }
+    }
+    true
+}
+
+fn project_span_opaque(st: ui.Style) -> bool {
+    st.opacity_window.apply(st.opacity) == 1.0
+        && st.opacity_window.apply(st.hover_opacity ?? st.opacity) == 1.0
+        && st.opacity_window.apply(st.pressed_opacity ?? st.opacity) == 1.0
+}
+
+fn project_span_solid(c: Catalog, s: Spec) -> bool {
+    let k = s.style_token.to_u64()
+    k == 0 || (k <= c.light.len() && k <= c.dark.len()
+        && project_span_opaque(c.light[k-1]) && project_span_opaque(c.dark[k-1]))
+}
+
+fn project_span_spec(c: Catalog, s: Spec) -> bool {
+    if (s.flags & ui.DISABLED) != 0 || s.fade_exit || !(s.transition is .Snap) { return false }
+    let k = s.style_token.to_u64()
+    k == 0 || (k <= c.light.len() && k <= c.dark.len()
+        && !c.light[k-1].clip_children && !c.dark[k-1].clip_children)
+}
+
+fn project_span_zero_left(c: Catalog, s: Spec) -> bool {
+    if s.box.pad.specified { return ui.nonneg_f32(s.box.pad.left) == 0.0 }
+    let k = s.style_token.to_u64()
+    k == 0 || (k <= c.light.len() && k <= c.dark.len()
+        && ui.nonneg_f32(c.light[k-1].pad.left) == 0.0
+        && ui.nonneg_f32(c.dark[k-1].pad.left) == 0.0)
+}
+
+/// A vertical row whose fixed direct children fit in the one positive
+/// height used by Records. Each instance has at least one live Tab stop.
+/// No dynamic geometry, disabled sites or event/layer barriers are hidden.
+fn project_span_template(c: Catalog, t: Template) -> bool {
+    if t.nodes.len() == 0 { return false }
+    for h in t.holes { if h.port is .Rows | .Show | .Style | .Scroll | .Disabled { return false } }
+    let root = t.nodes[0]
+    if !project_span_spec(c, root) || !project_span_solid(c, root) || root.parent_local != 0 { return false }
+    let leaf = project_leaf(root.kind)
+    if leaf && t.nodes.len() != 1 { return false }
+    if !leaf && (!(root.kind is .Col(.Start)) || !(root.box.justify is .Start)
+        || ui.nonneg_f32(root.box.gap) != 0.0 || !project_fit_pad(c, t, root, true)
+        || !project_span_zero_left(c, root)) { return false }
+    let height: f64 = 0.0
+    let tab = false
+    for k in 0..t.nodes.len() {
+        let s = t.nodes[k]
+        if !leaf && k == 0 { continue }
+        if !project_leaf(s.kind) || !project_span_spec(c, s) || (!leaf && s.parent_local != 1) { return false }
+        let .Fixed(pt) = s.box.h else { return false }
+        let h = project_fixed_height(s.box, pt)
+        if !project_integral_height(h) { return false }
+        height += h.to_f64()
+        if project_span_solid(c, s) &&
+            (s.tab_stop == .Some(true) || (s.tab_stop != .Some(false) && s.kind is .Button)) {
+            if s.kind is .Button || s.action is .Press | .Field { tab = true }
+        }
+    }
+    if leaf { return tab }
+    if root.box.h is .Fixed(h) { return tab && height <= project_fixed_height(root.box, h).to_f64() }
+    tab && root.box.h is .Hug && (ui.nonneg_f32(root.box.max_h) == 0.0 || height <= root.box.max_h.to_f64())
+}
+
+fn project_span_has_tab(p: Projection, r: Records, l: Layout, inst: Instance) -> bool {
+    for id in inst.nodes {
+        if !project_live(r, id) { continue }
+        let k = id.slot.to_u64()-1
+        let n = r.nodes[k]
+        if n.tab_stop && project_control(n) && k < l.boxes.len() && l.boxes[k].id == id
+            && l.boxes[k].local.w >= 1.0 && l.boxes[k].local.h >= 1.0
+            && (n.style_token == 0 || (n.style_token.to_u64() <= p.span_solid_styles.len()
+                && p.span_solid_styles[n.style_token.to_u64()-1])) { return true }
+    }
+    false
+}
+
+fn project_span_adjust(mut p: Projection, row: ProjectSpanRow, add: bool) {
+    let .Some(range) = row.range else { return }
+    let key = project_run_key(range)
+    let proof = p.span_proofs.get_cloned(key) ?? ProjectSpanProof {}
+    if proof.generation != range.instance.generation {
+        if !add { return }
+        proof = ProjectSpanProof { generation: range.instance.generation }
+    }
+    if row.good {
+        if add { proof.good += 1 } else { proof.good -= 1 }
+    } else {
+        if add { proof.bad += 1 } else { proof.bad -= 1 }
+    }
+    if proof.good == 0 && proof.bad == 0 { let _ = p.span_proofs.remove(key) }
+    else { p.span_proofs.insert(key, proof) }
+}
+
+fn project_span_note(mut p: Projection, r: Records, l: Layout, n: Node) {
+    if !p.span_catalog { return }
+    let k = n.id.slot.to_u64()-1
+    if p.span_rows[k].epoch == p.turn_stamp { return }
+    let before = p.span_rows[k]
+    let now = before
+    now.epoch = p.turn_stamp
+    if project_control(n) && now.key != n.key.bits {
+        if now.key != 0 { let _ = p.span_keys.remove(now.key) }
+        now.key = n.key.bits
+        p.span_keys.insert(now.key, n.id)
+    }
+    now.range = .None
+    now.good = false
+    if project_order_root(r, n) {
+        let inst = r.instances[n.instance.slot.to_u64()-1]
+        now.range = inst.range
+        now.good = inst.roots.len() == 1 && inst.template > 0
+            && inst.template.to_u64() <= p.span_templates.len() && p.span_templates[inst.template.to_u64()-1]
+            && k < l.boxes.len() && l.boxes[k].id == n.id && l.boxes[k].local.h > 0.0
+            && project_span_has_tab(p, r, l, inst)
+    }
+    if before.range != now.range || before.good != now.good {
+        project_span_adjust(mut p, before, false)
+        project_span_adjust(mut p, now, true)
+    }
+    p.span_rows[k] = now
+}
+
+fn project_span_forget(mut p: Projection, k: u64) {
+    let row = p.span_rows[k]
+    project_span_adjust(mut p, row, false)
+    if row.key != 0 { let _ = p.span_keys.remove(row.key) }
+    p.span_rows[k] = ProjectSpanRow {}
+}
+
+fn project_span_touch(mut p: Projection, r: Records, l: Layout, n: Node) {
+    if !p.span_catalog { return }
+    project_span_note(mut p, r, l, n)
+    if !project_instance(r, n.instance) { return }
+    let inst = r.instances[n.instance.slot.to_u64()-1]
+    if inst.block != 0 && inst.roots.len() == 1 {
+        let root = inst.roots[0]
+        if root != n.id && project_live(r, root) { project_span_note(mut p, r, l, r.nodes[root.slot.to_u64()-1]) }
+    }
+}
+
+fn project_add_span(mut p: Projection, r: Records, l: Layout, n: Node,
+    order: Order, first: Handle, last: Handle, parent: ProjectContext) -> bool {
+    if !p.span_mode || !p.span_catalog || p.window_active || parent.clip_id != 0 || parent.disabled
+        || (parent.alpha != 1.0 && parent.alpha != 0.0)
+        || !(n.kind is .Col(.Start)) || !(n.box.justify is .Start)
+        || !l.run_indexed(r, n.id, order.range) {
+        return false
+    }
+    let .Some(proof) = p.span_proofs.get_cloned(project_run_key(order.range)) else { return false }
+    if proof.generation != order.range.instance.generation || proof.bad != 0 || proof.good != order.count {
+        return false
+    }
+    let first_box = project_target(r, l, r.nodes[first.slot.to_u64()-1], parent, 0.0)
+    let origin = first_box.y
+    let gap = ui.nonneg_f32(n.box.gap)
+    // The shared left origin and unit-sized mandatory Tab target cannot
+    // round to a zero-width rect at this magnitude.
+    if !(first_box.x.abs() < 8388608.0)
+        || !(origin.abs()+order.extent+order.count.to_f32()*gap < 8388608.0)
+        || parent.transform.dx != 0.0 || parent.transform.dy != 0.0 {
+        return false
+    }
+    let sequence = p.entries.len()
+    p.spans.push(ProjectSpan { order, first, last, parent, origin, gap, sequence })
+    p.entries.push(ProjectEntry { id: first, tier: 0, z: 0, sequence, span: p.spans.len().to_u32() })
+    p.has_spans = true
+    true
+}
+
+pub fn Projection.expand_visible(p: Projection, r: Records, l: Layout, mut out: Vec<ProjectionVisible>) {
+    out.clear()
+    let base = ProjectContext {}
+    if !p.has_spans {
+        for id in p.visible {
+            let pose = p.poses[id.slot.to_u64()-1]
+            let clip = if pose.clip == 0 { base.clip } else { p.clips[pose.clip.to_u64()-1] }
+            out.push(ProjectionVisible { pose, clip })
+        }
+        return
+    }
+    for e in p.entries {
+        if e.span == 0 {
+            let pose = p.poses[e.id.slot.to_u64()-1]
+            let clip = if pose.clip == 0 { base.clip } else { p.clips[pose.clip.to_u64()-1] }
+            out.push(ProjectionVisible { pose, clip })
+        } else {
+            let s = p.spans[e.span.to_u64()-1]
+            let row = s.first
+            let prefix = 0.0f32
+            while project_live(r, row) {
+                project_expand_row(p, r, l, row, s.parent, prefix, mut out)
+                if row == s.last { break }
+                prefix = prefix + l.boxes[row.slot.to_u64()-1].local.h + s.gap
+                row = r.nodes[row.slot.to_u64()-1].next
+            }
+        }
+    }
+}
+
+fn project_span_at(r: Records, s: ProjectSpan, local: f64) -> Option<RowAt> {
+    if !(local >= 0.0 && local < (s.order.extent+(s.order.count-1).to_f32()*s.gap).to_f64()) { return .None }
+    if s.gap == 0.0 {
+        let edge = local.to_f32()
+        if edge.to_f64() > local { edge = std.f32.from_bits(edge.to_bits()-1u32) }
+        return r.seek(s.order.range, edge)
+    }
+    // Search the raw-height tree for the first row whose gap-adjusted
+    // bottom is beyond y. Gaps themselves are rejected by exact picking.
+    let lo = 0u32
+    let hi = s.order.extent.to_bits()-1u32
+    while lo < hi {
+        let mid = lo+(hi-lo)/2u32
+        let .Some(row) = r.seek(s.order.range, std.f32.from_bits(mid)) else { return .None }
+        let bottom = row.top+row.rank.to_f32()*s.gap+row.height
+        if bottom.to_f64() <= local { lo = mid+1u32 } else { hi = mid }
+    }
+    r.seek(s.order.range, std.f32.from_bits(lo))
+}
+
+fn project_span_frame(p: Projection, r: Records, l: Layout, n: Node, parent: ProjectContext, prefix: f32) -> ProjectFrame {
+    let st = project_style(p, n.style_token)
+    let state = project_state(r, n, st, p.eph)
+    project_frame(p, n, st, parent, project_target(r, l, n, parent, prefix), state,
+        p.eph.focus == n.id && p.eph.focus_visible)
+}
+
+fn project_expand_row(p: Projection, r: Records, l: Layout, id: Handle, parent: ProjectContext,
+    prefix: f32, mut out: Vec<ProjectionVisible>) {
+    let n = r.nodes[id.slot.to_u64()-1]
+    let frame = project_span_frame(p, r, l, n, parent, prefix)
+    if !std.f32.is_finite(frame.pose.alpha) || frame.pose.alpha < 0.0 { return }
+    let painted = project_pad(frame.pose.presented, project_reach(project_style(p, n.style_token)))
+    if project_clip_has_area(ui.engine.clip_to(frame.clip.rect, painted)) {
+        out.push(ProjectionVisible { pose: frame.pose, clip: frame.clip, compressed: true })
+    }
+    let child = n.first
+    while project_live(r, child) {
+        project_expand_row(p, r, l, child, frame.child, 0.0, mut out)
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+}
+
+fn project_span_pick_row(p: Projection, r: Records, l: Layout, id: Handle, parent: ProjectContext,
+    prefix: f32, x: f32, y: f32) -> (Option<Pick>, u64) {
+    let n = r.nodes[id.slot.to_u64()-1]
+    let frame = project_span_frame(p, r, l, n, parent, prefix)
+    if frame.disabled || !std.f32.is_finite(frame.pose.alpha) || frame.pose.alpha <= 0.0 { return (.None, 0) }
+    let child = n.last
+    let tested: u64 = 0
+    while project_live(r, child) {
+        let (target, count) = project_span_pick_row(p, r, l, child, frame.child, 0.0, x, y)
+        tested += count
+        if target is .Some(_) { return (target, tested) }
+        child = r.nodes[child.slot.to_u64()-1].prev
+    }
+    if !project_control(n) { return (.None, tested) }
+    let valid = project_holds(project_visible_area(frame), x, y)
+    let target: Option<Pick> = if valid { project_default_pick(r, id) } else { .None }
+    (target, tested+1)
+}
+
+fn project_pick_layout_counted(p: Projection, r: Records, l: Layout, lane: ui.authority.Lane,
+    x: f32, y: f32) -> (Option<Pick>, u64) {
+    if !p.has_spans || lane != .Control { return p.pick_counted(r, lane, x, y) }
+    let (at, count) = project_hit_at(p, lane, x, y, 1, 0, p.hit_base, p.hits.len())
+    let pick: Option<Pick> = if at is .Some(k) { p.hits[k].pick } else { .None }
+    let sequence = if at is .Some(k) { p.entries[p.hits[k].sequence].sequence+1 } else { 0u64 }
+    let tested = count
+    let k = p.spans.len()
+    while k > 0 {
+        k -= 1
+        let span = p.spans[k]
+        if span.sequence+1 <= sequence { break }
+        if span.parent.alpha == 0.0 { continue }
+        let .Some(row) = project_span_at(r, span, y.to_f64()-span.origin.to_f64()) else { continue }
+        if !project_instance(r, row.instance) { continue }
+        let root = r.instances[row.instance.slot.to_u64()-1].roots[0]
+        let (target, trials) = project_span_pick_row(p, r, l, root, span.parent,
+            row.top+row.rank.to_f32()*span.gap, x, y)
+        tested += trials
+        if target is .Some(_) { return (target, tested) }
+    }
+    if pick is .Some(target) && project_pick_live(r, target) { (pick, tested) } else { (.None, tested) }
+}
+
+fn project_span_contains(r: Records, s: ProjectSpan, id: Handle) -> bool {
+    if !project_live(r, id) { return false }
+    let n = r.nodes[id.slot.to_u64()-1]
+    project_instance(r, n.instance) && r.instances[n.instance.slot.to_u64()-1].range == .Some(s.order.range)
+}
+
+fn project_displayed_layout(p: Projection, r: Records, l: Layout, key: u64) -> Option<Pick> {
+    let eager = project_displayed(p, r, key)
+    if eager is .Some(_) || !p.has_spans { return eager }
+    let .Some(id) = p.span_keys.get_cloned(key) else { return .None }
+    for span in p.spans {
+        if !project_span_contains(r, span, id) { continue }
+        if span.parent.alpha == 0.0 { return .None }
+        let .Some(frame) = project_exact(p, r, l, id) else { return .None }
+        if frame.disabled || frame.pose.alpha <= 0.0 || !project_clip_has_area(project_visible_area(frame)) { return .None }
+        return project_default_pick(r, id)
+    }
+    .None
+}
+
+fn project_span_tab_target(p: Projection, r: Records, l: Layout, id: Handle) -> Option<Pick> {
+    if !project_live(r, id) || !r.nodes[id.slot.to_u64()-1].tab_stop { return .None }
+    let .Some(frame) = project_exact(p, r, l, id) else { return .None }
+    if project_tab_visible(r, frame) { project_default_pick(r, id) } else { .None }
+}
+
+fn project_span_tab_row(p: Projection, r: Records, l: Layout, id: Handle, current: Handle,
+    reverse: bool) -> Option<Pick> {
+    let inst = r.instances[r.nodes[id.slot.to_u64()-1].instance.slot.to_u64()-1]
+    let seen = current.slot == 0
+    for n in 0..inst.nodes.len() {
+        let k = if reverse { inst.nodes.len()-n-1 } else { n }
+        let h = inst.nodes[k]
+        if h == current { seen = true; continue }
+        if seen && project_span_tab_target(p, r, l, h) is .Some(pick) { return .Some(pick) }
+    }
+    .None
+}
+
+fn project_span_tab(p: Projection, r: Records, l: Layout, span: ProjectSpan,
+    current: Handle, reverse: bool) -> Option<Pick> {
+    let root = if reverse { span.last } else { span.first }
+    if current.slot != 0 {
+        let n = r.nodes[current.slot.to_u64()-1]
+        root = r.instances[n.instance.slot.to_u64()-1].roots[0]
+        let local = project_span_tab_row(p, r, l, root, current, reverse)
+        if local is .Some(_) { return local }
+        if root == (if reverse { span.first } else { span.last }) { return .None }
+        let row = r.nodes[root.slot.to_u64()-1]
+        root = if reverse { row.prev } else { row.next }
+    }
+    project_span_tab_row(p, r, l, root, Handle {}, reverse)
+}
+
+fn project_tab_layout(p: Projection, r: Records, l: Layout, id: Handle, reverse: bool) -> Option<Pick> {
+    if !p.has_spans { return project_tab(p, r, id, reverse) }
+    let first: Option<Pick> = .None
+    let seen = id.slot == 0
+    for k in 0..p.entries.len() {
+        let entry = p.entries[if reverse { p.entries.len()-k-1 } else { k }]
+        if entry.span == 0 {
+            let n = r.nodes[entry.id.slot.to_u64()-1]
+            if n.tab_stop && project_displayed(p, r, n.key.bits) is .Some(target) {
+                if seen { return .Some(target) }
+                if first is .None { first = .Some(target) }
+                if target.id == id { seen = true }
+            }
+        } else {
+            let span = p.spans[entry.span.to_u64()-1]
+            if span.parent.alpha == 0.0 { continue }
+            if first is .None { first = project_span_tab(p, r, l, span, Handle {}, reverse) }
+            if seen { return project_span_tab(p, r, l, span, Handle {}, reverse) }
+            // Belonging to a row is not membership in the Tab order:
+            // a pointer-only, hidden, disabled or stale focus has no anchor.
+            if project_span_contains(r, span, id) && project_span_tab_target(p, r, l, id) is .Some(_) {
+                let after = project_span_tab(p, r, l, span, id, reverse)
+                if after is .Some(_) { return after }
+                seen = true
+            }
+        }
+    }
+    first
+}
+
+pub fn Projection.project_indexed(mut p: Projection, r: Records, c: Catalog, l: Layout,
+    changes: Changes, mut input: Interaction) -> Status {
+    project_turn(mut p, r, c, l, changes, mut input, true)
+}
+
+pub fn Projection.pick_layout(p: Projection, r: Records, l: Layout, lane: ui.authority.Lane,
+    x: f32, y: f32) -> Option<Pick> {
+    let (pick, _) = project_pick_layout_counted(p, r, l, lane, x, y)
+    pick
+}
+
+pub fn Projection.route_layout(p: Projection, r: Records, l: Layout, mut input: Interaction,
+    event: ui.engine.HostEvent, mut out: Events) -> Status {
+    project_route(p, r, l, mut input, event, mut out)
+}

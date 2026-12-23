@@ -1,0 +1,156 @@
+namespace clots
+
+@derive(Copy)
+pub enum LayoutFallback { None, Rounding, FillHeight, Justify, NestedOrder, Redistribution, CoupledAxes }
+
+/// The current run has an exact common origin plus Records height and gap
+/// prefixes. This says nothing about ink bounds or descendant overflow.
+pub fn Layout.run_indexed(l: Layout, r: Records, parent: Handle, range: Hole) -> bool {
+    if !l.ready || !layout_live(r, parent) || parent.slot.to_u64() > l.cells.len() { return false }
+    let i = li(parent.slot)
+    if !l.cells[i].integral || l.boxes[i].id != parent { return false }
+    let .Some((_, first, _)) = r.row_run(range) else { return false }
+    r.nodes[li(first.slot)].parent == parent
+}
+
+// Primary order owns the column's width heap and fitted height. Every run
+// owns a separately translated origin and its uncommitted height delta.
+struct LayoutRun {
+    widths: Vec<u32> = []
+    epoch: u64 = 0
+    delta: f64 = 0.0
+    origin: f32 = 0.0
+    content: f32 = 0.0
+    scale: f32 = 1.0
+}
+
+fn layout_run_id(r: Records, i: u64, j: u64) -> u32 {
+    let order = r.nodes[i].order
+    let inst = r.nodes[j].instance
+    if order == 0 || inst == r.nodes[i].instance || r.instances[li(inst.slot)].block == 0 { return 0 }
+    let .Some(range) = r.instances[li(inst.slot)].range else { return 0 }
+    if range == r.orders[li(order)].range { order } else { record_order(r, range) }
+}
+
+// A common binary lattice is sufficient, including fractional heights
+// such as 10.25. Reject if any intermediate sum could need >24 bits.
+fn layout_scale(scale: f32, x: f32) -> f32 {
+    let unit = scale
+    while unit <= 65536.0 && std.f32.trunc(x * unit) != x * unit { unit *= 2.0 }
+    unit
+}
+
+fn layout_exact(scale: f32, max: f32) -> bool {
+    scale <= 65536.0 && max >= 0.0 && max * scale <= 8388608.0
+}
+
+priv fn layout_run_extent(l: Layout, r: Records, order: u32) -> f32 {
+    let k = li(order)
+    let base = r.orders[k].extent
+    if l.runs[k].epoch == l.epoch { (base.to_f64() + l.runs[k].delta).to_f32() } else { base }
+}
+
+// Skip a whole contiguous order in one step. A sole range also works
+// with linked-only inputs that publish an Order but no physical bounds.
+priv fn layout_after_run(r: Records, order: u32) -> u32 {
+    if r.row_run(r.orders[li(order)].range) is .Some((_, _, last)) {
+        return r.nodes[li(last.slot)].next.slot
+    }
+    0
+}
+
+fn layout_measure_runs(mut l: Layout, r: Records, i: u64) -> bool {
+    let primary = li(r.nodes[i].order)
+    let gap = ui.nonneg_f32(r.nodes[i].box.gap)
+    let scale = layout_scale(l.runs[primary].scale, gap)
+    let s = l.cells[i].child
+    while s != 0 {
+        let j = li(s)
+        // All fresh copies have zero provisional advance and the same
+        // fitted height. Charge one delta to their shared order.
+        if l.cells[j].sample != 0 { s = l.cells[j].sibling; continue }
+        let order = layout_run_id(r, i, j)
+        let h = l.boxes[j].natural.h
+        scale = layout_scale(scale, h)
+        if order != 0 {
+            let k = li(order)
+            if l.runs[k].epoch != l.epoch {
+                l.runs[k].epoch = l.epoch
+                l.runs[k].delta = 0.0
+            }
+            let old = if l.cells[j].fresh { 0.0 } else { l.boxes[j].local.h }
+            l.runs[k].delta += h.to_f64() * (1.0 + l.cells[j].copies.to_f64()) - old.to_f64()
+        }
+        s = l.cells[j].sibling
+    }
+    let n = 0u64
+    let sum = 0.0f32
+    s = r.nodes[i].first.slot
+    while s != 0 {
+        let j = li(s)
+        let order = layout_run_id(r, i, j)
+        if order != 0 {
+            sum += layout_run_extent(l, r, order)
+            n += r.orders[li(order)].count
+            s = layout_after_run(r, order)
+        } else {
+            sum += l.boxes[j].natural.h
+            n += 1
+            s = r.nodes[j].next.slot
+        }
+    }
+    let content = sum + layout_gaps(gap, n)
+    if !layout_exact(scale, content) { return false }
+    l.runs[primary].content = content
+    l.runs[primary].scale = scale
+    true
+}
+
+fn layout_place_runs(mut l: Layout, r: Records, i: u64, top: f32) -> bool {
+    let primary = li(r.nodes[i].order)
+    let scale = layout_scale(l.runs[primary].scale, top)
+    let content = l.runs[primary].content
+    if top < 0.0 || !layout_exact(scale, top + content) { return false }
+    let gap = ui.nonneg_f32(r.nodes[i].box.gap)
+    let y = top
+    let s = r.nodes[i].first.slot
+    while s != 0 {
+        let j = li(s)
+        let order = layout_run_id(r, i, j)
+        if order != 0 {
+            l.indexed_runs += 1
+            l.runs[li(order)].origin = y
+            y += layout_run_extent(l, r, order) + gap * r.orders[li(order)].count.to_f32()
+            s = layout_after_run(r, order)
+        } else {
+            // Ordinary siblings consume an entire run as one advance.
+            let h = l.boxes[j].natural.h
+            if !l.cells[j].queued && (l.cells[j].target.y != y || l.cells[j].target.h != h) {
+                l.cells[j].sibling = l.cells[i].child
+                l.cells[i].child = s
+                l.cells[j].queued = true
+            }
+            l.cells[j].target.y = y
+            y = y + h + gap
+            s = r.nodes[j].next.slot
+        }
+    }
+    s = l.cells[i].child
+    while s != 0 {
+        let j = li(s)
+        let order = layout_run_id(r, i, j)
+        l.cells[j].row = order != 0
+        l.cells[j].run = order
+        if order != 0 { l.cells[j].target.y = top }
+        l.cells[j].target.h = l.boxes[j].natural.h
+        if l.cells[j].sample == 0 { layout_place(mut l, j) }
+        s = l.cells[j].sibling
+    }
+    if r.nodes[i].kind is .Scroll {
+        let vh = l.boxes[i].viewport.h
+        let total = content + pad_y(l.cells[i].pad)
+        l.boxes[i].content.h = total
+        l.boxes[i].max_scroll = if vh > 0.0 { ui.nonneg_f32(total - vh) } else { 0.0 }
+    }
+    true
+}

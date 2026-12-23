@@ -1,0 +1,159 @@
+// Distribution math adapted from Blood v0.0.19 pkg/ui/slab/layout.blood.
+// MIT License
+//
+// Copyright (c) 2026 Anomaly
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+namespace clots
+
+priv fn window_hug_cap(cells: Vec<WindowMeasureCell>, first: u32, available: f32, hugs: u64) -> f32 {
+    let rem_room = available
+    let rem_hugs = hugs
+    let floor: f32 = -1.0
+    loop {
+        if rem_hugs == 0 { break available }
+        let share = rem_room / rem_hugs.to_f32()
+        let small_sum: f32 = 0.0
+        let small_count: u64 = 0
+        let s = first
+        while s != 0 {
+            let v = cells[li(s)]
+            let w = v.natural_w
+            if v.width is .Hug && w > floor && w <= share {
+                small_sum += w
+                small_count += 1
+            }
+            s = v.next
+        }
+        if small_count == 0 { break if share > floor { share } else { floor } }
+        rem_room = ui.nonneg_f32(rem_room - small_sum)
+        rem_hugs -= small_count
+        floor = share
+    }
+}
+
+priv fn window_fill_share(t: Template, cells: Vec<WindowMeasureCell>, first: u32,
+    budget: f32, fills: u64) -> f32 {
+    if !(budget > 0.0) { return 0.0 }
+    if fills == 1 { return budget }
+    let budget64 = budget.to_f64()
+    let sum_lo: f64 = 0.0
+    let sum_hi: f64 = 0.0
+    let max_hi: f32 = 0.0
+    let any_unbounded = false
+    let s = first
+    while s != 0 {
+        let j = li(s)
+        if cells[j].width is .Fill {
+            let (lo, hi) = effective_bounds_axis(t.nodes[j].box, true)
+            sum_lo += lo.to_f64()
+            if hi > 0.0 {
+                sum_hi += hi.to_f64()
+                if hi > max_hi { max_hi = hi }
+            } else { any_unbounded = true }
+        }
+        s = cells[j].next
+    }
+    if sum_lo >= budget64 { return 0.0 }
+    if !any_unbounded && sum_hi <= budget64 { return max_hi }
+    let t_lo: f64 = 0.0
+    let t_hi = budget64
+    let share = budget64 / fills.to_f64()
+    for _ in 0..64u64 {
+        let fixed_sum: f64 = 0.0
+        let free_count: f64 = 0.0
+        s = first
+        while s != 0 {
+            let j = li(s)
+            if cells[j].width is .Fill {
+                let (lo, hi) = effective_bounds_axis(t.nodes[j].box, true)
+                if lo > 0.0 && share < lo.to_f64() { fixed_sum += lo.to_f64() }
+                else if hi > 0.0 && share > hi.to_f64() { fixed_sum += hi.to_f64() }
+                else { free_count += 1.0 }
+            }
+            s = cells[j].next
+        }
+        let total = fixed_sum + free_count * share
+        if total == budget64 { return share.to_f32() }
+        if total < budget64 { t_lo = share } else { t_hi = share }
+        let next = if free_count > 0.0 { (budget64 - fixed_sum) / free_count } else { (t_lo + t_hi) * 0.5 }
+        if free_count > 0.0 && next == share { return share.to_f32() }
+        let cand = if next > t_lo && next < t_hi { next } else { (t_lo + t_hi) * 0.5 }
+        if cand == share { return cand.to_f32() }
+        share = cand
+    }
+    ((t_lo + t_hi) * 0.5).to_f32()
+}
+
+fn window_row_width(t: Template, mut cells: Vec<WindowMeasureCell>, i: u64, room: f32, wide: bool) {
+    let first = cells[i].first
+    let fixed: f32 = 0.0
+    let wanted: f32 = 0.0
+    let fill_nat: f32 = 0.0
+    let fills_equal = true
+    let fill_bounded = false
+    let hugs: u64 = 0
+    let fills: u64 = 0
+    let n: u64 = 0
+    let s = first
+    while s != 0 {
+        let j = li(s)
+        let v = cells[j]
+        match v.width {
+            .Fixed(pt) => { fixed += bound(t.nodes[j].box, pt, true) }
+            .Hug => { wanted += v.natural_w; hugs += 1 }
+            .Fill => {
+                if fills == 0 { fill_nat = v.natural_w }
+                else if v.natural_w != fill_nat { fills_equal = false }
+                let (lo, hi) = effective_bounds_axis(t.nodes[j].box, true)
+                if lo > 0.0 || hi > 0.0 { fill_bounded = true }
+                fills += 1
+            }
+        }
+        n += 1
+        s = v.next
+    }
+    let available = ui.nonneg_f32(room - fixed - layout_gaps(ui.nonneg_f32(t.nodes[i].box.gap), n))
+    let hugs_fit = wide || wanted <= available
+    let hug_total = if wanted < available { wanted } else { available }
+    let hug_cap = if !hugs_fit && hugs > 1 { window_hug_cap(cells, first, hug_total, hugs) } else { hug_total }
+    let left = ui.nonneg_f32(available - hug_total)
+    let share: f32 = if fills > 0 {
+        let raw = if fill_bounded { window_fill_share(t, cells, first, left, fills) } else { left / fills.to_f32() }
+        if wide && fills_equal { more(raw, fill_nat) } else { raw }
+    } else { 0.0 }
+    let hug_left = hug_total
+    s = first
+    while s != 0 {
+        let j = li(s)
+        let v = cells[j]
+        let b = t.nodes[j].box
+        cells[j].assigned_w = match v.width {
+            .Fill => bound(b, share, true)
+            .Fixed(pt) => bound(b, pt, true)
+            .Hug => if hugs_fit { v.natural_w } else {
+                let capped = if v.natural_w < hug_cap { v.natural_w } else { hug_cap }
+                let got = bound(b, if capped < hug_left { capped } else { hug_left }, true)
+                hug_left = ui.nonneg_f32(hug_left - got)
+                got
+            }
+        }
+        s = v.next
+    }
+}

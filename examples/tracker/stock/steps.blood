@@ -1,0 +1,88 @@
+namespace tracker_stock
+
+fn apply(mut t: Tracker, step: str) {
+    t.revision += 1
+    match step {
+        "claim" => take(mut t, t.order[2]),
+        "reply" => {
+            let id = t.order[2]
+            reply(mut t, id, t.issues[id].claim, true)
+        }
+        "bulk" => {
+            for i in 0..t.order.len() {
+                if i % 10 == 0 {
+                    let id = t.order[i]
+                    t.issues[id].owner = "lee"
+                    t.issues[id].stamp = t.revision
+                }
+            }
+            if t.open { t.arrangement = t.revision }
+        }
+        "select" => { select(mut t, t.order[4]) }
+        "swap" => { t.order.swap(1, t.order.len() / 2); t.arrangement = t.revision }
+        "move-top" => top(mut t, 4),
+        "delete-top" => remove(mut t, 2),
+        "delete-middle" => remove(mut t, t.order.len() / 2),
+        "append-offscreen" => append(mut t, 1),
+        "scroll-bottom" => { t.offset = maximum(t) }
+        "append-bottom" => { append(mut t, 1); t.offset += 1 }
+        "append-1000" => append(mut t, 1000),
+        "filter-open" => { t.open = true; t.offset = 0; t.arrangement = t.revision }
+        "filter-all" => { t.open = false; t.arrangement = t.revision }
+        "search-1" => search(mut t, "i"),
+        "search-2" => search(mut t, "is"),
+        "search-3" => search(mut t, "iss"),
+        "search-4" => search(mut t, "issu"),
+        "search-5" => search(mut t, "issue"),
+        "search-clear" => search(mut t, ""),
+        "scroll-top" => { t.offset = 0 }
+        "scroll-page" => { t.offset = std.num.min(t.offset + PAGE, maximum(t)) }
+        "theme" => { t.dark = !t.dark; t.arrangement = t.revision }
+        "unread" => { t.unread += 1 }
+        "title-grow" => {
+            let id = t.visible[0]
+            let before = t.issues[id].title
+            t.issues[id].title = "$before wrap sample ticket wrap sample ticket wrap sample ticket"
+            t.issues[id].stamp = t.revision
+        }
+        "resize-narrow" => { t.narrow = true; t.arrangement = t.revision }
+        "clear" => { t.order.clear(); t.selected = NONE; t.arrangement = t.revision }
+        _ => assert false,
+    }
+    refresh(mut t)
+}
+
+fn search(mut t: Tracker, term: str) {
+    t.field.set(term)
+    t.arrangement = t.revision
+    t.offset = 0
+}
+
+fn check_state(t: Tracker, step: str, n: u64) {
+    match step {
+        "first" => assert t.order.len() == n && t.visible.len() == n && t.unassigned == n / 2,
+        "claim" => assert t.issues[3].claim > 0 && t.issues[3].owner == "" && t.unassigned == n / 2 - 1,
+        "reply" => assert t.issues[3].claim == 0 && t.issues[3].owner == "sam" && t.status == "",
+        "bulk" => assert t.issues[1].owner == "lee" && t.issues[11].owner == "lee",
+        "select" => assert t.selected == 5,
+        "swap" => assert t.order[n / 2] == 2 && t.order[1] == n / 2 + 1,
+        "move-top" => assert t.order[0] == 5,
+        "delete-top" => assert t.order.len() == n - 1,
+        "delete-middle" => assert t.order.len() == n - 2,
+        "append-offscreen" => assert t.offset == 0 && t.order.len() == n - 1,
+        "scroll-bottom" => assert t.offset == maximum(t),
+        "append-bottom" => assert t.offset == maximum(t) && t.order.len() == n,
+        "append-1000" => assert t.order.len() == n + 1000,
+        "filter-open" => assert t.open && t.visible.len() == t.unassigned && !t.visible.is_empty(),
+        "filter-all" => assert !t.open && t.visible.len() == n + 1000,
+        "search-5" => assert t.field.value == "issue" && !t.visible.is_empty() && t.visible.len() < t.order.len(),
+        "search-clear" => assert t.field.value == "" && t.visible.len() == t.order.len(),
+        "scroll-page" => assert t.offset == PAGE,
+        "theme" => assert t.dark,
+        "unread" => assert t.unread == 1,
+        "title-grow" => assert t.issues[t.visible[0]].stamp == t.revision,
+        "resize-narrow" => assert width(t) == NARROW,
+        "clear" => assert t.order.is_empty() && t.visible.is_empty() && t.selected == NONE && t.offset == 0,
+        _ => {}
+    }
+}

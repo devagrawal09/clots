@@ -1,0 +1,209 @@
+namespace clots
+
+// A suffix may arrive as one coalesced range or as individual retirements.
+// Prove the exact old physical interval rather than trusting edit order.
+fn Semantics.tail_cut(ax: Semantics, r: Records, d: Changes) -> Handle {
+    if d.retired.is_empty() || d.splices.len() < 2 || d.retired.len() > ax.order.len() { return Handle {} }
+    let parent = d.splices[0].parent
+    if !output_live(r, parent) { return Handle {} }
+    for op in d.splices {
+        if !(op.kind is .Remove) || op.parent != parent { return Handle {} }
+    }
+    for dirty in d.dirty {
+        if (dirty.mask & ORDER) != 0 && dirty.node != parent { return Handle {} }
+    }
+    let cut = ax.order.len()-d.retired.len()
+    for h in d.retired {
+        let k = ax.old_index(h)
+        if k < cut || k >= ax.order.len() { return Handle {} }
+    }
+    parent
+}
+
+// A batch is attached to one ordered parent, never to one kind of action.
+// Compare the two walks in record equivalents. This only chooses a
+// resolver; all reuse and visibility checks remain per actual node.
+fn Semantics.batch_parent(mut ax: Semantics, r: Records, l: Layout, p: Projection, d: Changes, resize: bool) -> Handle {
+    if !l.ready || !p.ready || !p.backdrop.is_empty() { return Handle {} }
+    let parent = Handle {}
+    let add = 0u64
+    let drop = 0u64
+    for op in d.splices {
+        if parent.slot == 0 { parent = op.parent }
+        if parent != op.parent || op.kind is .Move { return Handle {} }
+        if op.kind is .Insert { add += op.rows } else { drop += op.rows }
+    }
+    if parent.slot == 0 && resize {
+        for order in r.orders {
+            if order.count == 0 { continue }
+            let .Some((_, first, _)) = r.row_run(order.range) else { continue }
+            parent = r.nodes[first.slot.to_u64()-1].parent
+            if parent.slot != 0 { break }
+        }
+    }
+    if !output_live(r, parent) { return Handle {} }
+    let pi = parent.slot.to_u64()-1
+    let index = r.nodes[pi].order
+    if index == 0 || index.to_u64() > r.orders.len() || !l.cells[pi].integral { return Handle {} }
+    let order = r.orders[index.to_u64()-1]
+    let count = order.count
+    if count == 0 || count < add { return Handle {} }
+    if !resize {
+        if add+drop < 8 { return Handle {} }
+        // sync already requires a full comparison on widespread
+        // redistribution. There is no sparse candidate in that case.
+        if d.full || l.moved.len()*2 > r.nodes.len() { return parent }
+        let .Some((_, first, _)) = r.row_run(order.range) else { return Handle {} }
+        let i = first.slot.to_u64()-1
+        let width = r.instances[r.nodes[i].instance.slot.to_u64()-1].nodes.len()
+        let flat = ax.slots[i].id == first && ax.slots[i].flat
+        let survivors = count-add
+        let revisit = survivors
+        // A single contiguous retirement lets sparse_edit start at
+        // its successor. Unrelated prefixes aren't candidate records.
+        if add == 0 && d.splices.len() == 1 {
+            let h = d.splices[0].before
+            if !output_live(r, h) { return Handle {} }
+            let .Some(at) = r.rank(order.range, r.nodes[h.slot.to_u64()-1].instance) else { return Handle {} }
+            ax.geometry.queries += 1
+            revisit = count-at.rank
+        }
+        // New records build once. Survivors build and compare. Sparse
+        // resolution additionally builds a frame and seeks a rank per
+        // visited row. A reused leaf only checks stamps and identity;
+        // charge a quarter of a build (no geometry, payload, or wire).
+        let sparse_width = if flat { 1u64 } else { width }
+        let reuse = flat && ax.retain_flat
+        ax.estimated_sparse = add*width + 2*revisit*sparse_width + 2*(add+revisit)
+        ax.estimated_batch = add*width + if reuse { 2*survivors + (survivors*(width-1)+3)/4 }
+            else { 2*survivors*width }
+        if ax.estimated_batch > ax.estimated_sparse { return Handle {} }
+    }
+    parent
+}
+
+@derive(Copy)
+struct AxBatch {
+    parent: Handle = Handle {}
+    next: Handle = Handle {}
+    last: Handle = Handle {}
+    row: Handle = Handle {}
+    reuse: bool = false
+    base: ProjectContext = ProjectContext {}
+    target: ui.Rect = ui.Rect.zero()
+    transform: Transform = Transform {}
+    prefix: f32 = 0.0
+    gap: f32 = 0.0
+}
+
+fn Semantics.begin_batch(ax: Semantics, r: Records, parent: Handle) -> AxBatch {
+    let pi = parent.slot.to_u64()-1
+    let .Some(_) = ax.slots[pi].wire else { return AxBatch {} }
+    if ax.slots[pi].viewport_closed || ax.geometry.epoch != ax.epoch { return AxBatch {} }
+    let sample = ax.geometry.sample_at(parent)
+    if sample == 0 { return AxBatch {} }
+    let context = ax.geometry.samples[sample.to_u64()-1].child_context
+    if context == 0 { return AxBatch {} }
+    let base = ax.geometry.contexts[context.to_u64()-1]
+    if base.alpha != 1.0 || base.clip_id != base.scroll.slot { return AxBatch {} }
+    let order = r.orders[r.nodes[pi].order.to_u64()-1]
+    let .Some((_, first, last)) = r.row_run(order.range) else { return AxBatch {} }
+    AxBatch { parent, next: first, last, base, gap: ui.nonneg_f32(r.nodes[pi].box.gap) }
+}
+
+// Parent and row wires are final by the time we visit their children.
+// Compute the exact absolute target then subtract the presented origin:
+// an accumulated relative translation would round differently.
+fn Semantics.batch_node(mut ax: Semantics, r: Records, c: Catalog, l: Layout,
+    id: Handle, mut b: AxBatch) -> bool {
+    let i = id.slot.to_u64()-1
+    let n = r.nodes[i]
+    let root = id == b.next
+    let target = ui.Rect.zero()
+    let transform = b.transform
+    if root {
+        b.row = Handle {}
+        if n.parent != b.parent || !l.cells[i].row || r.instances[n.instance.slot.to_u64()-1].roots.len() != 1 {
+            b.next = Handle {}
+            return false
+        }
+        target = l.target(r, id, b.base.target, b.prefix)
+        b.prefix = b.prefix + l.boxes[i].local.h + b.gap
+        b.next = if id == b.last { Handle {} } else { n.next }
+        transform = b.base.transform
+    } else {
+        if b.row.slot == 0 || n.parent != b.row || n.first.slot != 0 ||
+            n.instance != r.nodes[b.row.slot.to_u64()-1].instance { return false }
+        // A stable Start row has no relative vertical movement to transmit
+        // to its zero-inset leaves. Preserve only same-generation live
+        // records with no dirty, layout, projection or inherited change.
+        if b.reuse && ax.slots[i].id == id && ax.slots[i].expanded != ax.epoch &&
+            ax.slots[i].token == n.style_token && ax.slots[i].flags == n.flags &&
+            !(n.action is .Field) && ax.slots[i].wire is .Some(w) &&
+            w.parent == r.nodes[b.row.slot.to_u64()-1].key.bits {
+            ax.slots[i].seen = ax.epoch
+            ax.slots[i].changed = false
+            ax.slots[i].added = false
+            ax.batch_reused += 1
+            return true
+        }
+        target = l.target(r, id, b.target, 0.0)
+    }
+    let st = output_style(r, c, i)
+    if !project_span_opaque(st) || project_clips(n, st) || ax_decorative(r, c, i) ||
+        n.value.slot != 0 || n.action is .Field || !output_string(r, n.text) { return false }
+    let .Some(role) = ax_role(n) else { return false }
+    let pi = n.parent.slot.to_u64()-1
+    let .Some(parent) = ax.slots[pi].wire else { return false }
+    let origin = ax.slots[pi].area
+    let at = ui.Rect { x: target.x+transform.dx+0.0, y: target.y+transform.dy+0.0, ..target }
+    let box = if n.kind is .Text { output_inset(at, l.cells[i].pad) } else { at }
+    if !(box.w > 0.0 && box.h > 0.0) { return false }
+    if root {
+        b.row = id
+        b.target = target
+        b.transform = Transform { dx: at.x-target.x, dy: at.y-target.y }
+        ax.batch_rows += 1
+    }
+    let len = output_len(r, n.text).to_u32()
+    let wire = ui.engine.A11yNode {
+        id: n.key.bits, parent: parent.id, role: role.raw(), flags: n.flags | (parent.flags & ui.DISABLED),
+        x: box.x-origin.x, y: box.y-origin.y, w: box.w, h: box.h,
+        label_at: 0, label_len: len, value_at: len, value_len: 0,
+        pos_in_set: 0, set_size: 0, reserved: 0, pad: 0
+    }
+    let old = ax.slots[i].wire
+    let flat = ax_flat(r, l, i, st)
+    if root {
+        b.reuse = ax.retain_flat && flat && ax.slots[i].flat && ax.slots[i].id == id &&
+            ax.slots[i].token == n.style_token && ax.slots[i].area.x == box.x &&
+            old is .Some(prior) && (ui.engine.A11yNode { y: wire.y, ..prior }) == wire
+    }
+    let same = ax.slots[i].bytes.len() == len.to_u64() &&
+        (len == 0 || ax_same(ax.slots[i].bytes, r.strings[n.text.slot.to_u64()-1].bytes))
+    if !same {
+        ax.slots[i].bytes.clear()
+        if len.to_u64() > ax.slots[i].bytes.cap() { ax.byte_growths += 1 }
+        if len != 0 { ax.slots[i].bytes.push_bytes(r.strings[n.text.slot.to_u64()-1].bytes.view_of()) }
+    }
+    if old is .Some(_) { ax.compared += 1 }
+    ax.slots[i].changed = old != .Some(wire) || !same
+    ax.slots[i].added = old is .None
+    ax.slots[i].wire = .Some(wire)
+    ax.slots[i].id = id
+    ax.slots[i].seen = ax.epoch
+    ax.slots[i].area_epoch = ax.epoch
+    ax.slots[i].area = box
+    ax.slots[i].target_y = target.y
+    ax.slots[i].token = n.style_token
+    ax.slots[i].flags = n.flags
+    ax.slots[i].flat = flat
+    ax.slots[i].clipped = false
+    ax.slots[i].edge = 0.0
+    ax.slots[i].closed = false
+    ax.slots[i].viewport_closed = false
+    ax.slots[i].modal = ax_modal(n, st)
+    ax.rebuilt += 1
+    ax.batch_slots += 1
+    true
+}

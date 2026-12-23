@@ -1,0 +1,24 @@
+// Keep the finished tape until the renderer publishes it. A second emit with
+// no new input leaves the tape untouched, including after failed delivery.
+pub struct App { priv graph: State, priv ready: bool = true }
+pub fn App.new(n: u64, wrapping: bool = WRAP) -> App { App { graph: start(n, wrapping) } }
+pub fn App.fresh(mut app: App, mut tape: clots.Tape) {
+    mount(mut app.graph, mut tape)
+}
+pub fn App.emit(mut app: App, mut tape: clots.Tape) -> bool {
+    if !app.ready { return false }
+    clots_app.emit(mut app.graph, mut tape)
+    app.ready = false
+    true
+}
+pub fn App.route(mut app: App, records: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
+    if app.ready || !clots_app.route(mut app.graph, records, event, bytes) { return false }
+    app.ready = true
+    true
+}
+pub fn App.reply(mut app: App, call: u64, value: Option<str>) -> bool {
+    if app.ready || !clots_app.reply(mut app.graph, call, value) { return false }
+    app.ready = true
+    true
+}
+pub fn App.latest_call(app: App) -> u64 { app.graph.graph.actions.calls[0] }

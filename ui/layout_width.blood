@@ -1,0 +1,221 @@
+namespace clots
+
+fn fixed_content(size: ui.Sizing, content: f32) -> f32 {
+    if size is .Fixed(pt) { ui.nonneg_f32(pt) } else { ui.nonneg_f32(content) }
+}
+
+priv fn ink(l: Layout, font: ui.Font, bytes: Vec<u8>, wrap: Option<f32>) -> ui.engine.GlyphMetrics needs { ui.WindowHost } {
+    let n = bytes.len().to_u32()
+    if l.limits.host == 0 {
+        let t = ui.OutlineText {}
+        if n == 0 { return ui.engine.TextSystem.empty(t, font) }
+        if wrap is .Some(w) { return ui.engine.TextSystem.wrap(t, font, bytes, 0, n, w) }
+        return ui.engine.TextSystem.line(t, font, bytes, 0, n)
+    }
+    let t = ui.engine.HostText { handle: l.limits.host, fontset_rev: l.limits.font_revision }
+    if n == 0 { return t.empty(font) }
+    if wrap is .Some(w) { return t.wrap(font, bytes, 0, n, w) }
+    t.line(font, bytes, 0, n)
+}
+
+fn layout_label(mut l: Layout, r: Records, i: u64) -> bool needs { ui.WindowHost } {
+    let id = r.nodes[i].text
+    if id.slot != 0 && (id.slot.to_u64() > r.strings.len() || r.strings[li(id.slot)].id != id) { return false }
+    let b = r.nodes[i].box
+    let button = r.nodes[i].kind is .Button
+    // View.field places the single-line value in the button's ink span.
+    // Its label is a placeholder, not a minimum width. The caret and
+    // selection are presentation only; use normal button padding below.
+    let normalized: Vec<u8> = []
+    if button && r.nodes[i].action is .Field {
+        let value = r.nodes[i].value
+        if (r.nodes[i].flags & ui.READ_ONLY) != 0 { id = StringId {} }
+        if value.slot != 0 {
+            let j = li(value.slot)
+            if j >= r.strings.len() || r.strings[j].id != value { return false }
+            let clean = false
+            for ch in r.strings[j].bytes {
+                if ch < 32 || ch >= 127 { clean = true; break }
+            }
+            if clean {
+                let source = std.text.from_utf8_lossy(r.strings[j].bytes.view_of())
+                normalized.push_str(ui.field_single_line(source))
+            } else if r.strings[j].bytes.len() != 0 { id = value }
+        }
+    }
+    let skip = !button && l.cells[i].width is .Fixed(_) && b.h is .Fixed(_) && l.cells[i].skip_ink
+    let multi = false
+    let font = l.cells[i].font
+    let empty: Vec<u8> = []
+    if id.slot != 0 && !button && !l.cells[i].trim {
+        for ch in r.strings[li(id.slot)].bytes { if ch == '\n' { multi = true; break } }
+    }
+    let raw = if normalized.len() != 0 {
+        l.probes += 1
+        ink(l, font, normalized, .None)
+    } else if id.slot == 0 || skip { ink(l, font, empty, .None) } else {
+        let k = li(id.slot)
+        if r.strings[k].bytes.len() > 0 { l.probes += 1 }
+        ink(l, font, r.strings[k].bytes, if multi { .Some(1.0e9) } else { .None })
+    }
+    let h = ui.nonneg_f32(raw.h)
+    let w = ui.nonneg_f32(raw.w)
+    let sc = font.effective_scale()
+    let cell = h > 0.0 && ((h <= 1.0 && raw.base == h) || (sc > 0.0 && h / sc <= 2.0))
+    let pad = l.cells[i].pad
+    if button && !pad.specified { pad = if cell { ui.Insets.xy(1.0, 0.0) } else { ui.Insets.xy(8.0, 4.0) } }
+    let pt = ui.nonneg_f32(pad.top)
+    let pb = ui.nonneg_f32(pad.bottom)
+    let content_h = if button { h + pt + pb } else { h + pad_y(pad) }
+    let content_w = if button { w + ui.nonneg_f32(pad.left) + ui.nonneg_f32(pad.right) } else { w + pad_x(pad) }
+    let nh = bound(b, fixed_content(b.h, content_h), false)
+    let cap = if l.cells[i].trim && !(button && (cell || r.nodes[i].action is .Field)) { ui.nonneg_f32(raw.cap) } else { 0.0 }
+    let inside = if button { nh - pt - pb } else { nh - pad_y(pad) }
+    l.cells[i].cap = cap
+    l.cells[i].line = w
+    l.cells[i].single_h = nh
+    l.cells[i].line_h = if cap == 0.0 && !multi && !cell { h } else { 0.0 }
+    l.boxes[i].baseline = pt + if cap > 0.0 { (ui.nonneg_f32(inside) + cap) * 0.5 } else { ui.nonneg_f32(raw.base) }
+    l.boxes[i].natural = ui.Size { w: bound(b, fixed_content(l.cells[i].width, content_w), true), h: nh }
+    true
+}
+
+// Track scratch is local to one distribution; different grids can reference
+// the same catalog slice without sharing cell measurements.
+priv fn grid_width(mut l: Layout, r: Records, c: Catalog, i: u64, at: u64, n: u64) -> f32 {
+    for k in at..at + n {
+        l.tracks[k] = if c.tracks[k] is .Fixed(w) { ui.nonneg_f32(w) } else { 0.0 }
+    }
+    let s = r.nodes[i].first.slot
+    let index: u64 = 0
+    while s != 0 {
+        let j = li(s)
+        let k = at + index % n
+        if !(c.tracks[k] is .Fixed(_)) { l.tracks[k] = more(l.tracks[k], l.boxes[j].natural.w) }
+        index += 1
+        s = r.nodes[j].next.slot
+    }
+    let sum: f32 = 0.0
+    for k in at..at + n { sum += l.tracks[k] }
+    sum + layout_gaps(ui.nonneg_f32(r.nodes[i].box.gap), n)
+}
+
+priv fn children_width(l: Layout, r: Records, i: u64, row: bool) -> f32 {
+    let order = r.nodes[i].order
+    if order != 0 && (r.nodes[i].kind is .Col(_) | .Scroll) && !(l.cells[i].width is .Fixed(_)) {
+        return layout_widest(l, order)
+    }
+    let w: f32 = 0.0
+    let count: u64 = 0
+    let s = r.nodes[i].first.slot
+    while s != 0 {
+        let j = li(s)
+        let cw = l.boxes[j].natural.w
+        w = if row { w + cw } else { more(w, cw) }
+        count += 1
+        s = r.nodes[j].next.slot
+    }
+    if row { w + layout_gaps(ui.nonneg_f32(r.nodes[i].box.gap), count) } else { w }
+}
+
+fn layout_fit_w(mut l: Layout, r: Records, c: Catalog, i: u64) -> bool needs { ui.WindowHost } {
+    let kind = r.nodes[i].kind
+    if kind is .Text | .Button { return layout_label(mut l, r, i) }
+    let b = r.nodes[i].box
+    let w = l.cells[i].width
+    let content: f32 = if kind is .Spacer | .Icon | .Surface(_) {
+        let h = bound(b, fixed_content(b.h, 0.0), false)
+        l.boxes[i].natural.h = h
+        l.boxes[i].baseline = h
+        0.0
+    } else if w is .Fixed(_) { 0.0 } else {
+        let inside = if kind is .Grid { at, cols } { grid_width(mut l, r, c, i, at.to_u64(), cols.to_u64()) }
+            else { children_width(l, r, i, kind is .Row(_)) }
+        inside + pad_x(l.cells[i].pad)
+    }
+    l.boxes[i].natural.w = bound(b, fixed_content(w, content), true)
+    true
+}
+
+priv fn place_grid(mut l: Layout, r: Records, c: Catalog, i: u64, x0: f32, room: f32, at: u64, n: u64) {
+    let _ = grid_width(mut l, r, c, i, at, n)
+    let fixed: f32 = 0.0
+    let weights: f32 = 0.0
+    let gap = ui.nonneg_f32(r.nodes[i].box.gap)
+    for k in at..at + n {
+        if c.tracks[k] is .Fr(weight) { weights += ui.nonneg_f32(weight) } else { fixed += l.tracks[k] }
+    }
+    let room_left = ui.nonneg_f32(room - fixed - layout_gaps(gap, n))
+    if weights > 0.0 && std.f32.is_finite(weights) {
+        for k in at..at + n {
+            if c.tracks[k] is .Fr(weight) { l.tracks[k] = room_left * (ui.nonneg_f32(weight) / weights) }
+        }
+    }
+    let s = r.nodes[i].first.slot
+    let index: u64 = 0
+    let x = x0
+    while s != 0 {
+        let j = li(s)
+        if index % n == 0 { x = x0 }
+        let width = l.tracks[at + index % n]
+        layout_place(mut l, j)
+        l.cells[j].target.x = x
+        l.cells[j].target.w = clamp_width(r, j, across_len(l.cells[j].width, width, l.boxes[j].natural.w))
+        x = x + width + gap
+        index += 1
+        s = r.nodes[j].next.slot
+    }
+}
+
+fn layout_grow_w(mut l: Layout, r: Records, c: Catalog, i: u64, all: bool) needs { ui.WindowHost } {
+    let kind = r.nodes[i].kind
+    let width = l.cells[i].target.w
+    let pad = l.cells[i].pad
+    let x0 = l.cells[i].target.x + ui.nonneg_f32(pad.left)
+    let room = ui.nonneg_f32(width - pad_x(pad))
+    let nat = l.boxes[i].natural.w
+    let (_, hi) = effective_bounds_axis(r.nodes[i].box, true)
+    let wide = !(l.cells[i].width is .Fixed(_)) && nat < ui.MAX_LAYOUT_F32 && !(hi > 0.0 && nat >= hi) && width >= nat
+    if kind is .Text {
+        let h = l.cells[i].single_h
+        if !(l.cells[i].height is .Fixed(_)) && !l.cells[i].trim && !wide && room < l.cells[i].line {
+            let id = r.nodes[i].text
+            let raw = ink(l, l.cells[i].font, r.strings[li(id.slot)].bytes, .Some(room))
+            l.probes += 1
+            h = bound(r.nodes[i].box, ui.nonneg_f32(raw.h) + pad_y(pad), false)
+        }
+        l.boxes[i].natural.h = h
+    } else if kind is .Row(_) { layout_row(mut l, r, i, x0, room, wide) }
+    else if kind is .Grid { at, cols } { place_grid(mut l, r, c, i, x0, room, at.to_u64(), cols.to_u64()) }
+    else if kind is .Col(_) | .Scroll | .Stack {
+        let align = if kind is .Col(a) { a } else { ui.Align.Start }
+        if wide && pad_x(pad) > 0.0 { room = more(room, children_width(l, r, i, false)) }
+        // Natural-width/padding compensation can change the room even
+        // when the parent's assigned w is unchanged. All Hug/Fill children
+        // share this room; don't just assign widths along dirty paths.
+        let room_changed = room != l.cells[i].cross_room && l.cells[i].sparse
+        if room_changed {
+            l.cells[i].sparse = false
+            l.cells[i].distribute = true
+        }
+        l.cells[i].cross_room = room
+        let assign_all = all || room_changed
+        let s = layout_first(l, r, i, assign_all)
+        while s != 0 {
+            let j = li(s)
+            s = layout_next(l, r, j, assign_all)
+            if !assign_all && !l.cells[j].needs_x { continue }
+            if !assign_all && l.cells[j].sample != 0 {
+                let source = li(l.cells[j].sample)
+                l.cells[j].target.x = l.cells[source].target.x
+                l.cells[j].target.w = l.cells[source].target.w
+                continue
+            }
+            layout_place(mut l, j)
+            let w = clamp_width(r, j, across_len(l.cells[j].width, room, l.boxes[j].natural.w))
+            let off: f32 = match align { .Center => (room - w) / 2.0, .End => room - w, _ => 0.0 }
+            l.cells[j].target.x = x0 + off
+            l.cells[j].target.w = w
+        }
+    }
+}

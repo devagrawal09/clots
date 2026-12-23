@@ -1,0 +1,57 @@
+// Shared by the scripts here: read a component, generate its Blood, and build a Blood program.
+import {execFileSync, spawnSync} from 'node:child_process';
+import {cpSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {join, resolve} from 'node:path';
+
+export const root = resolve(import.meta.dirname, '..');
+export const read = file => readFileSync(file, 'utf8');
+/** Blood v0.0.19. Its `std` and `pkg` are copied from your checkout into each build. */
+const BLOOD_COMMIT = '2d107f137191b2c89b36998034017627a48fbf34';
+
+export function checkSetup({blood = true} = {}) {
+  if (blood && (!process.env.BLOOD_SRC || !process.env.BLOOD_BIN)) throw Error('set BLOOD_SRC and BLOOD_BIN');
+  if (!existsSync(join(root, 'frontend/upstream/ref'))) throw Error('run sh scripts/setup.sh first');
+}
+
+/** Read an .rx file (and what it imports) into a checked plan. */
+export async function plan(entry) {
+  const {loadTsxModules} = await import('../frontend/tsx/modules.ts');
+  const {resolvePlanV2} = await import('../frontend/plan/resolve-v2.ts');
+  const options = {compose: true};
+  return resolvePlanV2(loadTsxModules(resolve(entry), read, options), options);
+}
+
+export async function generate(entry, options) {
+  const generator = await import('../generator/generate.mjs');
+  return generator.generate(await plan(entry), options);
+}
+
+/** Prepare a new Blood workspace in `out`: Blood's own packages plus the clots library. */
+export function workspace(out) {
+  mkdirSync(join(out, 'apps'), {recursive: true});
+  const tar = execFileSync('git', ['-C', process.env.BLOOD_SRC, 'archive', BLOOD_COMMIT, 'std', 'pkg'],
+    {maxBuffer: 256 * 1024 * 1024});
+  execFileSync('tar', ['-xf', '-', '-C', out], {input: tar});
+  cpSync(join(root, 'ui'), join(out, 'pkg/clots'), {recursive: true});
+  writeFileSync(join(out, 'workspace.blood'), 'Workspace { members: ["std", "pkg/**", "apps/*"] }\n');
+}
+
+export const packageFile = name => `Package {
+    name: "${name}"
+    entry: "${name}.main"
+    caps: [.Env, .Stdio]
+    deps: [Dep { name: "clots", allow_ffi: true }, Dep { name: "ui", allow_ffi: true },
+        Dep { name: "ui.tokens" }, Dep { name: "ui.authority" }]
+}
+`;
+
+/** Build the app in apps/NAME to `binary`. */
+export function build(out, name, binary) {
+  // Optional: if this file exists, builds go through it, so that they can take turns.
+  const lock = join(homedir(), '.local/share/blood/locked');
+  const command = [resolve(process.env.BLOOD_BIN), '--db', join(out, 'db'), 'build', `${name}.main`, '--release', '-o', binary];
+  if (existsSync(lock)) command.unshift(lock);
+  const {status} = spawnSync(command[0], command.slice(1), {cwd: out, stdio: 'inherit', env: {BLOOD_JOBS: '1', ...process.env}});
+  if (status !== 0) throw Error(`Blood build of ${name} failed`);
+}

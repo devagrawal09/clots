@@ -1,0 +1,101 @@
+/// Building only the visible rows, chosen per list. An empty frame means the ordinary full path.
+namespace clots
+
+@derive(Copy, Eq)
+pub enum Realization { Full, Window }
+@derive(Copy, Eq)
+pub enum ExtentMode { Exact, Estimated }
+@derive(Copy, Eq)
+pub enum WindowAccess { Full, Visible }
+@derive(Copy, Eq)
+pub enum WindowEdges { ListAt, VList }
+@derive(Copy)
+pub struct WindowPolicy {
+    realization: Realization = .Full
+    extent: ExtentMode = .Exact
+    overscan: f32 = 0.0
+    accessibility: WindowAccess = .Full
+    edges: WindowEdges = .VList
+    retain_input: bool = false
+}
+
+@derive(Copy)
+pub struct WindowCounts {
+    rebuilds: u64 = 0
+    rebuilt_rows: u64 = 0
+    unknown: u64 = 0
+    corrections: u64 = 0
+    passes: u64 = 0
+    logical: u64 = 0
+    resident: u64 = 0
+    pinned: u64 = 0
+    probes: u64 = 0
+    entered: u64 = 0
+    left: u64 = 0
+    uniform_runs: u64 = 0
+    indexed_runs: u64 = 0
+}
+
+/// Opaque identities, not record storage or a vector of declarations.
+@derive(Copy)
+pub struct WindowRow {
+    estimated: bool = false
+    key: u64
+    data: u64
+    owner: u64
+    revision: u64
+    height: f32
+}
+@derive(Copy)
+pub struct WindowPoint { row: WindowRow, rank: u64, top: f32, top_units: i64 = -1 }
+@derive(Copy)
+pub struct WindowWant { point: WindowPoint, pinned: bool = false }
+@derive(Copy)
+pub struct WindowSeat {
+    point: WindowPoint
+    instance: Inst
+    pinned: bool = false
+    fresh: bool = false
+}
+/// One logical run; top relative to the parent's unscrolled inner origin.
+@derive(Copy)
+pub struct WindowRange {
+    hole: Hole
+    offset_units: i64 = -1
+    extent_units: i64 = -1
+    edges: WindowEdges = .ListAt
+    anchor: u64 = 0
+    top: f32
+    extent: f32
+    content: f32
+    count: u64
+    start: u64
+    end: u64
+}
+/// Stock List metadata, independent of realization. The Rows port selects
+/// the physical parent; first is zero-based, count is the logical set size.
+@derive(Copy)
+pub struct ListSemantics {
+    hole: Hole
+    first: u64 = 0
+    count: u64
+    sticky: bool = false
+}
+pub struct WindowFrame {
+    lists: Vec<ListSemantics> = []
+    ranges: Vec<WindowRange> = []
+    seats: Vec<WindowSeat> = []
+    counts: WindowCounts = WindowCounts {}
+}
+/// Host-resolved measurement input. Local template node numbers are one-based.
+@derive(Copy)
+pub struct WindowValue { local: u32, text: Span = Span {}, style: u32 = 0 }
+pub struct WindowProbe {
+    template: u32
+    width: f32
+    host: u64 = 0
+    font_revision: u64 = 0
+    dark: bool = false
+    values: Vec<WindowValue> = []
+    bytes: Vec<u8> = []
+}

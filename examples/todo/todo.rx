@@ -1,0 +1,24 @@
+export default component Todo() {
+  source state := {
+    todos: [
+      { id: 1, title: "Buy milk", done: false },
+      { id: 2, title: "Water the plants", done: true },
+      { id: 3, title: "Call the bank", done: false },
+    ],
+  };
+
+  <section>
+    <b>Todo</b>
+    {for todo in state.todos {
+      <p>
+        <span>{todo.title}</span>
+        <button onClick={() => {
+          state.todos[indexOf(state.todos, t => t.id == todo.id)].done := !todo.done
+        }}>{todo.done ? "Undo" : "Done"}</button>
+        <button onClick={() => {
+          state.todos := filter(state.todos, t => t.id != todo.id)
+        }}>Remove</button>
+      </p>
+    }}
+  </section>
+}

@@ -1,0 +1,427 @@
+/// One active single-line editor. Host preedit is display state, never an RX value.
+namespace clots
+
+struct ParkedField {
+    pick: Pick
+    field: ui.TextField
+    model_revision: u64
+}
+
+pub struct Editor {
+    id: Handle = Handle {}
+    field: ui.TextField = ui.TextField {}
+    revision: u64 = 0
+    cursor: ui.ImeCursor = ui.ImeCursor.inactive()
+    active: bool = false
+    viewport: ui.Rect = ui.Rect.zero()
+    display: Vec<u8> = []
+    marks: Vec<ui.PaintRect> = []
+    slide: f32 = 0.0
+    min_w: f32 = 0.0
+    priv pick: Option<Pick> = .None
+    priv model_revision: u64 = 0
+    priv prior_edit_selection: Option<ui.FieldSelection> = .None
+    priv unclamped_selection: Option<ui.FieldSelection> = .None
+    priv outer: ui.Rect = ui.Rect.zero()
+    priv font: ui.FieldFont = ui.FieldFont {}
+    priv align: ui.TextAlign = .Left
+    priv align_x: f32 = 0.0
+    priv ink: ui.Color = ui.Color.clear()
+    priv window_blurred: bool = false
+    priv focused: bool = false
+    priv pending_down: Option<(Pick, ui.engine.HostEvent)> = .None
+    priv parked: Vec<ParkedField> = []
+}
+
+pub fn Editor.new() -> Editor { Editor {} }
+
+/// Stock keeps undo and selection on each live model field. Move, don't
+/// clone, its buffers on focus changes. Never retain a preedit or restore
+/// a history into a recycled generation, binding or changed model.
+priv fn Editor.switch_field(mut e: Editor, r: Records, pick: Pick) -> bool {
+    let j: u64 = 0
+    let restored = false
+    if e.pick is .Some(old) && editor_live(r, old.id) && old.id != pick.id {
+        e.field.blur()
+        let field = std.mem.replace(mut e.field, ui.TextField {})
+        e.parked.push(ParkedField { pick: old, field: move field, model_revision: e.model_revision })
+    } else { e.field = ui.TextField {} }
+    while j < e.parked.len() {
+        let old = e.parked[j].pick
+        if old.id == pick.id || !editor_live(r, old.id) {
+            let saved = e.parked.swap_remove(j) catch { std.NotFound => return false }
+            if editor_target(old, pick) {
+                e.model_revision = saved.model_revision
+                e.field = move saved.field
+                restored = true
+            }
+        } else { j += 1 }
+    }
+    restored
+}
+
+priv fn editor_target(a: Pick, b: Pick) -> bool {
+    a.id == b.id && a.key == b.key && a.action == b.action
+        && a.binding.site == b.binding.site && a.binding.occurrence == b.binding.occurrence
+        && a.binding.instance == b.binding.instance && a.binding.owner == b.binding.owner
+}
+
+priv fn editor_mark(mut e: Editor, x: f32, y: f32, w: f32, h: f32, fill: ui.Color) {
+    if w > 0.0 && h > 0.0 {
+        e.marks.push(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill })
+    }
+}
+
+/// Hostless projection uses stock OutlineText metrics. Keep the same
+/// grapheme byte stops as TextField but give them the outline engine's
+/// advances instead of the standalone widget's terminal-cell fallback.
+priv fn editor_outline(mut f: ui.TextField, advance: f32, marked: bool) {
+    let count = f.line.bytes.len()
+    if count <= 1u64 { return }
+    let byte: u64 = 0
+    let scalars: u64 = 0
+    for i in 1..count {
+        while byte < f.line.bytes[i] {
+            let b = if marked { f.marked_line.byte(byte) } else { f.value.byte(byte) }
+            if (b & 0xc0u8) != 0x80u8 { scalars += 1 }
+            byte += 1
+        }
+        if marked { f.line.x[i] = advance * scalars.to_f32() }
+    }
+    let width = advance * scalars.to_f32()
+    f.line.width = width
+    if !marked {
+        for i in 1..count {
+            f.line.x[i] = (i.to_f64() / (count - 1u64).to_f64()).to_f32() * width
+        }
+    }
+}
+
+/// Use TextField's own shaped stops for both caret and paint. The compositor
+/// will encode these marks into the stock field's text viewport clip and draw bands.
+priv fn editor_chrome(mut e: Editor, host: u64) needs { ui.WindowHost } {
+    e.display.clear()
+    e.marks.clear()
+    e.cursor = ui.ImeCursor.inactive()
+    let tr = e.viewport
+    let marked = e.field.marked_line.len != 0
+    let reshape = e.field.line.dirty || e.field.line.host != host
+        || e.field.line.font.face != e.font.face || e.field.line.font.size != e.font.size
+    e.field.layout(host, e.font, tr.w)
+    if host == 0 && reshape {
+        editor_outline(mut e.field, 7.0 * (e.font.size / 13.0), marked)
+    }
+    let width = e.field.line.width
+    // Stock's unshaped outline positions count the clusters that start
+    // before the retained raw byte offset. Editing/IME still snap down.
+    let outline = host == 0 && !marked
+    let selection = if marked { e.field.clause }
+        else if outline { e.unclamped_selection ?? e.field.selection }
+        else { e.field.selection }
+    let raw_x = editor_stop(e.field, selection.caret, outline)
+    let room = tr.w - 1.5
+    let margin = std.num.min<f32>(room * 0.2, 14.0)
+    e.field.line.scroll = if e.active && room > 0.0 && width > room {
+        std.num.max<f32>(0.0, std.num.min<f32>(raw_x - room + margin, width - room))
+    } else { 0.0 }
+    e.slide = 0.0 - e.field.line.scroll
+    let wide = width > tr.w || e.slide < 0.0
+    e.min_w = if wide { std.num.max<f32>(width + 4.0, tr.w - e.slide + 4.0) } else { 0.0 }
+    e.align_x = if wide { 0.0 }
+        else if e.align is .Center { std.num.max<f32>(0.0, tr.w - width) * 0.5 }
+        else if e.align is .Right { std.num.max<f32>(0.0, tr.w - width) }
+        else { 0.0 }
+    if !e.active || tr.w <= 0.0 || tr.h <= 0.0 { return }
+
+    let ox = tr.x - e.outer.x + e.align_x
+    let oy = tr.y - e.outer.y
+    if marked { e.display.push_str(e.field.marked_line) }
+    if !selection.empty() {
+        let a = editor_stop(e.field, selection.anchor, outline) + e.slide
+        let b = raw_x + e.slide
+        editor_mark(mut e, ox + std.num.min<f32>(a, b), oy, std.f32.abs(a - b), tr.h,
+            ui.Color.srgb(88u8, 132u8, 255u8, 0.32))
+    }
+    if marked {
+        let a = editor_stop(e.field, e.field.marked.anchor) + e.slide
+        let b = editor_stop(e.field, e.field.marked.caret) + e.slide
+        let h = std.num.min<f32>(1.5, tr.h)
+        editor_mark(mut e, ox + std.num.min<f32>(a, b), oy + tr.h - h, std.f32.abs(a - b), h, e.ink)
+    }
+    let cursor = e.field.ime_cursor(tr)
+    let cx = std.num.max<f32>(0.0, std.num.min<f32>(e.outer.w - 1.5, ox + (raw_x + e.slide)))
+    if !marked || selection.empty() { editor_mark(mut e, cx, oy, 1.5, tr.h, e.ink) }
+    e.cursor = ui.ImeCursor { x: e.outer.x + cx, ..cursor }
+}
+
+priv fn editor_stop(f: ui.TextField, byte: u64, round_up: bool = false) -> f32 {
+    let lo: u64 = 0
+    let hi = f.line.bytes.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if f.line.bytes[mid] <= byte { lo = mid } else { hi = mid }
+    }
+    if f.line.x.len() == 0 { 0.0 }
+    else if round_up && lo + 1 < f.line.bytes.len() && f.line.bytes[lo] < byte { f.line.x[lo+1] }
+    else { f.line.x[lo] }
+}
+
+priv fn editor_pointer(mut e: Editor, host: u64, event: ui.engine.HostEvent) needs { ui.WindowHost } {
+    let view = ui.Rect { x: e.viewport.x + e.align_x, ..e.viewport }
+    if e.field.pointer_event(view, event) {
+        if event.kind != ui.engine.EV_UP { e.unclamped_selection = .None }
+        editor_chrome(mut e, host)
+    }
+}
+
+priv fn editor_emit(mut e: Editor, target: Pick, before: ui.FieldSelection, mut out: Events) {
+    if e.prior_edit_selection is .None { e.prior_edit_selection = .Some(e.unclamped_selection ?? before) }
+    e.unclamped_selection = .None
+    let value = Span { at: out.bytes.len(), len: e.field.value.len }
+    out.bytes.push_str(e.field.value)
+    out.items.push(Routed { revision: e.revision, target, kind: .Field,
+        value, field_revision: e.field.rev })
+}
+
+/// Shared decoded boundary for native polling and hostless event replay.
+/// The caller of this boundary owns the payload; it never reads the host FIFO.
+pub fn Editor.ime(mut e: Editor, host: u64, target: Option<Pick>, event: ui.engine.HostEvent,
+    text: str, revision: u64, mut out: Events) -> bool needs { ui.WindowHost } {
+    let commit = event.kind == ui.engine.EV_COMMIT
+    if !commit && event.kind != ui.engine.EV_PREEDIT { return false }
+    // The cached field can outlive focus. Neither a composed commit nor a
+    // queued clear conveys ownership: Scene.field_commit and field_preedit
+    // both require the current editable focus, not the last field.
+    if revision != e.revision || !e.focused { return true }
+    let .Some(current) = e.pick else { return true }
+    if target is .Some(hit) && !editor_target(hit, current) { return true }
+    if commit {
+        let before = e.field.selection
+        let action = if (event.mods & ui.engine.COMMIT_COMPOSED) != 0 {
+            e.field.commit_ime(text, event.t_ns)
+        } else { e.field.commit(text, event.t_ns) }
+        if action is .Changed { editor_emit(mut e, current, before, mut out) }
+    } else {
+        let preedit = if event.mods == 0 { "" } else { text }
+        let start = std.num.max<i32>(0, event.a).to_u64()
+        let end = std.num.max<i32>(0, event.b).to_u64()
+        e.field.preedit(preedit, std.num.min<u64>(start, end), std.num.max<u64>(start, end))
+        // A clear followed by ordinary typing isn't a composition commit.
+        // Like TextField.handle, trust the explicit COMMIT_COMPOSED bit.
+        e.field.ended_preedit = false
+    }
+    editor_chrome(mut e, host)
+    true
+}
+
+pub fn Editor.handle(mut e: Editor, host: u64, target: Option<Pick>, event: ui.engine.HostEvent,
+    revision: u64, mut out: Events) -> bool needs { ui.WindowHost } {
+    // COMMIT has a FIFO payload with no owner or event ID. Pop one even when
+    // there is no editor or the displayed target is stale. Never send it on
+    // to another reader, including for empty or rejected payloads.
+    if event.kind == ui.engine.EV_COMMIT || event.kind == ui.engine.EV_PREEDIT {
+        return e.ime(host, target, event, ui.field_ime_text(host, event), revision, mut out)
+    }
+    if revision != e.revision { return false }
+    if event.kind == ui.engine.EV_BLUR {
+        e.window_blurred = true
+        e.pending_down = .None
+        e.active = false
+        e.field.blur()
+        editor_chrome(mut e, host)
+        return false
+    }
+    if event.kind == ui.engine.EV_FOCUS {
+        e.window_blurred = false
+        return false
+    }
+    if event.kind == ui.engine.EV_DOWN {
+        e.pending_down = .None
+        if ui.engine.button_from_mods(event.mods) is .Left && target is .Some(hit)
+            && hit.action == ui.engine.Action.Field.to_u32() {
+            if e.pick is .Some(current) && editor_target(hit, current) {
+                editor_pointer(mut e, host, event)
+            } else {
+                // The projection still owns focus. Apply this first press
+                // once sync has the new field's line and presented geometry.
+                e.pending_down = .Some((hit, event))
+            }
+        }
+        return false
+    }
+    if event.kind == ui.engine.EV_MOVE || event.kind == ui.engine.EV_UP {
+        if event.kind == ui.engine.EV_UP && !(ui.engine.button_from_mods(event.mods) is .Left) { return false }
+        if e.active { editor_pointer(mut e, host, event) }
+        return false
+    }
+    let .Some(current) = e.pick else { return false }
+    if target is .Some(hit) && !editor_target(hit, current) { return false }
+    if !e.active { return false }
+    let before = e.field.selection
+    let action = e.field.handle(host, event)
+    if action is .Changed { editor_emit(mut e, current, before, mut out) }
+    if e.field.selection.anchor != before.anchor || e.field.selection.caret != before.caret {
+        e.unclamped_selection = .None
+    }
+    if !(action is .Pass) { editor_chrome(mut e, host) }
+    !(action is .Pass)
+}
+
+priv fn editor_live(r: Records, id: Handle) -> bool {
+    if id.slot == 0 || id.slot.to_u64() > r.nodes.len() { return false }
+    let node = r.nodes[id.slot.to_u64() - 1u64]
+    node.id == id && node.action is .Field && (node.flags & ui.DISABLED) == 0
+}
+
+priv fn editor_style(r: Records, catalog: Catalog, token: u32) -> ui.Style {
+    if token == 0 { return ui.Style {} }
+    let i = token.to_u64() - 1u64
+    if r.dark && i < catalog.dark.len() { return catalog.dark[i] }
+    if !r.dark && i < catalog.light.len() { return catalog.light[i] }
+    ui.Style {}
+}
+
+priv fn editor_ink(r: Records, catalog: Catalog, id: Handle, style: ui.Style) -> ui.Color {
+    if style.caret_ink is .Some(c) { return c }
+    if style.color is .Some(c) { return ui.Color { a: 0.95, ..c } }
+    let cur = id
+    for _ in 0..r.nodes.len() {
+        if cur.slot == 0 || cur.slot.to_u64() > r.nodes.len() { break }
+        let node = r.nodes[cur.slot.to_u64() - 1u64]
+        if node.id != cur { break }
+        let st = editor_style(r, catalog, node.style_token)
+        if st.bg is .Some(bg) && bg.a >= 0.5 {
+            return editor_luma_ink(0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b)
+        }
+        cur = node.parent
+    }
+    editor_luma_ink(if r.dark { 0.0 } else { 1.0 })
+}
+
+priv fn editor_luma_ink(luma: f32) -> ui.Color {
+    if luma >= 0.214 { ui.Color.srgb(30u8, 34u8, 39u8, 0.95) }
+    else { ui.Color.srgb(232u8, 238u8, 255u8, 0.95) }
+}
+
+/// An atomic display-key survivor uses the new model bytes. An unchanged
+/// text revision preserves selection and the marked clause, laid out
+/// against those bytes; a new revision cancels the old composition.
+priv fn editor_replace_survivor(mut e: Editor, value: str, revision: u64) {
+    let keep = revision == e.model_revision
+    let selection = e.prior_edit_selection ?? (e.unclamped_selection ?? e.field.selection)
+    let mark = e.field.marked.start()
+    let text = if keep && e.field.marked_line.len != 0 {
+        e.field.marked_line[mark..e.field.marked.end()].clone()
+    } else { "" }
+    let start = std.num.max(e.field.clause.start(), mark)-mark
+    let end = std.num.max(e.field.clause.end(), mark)-mark
+    let ended = e.field.ended_preedit
+    e.field.set(value)
+    e.field.rev = revision
+    if keep {
+        e.field.select(selection.anchor, selection.caret)
+        e.unclamped_selection = if e.field.selection.anchor == selection.anchor
+            && e.field.selection.caret == selection.caret { .None } else { .Some(selection) }
+        if text.len != 0 { e.field.preedit(text, start, end) }
+        e.field.ended_preedit = ended
+    } else {
+        // The tape declares a value/revision, not a selection. The
+        // equivalent stock declaration has the default (zero) selection.
+        e.field.select(0, 0)
+        e.unclamped_selection = .None
+    }
+}
+
+pub fn Editor.sync(mut e: Editor, host: u64, r: Records, catalog: Catalog, p: Projection,
+    input: Interaction) -> Status needs { ui.WindowHost } {
+    let focused = editor_live(r, input.focus)
+    let id = if focused { input.focus } else { e.id }
+    if !editor_live(r, id) {
+        e.id = Handle {}
+        e.pick = .None
+        e.field = ui.TextField {}
+        e.focused = false
+        e.active = false
+        e.pending_down = .None
+        e.prior_edit_selection = .None
+        e.unclamped_selection = .None
+        e.cursor = ui.ImeCursor.inactive()
+        e.display.clear()
+        e.marks.clear()
+        e.slide = 0.0
+        e.min_w = 0.0
+        e.viewport = ui.Rect.zero()
+        e.revision = p.revision
+        return .Ok
+    }
+
+    let i = id.slot.to_u64() - 1u64
+    if i >= p.poses.len() || p.poses[i].id != id { return .Rebuild }
+    let node = r.nodes[i]
+    let pose = p.poses[i]
+    let pick = Pick { id, key: node.key.bits, action: node.action.to_u32(), binding: node.binding }
+    let rebound = focused && input.focus_rebound_from.slot != 0 && e.id == input.focus_rebound_from
+        && e.pick is .Some(old) && old.key == pick.key && old.action == pick.action
+    let same = rebound || (e.pick is .Some(current) && editor_target(current, pick))
+    if !same {
+        // These snapshots belong to the old focus, not to a field restored
+        // on focus change. Do this before restoring a parked field.
+        e.prior_edit_selection = .None
+        e.unclamped_selection = .None
+    }
+    if !same { same = e.switch_field(r, pick) }
+    if rebound || !same || node.field_revision != e.model_revision {
+        let sid = node.value
+        let value = ""
+        if sid.slot != 0 {
+            let si = sid.slot.to_u64() - 1u64
+            if si >= r.strings.len() || r.strings[si].id != sid { return .Rebuild }
+            value = std.text.from_utf8_lossy(r.strings[si].bytes.view_of())
+        }
+        // A stable binding can echo an edit. A replacement declaring a
+        // different model revision is not that echo, even if its bytes
+        // happen to match the old binding's still-pending edit.
+        if (rebound && node.field_revision != e.model_revision)
+            || !same || node.field_revision != e.field.rev || value != e.field.value {
+            if rebound {
+                editor_replace_survivor(mut e, value, node.field_revision)
+            } else {
+                e.field.set(value)
+                e.field.rev = node.field_revision
+                e.unclamped_selection = .None
+            }
+        }
+        e.model_revision = node.field_revision
+        e.prior_edit_selection = .None
+    }
+    // The scene still owns the field's press. Its original editor-local
+    // drag coordinates are not a drag on the new declaration/line.
+    if rebound { e.field.release() }
+    e.id = id
+    e.pick = .Some(pick)
+    e.revision = p.revision
+    e.field.read_only = (node.flags & ui.READ_ONLY) != 0
+    // Host blur maps to Input.Cancel, which releases the pointer but
+    // doesn't itself clear the logical field focus.
+    e.focused = focused && !e.field.read_only
+    let active = e.focused && !e.window_blurred
+    if !active && e.active { e.field.blur() }
+    e.active = active
+    let style = editor_style(r, catalog, node.style_token)
+    e.outer = pose.presented
+    e.viewport = ui.engine.button_text_rect(e.outer, output_pad(r, i, style.pad))
+    e.font = ui.FieldFont { size: style.font.effective_pt(), face: ui.engine.effective_face(style.font, style) }
+    e.align = style.text_align ?? style.font.align
+    e.ink = editor_ink(r, catalog, id, style)
+    if e.pending_down is .Some((hit, down)) && active && editor_target(hit, pick) {
+        // Hit-test the line as displayed before focus. Revealing the old
+        // caret first would slide a narrow field underneath the pointer.
+        // The down then recomputes focused chrome at the selected stop.
+        e.active = false
+        editor_chrome(mut e, host)
+        e.active = true
+        editor_pointer(mut e, host, down)
+    } else { editor_chrome(mut e, host) }
+    e.pending_down = .None
+    .Ok
+}

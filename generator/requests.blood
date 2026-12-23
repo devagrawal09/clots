@@ -1,0 +1,82 @@
+pub enum HostRequest { @VARIANTS@ }
+pub fn bind_host(mut s: State, handler: fn(State,HostRequest) -> Option<HostInput>) { s.handler = .Some(handler) }
+pub fn App.bind_host(mut app: App, handler: fn(State,HostRequest) -> Option<HostInput>) { app.graph.handler = .Some(handler) }
+priv fn request_key(s: State, occurrence: i64) -> @KEY_TYPE@ { @KEY_VALUE@ }
+@HOSTED@
+// External host effects have their own call sequence, separate from claim.
+@derive(Copy) enum Effect { Append, Front, Membership, Status }
+struct Pending { code: u32 = 0, call: u64 = 0, effect: Effect = .Status, argument: str = "", occurrence: i64 = 0 }
+pub struct Request { host: str, call: u64, argument: str }
+
+fn has_request(s: State) -> bool { s.pending.code != 0 }
+fn request(mut s: State, code: u32, effect: Effect, argument: str, occurrence: i64 = 0) {
+    assert !has_request(s) && code != 0 && s.pending.call < 18446744073709551615u64
+    s.pending.call += 1
+    s.pending.code = code
+    s.pending.effect = effect
+    s.pending.occurrence = occurrence
+    s.pending.argument = argument.clone()
+}
+
+pub fn App.request(app: App) -> Option<Request> {
+    host_request(app.graph)
+}
+pub fn host_request(s: State) -> Option<Request> {
+    let p = s.pending
+    if p.code == 0 { return .None }
+    let host = match p.code @HOSTS@
+    .Some(Request { host: move host, call: p.call, argument: p.argument.clone() })
+}
+
+fn resume_request(mut g: Graph, code: u32, value: Option<str>) {
+    match code @CONTINUATIONS@
+}
+
+pub fn App.settle(mut app: App, call: u64, value: Option<str>) -> bool {
+    if !has_request(app.graph) || app.graph.pending.call != call { return false }
+    // A status-only reply cannot claim a successful collection effect.
+    if app.graph.pending.effect is .Status { complete(mut app.graph, value) }
+    else { complete(mut app.graph, .None) }
+    app.ready = true
+    true
+}
+fn complete(mut s: State, value: Option<str>) {
+    let code = s.pending.code
+    s.pending.code = 0
+    s.pending.argument = ""
+    resume_request(mut s.graph, code, value)
+    finish_dispatch(mut s.graph)
+    assert s.graph.heap.error is .None
+    let _ = refresh(mut s)
+}
+
+@END@
+// One synchronous callback for authored imports. The claim host may defer
+// its result until a matching call token is returned through host_reply.
+priv fn serve(mut s: State, previous: u64) {
+    @HOSTED@
+    if has_request(s) {
+        if s.handler is .Some(callback) {
+            let request: HostRequest = match s.pending.code @DISPATCH@
+            let result = callback(s, request).clone()
+            if move result is .Some(input) { if host_input(mut s, move input) { return } }
+            complete(mut s, .None)
+        }
+        return
+    }
+    @END@
+    let call = latest_call(s)
+    if call != previous {
+        if s.handler is .Some(callback) {
+            let flight = s.graph.actions.flights[s.graph.actions.flights.len() - 1]
+            let response = callback(s, .@ASSIGN@(request_key(s, flight.arg), call))
+            if response is .Some(_) { let _ = reply(mut s, call, .None); return }
+        } @HOSTED@else { let _ = reply(mut s, call, .None); return }@END@
+    }
+    let _ = refresh(mut s)
+}
+@HOSTED@
+pub fn field_value(s: State) -> str { text(s.graph.nodes[QUERY_FIELD].value) }
+pub fn filter_value(s: State) -> str { text(s.graph.nodes[@FILTER@].value) }
+pub fn next_key(s: State) -> u64 { (s.high_key + 1).to_u64() }
+@END@

@@ -1,0 +1,72 @@
+// The generated tracker with only the visible rows built, run without a window. After every step
+// it prints its output, and also checks that a fresh build of the same state gives the same output.
+namespace clots_app
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, ui.WindowHost } { run()? }
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let kind = std.sys.Env.arg(0) ?? ""
+    let n = std.num.parse_u64(std.sys.Env.arg(1) ?? "") ?? 0
+    if (kind != "fixed" && kind != "wrapping") || n < 120 || n % 2 != 0 { return 2 }
+    let wrapping = kind == "wrapping"
+    let policy = if wrapping { window_estimated_policy() } else {
+        clots.WindowPolicy { realization: .Window, edges: .ListAt, accessibility: .Visible }
+    }
+    let site = clots.WindowSite { hole: hole(ROOT, RANGE), keyed: true, bounded: true, sheet: .Some(policy) }
+    let .Accept(resolved) = site.resolve() else { return 8 }
+    let state = WindowState.new(resolved)
+    let pins: Vec<u64> = []
+    let g = tracker_start(n, wrapping)
+    let driver = Driver {}
+    let catalog = app_catalog()
+    let w = clots.Loop.new()
+    let tape = clots.Tape.new()
+    let width: f32 = 480.0
+    let previous: u64 = 0
+    for i in 0..step_count(wrapping) {
+        let step = step_at(wrapping, i)
+        if i != 0 {
+            // Growing a title keeps the list where it is. Clearing the filter goes back to the top.
+            if wrapping && step == "title-grow" { assert tracker_step(mut g, step, mut driver) }
+            else {
+                tracker_action(mut g, step, mut driver)
+                if wrapping && step == "filter-all" { assert host_input(mut g, .Scroll(0.0)) }
+            }
+        }
+        if step == "resize-narrow" { width = 400.0 }
+        if wrapping && step == "append-bottom" { assert host_input(mut g, .Scroll(1.0e9)) }
+        let limits = clots.Constraints { width, height: 300.0 }
+        if !window_emit(mut g, mut state, catalog, limits, pins, mut tape) {
+            std.sys.Stdio.eprintln("update refused at $step")
+            return 3
+        }
+        if !(w.turn(catalog, tape, limits, false) is .Ok) {
+            std.sys.Stdio.eprintln("update rejected at $step")
+            return 4
+        }
+        // Follow the scroll position the layout settled on, not the one that was asked for.
+        for scroll in w.p.scrolls {
+            if w.r.nodes[scroll.id.slot.to_u64()-1].key == feed_key() { tracker_scroll(mut g, scroll.offset); break }
+        }
+        let counts = tape.window.counts
+        assert counts.logical == tracker_count(g) && counts.resident == w.r.window.seats.len()
+        assert counts.resident <= counts.logical && counts.resident + counts.left == previous + counts.entered
+        previous = counts.resident
+        let fresh = clots.Loop.new()
+        let cold = clots.Tape.new()
+        let built = if resolved.extent is .Estimated { window_fresh_estimated(mut g, state, catalog, limits, pins, mut cold) }
+            else { window_fresh(mut g, resolved, catalog, limits, pins, mut cold) }
+        if !built { return 5 }
+        if !(fresh.turn(catalog, cold, limits, false) is .Ok) { return 6 }
+        let actual = output(w, step, limits)
+        let rebuilt = output(fresh, step, limits)
+        if !std.bytes.eq(actual.view_of(), rebuilt.view_of()) {
+            std.sys.Stdio.eprintln("a fresh build differs at $step")
+            return 7
+        }
+        std.sys.Stdio.write_out(actual.view_of())?
+    }
+    0
+}

@@ -1,0 +1,77 @@
+namespace clots
+
+// Runs are keyed by one-based parent order, not by a range or child rank.
+// Each heap stores one-based child slots. A child records its owning order
+// and one-based heap position (zero means absent).
+priv fn layout_width_swap(mut l: Layout, run: u64, a: u64, b: u64) {
+    let x = l.runs[run].widths[a]
+    let y = l.runs[run].widths[b]
+    l.runs[run].widths[a] = y
+    l.runs[run].widths[b] = x
+    l.cells[li(x)].position = (b + 1).to_u32()
+    l.cells[li(y)].position = (a + 1).to_u32()
+}
+
+priv fn layout_width_at(l: Layout, run: u64, at: u64) -> f32 {
+    l.boxes[li(l.runs[run].widths[at])].natural.w
+}
+
+// Only one entry changed: sift it up if it outranks its parent, otherwise
+// sift it down past the wider child. Equal widths need no swaps.
+priv fn layout_width_fix(mut l: Layout, run: u64, at: u64) {
+    let i = at
+    let w = layout_width_at(l, run, i)
+    while i > 0 {
+        let parent = (i - 1) / 2
+        if w <= layout_width_at(l, run, parent) { break }
+        layout_width_swap(mut l, run, parent, i)
+        i = parent
+    }
+    if i != at { return }
+
+    let n = l.runs[run].widths.len()
+    while i * 2 + 1 < n {
+        let child = i * 2 + 1
+        if child + 1 < n && layout_width_at(l, run, child + 1) > layout_width_at(l, run, child) {
+            child += 1
+        }
+        if w >= layout_width_at(l, run, child) { break }
+        layout_width_swap(mut l, run, i, child)
+        i = child
+    }
+}
+
+// Retire memberships before resetting cells. Once all the old parent's
+// children have retired, its order can be reused with an empty heap.
+fn layout_width_remove(mut l: Layout, j: u64) {
+    let order = l.cells[j].heap
+    if order == 0 { return }
+    let run = li(order)
+    let at = li(l.cells[j].position)
+    let last = l.runs[run].widths.len() - 1
+    if at != last { layout_width_swap(mut l, run, at, last) }
+    l.runs[run].widths.truncate(last)
+    l.cells[j].heap = 0
+    l.cells[j].position = 0
+    if at != last { layout_width_fix(mut l, run, at) }
+}
+
+fn layout_width_update(mut l: Layout, order: u32, j: u64) {
+    let prev = l.cells[j].heap
+    if prev != order && prev != 0 { layout_width_remove(mut l, j) }
+    if order == 0 { return }
+    let run = li(order)
+    if prev != order {
+        l.runs[run].widths.push((j + 1).to_u32())
+        l.cells[j].heap = order
+        l.cells[j].position = l.runs[run].widths.len().to_u32()
+    }
+    layout_width_fix(mut l, run, li(l.cells[j].position))
+}
+
+fn layout_widest(l: Layout, order: u32) -> f32 {
+    if order == 0 { return 0.0 }
+    let run = li(order)
+    if l.runs[run].widths.len() == 0 { return 0.0 }
+    layout_width_at(l, run, 0)
+}

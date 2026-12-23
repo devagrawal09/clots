@@ -1,0 +1,55 @@
+/// Mount-time declaration and proof for a single keyed For. This is not a
+/// heuristic: omitted policy always means Full, even for large collections.
+namespace clots
+
+@derive(Copy)
+pub struct WindowSite {
+    hole: Hole
+    sheet: Option<WindowPolicy> = .None
+    host: Option<WindowPolicy> = .None
+    bounded: bool = false
+    keyed: bool = false
+    nested_window: bool = false
+    cross_row: bool = false
+    sticky: bool = false
+    portal: bool = false
+    unbounded_overflow: bool = false
+    dynamic_eligibility: bool = false
+}
+
+pub enum WindowPolicyResult {
+    Accept(WindowPolicy)
+    Refuse { site: Hole, reason: str }
+}
+
+pub fn WindowSite.resolve(site: WindowSite) -> WindowPolicyResult {
+    let hole = site.hole
+    let p = site.host ?? (site.sheet ?? WindowPolicy {})
+    if site.host is .Some(_) && site.sheet is .Some(sheet) {
+        if p.realization != sheet.realization || p.extent != sheet.extent
+            || p.accessibility != sheet.accessibility
+            || p.edges != sheet.edges || p.overscan != sheet.overscan || p.retain_input != sheet.retain_input {
+            return .Refuse { site: hole, reason: "conflicting sheet and host declarations" }
+        }
+    }
+    if p.realization is .Full {
+        if p.extent is .Exact && p.accessibility is .Full && p.overscan == 0.0 && !p.retain_input { return .Accept(p) }
+        return .Refuse { site: hole, reason: "window options on a full site" }
+    }
+    if !site.keyed { return .Refuse { site: hole, reason: "unkeyed occurrence" } }
+    if !site.bounded { return .Refuse { site: hole, reason: "unbounded scroll" } }
+    if site.nested_window { return .Refuse { site: hole, reason: "nested window" } }
+    if site.cross_row { return .Refuse { site: hole, reason: "cross-row dependency" } }
+    if site.sticky { return .Refuse { site: hole, reason: "sticky child" } }
+    if site.portal { return .Refuse { site: hole, reason: "portal child" } }
+    if site.unbounded_overflow { return .Refuse { site: hole, reason: "unbounded overflow" } }
+    if site.dynamic_eligibility { return .Refuse { site: hole, reason: "unproved focus eligibility" } }
+    if p.extent is .Estimated && !(p.edges is .VList) {
+        return .Refuse { site: hole, reason: "estimated extent requires VList correction" }
+    }
+    if !(p.accessibility is .Visible) { return .Refuse { site: hole, reason: "visible accessibility required" } }
+    if !std.f32.is_finite(p.overscan) || p.overscan < 0.0 {
+        return .Refuse { site: hole, reason: "invalid overscan" }
+    }
+    .Accept(p)
+}

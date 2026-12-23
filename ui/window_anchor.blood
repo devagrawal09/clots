@@ -1,0 +1,63 @@
+/// Track content by occurrence, not by the reused physical instance. The
+/// measuring code copies the previous index before applying edits.
+namespace clots
+
+@derive(Copy)
+pub struct WindowAnchor {
+    key: u64 = 0
+    within: f32 = 0.0
+    rank: u64 = 0
+}
+
+/// Match Fenwick.seek at a leading seam: start at the first zero-height
+/// occurrence at y, never at a positive row which merely ends there.
+priv fn window_anchor_point(run: WindowRun, y: f32) -> Option<WindowPoint> {
+    let hit = run.seek(y)
+    if hit is .Some(point) && point.top < y { return hit }
+    let hi = if hit is .Some(p) { p.rank } else { run.len() }
+    if hi == 0 { return hit }
+    let .Some(prev) = run.at(hi-1) else { return hit }
+    if prev.top != y { return hit }
+    let lo: u64 = 0
+    while lo < hi {
+        let mid = lo + (hi-lo)/2
+        let .Some(p) = run.at(mid) else { return .None }
+        if p.top < y { lo = mid+1 } else { hi = mid }
+    }
+    run.at(lo)
+}
+
+/// `removed` names occurrences that will not survive the transaction. When
+/// the anchor goes away, prefer the next survivor, then the previous one.
+pub fn window_anchor(run: WindowRun, offset: f32, removed: Vec<u64>) -> WindowAnchor {
+    if !std.f32.is_finite(offset) || offset < 0.0 { return WindowAnchor {} }
+    let .Some(point) = window_anchor_point(run, offset) else { return WindowAnchor {} }
+    let anchor = WindowAnchor { key: point.row.key, within: offset-point.top, rank: point.rank }
+    if removed.is_empty() { return anchor }
+    let gone = Map.new<u64, bool>()
+    for key in removed { gone.insert(key, true) }
+    if !(gone.get_cloned(anchor.key) ?? false) { return anchor }
+    for i in (point.rank+1)..run.len() {
+        if run.at(i) is .Some(next) && !(gone.get_cloned(next.row.key) ?? false) {
+            return WindowAnchor { key: next.row.key, rank: point.rank }
+        }
+    }
+    for i in 0..point.rank {
+        if run.at(point.rank-1-i) is .Some(prior) && !(gone.get_cloned(prior.row.key) ?? false) {
+            return WindowAnchor { key: prior.row.key, rank: point.rank }
+        }
+    }
+    WindowAnchor {}
+}
+
+/// Rebase once, after all height corrections and before planning residency.
+/// Keep the old intra-row offset even when a shorter row re-seats the anchor.
+pub fn window_rebase(run: WindowRun, anchor: WindowAnchor, viewport: f32) -> f32 {
+    if run.len() == 0 || anchor.key == 0 { return 0.0 }
+    let limit = ui.nonneg_f32(run.extent() - ui.nonneg_f32(viewport))
+    if run.find(anchor.key) is .Some(point) {
+        return std.num.min(limit, point.top + anchor.within)
+    }
+    let fallback = std.num.min(anchor.rank, run.len()-1)
+    if run.at(fallback) is .Some(next) { std.num.min(limit, next.top) } else { 0.0 }
+}

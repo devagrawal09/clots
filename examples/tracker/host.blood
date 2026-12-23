@@ -1,0 +1,198 @@
+namespace clots_app
+
+// The world around the generated tracker: the issues it starts with, the answers to its requests,
+// and the presses, typing and edits behind each step. It only uses the app's public functions.
+struct Driver {
+    unread: u64 = 0
+}
+
+fn tracker_row(id: u64, wrapping: bool, q: str) -> SourceRow {
+    let title = if id % 2 == 0 { "task $id" } else { "issue $id" }
+    if wrapping {
+        for _ in 0..((id - 1) % 4) { title.push(" wrap sample ticket") }
+    }
+    let matches = q.is_empty() || title.contains(q)
+    SourceRow { id: id.to_i64(), title, owner: if id % 2 == 0 { "alex" } else { "" }, matches }
+}
+
+fn tracker_seed(n: u64, wrapping: bool) -> Vec<SourceRow> {
+    tracker_rows(1, n, wrapping, "")
+}
+
+fn tracker_rows(first: u64, count: u64, wrapping: bool, q: str) -> Vec<SourceRow> {
+    let rows: Vec<SourceRow> = []
+    for i in 0..count { rows.push(tracker_row(first + i, wrapping, q)) }
+    move rows
+}
+
+fn tracker_host_request(t: State, request: HostRequest) -> Option<HostInput> {
+    match request {
+        .NewIssue => .Some(.Append(tracker_rows(app_next(t), 1, app_wrapping(t), app_query(t)))),
+        .MoveToTop(id) => .Some(.Front(id)),
+        .SearchTitles(q) => {
+            let ids: Vec<i64> = []
+            for i in 0..source_length(t) {
+                let row = source_row(t, i)
+                if q.is_empty() || row.title.contains(q) { ids.push(row.id) }
+            }
+            ids.sort()
+            .Some(.Membership(q.clone(), move ids))
+        }
+        // One pending optimistic claim, settled by tracker_step's reply.
+        .AssignIssue(_, _) => .None,
+    }
+}
+
+fn tracker_step(mut t: State, step: str, mut driver: Driver) -> bool {
+    match step {
+        "claim" | "reply" | "delete-top" => {
+            let action = if step == "delete-top" { "delete" } else { step }
+            app_action(mut t, action, source_row(t, 2).id, "")
+        }
+        "select" | "move-top" => app_action(mut t, step, source_row(t, 4).id, ""),
+        "delete-middle" => app_action(mut t, "delete", source_row(t, source_length(t) / 2).id, ""),
+        "bulk" => {
+            let rows: Vec<SourceRow> = []
+            for i in 0..source_length(t) {
+                if i % 10 == 0 {
+                    let row = source_row(t, i)
+                    row.owner = "lee"
+                    rows.push(move row)
+                }
+            }
+            host_input(mut t, .Patch(move rows))
+        }
+        "swap" => host_input(mut t, .Swap(1, source_length(t) / 2)),
+        "append-offscreen" | "append-bottom" => app_action(mut t, "new", 0, ""),
+        "append-1000" => {
+            let rows = tracker_rows(app_next(t), 1000, app_wrapping(t), app_query(t))
+            host_input(mut t, .Append(move rows))
+        }
+        "filter-open" | "filter-all" => {
+            let open = step == "filter-open"
+            if app_open(t) == open { false }
+            else { app_action(mut t, "filter", 0, "") && app_open(t) == open }
+        }
+        "search-1" => app_action(mut t, "typed", 0, "i"),
+        "search-2" => app_action(mut t, "typed", 0, "is"),
+        "search-3" => app_action(mut t, "typed", 0, "iss"),
+        "search-4" => app_action(mut t, "typed", 0, "issu"),
+        "search-5" => app_action(mut t, "typed", 0, "issue"),
+        "search-clear" => app_action(mut t, "typed", 0, ""),
+        "theme" => app_action(mut t, "theme", 0, ""),
+        "unread" => { driver.unread += 1; true }
+        "title-grow" => {
+            let id = app_visible(t, 0)
+            for i in 0..source_length(t) {
+                let row = source_row(t, i)
+                if row.id == id {
+                    row.title.push(" wrap sample ticket wrap sample ticket wrap sample ticket")
+                    let q = app_query(t)
+                    row.matches = q.is_empty() || row.title.contains(q)
+                    let rows: Vec<SourceRow> = []
+                    rows.push(move row)
+                    return host_input(mut t, .Patch(move rows))
+                }
+            }
+            false
+        }
+        "resize-narrow" => host_input(mut t, .Resize(true)),
+        "clear" => host_input(mut t, .Clear),
+        // Scroll operates against the current UI extent, not the list store.
+        "scroll-bottom" | "scroll-top" | "scroll-page" => true,
+        _ => false,
+    }
+}
+
+// Where the list should be scrolled to after a step. append_height is the height of the new last row.
+fn tracker_scroll_target(step: str, before: f32, most: f32, append_height: f32) -> f32 {
+    match step {
+        "scroll-bottom" => most,
+        "append-bottom" => std.num.min(before, most) + append_height,
+        "scroll-page" => std.num.min(before + 216.0, most),
+        "scroll-top" | "filter-open" | "search-1" | "search-2" | "search-3" |
+        "search-4" | "search-5" | "search-clear" | "clear" => 0.0,
+        _ => std.num.min(before, most),
+    }
+}
+
+fn tracker_action(mut g: State, step: str, mut driver: Driver) {
+    let before = scroll_position(g)
+    assert tracker_step(mut g, step, mut driver)
+    let n = visible_count(g)
+    let most = if is_wrapping(g) { 1.0e9 } else { (n - std.num.min(n, 9u64)).to_f32() * 24.0 }
+    let y = tracker_scroll_target(step, before, most, 24.0)
+    assert host_input(mut g, .Scroll(y))
+}
+
+fn tracker_start(n: u64, wrapping: bool = WRAP) -> State {
+    let s = host_setup(.Replace(tracker_seed(n, wrapping)), wrapping)
+    bind_host(mut s, tracker_host_request)
+    host_render(mut s)
+    move s
+}
+fn tracker_count(g: State) -> u64 { visible_count(g) }
+fn tracker_scroll(mut g: State, y: f32) { published_scroll(mut g, y) }
+fn app_wrapping(s: State) -> bool { is_wrapping(s) }
+fn app_visible(s: State, i: u64) -> i64 { key_at(s, i).to_i64() }
+fn app_query(s: State) -> str { field_value(s) }
+fn app_open(s: State) -> bool { filter_value(s) == "open" }
+fn app_next(s: State) -> u64 { next_key(s) }
+fn app_action(mut s: State, step: str, id: i64, q: str) -> bool {
+    let key = id.to_u64()
+    match step {
+        "claim" => host_activate(mut s, 7, key),
+        "reply" => host_reply(mut s, latest_call(s), .Some("sam")),
+        "delete" => host_activate(mut s, 8, key),
+        "select" => host_activate(mut s, 5, key),
+        "move-top" => host_activate(mut s, 9, key),
+        "new" => host_activate(mut s, 2),
+        "filter" => host_activate(mut s, 1),
+        "typed" => host_activate(mut s, 4, 0, .Some(q.clone())),
+        "theme" => host_activate(mut s, 3),
+        _ => false,
+    }
+}
+
+// Read only what the app produced. Nothing is encoded or laid out again here.
+fn output(w: clots.Loop, step: str, limits: clots.Constraints) -> std.bytes.Bytes {
+    assert w.ready()
+    let out = std.bytes.Bytes.new()
+    snap_draw(mut out, step, w.fb, w.fb.text.view_of())
+    let packet = clots.AxPacket {}
+    w.ax.pack_full(mut packet)
+    snap_record(mut out, step, "a11y", "v1")
+    snap_u(mut out, packet.nodes.len())
+    snap_focus(mut out, .Some(packet.focus))
+    out.push_byte(10)
+    for n in packet.nodes {
+        snap_record(mut out, step, "a11y", "node")
+        snap_ax_fields(mut out, n)
+        snap_text(mut out, packet.bytes.view_of(), n.label_at, n.label_len)
+        snap_text(mut out, packet.bytes.view_of(), n.value_at, n.value_len)
+        out.push_byte(10)
+    }
+    snap_record(mut out, step, "hit", "v1")
+    snap_f(mut out, limits.width)
+    snap_f(mut out, limits.height)
+    out.push_byte(10)
+    let y: i64 = -1
+    while y.to_f32() < limits.height {
+        let x: i64 = -1
+        while x.to_f32() < limits.width {
+            snap_record(mut out, step, "hit", "point")
+            snap_f(mut out, x.to_f32())
+            snap_f(mut out, y.to_f32())
+            for lane in [ui.authority.Lane.Control, ui.authority.Lane.Scroll] {
+                if w.p.pick_layout(w.r, w.layout, lane, x.to_f32(), y.to_f32()) is .Some(pick) {
+                    snap_u(mut out, pick.key)
+                    snap_u(mut out, pick.action.to_u64())
+                } else { snap_word(mut out, "none") }
+            }
+            out.push_byte(10)
+            x = if x < 0 { 4 } else { x + 16 }
+        }
+        y = if y < 0 { 4 } else { y + 16 }
+    }
+    move out
+}

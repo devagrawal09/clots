@@ -1,0 +1,59 @@
+namespace tracker_stock
+
+/// Everything the window gets after one step: drawing commands, accessibility tree, and what is
+/// under the pointer on a grid of points.
+fn snapshot<Msg>(step: str, scene: ui.Scene<Msg>, fb: ui.engine.FrameBuffers)
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    snap_draw(mut out, step, fb, scene.slab.v.decl.bytes.view_of())
+    snap_access(mut out, step, scene.a11y)
+    snap_hits(mut out, step, scene)
+    std.sys.Stdio.write_out(out.view_of())?
+}
+
+fn snap_access(mut out: std.bytes.Bytes, cp: str, access: ui.engine.Access) {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let removed: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let focus = access.pack_full(mut nodes, mut removed, mut bytes)
+    snap_record(mut out, cp, "a11y", "v1")
+    snap_u(mut out, nodes.len())
+    snap_focus(mut out, focus)
+    out.push_byte(10u8)
+    for n in nodes {
+        snap_record(mut out, cp, "a11y", "node")
+        snap_ax_fields(mut out, n)
+        snap_text(mut out, bytes.view_of(), n.label_at, n.label_len)
+        snap_text(mut out, bytes.view_of(), n.value_at, n.value_len)
+        out.push_byte(10u8)
+    }
+}
+
+fn snap_hits<Msg>(mut out: std.bytes.Bytes, cp: str, scene: ui.Scene<Msg>) {
+    let vp = scene.vp()
+    snap_record(mut out, cp, "hit", "v1")
+    snap_f(mut out, vp.w)
+    snap_f(mut out, vp.h)
+    out.push_byte(10u8)
+    // Fixed in window points, including a one-point exterior row and column.
+    let y: i64 = -1
+    while y.to_f32() < vp.h {
+        let x: i64 = -1
+        while x.to_f32() < vp.w {
+            snap_record(mut out, cp, "hit", "point")
+            snap_f(mut out, x.to_f32())
+            snap_f(mut out, y.to_f32())
+            for lane in [ui.authority.Lane.Control, ui.authority.Lane.Scroll] {
+                if scene.pick(lane, x.to_f32(), y.to_f32()) is .Some(p) {
+                    snap_u(mut out, p.target.owner.key)
+                    snap_u(mut out, p.target.action.to_u64())
+                } else {
+                    snap_word(mut out, "none")
+                }
+            }
+            out.push_byte(10u8)
+            x = if x < 0 { 4 } else { x + 16 }
+        }
+        y = if y < 0 { 4 } else { y + 16 }
+    }
+}

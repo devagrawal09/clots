@@ -1,0 +1,197 @@
+namespace @APP@
+
+// Prints what an app hands to the window, one record per line. Numbers are written bit for bit,
+// text as hex, and references into shared buffers as the thing they point at. Both apps of a
+// comparison use this same file.
+fn snap_record(mut out: std.bytes.Bytes, checkpoint: str, channel: str, tag: str) {
+    out.push_str("SNAPSHOT\t")
+    out.push_str(checkpoint)
+    out.push_byte(9u8)
+    out.push_str(channel)
+    out.push_byte(9u8)
+    out.push_str(tag)
+}
+
+fn snap_word(mut out: std.bytes.Bytes, value: str) {
+    out.push_byte(32u8)
+    out.push_str(value)
+}
+
+fn snap_u(mut out: std.bytes.Bytes, value: u64) {
+    out.push_byte(32u8)
+    out.push_u64(value)
+}
+
+fn snap_bit(mut out: std.bytes.Bytes, value: bool) { snap_u(mut out, if value { 1u64 } else { 0u64 }) }
+
+fn snap_f(mut out: std.bytes.Bytes, value: f32) {
+    out.push_str(" 0x")
+    out.push_hex(value.to_bits().to_u64(), 8u64, .Lower)
+}
+
+fn snap_box(mut out: std.bytes.Bytes, x: f32, y: f32, w: f32, h: f32) {
+    for value in [x, y, w, h] { snap_f(mut out, value) }
+}
+
+fn snap_rect(mut out: std.bytes.Bytes, r: ui.Rect) { snap_box(mut out, r.x, r.y, r.w, r.h) }
+
+fn snap_f4(mut out: std.bytes.Bytes, lanes: simd<f32, 4>) {
+    for value in std.simd.f32x4.to_array(lanes) { snap_f(mut out, value) }
+}
+
+fn snap_f2(mut out: std.bytes.Bytes, lanes: simd<f32, 2>) {
+    for value in std.simd.f32x2.to_array(lanes) { snap_f(mut out, value) }
+}
+
+fn snap_h(mut out: std.bytes.Bytes, value: f16) {
+    out.push_str(" 0x")
+    out.push_hex(std.f16.to_bits(value).to_u64(), 4u64, .Lower)
+}
+
+fn snap_h4(mut out: std.bytes.Bytes, lanes: simd<f16, 4>) {
+    for value in std.simd.f16x4.to_array(lanes) { snap_h(mut out, value) }
+}
+
+fn snap_h2(mut out: std.bytes.Bytes, lanes: simd<f16, 2>) {
+    for value in std.simd.f16x2.to_array(lanes) { snap_h(mut out, value) }
+}
+
+fn snap_bytes(mut out: std.bytes.Bytes, text: [u8]) {
+    out.push_str(" x")
+    for b in text { out.push_hex(b.to_u64(), 2u64, .Lower) }
+}
+
+fn snap_text(mut out: std.bytes.Bytes, text: [u8], off: u32, len: u32) {
+    let from = off.to_u64()
+    let to = from + len.to_u64()
+    assert to <= text.len
+    snap_bytes(mut out, text[from..to])
+}
+
+fn snap_clip(mut out: std.bytes.Bytes, clips: Vec<ui.engine.ClipRect>, slot: u32) {
+    if slot == ui.engine.NO_CLIP {
+        snap_word(mut out, "no-clip")
+    } else {
+        // An out-of-bounds slot is not equivalent to any valid clip.
+        assert slot.to_u64() < clips.len()
+        snap_word(mut out, "clip")
+        let clip = clips[slot.to_u64()]
+        snap_f4(mut out, clip.rect)
+        snap_f4(mut out, clip.radii)
+    }
+}
+
+fn snap_run_clip(mut out: std.bytes.Bytes, clips: Vec<ui.engine.ClipRect>, packed: simd<f32, 4>, indexed: bool) {
+    if indexed {
+        let lanes = std.simd.f32x4.to_array(packed)
+        snap_clip(mut out, clips, lanes[0].to_bits())
+        for i in 1..4u64 { snap_f(mut out, lanes[i]) }
+    } else {
+        snap_word(mut out, "box")
+        snap_f4(mut out, packed)
+    }
+}
+
+fn snap_draw(mut out: std.bytes.Bytes, cp: str, fb: ui.engine.FrameBuffers, decl: [u8]) {
+    let text = if fb.text.is_empty() { decl } else { fb.text.view_of() }
+    snap_record(mut out, cp, "draw", "v1")
+    for count in [fb.quads.len(), fb.tris.len(), fb.icons.len(), fb.runs.len(), fb.glyphs.len(), fb.strokes.len(), fb.images.len()] {
+        snap_u(mut out, count)
+    }
+    snap_u(mut out, fb.glass_layers.to_u64())
+    snap_u(mut out, fb.glyph_layers.to_u64())
+    out.push_byte(10u8)
+
+    for q in fb.quads {
+        snap_record(mut out, cp, "draw", "quad")
+        snap_f4(mut out, q.rect)
+        snap_f4(mut out, q.clip)
+        snap_u(mut out, q.kind.to_u64())
+        let indexed = (q.flags & ui.engine.QUAD_CLIP_INDEX) != 0u32
+        snap_u(mut out, (if indexed { q.flags & 0xFFFFu32 } else { q.flags }).to_u64())
+        if indexed { snap_clip(mut out, fb.clips, q.flags >> 16u32) }
+        for lanes in [q.radii, q.border, q.fill, q.second_ink, q.shadow] { snap_h4(mut out, lanes) }
+        out.push_byte(10u8)
+    }
+    for t in fb.tris {
+        snap_record(mut out, cp, "draw", "tri")
+        for lanes in [t.a, t.b, t.c] { snap_f2(mut out, lanes) }
+        for lanes in [t.ink_a, t.ink_b, t.ink_c] { snap_h4(mut out, lanes) }
+        let meta = std.simd.u32x4.to_array(t.meta)
+        snap_clip(mut out, fb.clips, meta[0])
+        for i in 1..4u64 { snap_u(mut out, meta[i].to_u64()) }
+        out.push_byte(10u8)
+    }
+    for r in fb.icons {
+        snap_record(mut out, cp, "draw", "icon")
+        snap_f4(mut out, r.rect)
+        snap_run_clip(mut out, fb.clips, r.clip, (r.kind & ui.engine.ICON_CLIP_INDEX) != 0u8)
+        snap_u(mut out, r.size_milli.to_u64())
+        snap_u(mut out, r.kind.to_u64())
+        snap_u(mut out, r.weight.to_u64())
+        for value in r.rgba { snap_u(mut out, value.to_u64()) }
+        snap_text(mut out, text, r.byte_off, r.byte_len)
+        out.push_byte(10u8)
+    }
+    for r in fb.runs {
+        snap_record(mut out, cp, "draw", "text")
+        snap_f4(mut out, r.rect)
+        snap_run_clip(mut out, fb.clips, r.clip, (r.align & ui.engine.RUN_CLIP_INDEX) != 0u8)
+        snap_u(mut out, r.size_milli.to_u64())
+        snap_u(mut out, r.face.to_u64())
+        snap_u(mut out, r.align.to_u64())
+        for value in r.rgba { snap_u(mut out, value.to_u64()) }
+        snap_f2(mut out, r.shift)
+        snap_f(mut out, r.loose)
+        snap_f(mut out, r.fade_y)
+        snap_text(mut out, text, r.byte_off, r.byte_len)
+        out.push_byte(10u8)
+    }
+    for g in fb.glyphs {
+        // Explicit GlyphInst atlas coordinates are part of this ABI. Desktop text
+        // shaping happens later in the OS shell: compare the submitted TextRuns.
+        snap_record(mut out, cp, "draw", "glyph")
+        snap_f2(mut out, g.pos)
+        snap_h4(mut out, g.color)
+        for lanes in [g.size, g.uv_pos, g.uv_size] { snap_h2(mut out, lanes) }
+        let slot = g.clip_ix & 0xFFFFu32
+        snap_clip(mut out, fb.clips, if slot == 0xFFFFu32 { ui.engine.NO_CLIP } else { slot })
+        snap_u(mut out, (g.clip_ix >> 16u32).to_u64())
+        out.push_byte(10u8)
+    }
+    for s in fb.strokes {
+        snap_record(mut out, cp, "draw", "stroke")
+        snap_f4(mut out, s.ctrl)
+        snap_f4(mut out, s.end_w)
+        snap_h4(mut out, s.arc)
+        snap_h4(mut out, s.ink)
+        let meta = std.simd.u32x4.to_array(s.meta)
+        snap_clip(mut out, fb.clips, meta[0])
+        for i in 1..4u64 { snap_u(mut out, meta[i].to_u64()) }
+        out.push_byte(10u8)
+    }
+    for im in fb.images {
+        snap_record(mut out, cp, "draw", "image")
+        for lanes in [im.rect, im.clip, im.uv] { snap_f4(mut out, lanes) }
+        snap_h4(mut out, im.tint)
+        snap_u(mut out, im.image.to_u64())
+        let indexed = (im.flags & ui.engine.IMAGE_CLIP_INDEX) != 0u32
+        snap_u(mut out, (if indexed { im.flags & 0xFFFFu32 } else { im.flags }).to_u64())
+        if indexed { snap_clip(mut out, fb.clips, im.flags >> 16u32) }
+        out.push_byte(10u8)
+    }
+}
+
+fn snap_focus(mut out: std.bytes.Bytes, focus: Option<ui.Id>) {
+    if focus is .Some(id) { snap_u(mut out, id.bits) } else { snap_word(mut out, "none") }
+}
+
+fn snap_ax_fields(mut out: std.bytes.Bytes, n: ui.engine.A11yNode) {
+    snap_u(mut out, n.id)
+    snap_u(mut out, n.parent)
+    snap_box(mut out, n.x, n.y, n.w, n.h)
+    snap_u(mut out, n.pos_in_set.to_u64())
+    snap_u(mut out, n.set_size.to_u64())
+    snap_u(mut out, n.role.to_u64())
+    snap_u(mut out, n.flags.to_u64())
+}

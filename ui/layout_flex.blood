@@ -1,0 +1,273 @@
+// Distribution math adapted from Blood v0.0.19 pkg/ui/slab/layout.blood.
+// MIT License
+//
+// Copyright (c) 2026 Anomaly
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+namespace clots
+
+fn more(a: f32, b: f32) -> f32 {
+    let sa = ui.nonneg_f32(a)
+    let sb = ui.nonneg_f32(b)
+    if sb > sa { sb } else { sa }
+}
+
+fn pad_x(p: ui.Insets) -> f32 { ui.nonneg_f32(p.left) + ui.nonneg_f32(p.right) }
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+fn pad_y(p: ui.Insets) -> f32 { ui.nonneg_f32(p.top) + ui.nonneg_f32(p.bottom) }
+
+fn effective_bounds_axis(b: ui.Box, horizontal: bool) -> (f32, f32) {
+    let lo = ui.nonneg_f32(if horizontal { b.min_w } else { b.min_h })
+    let hi = ui.nonneg_f32(if horizontal { b.max_w } else { b.max_h })
+    (lo, if hi > 0.0 && lo > hi { lo } else { hi })
+}
+
+@inline(always)
+@budget(max_heap_allocs: 0)
+fn bound(b: ui.Box, val: f32, horizontal: bool) -> f32 {
+    let v = ui.nonneg_f32(val)
+    let (lo, hi) = effective_bounds_axis(b, horizontal)
+    let capped = if hi > 0.0 && v > hi { hi } else { v }
+    if lo > 0.0 && capped < lo { lo } else { capped }
+}
+
+fn justify_offsets(justify: ui.Justify, inner: f32, used: f32, count: u64) -> (f32, f32) {
+    if count == 0u64 || !std.f32.is_finite(inner) || !std.f32.is_finite(used) {
+        return (0.0, 0.0)
+    }
+    let slack = inner - used
+    if !std.f32.is_finite(slack) || slack == 0.0 { return (0.0, 0.0) }
+    match justify {
+        ui.Justify.Start => (0.0, 0.0)
+        ui.Justify.Center => (slack * 0.5, 0.0)
+        ui.Justify.End => (slack, 0.0)
+        ui.Justify.SpaceBetween => if slack > 0.0 && count > 1u64 { (0.0, slack / (count - 1u64).to_f32()) } else { (0.0, 0.0) }
+        ui.Justify.SpaceAround => if slack > 0.0 {
+            let step = slack / count.to_f32()
+            (step * 0.5, step)
+        } else {
+            (0.0, 0.0)
+        }
+        ui.Justify.SpaceEvenly => if slack > 0.0 {
+            let step = slack / (count + 1u64).to_f32()
+            (step, step)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+}
+
+fn bounded_fill_share(l: Layout, r: Records, i: u64, budget: f32, horizontal: bool, fills: u64) -> f32 {
+    if fills == 0u64 || !(budget > 0.0) { return 0.0 }
+    if fills == 1u64 { return budget }
+    let budget64 = budget.to_f64()
+    let sum_lo: f64 = 0.0
+    let sum_hi: f64 = 0.0
+    let max_hi: f32 = 0.0
+    let any_unbounded = false
+    loop (s: u32 = r.nodes[i].first.slot) {
+        if s == 0 { break () }
+        let j = li(s)
+        if (if horizontal { l.cells[j].width } else { l.cells[j].height }) is ui.Sizing.Fill {
+            let (lo, hi) = effective_bounds_axis(r.nodes[j].box, horizontal)
+            sum_lo = sum_lo + lo.to_f64()
+            if hi > 0.0 {
+                sum_hi = sum_hi + hi.to_f64()
+                if hi > max_hi { max_hi = hi }
+            } else {
+                any_unbounded = true
+            }
+        }
+        continue(r.nodes[j].next.slot)
+    }
+    if sum_lo >= budget64 { return 0.0 }
+    if !any_unbounded && sum_hi <= budget64 { return max_hi }
+    let t_lo: f64 = 0.0
+    let t_hi: f64 = budget64
+    let t: f64 = budget64 / fills.to_f64()
+    for _ in 0..64u64 {
+        let fixed_sum: f64 = 0.0
+        let free_count: f64 = 0.0
+        loop (s: u32 = r.nodes[i].first.slot) {
+            if s == 0 { break () }
+            let j = li(s)
+            if (if horizontal { l.cells[j].width } else { l.cells[j].height }) is ui.Sizing.Fill {
+                let (lo, hi) = effective_bounds_axis(r.nodes[j].box, horizontal)
+                let lo64 = lo.to_f64()
+                let hi64 = hi.to_f64()
+                if lo > 0.0 && t < lo64 {
+                    fixed_sum = fixed_sum + lo64
+                } else if hi > 0.0 && t > hi64 {
+                    fixed_sum = fixed_sum + hi64
+                } else {
+                    free_count = free_count + 1.0
+                }
+            }
+            continue(r.nodes[j].next.slot)
+        }
+        let total = fixed_sum + free_count * t
+        if total == budget64 { return t.to_f32() }
+        if total < budget64 { t_lo = t } else { t_hi = t }
+        let next_t = if free_count > 0.0 { (budget64 - fixed_sum) / free_count } else { (t_lo + t_hi) * 0.5 }
+        if free_count > 0.0 && next_t == t { return t.to_f32() }
+        let cand = if next_t > t_lo && next_t < t_hi { next_t } else { (t_lo + t_hi) * 0.5 }
+        if cand == t { return cand.to_f32() }
+        t = cand
+    }
+    ((t_lo + t_hi) * 0.5).to_f32()
+}
+
+fn across_len(l: ui.Sizing, room: f32, nat: f32) -> f32 {
+    match l {
+        ui.Sizing.Fill => room
+        ui.Sizing.Fixed { pt } => ui.nonneg_f32(pt)
+        ui.Sizing.Hug => if nat < room { ui.nonneg_f32(nat) } else { room }
+    }
+}
+
+fn row_hug_cap(l: Layout, r: Records, i: u64, available: f32, hugs: u64) -> f32 {
+    let rem_room = available
+    let rem_hugs = hugs
+    let floor: f32 = -1.0
+    loop {
+        if rem_hugs == 0u64 { break available }
+        let share = rem_room / rem_hugs.to_f32()
+        let small_sum: f32 = 0.0
+        let small_count: u64 = 0u64
+        loop (s: u32 = r.nodes[i].first.slot) {
+            if s == 0 { break () } else {
+                let j = li(s)
+                if l.cells[j].width is ui.Sizing.Hug {
+                    let w = l.boxes[j].natural.w
+                    if w > floor && w <= share {
+                        small_sum = small_sum + w
+                        small_count = small_count + 1u64
+                    }
+                }
+                continue(r.nodes[j].next.slot)
+            }
+        }
+        if small_count == 0u64 { break if share > floor { share } else { floor } }
+        rem_room = ui.nonneg_f32(rem_room - small_sum)
+        rem_hugs = rem_hugs - small_count
+        floor = share
+    }
+}
+
+
+fn layout_gaps(gap: f32, count: u64) -> f32 {
+    if count > 1 { gap * (count - 1).to_f32() } else { 0.0 }
+}
+
+fn clamp_width(r: Records, i: u64, value: f32) -> f32 { bound(r.nodes[i].box, value, true) }
+
+fn layout_row(mut l: Layout, r: Records, i: u64, x0: f32, inner_w: f32, unnarrowed: bool) {
+    let fixed_total: f32 = 0.0
+    let hug_wanted: f32 = 0.0
+    let fill_nat: f32 = 0.0
+    let fills_equal = true
+    let fill_bounded = false
+    let hugs: u64 = 0
+    let fills: u64 = 0
+    let count: u64 = 0
+    loop (s: u32 = r.nodes[i].first.slot) {
+        if s == 0 { break () } else {
+            let j = li(s)
+            match l.cells[j].width {
+                ui.Sizing.Fill => {
+                    let w = l.boxes[j].natural.w
+                    if fills == 0u64 { fill_nat = w }
+                    else if w != fill_nat { fills_equal = false }
+                    let (lo, hi) = effective_bounds_axis(r.nodes[j].box, true)
+                    if lo > 0.0 || hi > 0.0 { fill_bounded = true }
+                    fills = fills + 1
+                }
+                ui.Sizing.Fixed { pt } => fixed_total = fixed_total + clamp_width(r, j, pt)
+                ui.Sizing.Hug => {
+                    hug_wanted = hug_wanted + l.boxes[j].natural.w
+                    hugs = hugs + 1
+                }
+            }
+            count = count + 1
+            continue(r.nodes[j].next.slot)
+        }
+    }
+    let gap = ui.nonneg_f32(r.nodes[i].box.gap)
+    let gap_total = layout_gaps(gap, count)
+    let available = ui.nonneg_f32(inner_w - fixed_total - gap_total)
+    let hugs_fit = unnarrowed || hug_wanted <= available
+    let hug_total = if hug_wanted < available { hug_wanted } else { available }
+    let hug_cap = if !hugs_fit && hugs > 1u64 {
+        row_hug_cap(l, r, i, hug_total, hugs)
+    } else { hug_total }
+    let left_for_fills = ui.nonneg_f32(available - hug_total)
+    let share: f32 = if fills > 0 {
+        let raw = if fill_bounded {
+            bounded_fill_share(l, r, i, left_for_fills, true, fills)
+        } else {
+            left_for_fills / fills.to_f32()
+        }
+        if unnarrowed && fills_equal { more(raw, fill_nat) } else { raw }
+    } else { 0.0 }
+    let hug_left = hug_total
+    let x = x0
+    let used_children: f32 = 0.0
+    loop (s: u32 = r.nodes[i].first.slot) {
+        if s == 0 { break () } else {
+            let j = li(s)
+            let w = match l.cells[j].width {
+                ui.Sizing.Fill => clamp_width(r, j, share)
+                ui.Sizing.Fixed { pt } => clamp_width(r, j, pt)
+                ui.Sizing.Hug => {
+                    let want = l.boxes[j].natural.w
+                    if hugs_fit { want } else {
+                        let capped = if want < hug_cap { want } else { hug_cap }
+                        let raw_got = if capped < hug_left { capped } else { hug_left }
+                        let got = clamp_width(r, j, raw_got)
+                        hug_left = ui.nonneg_f32(hug_left - got)
+                        got
+                    }
+                }
+            }
+            layout_place(mut l, j)
+            l.cells[j].target.x = x
+            l.cells[j].target.w = w
+            used_children = used_children + w
+            x = x + w + gap
+            continue(r.nodes[j].next.slot)
+        }
+    }
+    let justify = r.nodes[i].box.justify
+    if !(justify is ui.Justify.Start) && count > 0u64 {
+        let (lead, extra_gap) = justify_offsets(justify, inner_w, used_children + gap_total, count)
+        if lead != 0.0 || extra_gap > 0.0 {
+            let step_gap = gap + extra_gap
+            let jx = x0 + lead
+            loop (s: u32 = r.nodes[i].first.slot) {
+                if s == 0 { break () }
+                let j = li(s)
+                l.cells[j].target.x = jx
+                jx = jx + l.cells[j].target.w + step_gap
+                continue(r.nodes[j].next.slot)
+            }
+        }
+    }
+}

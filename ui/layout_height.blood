@@ -1,0 +1,365 @@
+namespace clots
+
+fn cross_h(l: Layout, r: Records, j: u64, room: f32) -> f32 {
+    bound(r.nodes[j].box, across_len(l.cells[j].height, room, l.boxes[j].natural.h), false)
+}
+
+priv fn main_h(l: Layout, r: Records, j: u64, share: f32) -> f32 {
+    bound(r.nodes[j].box, if l.cells[j].height is .Fill { share } else { l.boxes[j].natural.h }, false)
+}
+
+priv fn grid_band(l: Layout, r: Records, start: u32, cols: u32) -> (f32, u32) {
+    let s = start
+    let h: f32 = 0.0
+    let k: u32 = 0
+    while s != 0 && k < cols {
+        let j = li(s)
+        h = more(h, l.boxes[j].natural.h)
+        s = r.nodes[j].next.slot
+        k += 1
+    }
+    (h, s)
+}
+
+// Compute only the quantities the caller needs. In particular a scroll's
+// first non-fill child resolves its baseline without visiting later rows.
+priv fn column_share(l: Layout, r: Records, i: u64, room: f32) -> f32 {
+    let s = r.nodes[i].first.slot
+    let used: f32 = 0.0
+    let n: u64 = 0
+    let fills: u64 = 0
+    let bounded = false
+    while s != 0 {
+        let j = li(s)
+        if l.cells[j].height is .Fill {
+            let (lo, hi) = effective_bounds_axis(r.nodes[j].box, false)
+            if lo > 0.0 || hi > 0.0 { bounded = true }
+            fills += 1
+        } else { used += l.boxes[j].natural.h }
+        n += 1
+        s = r.nodes[j].next.slot
+    }
+    let left = room - used - layout_gaps(ui.nonneg_f32(r.nodes[i].box.gap), n)
+    if fills == 0 || !(left > 0.0) { return 0.0 }
+    if bounded { bounded_fill_share(l, r, i, left, false, fills) } else { left / fills.to_f32() }
+}
+
+priv fn column_offsets(l: Layout, r: Records, i: u64, room: f32, share: f32) -> (f32, f32) {
+    let justify = r.nodes[i].box.justify
+    if justify is .Start || r.nodes[i].kind is .Scroll { return (0.0, 0.0) }
+    let s = r.nodes[i].first.slot
+    let used: f32 = 0.0
+    let count: u64 = 0
+    while s != 0 {
+        let j = li(s)
+        used += main_h(l, r, j, share)
+        count += 1
+        s = r.nodes[j].next.slot
+    }
+    justify_offsets(justify, room, used + layout_gaps(ui.nonneg_f32(r.nodes[i].box.gap), count), count)
+}
+
+// Baseline is a function of the allocated height, not just the line ascent.
+// Only the natural-height value is cached; a fixed ancestor can still change
+// its baseline as descendants reflow.
+fn base_at(l: Layout, r: Records, i: u64, h: f32, cached: bool) -> f32 {
+    let kind = r.nodes[i].kind
+    let pad = l.cells[i].pad
+    let pt = ui.nonneg_f32(pad.top)
+    let inner = ui.nonneg_f32(h - pad_y(pad))
+    let base = l.boxes[i].baseline
+    if kind is .Text | .Button {
+        let cap = l.cells[i].cap
+        let line = l.cells[i].line_h
+        if cap == 0.0 && line == 0.0 { return base }
+        let tr = if kind is .Button { ui.engine.button_text_rect(ui.Rect.new(0.0, 0.0, 0.0, h), pad) }
+            else { ui.Rect.new(0.0, pt, 0.0, inner) }
+        if cap > 0.0 { return tr.y + (tr.h + cap) * 0.5 }
+        let size = l.cells[i].font.effective_pt()
+        let single = (size > 0.0 && tr.h <= size * 2.2) || (l.cells[i].trim && !(kind is .Button && r.nodes[i].action is .Field))
+        return if single { base + (tr.h - line) * 0.5 } else { base }
+    }
+    let first = r.nodes[i].first.slot
+    if first == 0 || (cached && h == l.boxes[i].natural.h) { return base }
+    let j = li(first)
+    if kind is .Row(align) {
+        if align == ui.Align.Baseline {
+            let (up, down) = baseline_extents(l, r, i, .Some(inner))
+            let group = up + down
+            let extra: f32 = if group < inner && l.cells[i].height is .Fixed(_) { (inner - group) * 0.5 } else { 0.0 }
+            return pt + up + extra
+        }
+        let ch = cross_h(l, r, j, inner)
+        let off: f32 = match align { .Center => (inner - ch) / 2.0, .End => inner - ch, _ => 0.0 }
+        return base_at(l, r, j, ch, true) + pt + off
+    }
+    if kind is .Stack { return pt + base_at(l, r, j, cross_h(l, r, j, inner), true) }
+    if kind is .Grid { at: _, cols } {
+        let (share, _) = grid_band(l, r, first, cols)
+        return pt + base_at(l, r, j, main_h(l, r, j, share), true)
+    }
+    let scroll = kind is .Scroll
+    let (start, vh) = ui.engine.inset_span(0.0, h, if scroll { l.cells[i].border } else { 0.0 })
+    let room = ui.nonneg_f32(vh - pad_y(pad))
+    let share = if l.cells[j].height is .Fill || (!scroll && !(r.nodes[i].box.justify is .Start)) { column_share(l, r, i, room) } else { 0.0 }
+    let (lead, _) = column_offsets(l, r, i, room, share)
+    start + pt + lead + base_at(l, r, j, main_h(l, r, j, share), true)
+}
+
+priv fn baseline_extents(l: Layout, r: Records, i: u64, assigned: Option<f32>) -> (f32, f32) {
+    let up: f32 = 0.0
+    let down: f32 = 0.0
+    let s = r.nodes[i].first.slot
+    while s != 0 {
+        let j = li(s)
+        let h = if assigned is .Some(room) { cross_h(l, r, j, room) } else { l.boxes[j].natural.h }
+        let b = base_at(l, r, j, h, true)
+        up = more(up, b)
+        down = more(down, h - b)
+        s = r.nodes[j].next.slot
+    }
+    (up, down)
+}
+
+priv fn child_height(l: Layout, r: Records, i: u64) -> f32 {
+    if l.cells[i].sparse { return l.runs[li(r.nodes[i].order)].content }
+    let kind = r.nodes[i].kind
+    if kind is .Scroll {
+        for site in l.windows {
+            if site.parent == r.nodes[i].id { return site.range.content }
+        }
+    }
+    if kind is .Row(a) && a == ui.Align.Baseline {
+        let (up, down) = baseline_extents(l, r, i, .None)
+        return up + down
+    }
+    let s = r.nodes[i].first.slot
+    let n: u64 = 0
+    let h: f32 = 0.0
+    let side = kind is .Stack | .Row(_)
+    while s != 0 {
+        if kind is .Grid { at: _, cols } {
+            let (band, next) = grid_band(l, r, s, cols)
+            h += band
+            s = next
+        } else {
+            let j = li(s)
+            h = if side { more(h, l.boxes[j].natural.h) } else { h + l.boxes[j].natural.h }
+            s = r.nodes[j].next.slot
+        }
+        n += 1
+    }
+    if side { h } else { h + layout_gaps(ui.nonneg_f32(r.nodes[i].box.gap), n) }
+}
+
+fn layout_fit_h(mut l: Layout, r: Records, i: u64) {
+    let kind = r.nodes[i].kind
+    if kind is .Text | .Button | .Spacer | .Icon | .Surface(_) { return }
+    let pad = l.cells[i].pad
+    let b = r.nodes[i].box
+    let content = if b.h is .Fixed(_) { 0.0 } else { child_height(l, r, i) + pad_y(pad) }
+    let h = bound(b, fixed_content(b.h, content), false)
+    l.boxes[i].natural.h = h
+    l.boxes[i].baseline = if r.nodes[i].first.slot == 0 { ui.nonneg_f32(pad.top) } else { base_at(l, r, i, h, false) }
+}
+
+priv fn layout_column(mut l: Layout, r: Records, i: u64, top: f32, room: f32) -> bool {
+    let order = r.nodes[i].order
+    let scroll = r.nodes[i].kind is .Scroll
+    let gap = ui.nonneg_f32(r.nodes[i].box.gap)
+    if order.to_u64() > r.orders.len() { return false }
+    if l.cells[i].sparse {
+        if layout_place_runs(mut l, r, i, top) { return true }
+        l.cells[i].sparse = false
+    }
+    let share = column_share(l, r, i, room)
+    let (lead, extra) = column_offsets(l, r, i, room, share)
+    l.cells[i].lead = lead
+    l.cells[i].step = gap + extra
+    let y = top + lead
+    let s = r.nodes[i].first.slot
+    let total: f32 = 0.0
+    let n: u64 = 0
+    let reason = LayoutFallback.None
+    if !(scroll || r.nodes[i].box.justify is .Start) { reason = .Justify }
+    if l.cells[i].dynamic { reason = .NestedOrder }
+    let scale = layout_scale(1.0, gap)
+    let fold = y
+    if order != 0 && l.cells[i].dynamic {
+        let origin = l.cells[i].fold_y
+        let (start, _) = ui.engine.inset_span(origin, l.cells[i].target.h, if scroll { l.cells[i].border } else { 0.0 })
+        fold = start + ui.nonneg_f32(l.cells[i].pad.top) + lead
+    }
+    let prior = 0u32
+    let runs = 0u64
+    while s != 0 {
+        let j = li(s)
+        let h = main_h(l, r, j, share)
+        if order != 0 { scale = layout_scale(scale, h) }
+        let inst = r.nodes[j].instance
+        if inst.slot == 0 || inst.slot.to_u64() > r.instances.len() || r.instances[li(inst.slot)].id != inst { return false }
+        let run = layout_run_id(r, i, j)
+        let row = run != 0
+        if row {
+            let owner = li(inst.slot)
+            if r.instances[owner].id != inst || r.instances[owner].roots.len() != 1 { return false }
+            if prior != run {
+                l.runs[li(run)].origin = y
+                runs += 1
+            }
+            if l.cells[j].ordered_below { reason = .NestedOrder }
+            l.cells[j].fold_y = fold
+        }
+        prior = run
+        if l.cells[j].height is .Fill { reason = .FillHeight }
+        layout_place(mut l, j)
+        l.cells[j].row = row
+        l.cells[j].run = run
+        l.cells[j].target.h = h
+        l.cells[j].target.y = if row { top } else { y }
+        fold = fold + h + (gap + extra)
+        total += h
+        y = y + h + (gap + extra)
+        n += 1
+        s = r.nodes[j].next.slot
+    }
+    if order != 0 {
+        let content = total + layout_gaps(gap, n)
+        l.runs[li(order)].scale = scale
+        l.runs[li(order)].content = content
+        if top < 0.0 || !layout_exact(layout_scale(scale, top), top + content) { reason = .Rounding }
+        if !(reason is .None) || !l.cells[i].fresh {
+            l.fallback_runs += runs
+            if runs != 0 { l.fallback_reason = if reason is .None { .Redistribution } else { reason } }
+        }
+    }
+    l.cells[i].integral = order != 0 && reason is .None
+    l.cells[i].independent = l.cells[i].integral
+    if scroll {
+        let content = total + layout_gaps(gap, n) + pad_y(l.cells[i].pad)
+        l.boxes[i].content.h = content
+        let vh = l.boxes[i].viewport.h
+        l.boxes[i].max_scroll = if vh > 0.0 { ui.nonneg_f32(content - vh) } else { 0.0 }
+    }
+    true
+}
+
+fn layout_grow_h(mut l: Layout, r: Records, i: u64) -> bool {
+    let kind = r.nodes[i].kind
+    let at = l.cells[i].target
+    let pad = l.cells[i].pad
+    let pt = at.y + ui.nonneg_f32(pad.top)
+    let inner = ui.nonneg_f32(at.h - pad_y(pad))
+    if kind is .Scroll {
+        let (top, vh) = ui.engine.inset_span(at.y, at.h, l.cells[i].border)
+        let (_, vw) = ui.engine.inset_span(0.0, at.w, l.cells[i].border)
+        l.boxes[i].viewport = ui.Size { w: vw, h: if vw > 0.0 { vh } else { 0.0 } }
+        l.boxes[i].content.w = vw
+        for site in l.windows {
+            if site.parent == r.nodes[i].id {
+                return layout_window_column(mut l, r, i, top + ui.nonneg_f32(pad.top), site.range.content)
+            }
+        }
+        return layout_column(mut l, r, i, top + ui.nonneg_f32(pad.top), ui.nonneg_f32(vh - pad_y(pad)))
+    }
+    if kind is .Col(_) { return layout_column(mut l, r, i, pt, inner) }
+    // A horizontal flex group or grid couples sibling widths/track heights.
+    // The vertical order index cannot stand in for that distribution. Keep
+    // reporting the physical row heights, but never add a vertical prefix.
+    if r.nodes[i].order != 0 {
+        let prev = 0u32
+        let slot = r.nodes[i].first.slot
+        while slot != 0 {
+            let j = li(slot)
+            let run = layout_run_id(r, i, j)
+            if run != 0 && run != prev {
+                l.fallback_runs += 1
+                l.fallback_reason = .CoupledAxes
+            }
+            l.cells[j].run = run
+            l.cells[j].row = false
+            prev = run
+            slot = r.nodes[j].next.slot
+        }
+    }
+    let s = r.nodes[i].first.slot
+    if kind is .Grid { at: _, cols } {
+        let y = pt
+        while s != 0 {
+            let (band, next) = grid_band(l, r, s, cols)
+            while s != next {
+                let j = li(s)
+                layout_place(mut l, j)
+                l.cells[j].target.y = y
+                l.cells[j].target.h = main_h(l, r, j, band)
+                s = r.nodes[j].next.slot
+            }
+            y = y + band + ui.nonneg_f32(r.nodes[i].box.gap)
+        }
+    } else {
+        let align = if kind is .Row(a) { a } else { ui.Align.Start }
+        let base = if align == ui.Align.Baseline { base_at(l, r, i, at.h, false) } else { 0.0 }
+        while s != 0 {
+            let j = li(s)
+            let h = cross_h(l, r, j, inner)
+            layout_place(mut l, j)
+            l.cells[j].target.h = h
+            l.cells[j].target.y = match align {
+                .Start => pt
+                .Center => pt + (inner - h) / 2.0
+                .End => pt + inner - h
+                .Baseline => at.y + base - base_at(l, r, j, h, true)
+            }
+            s = r.nodes[j].next.slot
+        }
+    }
+    true
+}
+
+// Only for translated descendants of ordered rows. Reuse assigned lengths,
+// not natural sizes, and replay stock's groupings from the actual parent y.
+// No probes, rank lookups or geometry writes. Ordered roots use fold_y;
+// this handles ordinary translated children within a row.
+fn layout_replay_y(l: Layout, r: Records, p: u64, i: u64, origin: f32) -> f32 {
+    let at = l.cells[p].target
+    let h = l.cells[i].target.h
+    let pad = l.cells[p].pad
+    let top = origin + ui.nonneg_f32(pad.top)
+    let inner = ui.nonneg_f32(at.h - pad_y(pad))
+    let kind = r.nodes[p].kind
+    if kind is .Stack { return top }
+    if kind is .Row(align) {
+        return match align {
+            .Start => top
+            .Center => top + (inner - h) / 2.0
+            .End => top + inner - h
+            .Baseline => origin + base_at(l, r, p, at.h, false) - base_at(l, r, i, h, true)
+        }
+    }
+    let s = r.nodes[p].first.slot
+    if kind is .Grid { at: _, cols } {
+        let y = top
+        while s != 0 {
+            let (band, next) = grid_band(l, r, s, cols)
+            while s != next {
+                if li(s) == i { return y }
+                s = r.nodes[li(s)].next.slot
+            }
+            y = y + band + ui.nonneg_f32(r.nodes[p].box.gap)
+        }
+    }
+    let y = top
+    if kind is .Scroll {
+        let (start, _) = ui.engine.inset_span(origin, at.h, l.cells[p].border)
+        y = start + ui.nonneg_f32(pad.top)
+    }
+    y += l.cells[p].lead
+    while s != 0 {
+        let j = li(s)
+        if j == i { return y }
+        y = y + l.cells[j].target.h + l.cells[p].step
+        s = r.nodes[j].next.slot
+    }
+    assert false
+    0.0
+}

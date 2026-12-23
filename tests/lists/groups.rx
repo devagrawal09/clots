@@ -1,0 +1,18 @@
+export default component Groups() {
+  source groups := {
+    entries: [
+      { serial: -3, name: "Oak" },
+      { serial: 8, name: "Maple" },
+      { serial: 42, name: "Elm" },
+    ],
+  };
+  labels = map(groups.entries, entry => { serial: entry.serial, label: "Group: " + entry.name });
+
+  <section>
+    <b>Groups</b>
+    {for entry in labels {
+      <p><span>{entry.label}</span></p>
+    }}
+    <em>End</em>
+  </section>
+}

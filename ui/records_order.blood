@@ -1,0 +1,623 @@
+/// Implicit AVL sequence. Row slots are stable through rotations and moves;
+/// a subtree carries its size and extent, not absolute ranks or coordinates.
+/// Mutation accounting charges tree storage reads and writes; rank and seek
+/// borrow Records immutably.
+namespace clots
+
+// Every finite nonnegative f32 is an integer in units of 2^-149. A height
+// occupies at most 277 bits, and u32 row slots can add at most 32 more.
+// Keep subtree sums exact so rounding is independent of tree shape/history.
+@derive(Copy)
+priv struct RowSum { words: [u64; 5] = [0u64; 5] }
+
+priv fn row_sum_add(a: RowSum, b: RowSum) -> RowSum {
+    let out = a
+    let carry = 0u64
+    for i in 0u64..5u64 {
+        let left = out.words[i]
+        let both = std.u64.wrapping_add(left, b.words[i])
+        let result = std.u64.wrapping_add(both, carry)
+        carry = if both < left || result < both { 1u64 } else { 0u64 }
+        out.words[i] = result
+    }
+    out
+}
+
+priv fn row_sum_word(mut sum: RowSum, at: u64, value: u64) {
+    let i = at
+    let add = value
+    while add != 0u64 {
+        let old = sum.words[i]
+        let result = std.u64.wrapping_add(old, add)
+        sum.words[i] = result
+        add = if result < old { 1u64 } else { 0u64 }
+        i += 1u64
+    }
+}
+
+priv fn row_sum_height(sum: RowSum, height: f32) -> RowSum {
+    let out = sum
+    let bits = height.to_bits().to_u64()
+    let exponent = (bits >> 23u64) & 255u64
+    let fraction = bits & 0x007f_ffffu64
+    let significant = if exponent == 0u64 { fraction } else { fraction | 0x0080_0000u64 }
+    let shift = if exponent == 0u64 { 0u64 } else { exponent - 1u64 }
+    let word = shift / 64u64
+    let bit = shift % 64u64
+    row_sum_word(mut out, word, significant << bit)
+    if bit > 40u64 { row_sum_word(mut out, word + 1u64, significant >> (64u64 - bit)) }
+    out
+}
+
+priv fn row_sum_round(sum: RowSum) -> f32 {
+    let word = 4u64
+    while word > 0u64 && sum.words[word] == 0u64 { word -= 1u64 }
+    let high = sum.words[word]
+    // Zero and subnormals already use the accumulator's units.
+    if word == 0u64 && high < 0x0080_0000u64 { return std.f32.from_bits(high.to_u32()) }
+    let highest = word * 64u64 + 63u64 - std.u64.leading_zeros(high)
+    if highest > 276u64 { return std.f32.from_bits(0x7f80_0000u32) }
+
+    let shift = highest - 23u64
+    let at = shift / 64u64
+    let bit = shift % 64u64
+    let significant = sum.words[at] >> bit
+    if bit != 0u64 && at < 4u64 { significant = significant | (sum.words[at + 1u64] << (64u64 - bit)) }
+    significant = significant & 0x00ff_ffffu64
+    let exponent = highest - 22u64
+    if shift != 0u64 {
+        let guard_at = (shift - 1u64) / 64u64
+        let guard_bit = (shift - 1u64) % 64u64
+        let guard = 1u64 << guard_bit
+        let guard_word = sum.words[guard_at]
+        if (guard_word & guard) != 0u64 {
+            let sticky = (guard_word & (guard - 1u64)) != 0u64
+            for i in 0u64..guard_at { sticky = sticky || sum.words[i] != 0u64 }
+            if sticky || (significant & 1u64) != 0u64 { significant += 1u64 }
+        }
+    }
+    if significant == 0x0100_0000u64 {
+        significant = 0x0080_0000u64
+        exponent += 1u64
+    }
+    if exponent == 255u64 { return std.f32.from_bits(0x7f80_0000u32) }
+    std.f32.from_bits(((exponent << 23u64) | (significant & 0x007f_ffffu64)).to_u32())
+}
+
+@derive(Copy)
+priv struct RowTreeNode {
+    instance: Inst = Inst {}
+    parent: u32 = 0
+    left: u32 = 0
+    right: u32 = 0
+    level: u32 = 0
+    count: u64 = 0
+    extent: RowSum = RowSum {}
+    height: f32 = 0.0
+}
+
+priv fn row_index(slot: u32) -> u64 { slot.to_u64() - 1u64 }
+
+priv fn row_at(r: Records, slot: u32) -> RowTreeNode {
+    if slot == 0 { return RowTreeNode {} }
+    r.row_nodes[row_index(slot)]
+}
+
+priv fn row_read(mut r: Records, slot: u32) -> RowTreeNode {
+    if slot != 0 { record_tree_touch(mut r, std.mem.size_of<RowTreeNode>()) }
+    row_at(r, slot)
+}
+
+priv fn row_write(mut r: Records, slot: u32, node: RowTreeNode) {
+    record_tree_touch(mut r, std.mem.size_of<RowTreeNode>())
+    r.row_nodes[row_index(slot)] = node
+}
+
+priv fn row_parent(mut r: Records, slot: u32, parent: u32) {
+    if slot == 0 { return }
+    record_tree_touch(mut r, std.mem.size_of<u32>())
+    r.row_nodes[row_index(slot)].parent = parent
+}
+
+// Change the downward link only. Rotations/transplants set the new upward
+// links separately so a node can be moved without copying its identity.
+priv fn row_replace(mut r: Records, order: u32, parent: u32, old: u32, next: u32) {
+    record_tree_touch(mut r, 2u64 * std.mem.size_of<u32>())
+    if parent == 0 {
+        assert r.orders[row_index(order)].root == old
+        r.orders[row_index(order)].root = next
+    } else if r.row_nodes[row_index(parent)].left == old {
+        r.row_nodes[row_index(parent)].left = next
+    } else {
+        r.row_nodes[row_index(parent)].right = next
+    }
+}
+
+// Return both children along with the repaired node for the balance check.
+priv fn row_refresh(mut r: Records, slot: u32) -> (RowTreeNode, RowTreeNode, RowTreeNode) {
+    let node = row_read(mut r, slot)
+    let left = row_read(mut r, node.left)
+    let right = row_read(mut r, node.right)
+    node.level = 1u32 + if left.level > right.level { left.level } else { right.level }
+    node.count = left.count + 1u64 + right.count
+    node.extent = row_sum_height(row_sum_add(left.extent, right.extent), node.height)
+    record_tree_touch(mut r, std.mem.size_of<u32>() + std.mem.size_of<u64>() + std.mem.size_of<RowSum>())
+    r.row_nodes[row_index(slot)].level = node.level
+    r.row_nodes[row_index(slot)].count = node.count
+    r.row_nodes[row_index(slot)].extent = node.extent
+    (node, left, right)
+}
+
+priv fn row_rotate(mut r: Records, order: u32, slot: u32, leftward: bool) {
+    let lower = row_read(mut r, slot)
+    let above = if leftward { lower.right } else { lower.left }
+    let upper = row_read(mut r, above)
+    let middle = if leftward { upper.left } else { upper.right }
+
+    row_replace(mut r, order, lower.parent, slot, above)
+    row_parent(mut r, middle, slot)
+    upper.parent = lower.parent
+    lower.parent = above
+    if leftward {
+        lower.right = middle
+        upper.left = slot
+    } else {
+        lower.left = middle
+        upper.right = slot
+    }
+    row_write(mut r, slot, lower)
+    row_write(mut r, above, upper)
+    let _ = row_refresh(mut r, slot)
+    let _ = row_refresh(mut r, above)
+}
+
+priv fn row_level(mut r: Records, slot: u32) -> u32 {
+    if slot == 0 { return 0 }
+    record_tree_touch(mut r, std.mem.size_of<u32>())
+    r.row_nodes[row_index(slot)].level
+}
+
+priv fn row_publish(mut r: Records, order: u32) {
+    record_tree_touch(mut r, std.mem.size_of<u32>())
+    let root = r.orders[row_index(order)].root
+    let node = row_read(mut r, root)
+    record_tree_touch(mut r, std.mem.size_of<u64>() + std.mem.size_of<f32>())
+    r.orders[row_index(order)].count = node.count
+    r.orders[row_index(order)].extent = row_sum_round(node.extent)
+}
+
+priv fn row_repair(mut r: Records, order: u32, start: u32) {
+    let slot = start
+    while slot != 0 {
+        let (node, left, right) = row_refresh(mut r, slot)
+        if left.level > right.level + 1u32 {
+            if row_level(mut r, left.left) < row_level(mut r, left.right) {
+                row_rotate(mut r, order, node.left, true)
+            }
+            row_rotate(mut r, order, slot, false)
+        } else if right.level > left.level + 1u32 {
+            if row_level(mut r, right.right) < row_level(mut r, right.left) {
+                row_rotate(mut r, order, node.right, false)
+            }
+            row_rotate(mut r, order, slot, true)
+        }
+        // A rotation at this level changes which slot is attached to the
+        // parent, but the parent itself is unchanged.
+        slot = node.parent
+    }
+    row_publish(mut r, order)
+}
+
+priv fn row_slot(r: Records, child: Inst) -> u32 {
+    r.instances[row_index(child.slot)].block
+}
+
+priv fn row_height(r: Records, child: Inst) -> f32 {
+    let slot = row_slot(r, child)
+    if slot == 0 { return 0.0 }
+    r.row_nodes[row_index(slot)].height
+}
+
+priv fn row_alloc(mut r: Records, child: Inst, parent: u32, height: f32) -> u32 {
+    let slot = r.free_rows.try_pop() ?? 0u32
+    let leaf = RowTreeNode {
+        instance: child, parent, height, extent: row_sum_height(RowSum {}, height), level: 1u32, count: 1u64,
+    }
+    if slot == 0 {
+        record_tree_touch(mut r, std.mem.size_of<RowTreeNode>())
+        let growth = growth_bytes(r.row_nodes)
+        record_grow(mut r, growth)
+        r.row_nodes.push(leaf)
+        slot = r.row_nodes.len().to_u32()
+    } else {
+        record_tree_touch(mut r, std.mem.size_of<u32>())
+        row_write(mut r, slot, leaf)
+    }
+    r.instances[row_index(child.slot)].block = slot
+    slot
+}
+
+// The row is a fresh/detached occurrence. Attach directly at the predecessor
+// edge of `before` without first computing its rank.
+priv fn row_insert(mut r: Records, order: u32, child: Inst, before: Inst, height: f32) {
+    if record_bulk_order(r, order) { return }
+    let at = 0u32
+    let on_left = false
+    if before.slot == 0 {
+        record_tree_touch(mut r, std.mem.size_of<u32>())
+        at = r.orders[row_index(order)].root
+    } else {
+        at = row_slot(r, before)
+        let next = row_read(mut r, at).left
+        if next == 0 { on_left = true } else { at = next }
+    }
+    if !on_left {
+        while at != 0 {
+            let next = row_read(mut r, at).right
+            if next == 0 { break }
+            at = next
+        }
+    }
+
+    let slot = row_alloc(mut r, child, at, height)
+    if at == 0 {
+        row_replace(mut r, order, 0u32, 0u32, slot)
+    } else {
+        record_tree_touch(mut r, std.mem.size_of<u32>())
+        if on_left { r.row_nodes[row_index(at)].left = slot }
+        else { r.row_nodes[row_index(at)].right = slot }
+    }
+    row_repair(mut r, order, at)
+}
+
+priv fn row_remove(mut r: Records, order: u32, child: Inst) {
+    if record_bulk_order(r, order) { return }
+    let slot = row_slot(r, child)
+    let node = row_read(mut r, slot)
+    let fix = node.parent
+    if node.left == 0 || node.right == 0 {
+        let replacement = if node.left == 0 { node.right } else { node.left }
+        row_replace(mut r, order, node.parent, slot, replacement)
+        row_parent(mut r, replacement, node.parent)
+    } else {
+        // Transplant the actual successor slot, never its row payload.
+        let successor = node.right
+        let next = row_read(mut r, successor)
+        while next.left != 0 {
+            successor = next.left
+            next = row_read(mut r, successor)
+        }
+        fix = successor
+        if next.parent != slot {
+            fix = next.parent
+            row_replace(mut r, order, next.parent, successor, next.right)
+            row_parent(mut r, next.right, next.parent)
+            next.right = node.right
+            row_parent(mut r, node.right, successor)
+        }
+        next.left = node.left
+        row_parent(mut r, node.left, successor)
+        next.parent = node.parent
+        row_replace(mut r, order, node.parent, slot, successor)
+        row_write(mut r, successor, next)
+    }
+    r.instances[row_index(child.slot)].block = 0u32
+    record_tree_touch(mut r, std.mem.size_of<u32>())
+    r.free_rows.push(slot)
+    row_repair(mut r, order, fix)
+}
+
+priv fn row_recycle_subtree(mut r: Records, slot: u32) {
+    if slot == 0 { return }
+    record_tree_touch(mut r, 2u64 * std.mem.size_of<u32>())
+    let left = r.row_nodes[row_index(slot)].left
+    let right = r.row_nodes[row_index(slot)].right
+    // The recursion stack is bounded by the AVL height.
+    row_recycle_subtree(mut r, left)
+    row_recycle_subtree(mut r, right)
+    record_tree_touch(mut r, std.mem.size_of<u32>())
+    r.free_rows.push(slot)
+}
+
+/// The containing range and all its row instances are being retired.
+/// Unlike repeated removes, whole-range retirement is linear in its rows.
+priv fn row_clear(mut r: Records, order: u32) {
+    let index = row_index(order)
+    record_tree_touch(mut r, std.mem.size_of<u32>())
+    let root = r.orders[index].root
+    row_recycle_subtree(mut r, root)
+    record_tree_touch(mut r, std.mem.size_of<u32>() + std.mem.size_of<u64>() + std.mem.size_of<f32>())
+    r.orders[index].root = 0u32
+    r.orders[index].count = 0u64
+    r.orders[index].extent = 0.0
+}
+
+priv fn row_checked_slot(r: Records, range: Hole, child: Inst) -> u32 {
+    if !record_instance_live(r, child) { return 0 }
+    match r.instances[row_index(child.slot)].range {
+        .Some(actual) => if actual == range { row_slot(r, child) } else { 0u32 },
+        .None => 0u32,
+    }
+}
+
+priv fn row_dense_harvest(mut r: Records, range: Hole, slot: u32) {
+    if slot == 0 { return }
+    let node = row_read(mut r, slot)
+    row_dense_harvest(mut r, range, node.left)
+    row_dense_harvest(mut r, range, node.right)
+    inst_touch(mut r)
+    if row_checked_slot(r, range, node.instance) != slot {
+        record_tree_touch(mut r, std.mem.size_of<u32>())
+        r.free_rows.push(slot)
+    }
+}
+
+// Pick middle slots recursively. Parent links are known on descent; counts
+// and extents are known on return, so no rotations or repair walks are needed.
+priv fn row_dense_build(mut r: Records, slots: Vec<u32>, at: u64, len: u64, parent: u32) -> (u32, u32, RowSum) {
+    if len == 0 { return (0u32, 0u32, RowSum {}) }
+    let half = len / 2u64
+    let mid = at + half
+    let slot = slots[mid]
+    let (left, ll, le) = row_dense_build(mut r, slots, at, half, slot)
+    let (right, rl, re) = row_dense_build(mut r, slots, mid + 1u64, len - half - 1u64, slot)
+
+    let node = row_read(mut r, slot)
+    node.parent = parent
+    node.left = left
+    node.right = right
+    node.count = len
+    node.level = 1u32 + if ll > rl { ll } else { rl }
+    node.extent = row_sum_height(row_sum_add(le, re), node.height)
+    row_write(mut r, slot, node)
+    (slot, node.level, node.extent)
+}
+
+/// Finish a live range whose Tape splices updated sibling topology but left
+/// its old AVL links in place. Recycle obsolete slots before allocation;
+/// survivors keep their slot and height. New Tape rows start unmeasured.
+priv fn row_reconcile_dense(mut r: Records, order: u32) {
+    let index = row_index(order)
+    record_tree_touch(mut r, std.mem.size_of<Order>())
+    let old = r.orders[index]
+    let range = old.range
+    row_dense_harvest(mut r, range, old.root)
+
+    let pi = ii(range.instance)
+    let port = hi(range)
+    record_slots(mut r, 1u64, std.mem.size_of<RangeSlot>())
+    let child = r.links[pi].ports[port].first
+    let last = r.links[pi].ports[port].last
+    let slots: Vec<u32> = []
+    while child.slot != 0 {
+        inst_touch(mut r)
+        let slot = row_slot(r, child)
+        if slot == 0 {
+            inst_touch(mut r)
+            slot = row_alloc(mut r, child, 0u32, 0.0)
+        }
+        slots.push(slot)
+        if child == last { break }
+        inst_touch(mut r)
+        node_touch(mut r, 2u64)
+        let next = r.nodes[ni(record_last(r, child))].next
+        child = r.nodes[ni(next)].instance
+    }
+    let count = slots.len()
+    let (root, _, extent) = row_dense_build(mut r, slots, 0u64, count, 0u32)
+    record_tree_touch(mut r, std.mem.size_of<u32>() + std.mem.size_of<u64>() + std.mem.size_of<f32>())
+    r.orders[index].root = root
+    r.orders[index].count = count
+    r.orders[index].extent = row_sum_round(extent)
+}
+
+/// O(log rows), even for rows whose height is zero.
+pub fn Records.rank(r: Records, range: Hole, child: Inst) -> Option<RowAt> {
+    if record_order(r, range) == 0 { return .None }
+    let slot = row_checked_slot(r, range, child)
+    if slot == 0 { return .None }
+    let node = row_at(r, slot)
+    let left = row_at(r, node.left)
+    let rank = left.count
+    let top = left.extent
+    let parent = node.parent
+    while parent != 0 {
+        let ancestor = row_at(r, parent)
+        if ancestor.right == slot {
+            let prefix = row_at(r, ancestor.left)
+            rank += prefix.count + 1u64
+            top = row_sum_height(row_sum_add(top, prefix.extent), ancestor.height)
+        }
+        slot = parent
+        parent = ancestor.parent
+    }
+    .Some(RowAt { instance: child, rank, top: row_sum_round(top), height: node.height })
+}
+
+/// Half-open intervals between published prefix edges. Empty intervals
+/// (including zero-height rows) are never returned.
+pub fn Records.seek(r: Records, range: Hole, offset: f32) -> Option<RowAt> {
+    let order = record_order(r, range)
+    if order == 0 || !std.f32.is_finite(offset) || offset < 0.0 { return .None }
+    let index = r.orders[row_index(order)]
+    if offset >= index.extent { return .None }
+    let slot = index.root
+    let rank = 0u64
+    let prefix = RowSum {}
+    while slot != 0 {
+        let node = row_at(r, slot)
+        let left = row_at(r, node.left)
+        let top = row_sum_add(prefix, left.extent)
+        let start = row_sum_round(top)
+        if offset < start {
+            slot = node.left
+        } else {
+            let end = row_sum_height(top, node.height)
+            rank += left.count
+            if offset < row_sum_round(end) {
+                return .Some(RowAt { instance: node.instance, rank, top: start, height: node.height })
+            }
+            rank += 1u64
+            prefix = end
+            slot = node.right
+        }
+    }
+    .None
+}
+
+priv fn row_extent(mut r: Records, slot: u32) -> RowSum {
+    if slot == 0 { return RowSum {} }
+    record_tree_touch(mut r, std.mem.size_of<RowSum>())
+    r.row_nodes[row_index(slot)].extent
+}
+
+priv fn row_set_height(mut r: Records, slot: u32, height: f32) -> bool {
+    record_tree_touch(mut r, std.mem.size_of<f32>())
+    if r.row_nodes[row_index(slot)].height == height { return false }
+    record_tree_touch(mut r, std.mem.size_of<f32>())
+    r.row_nodes[row_index(slot)].height = height
+    true
+}
+
+priv fn row_repair_height(mut r: Records, order: u32, start: u32) {
+    let slot = start
+    while slot != 0 {
+        let node = row_read(mut r, slot)
+        let left = row_extent(mut r, node.left)
+        let right = row_extent(mut r, node.right)
+        let extent = row_sum_height(row_sum_add(left, right), node.height)
+        record_tree_touch(mut r, std.mem.size_of<RowSum>())
+        r.row_nodes[row_index(slot)].extent = extent
+        if node.parent == 0 {
+            record_tree_touch(mut r, std.mem.size_of<f32>())
+            r.orders[row_index(order)].extent = row_sum_round(extent)
+        }
+        slot = node.parent
+    }
+}
+
+pub fn Records.set_height(mut r: Records, range: Hole, child: Inst, height: f32) -> Status {
+    let order = record_order(r, range)
+    if order == 0 || !std.f32.is_finite(height) || height < 0.0 { return .Invalid }
+    let slot = row_checked_slot(r, range, child)
+    if slot == 0 { return .Invalid }
+    if row_set_height(mut r, slot, height) { row_repair_height(mut r, order, slot) }
+    .Ok
+}
+
+// Existing AVL links give a bounded-stack postorder pass; no count, link or
+// identity changes. Use the very same exact accumulator as point repair.
+priv fn row_repair_heights_dense(mut r: Records, slot: u32) -> RowSum {
+    if slot == 0 { return RowSum {} }
+    let i = row_index(slot)
+    record_tree_touch(mut r, 2u64 * std.mem.size_of<u32>() + std.mem.size_of<f32>())
+    let left = r.row_nodes[i].left
+    let right = r.row_nodes[i].right
+    let height = r.row_nodes[i].height
+    let le = row_repair_heights_dense(mut r, left)
+    let re = row_repair_heights_dense(mut r, right)
+    let extent = row_sum_height(row_sum_add(le, re), height)
+    record_tree_touch(mut r, std.mem.size_of<RowSum>())
+    r.row_nodes[i].extent = extent
+    extent
+}
+
+@derive(Copy)
+priv struct RowHeightBatch {
+    order: u32
+    remaining: u64
+    last: u64 = 0
+}
+
+@derive(Copy)
+priv struct RowHeightPending { slot: u32, prev: u64 }
+
+/// Same result as applying point updates in list order until the first
+/// invalid change (the valid prefix still takes effect). No dirty flags,
+/// Changes entries, revisions or topology are written. Repeated entries
+/// preserve point-update equality semantics, including signed zero.
+///
+/// Small batches allocate nothing. For a larger batch, each changed range
+/// gets logarithmic point repairs unless writes reach one eighth of its
+/// row count (rounded up); then one linear postorder repairs that range.
+/// No-op height checks do not contribute toward that threshold.
+///
+/// Counters accumulate, rather than reset: as with set_height, validity
+/// lookups are uncharged, while height, tree and order accesses are charged
+/// as logical tree touches/bytes. Scratch lists/indexes are not retained
+/// storage, so they do not affect growth, slots or key_reindexed.
+pub fn Records.set_heights(mut r: Records, changes: Vec<HeightChange>) -> Status {
+    if changes.len() <= 8u64 {
+        for change in changes {
+            let status = r.set_height(change.range, change.child, change.height)
+            if !(status is .Ok) { return status }
+        }
+        return .Ok
+    }
+
+    let groups: Vec<RowHeightBatch> = []
+    let by_order = Map.new<u32, u64>()
+    let pending: Vec<RowHeightPending> = []
+    let range = Hole { instance: Inst {}, local: 0u32 }
+    let order = 0u32
+    let group = 0u64
+    let status: Status = .Ok
+    // Stage point heights in input order. Track paths only until a range is
+    // dense; from then on a single traversal will see all of its final values.
+    for change in changes {
+        if order == 0 || range != change.range {
+            range = change.range
+            order = record_order(r, range)
+            group = 0u64
+        }
+        if order == 0 || !std.f32.is_finite(change.height) || change.height < 0.0 {
+            status = .Invalid
+            break
+        }
+        let slot = row_checked_slot(r, range, change.child)
+        if slot == 0 {
+            status = .Invalid
+            break
+        }
+        if !row_set_height(mut r, slot, change.height) { continue }
+        if group == 0u64 {
+            group = by_order.get_cloned(order) ?? 0u64
+            if group == 0u64 {
+                record_tree_touch(mut r, std.mem.size_of<u64>())
+                let count = r.orders[row_index(order)].count
+                groups.push(RowHeightBatch { order, remaining: (count + 7u64) / 8u64 })
+                group = groups.len()
+                by_order.insert(order, group)
+            }
+        }
+        let at = group - 1u64
+        if groups[at].remaining != 0u64 {
+            groups[at].remaining -= 1u64
+            if groups[at].remaining != 0u64 {
+                pending.push(RowHeightPending { slot, prev: groups[at].last })
+                groups[at].last = pending.len()
+            }
+        }
+    }
+
+    for batch in groups {
+        if batch.remaining == 0u64 {
+            let at = row_index(batch.order)
+            record_tree_touch(mut r, std.mem.size_of<u32>())
+            let root = r.orders[at].root
+            let extent = row_repair_heights_dense(mut r, root)
+            record_tree_touch(mut r, std.mem.size_of<f32>())
+            r.orders[at].extent = row_sum_round(extent)
+        } else {
+            // Heights are final. The last path to visit any ancestor also
+            // repairs any affected child on that path before the ancestor.
+            let at = batch.last
+            while at != 0u64 {
+                let edit = pending[at - 1u64]
+                row_repair_height(mut r, batch.order, edit.slot)
+                at = edit.prev
+            }
+        }
+    }
+    status
+}

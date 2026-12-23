@@ -1,0 +1,104 @@
+namespace tracker_stock
+
+struct Palette {
+    root: ui.Style
+    panel: ui.Style
+    plain: ui.Style
+    row: ui.Style
+    picked: ui.Style
+    button: ui.Style
+    field: ui.Style
+}
+
+fn palette(dark: bool) -> Palette {
+    let t = if dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let ink = ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR), skip_text_measure: true }
+    Palette {
+        root: ui.Style { bg: .Some(t.bg) },
+        panel: ui.Style { bg: .Some(t.border), clip_children: true },
+        plain: ink,
+        row: ui.Style { bg: .Some(t.surface) },
+        picked: ui.Style { bg: .Some(t.accent) },
+        button: ui.Style { bg: .Some(t.border), ..ink },
+        field: ui.Style { bg: .Some(t.surface), ..ink }
+    }
+}
+
+@derive(Copy)
+struct RowStyle {
+    plain: ui.StyleId
+    row: ui.StyleId
+    picked: ui.StyleId
+    button: ui.StyleId
+    wrapping: ui.StyleId
+}
+
+const TITLE_WIDTH: f32 = 150.0
+
+fn title_width(t: Tracker) -> f32 { width(t) - (WIDTH - TITLE_WIDTH) }
+
+fn wrap_font() -> ui.Font { ui.Font.sized(13.0, ui.FACE_MONO) }
+
+fn draw_issue(t: Tracker, mut v: ui.View<Msg>, id: u64, s: RowStyle) {
+    let issue = t.issues[id]
+    let owner = if issue.claim != 0 { "me" } else if issue.owner.is_empty() { "nobody" } else { issue.owner }
+    let style = if t.selected == id { s.picked } else { s.row }
+    let box = if t.wrapping { ui.Box { w: .Fixed(width(t)), h: .Hug, min_h: ROW, style } }
+        else { ui.Box.fixed(width(t), ROW).with_style(style) }
+    v.row_at("issue", id, box) { mut v =>
+        if t.wrapping { v.text_box("title", issue.title, .Fixed(title_width(t)), .Hug, s.wrapping) }
+        else { v.text_box("title", issue.title, .Fixed(title_width(t)), .Fixed(ROW), s.plain) }
+        v.on_click(.Select(id))
+        v.text_box("owner", owner, .Fixed(90.0), .Fixed(ROW), s.plain)
+        v.on_click(.Select(id))
+        v.button_box("take", "Take", .Fixed(80.0), .Fixed(ROW), s.button, .Take(id))
+        v.button_box("delete", "Delete", .Fixed(80.0), .Fixed(ROW), s.button, .Delete(id))
+        v.button_box("top", "Move to top", .Fixed(80.0), .Fixed(ROW), s.button, .Top(id))
+    }
+}
+
+fn draw_plain(t: Tracker, mut v: ui.View<Msg>, s: RowStyle, first: u64, end: u64) {
+    for i in first..end { draw_issue(t, mut v, t.visible[i], s) }
+}
+
+fn edit(move change: ui.FieldChange) -> Msg { .Edit(move change) }
+
+fn draw(t: Tracker, mut v: ui.View<Msg>) {
+    let p = palette(t.dark)
+    let wrapped = if t.wrapping { v.style(ui.Style { font: wrap_font(), skip_text_measure: false, ..p.plain }) } else { ui.StyleId.none() }
+    let s = RowStyle { plain: v.style(p.plain), row: v.style(p.row), picked: v.style(p.picked),
+        button: v.style(p.button), wrapping: wrapped }
+    let w = width(t)
+    let root = ui.Box.fixed(w, HEIGHT).with_style(v.style(p.root))
+    let feed = ui.Box.fixed(w, ROW * PAGE.to_f32()).with_style(v.style(p.panel))
+    let field = v.style(p.field)
+    v.col("root", root) { mut v =>
+        v.row("controls", ui.Box.fixed(w, 32.0)) { mut v =>
+            v.button_box("filter", if t.open { "Filter: open" } else { "Filter: all" }, .Fixed(110.0), .Fixed(32.0), s.button, .Filter)
+            v.button_box("new", "New issue", .Fixed(110.0), .Fixed(32.0), s.button, .New)
+            v.button_box("theme", if t.dark { "Light theme" } else { "Dark theme" }, .Fixed(110.0), .Fixed(32.0), s.button, .Theme)
+            v.text_box("open", "${t.unassigned} open", .Fixed(w - 330.0), .Fixed(32.0), s.plain)
+        }
+        v.row("query", ui.Box.fixed(w, 28.0)) { mut v =>
+            v.text_box("label", "Search titles", .Fixed(110.0), .Fixed(28.0), s.plain)
+            v.text_field("search", "Search titles", t.field,
+                ui.FieldSpec { w: .Fixed(w - 110.0), h: .Fixed(28.0), style: field }, edit)
+        }
+        let status = if t.status != "" { t.status } else if t.visible.is_empty() { "Nothing to triage" } else { "" }
+        v.text_box("status", status, .Fixed(w), .Fixed(24.0), s.plain)
+        if VIEWPORT {
+            let at = if t.wrapping { t.list.shown() } else {
+                let first = t.offset
+                let end = std.num.min(first + PAGE, t.visible.len())
+                ui.ListAt { first, end, anchor: first, top: 0.0, sticky: .None, count: t.visible.len() }
+            }
+            v.list("feed", feed, at) { mut v =>
+                draw_plain(t, mut v, s, at.first, at.end)
+            }
+        } else {
+            v.scroll("feed", feed) { mut v =>
+                draw_plain(t, mut v, s, 0, t.visible.len())
+            }
+        }
+    }
+}

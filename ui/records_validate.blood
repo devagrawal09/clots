@@ -1,0 +1,380 @@
+/// Validate command semantics against a sparse overlay before touching Records.
+/// The overlay shadows ownership, keys and generations, not layout or links.
+namespace clots
+
+@derive(Copy)
+priv struct PreviewInstance {
+    id: Inst = Inst {}
+    template: u32 = 0
+    key: ui.Id = ui.Id.none()
+    owner: u64 = 0
+    range: Option<Hole> = .None
+    mounted: bool = false
+    multiple_roots: bool = false
+}
+@derive(Copy)
+priv struct PreviewChild { id: Inst, next: u64 }
+@derive(Copy)
+priv struct PreviewShow { owner: Inst, child: Inst }
+@derive(Copy)
+priv struct PreviewField { owner: Inst, revision: u64 }
+@derive(Copy)
+priv struct RowWork { range: Hole, inserted: u64 = 0, removed: u64 = 0 }
+
+priv struct RecordPreview {
+    root: Inst
+    layout_refusal: LayoutRefusal = .None
+    slots: u64
+    track_keys: bool
+    mounted_nodes: u64 = 0
+    inserted_rows: u64 = 0
+    instances: Map<u32, PreviewInstance> = Map.new<u32, PreviewInstance>()
+    keys: Map<u64, bool> = Map.new<u64, bool>()
+    instance_keys: Map<u64, bool> = Map.new<u64, bool>()
+    checked_templates: Map<u32, bool> = Map.new<u32, bool>()
+    last_template: u32 = 0
+    key_scratch: Vec<u64> = []
+    head: Map<u32, u64> = Map.new<u32, u64>()
+    children: Vec<PreviewChild> = []
+    shows: Map<u64, PreviewShow> = Map.new<u64, PreviewShow>()
+    fields: Map<u64, PreviewField> = Map.new<u64, PreviewField>()
+    row_work: Vec<RowWork> = []
+    row_work_index: Map<u64, u64> = Map.new<u64, u64>()
+}
+
+priv fn preview_at(p: RecordPreview, r: Records, slot: u32) -> PreviewInstance {
+    if slot == 0 { return PreviewInstance {} }
+    let .Some(ins) = p.instances.get_cloned(slot) else {
+        if slot.to_u64() > r.instances.len() { return PreviewInstance {} }
+        let base = r.instances[slot.to_u64() - 1]
+        return PreviewInstance { id: base.id, template: base.template, key: base.key, owner: base.owner,
+            range: base.range, multiple_roots: base.roots.len() > 1 }
+    }
+    ins
+}
+priv fn preview_live(p: RecordPreview, r: Records, id: Inst) -> bool {
+    id.slot != 0 && id.generation != 0 && preview_at(p, r, id.slot).id == id
+}
+priv fn preview_lookup(p: RecordPreview, r: Records, catalog: Catalog, h: Hole) -> Option<HoleSpec> {
+    if h.local == 0 || h.instance.slot == 0 || h.instance.generation == 0 { return .None }
+    let instance = preview_at(p, r, h.instance.slot)
+    if instance.id != h.instance { return .None }
+    let t = instance.template.to_u64()
+    if t == 0 || t > catalog.templates.len() { return .None }
+    let holes = catalog.templates[t - 1].holes
+    if hi(h) >= holes.len() { .None } else { .Some(holes[hi(h)]) }
+}
+priv fn preview_address(h: Hole) -> u64 { (h.instance.slot.to_u64() << 32) | h.local.to_u64() }
+priv fn preview_key_live(p: RecordPreview, r: Records, key: u64) -> bool {
+    p.keys.get_cloned(key) ?? key_contains(r.keys, key)
+}
+priv fn preview_container(k: ui.engine.Kind) -> bool {
+    k is .Col(_) || k is .Row(_) || k is .Stack || k is .Grid { .. } || k is .Scroll || k is .List(_)
+}
+priv fn preview_token(catalog: Catalog, token: u32) -> bool {
+    token.to_u64() <= catalog.light.len() && token.to_u64() <= catalog.dark.len()
+}
+
+// Templates are immutable for the duration of validation, but the caller
+// can provide a different Catalog on the next tape. Keep the proof local.
+priv fn preview_check_template(mut p: RecordPreview, catalog: Catalog, template: u32) -> bool {
+    if p.last_template == template { return true }
+    p.last_template = template
+    if p.checked_templates.get_cloned(template) ?? false { return true }
+    let t = catalog.templates[template.to_u64() - 1]
+    let bytes = t.bytes.view_of()
+    if t.nodes.is_empty() { return false }
+    for i in 0..t.nodes.len() {
+        let s = t.nodes[i]
+        if s.parent_local.to_u64() > i || !record_span_valid(bytes, s.name) || !record_span_valid(bytes, s.label)
+            || !preview_token(catalog, s.style_token) { return false }
+        if s.parent_local != 0 {
+            let parent_kind = t.nodes[s.parent_local.to_u64() - 1].kind
+            if s.name.len == 0 || !preview_container(parent_kind) || record_zero_columns(parent_kind) { return false }
+        }
+        if s.kind is .Grid { at, cols } {
+            if at.to_u64() + cols.to_u64() > catalog.tracks.len() { return false }
+        }
+    }
+    for h in t.holes {
+        if h.node == 0 || h.node.to_u64() > t.nodes.len() { return false }
+        if h.port is .Rows || h.port is .Show {
+            if !preview_container(t.nodes[h.node.to_u64() - 1].kind) { return false }
+            if h.before_local != 0 && (h.before_local.to_u64() > t.nodes.len()
+                || t.nodes[h.before_local.to_u64() - 1].parent_local != h.node) { return false }
+        } else if h.before_local != 0 { return false }
+    }
+    p.checked_templates.insert(template, true)
+    true
+}
+
+priv fn preview_mount(mut p: RecordPreview, r: Records, catalog: Catalog,
+    id: Inst, template: u32, owner: u64, key: ui.Id) -> bool {
+    if id.slot == 0 || id.generation == 0 || key.is_none() || template == 0
+        || template.to_u64() > catalog.templates.len() || ii(id) > p.slots { return false }
+    let old = preview_at(p, r, id.slot)
+    if old.id.slot != 0 || old.id.generation == 0xffff_ffffu32 || id.generation != old.id.generation + 1 { return false }
+    if p.instance_keys.get_cloned(key.bits) ?? key_contains(r.instance_keys, key.bits) { return false }
+    if !preview_check_template(mut p, catalog, template) { return false }
+    let t = catalog.templates[template.to_u64() - 1]
+    p.mounted_nodes += t.nodes.len()
+    if r.nodes.len() + p.mounted_nodes >= 0xffff_ffffu64 { return false }
+    p.key_scratch.clear()
+    let bytes = t.bytes.view_of()
+    let multiple_roots = false
+    for i in 0..t.nodes.len() {
+        let s = t.nodes[i]
+        if i != 0 && s.parent_local == 0 { multiple_roots = true }
+        let parent = if s.parent_local == 0 { key } else { ui.Id { bits: p.key_scratch[s.parent_local.to_u64() - 1] } }
+        let node = record_key(parent, key, bytes, s.name)
+        if preview_key_live(p, r, node.bits) { return false }
+        p.keys.insert(node.bits, true)
+        p.key_scratch.push(node.bits)
+    }
+    if p.root.slot == 0 {
+        p.root = id
+        if multiple_roots { p.layout_refusal = .MultipleSceneRoots }
+    }
+    p.instance_keys.insert(key.bits, true)
+    p.instances.insert(id.slot, PreviewInstance { id, template, owner, key, mounted: true, multiple_roots })
+    if ii(id) == p.slots { p.slots = p.slots + 1 }
+    true
+}
+
+priv fn preview_belongs(p: RecordPreview, r: Records, range: Hole, child: Inst) -> bool {
+    if child.slot == 0 || child.generation == 0 { return false }
+    let instance = preview_at(p, r, child.slot)
+    instance.id == child && instance.range is .Some(x) && x == range
+}
+priv fn preview_owned_by(p: RecordPreview, r: Records, parent: Inst, child: Inst) -> bool {
+    if child.slot == 0 || child.generation == 0 { return false }
+    let instance = preview_at(p, r, child.slot)
+    instance.id == child && instance.range is .Some(x) && x.instance == parent
+}
+priv fn preview_attach(mut p: RecordPreview, r: Records, range: Hole, child: Inst, row: bool = false) -> bool {
+    if child == p.root || child.slot == 0 || child.generation == 0 { return false }
+    let v = preview_at(p, r, child.slot)
+    if v.id != child || v.range is .Some(_) { return false }
+    if row && v.multiple_roots && p.layout_refusal is .None { p.layout_refusal = .MultipleRowRoots }
+    let anc = range.instance
+    while anc.slot != 0 {
+        if anc == child { return false }
+        let .Some(parent) = preview_at(p, r, anc.slot).range else { break }
+        anc = parent.instance
+    }
+    v.range = .Some(range)
+    p.instances.insert(child.slot, v)
+    let pi = range.instance.slot
+    p.children.push(PreviewChild { id: child, next: p.head.get_cloned(pi) ?? 0 })
+    p.head.insert(pi, p.children.len())
+    true
+}
+
+priv fn preview_retire(mut p: RecordPreview, r: Records, catalog: Catalog, child: Inst) {
+    // A leaf does not allocate a one-element stack. Deeper graphs share
+    // the same worklist and still deduplicate via the preview generations.
+    let pending: Vec<Inst> = []
+    let id = child
+    while id.slot != 0 {
+        let v = preview_at(p, r, id.slot)
+        if id.generation == 0 || v.id != id {
+            id = pending.try_pop() ?? Inst {}
+            continue
+        }
+        if record_instance_live(r, id) {
+            let b = r.links[ii(id)].child_head
+            while b.slot != 0 {
+                if preview_owned_by(p, r, id, b) { pending.push(b) }
+                b = r.links[ii(b)].child_next
+            }
+        }
+        let q = p.head.get_cloned(id.slot) ?? 0
+        while q != 0 {
+            let c = p.children[q - 1]
+            if preview_owned_by(p, r, id, c.id) { pending.push(c.id) }
+            q = c.next
+        }
+        if p.track_keys {
+            if v.mounted {
+                p.key_scratch.clear()
+                let t = catalog.templates[v.template.to_u64() - 1]
+                for s in t.nodes {
+                    let parent = if s.parent_local == 0 { v.key } else { ui.Id { bits: p.key_scratch[s.parent_local.to_u64() - 1] } }
+                    let key = record_key(parent, v.key, t.bytes.view_of(), s.name).bits
+                    p.keys.insert(key, false)
+                    p.key_scratch.push(key)
+                }
+            } else {
+                for n in r.instances[ii(id)].nodes { p.keys.insert(r.nodes[ni(n)].key.bits, false) }
+            }
+            p.instance_keys.insert(v.key.bits, false)
+        }
+        p.instances.insert(id.slot, PreviewInstance { id: Inst { generation: id.generation } })
+        id = pending.try_pop() ?? Inst {}
+    }
+}
+
+priv fn preview_show(mut p: RecordPreview, r: Records, catalog: Catalog, h: Hole, child: Inst) -> bool {
+    let shadow = p.shows.get_cloned(preview_address(h))
+    let old = if shadow is .Some(x) && x.owner == h.instance { x.child }
+        else if record_range_live(r, h) { r.links[ii(h.instance)].ports[hi(h)].first }
+        else { Inst {} }
+    if old == child { return true }
+    if old.slot != 0 { preview_retire(mut p, r, catalog, old) }
+    if !(child == Inst {} || preview_attach(mut p, r, h, child)) { return false }
+    p.shows.insert(preview_address(h), PreviewShow { owner: h.instance, child })
+    true
+}
+
+priv fn preview_field(mut p: RecordPreview, r: Records, h: Hole, node: u32, revision: u64) -> bool {
+    let address = preview_address(Hole { instance: h.instance, local: node })
+    let shadow = p.fields.get_cloned(address)
+    let old = if shadow is .Some(x) && x.owner == h.instance { x.revision }
+        else if record_instance_live(r, h.instance) { r.nodes[ni(r.instances[ii(h.instance)].nodes[node.to_u64() - 1])].field_revision }
+        else { 0u64 }
+    if revision < old { return false }
+    p.fields.insert(address, PreviewField { owner: h.instance, revision })
+    true
+}
+
+priv fn preview_kind(p: RecordPreview, r: Records, catalog: Catalog, id: Inst, local: u32) -> ui.engine.Kind {
+    let t = preview_at(p, r, id.slot).template.to_u64() - 1
+    catalog.templates[t].nodes[local.to_u64() - 1].kind
+}
+
+priv const MIN_DENSE_EDITS: u64 = 64
+
+priv fn preview_row_work(mut p: RecordPreview, h: Hole, inserted: bool) {
+    // Most generated tapes run through one feed at a time, even with
+    // interleaved mounts and scalar writes.
+    let len = p.row_work.len()
+    if len != 0 && p.row_work[len - 1].range == h {
+        if inserted { p.row_work[len - 1].inserted += 1 } else { p.row_work[len - 1].removed += 1 }
+        return
+    }
+    let key = preview_address(h)
+    let slot = p.row_work_index.get_cloned(key) ?? 0
+    if slot != 0 && p.row_work[slot - 1].range == h {
+        if inserted { p.row_work[slot - 1].inserted += 1 } else { p.row_work[slot - 1].removed += 1 }
+    } else {
+        p.row_work.push(RowWork { range: h, inserted: if inserted { 1u64 } else { 0u64 },
+            removed: if inserted { 0u64 } else { 1u64 } })
+        p.row_work_index.insert(key, p.row_work.len())
+    }
+}
+
+priv struct RecordPlan {
+    revision: u64
+    layout_refusal: LayoutRefusal
+    nodes: u64
+    instances: u64
+    rows: u64
+    dense: Vec<Hole> = []
+}
+
+priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<RecordPlan> {
+    if tape.writing || tape.calls.len() < 2 || r.instances.len() != r.links.len()
+        || r.nodes.len() != r.dirty_slots.len() { return .None }
+    let .Begin { revision } = tape.calls[0] else { return .None }
+    let end = tape.calls.len() - 1
+    if revision <= r.revision || !(tape.calls[end] is .Commit) { return .None }
+    // Only mounts can consume a key released earlier in the tape.
+    // A remove-only tape still previews all generations and memberships,
+    // but does not materialize one shadow key per departed node.
+    let mounts = 0u64
+    let structural = 0u64
+    let node_hint = 0u64
+    for c in tape.calls {
+        if c is .Mount { template, .. } {
+            mounts += 1
+            if template != 0 && template.to_u64() <= catalog.templates.len() {
+                // This is a reservation hint, not a validation verdict.
+                node_hint += std.num.min(catalog.templates[template.to_u64() - 1].nodes.len(), 32)
+            }
+        } else if c is .Remove { .. } { structural += 1 }
+    }
+    let p = RecordPreview { root: r.root, slots: r.instances.len(), track_keys: mounts != 0 }
+    if mounts + structural >= MIN_DENSE_EDITS {
+        p.instances.reserve(mounts + structural)
+        if mounts != 0 {
+            p.instance_keys.reserve(mounts + structural)
+            p.keys.reserve(node_hint)
+        }
+    }
+    let count_work = end > MIN_DENSE_EDITS || !tape.window.ranges.is_empty()
+    for i in 1..end {
+        match tape.calls[i] {
+            .Begin { .. } => { return .None }
+            .Commit => { return .None }
+            .Mount { instance, template, key, owner } => {
+                if !preview_mount(mut p, r, catalog, instance, template, owner, key) { return .None }
+            }
+            .Text { hole, bytes } => {
+                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                if !(h.port is .Text) || !record_span_valid(tape.bytes.view_of(), bytes) { return .None }
+            }
+            .Style { hole, token } => {
+                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                if !(h.port is .Style) || !preview_token(catalog, token) { return .None }
+            }
+            .Bind { hole, .. } => {
+                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                if !(h.port is .Bind) { return .None }
+            }
+            .Field { hole, revision: rev, bytes } => {
+                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                if !(h.port is .Field) || !record_span_valid(tape.bytes.view_of(), bytes)
+                    || !preview_field(mut p, r, hole, h.node, rev) { return .None }
+            }
+            .State { hole, .. } => {
+                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                if !(h.port is .Disabled || h.port is .Checked || h.port is .Selected) { return .None }
+            }
+            .Show { hole, child, .. } => {
+                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                if !(h.port is .Show)
+                    || (child.slot != 0 && record_zero_columns(preview_kind(p, r, catalog, hole.instance, h.node)))
+                    || !preview_show(mut p, r, catalog, hole, child) { return .None }
+            }
+            .Insert { hole, child, before } => {
+                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                if !(h.port is .Rows) || record_zero_columns(preview_kind(p, r, catalog, hole.instance, h.node))
+                    || !(before == Inst {} || preview_belongs(p, r, hole, before))
+                    || !preview_attach(mut p, r, hole, child, true) { return .None }
+                p.inserted_rows += 1
+                if count_work { preview_row_work(mut p, hole, true) }
+            }
+            .MoveBefore { hole, child, before } => {
+                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                if !(h.port is .Rows) || !preview_belongs(p, r, hole, child)
+                    || !(before == Inst {} || preview_belongs(p, r, hole, before)) { return .None }
+            }
+            .Remove { hole, child } => {
+                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                if !(h.port is .Rows) || !preview_belongs(p, r, hole, child) { return .None }
+                preview_retire(mut p, r, catalog, child)
+                if count_work { preview_row_work(mut p, hole, false) }
+            }
+            .Theme { .. } => {}
+            .Scroll { hole, y } => {
+                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                let kind = preview_kind(p, r, catalog, hole.instance, h.node)
+                if !(h.port is .Rows || h.port is .Scroll) || !(kind is .Scroll || kind is .List(_)) || !std.f32.is_finite(y) { return .None }
+            }
+        }
+    }
+    if !window_validate_frame(r, p, catalog, tape) { return .None }
+    let dense: Vec<Hole> = []
+    for work in p.row_work {
+        let edits = work.inserted + work.removed
+        if edits < MIN_DENSE_EDITS || !preview_live(p, r, work.range.instance) { continue }
+        let order = record_order(r, work.range)
+        let old = if order == 0 { 0u64 } else { r.orders[order.to_u64() - 1].count }
+        // One pass over the old and final range is proportional to the edit
+        // when at least one in four rows is affected. Sparse splices retain
+        // logarithmic AVL repair and never enumerate the untouched suffix.
+        if edits * 4 >= old { dense.push(work.range) }
+    }
+    .Some(RecordPlan { revision, layout_refusal: p.layout_refusal, nodes: p.mounted_nodes, instances: p.slots - r.instances.len(),
+        rows: p.inserted_rows, dense: move dense })
+}

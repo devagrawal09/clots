@@ -1,0 +1,109 @@
+// A minimal window for one generated app. It sends clicks to the app and draws what changed.
+// Not covered: hover paint, relayout on resize, scrolling, and host actions.
+namespace clots_app
+
+const WIDTH: f32 = 360.0
+const HEIGHT: f32 = 320.0
+
+struct Screen {
+    app: App
+    engine: clots.Loop
+    tape: clots.Tape
+    catalog: clots.Catalog
+    limits: clots.Constraints
+}
+
+fn Screen.open(host: u64) -> Screen {
+    Screen { app: App.new(0), engine: clots.Loop.new(), tape: clots.Tape.new(),
+        catalog: app_catalog(), limits: clots.Constraints { width: WIDTH, height: HEIGHT, host } }
+}
+
+/// Apply the app's pending change, if there is one, and draw it.
+fn Screen.update(mut s: Screen) -> bool needs { ui.WindowHost } {
+    if !s.app.emit(mut s.tape) { return true }
+    s.engine.turn(s.catalog, s.tape, s.limits, false) is .Ok
+}
+
+fn Screen.event(mut s: Screen, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    let out = clots.Events {}
+    if !(s.engine.event(s.catalog, s.limits.host, ev, mut out) is .Ok) { return false }
+    for item in out.items { let _ = s.app.route(s.engine.r, item, []) }
+    s.update()
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, ui.WindowHost } {
+        if (std.sys.Env.arg(0) ?? "") == "check" { check()? } else { window() }
+    }
+}
+
+fn window() -> u8 needs { ui.WindowHost } {
+    let sh = ui.Window.open(WIDTH, HEIGHT, "clots", .Light, .Standard {})
+    if !sh.is_open() { return 3 }
+    defer { sh.close() }
+    let s = Screen.open(sh.host_handle())
+    if !s.update() { return 4 }
+    let events: [ui.engine.HostEvent; 32] = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
+    while true {
+        let n = sh.poll(1000, mut events)
+        for i in 0..n {
+            let ev = events[i]
+            if ev.kind == ui.engine.EV_QUIT { return 0 }
+            if ev.kind == ui.engine.EV_RESIZE {
+                let _ = clots.submit(s.limits.host, s.engine.fb, ui.PRESENT_SYNC_TX)
+            }
+            if !s.event(ev) { return 5 }
+        }
+    }
+    0
+}
+
+/// Without a window: press every button on the first screen once, top to bottom, and print
+/// the text on screen after each press.
+fn check() -> u8 needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let s = Screen.open(0)
+    if !s.update() { return 4 }
+    print("start", s)?
+    let keys: Vec<u64> = []
+    for n in s.engine.r.nodes { if n.action is .Press { keys.push(n.key.bits) } }
+    for i in 0..keys.len() {
+        // An earlier press can remove a later button.
+        let at: Option<ui.Rect> = .None
+        for n in s.engine.r.nodes {
+            if n.id.slot == 0 || n.key.bits != keys[i] { continue }
+            if s.engine.p.resolve_pose(s.engine.r, s.engine.layout, n.id) is .Some(pose) { at = .Some(pose.presented) }
+        }
+        let .Some(box) = at else { continue }
+        let x = ((box.x + box.w * 0.5) * 16.0).to_i32()
+        let y = ((box.y + box.h * 0.5) * 16.0).to_i32()
+        for kind in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] {
+            if !s.event(ui.engine.HostEvent { kind, mods: 0, a: x, b: y, t_ns: 0 }) { return 5 }
+        }
+        print("press ${i + 1}", s)?
+    }
+    0
+}
+
+fn print(step: str, s: Screen) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let line = std.bytes.Bytes.new()
+    line.push_str(step)
+    line.push_byte(58)
+    words(mut line, s.engine.r, s.engine.r.instances[s.engine.r.root.slot.to_u64() - 1].roots[0])
+    line.push_byte(10)
+    std.sys.Stdio.write_out(line.view_of())?
+}
+
+fn words(mut line: std.bytes.Bytes, r: clots.Records, id: clots.Handle) {
+    let node = r.nodes[id.slot.to_u64() - 1]
+    if node.text.slot != 0 {
+        line.push_byte(32)
+        line.push_byte(91)
+        for b in r.strings[node.text.slot.to_u64() - 1].bytes { line.push_byte(b) }
+        line.push_byte(93)
+    }
+    let child = node.first
+    while child.slot != 0 {
+        words(mut line, r, child)
+        child = r.nodes[child.slot.to_u64() - 1].next
+    }
+}

@@ -1,0 +1,219 @@
+// Cache identity and membership, not borrowed strings. A live handle is
+// compared only with the immediately preceding published list. Commit feeds
+// in-place field changes through the same key journal as list replacements.
+@derive(Copy) priv struct Match {
+    key: i64, record: u64, visible: bool = false, counted: bool = false, dirty: u64 = 0
+}
+priv struct Index {
+    source: Option<u64> = .None, items: Vec<Match> = [], count: i64 = 0
+}
+priv fn touch(mut g: Graph, key: i64) {
+    if key > 0 && !g.touched.contains(key) { g.touched.push(key) }
+}
+priv fn element_cell(g: Graph, list: u64, i: u64) -> u64 {
+    let n = list
+    while g.heap.data[n].base is .Some(parent) {
+        if g.heap.data[n].offset == i { return g.heap.data[n].cells[0] }
+        n = parent
+    }
+    g.heap.data[n].cells[i]
+}
+priv fn record_at(g: Graph, list: u64, i: u64) -> u64 {
+    ref_id(g.nodes[element_cell(g, list, i)].value)
+}
+priv fn record_key(g: Graph, record: u64) -> i64 {
+    number(g.nodes[field(g, .Ref(record), @KEY@)].value)
+}
+// A pure point map over a sorted immutable key uses structural sharing.
+// Every call still returns a fresh list, even if the target does not exist.
+priv fn key_offset(g: Graph, xs: Value, n: u64, key: i64) -> u64 {
+    let lo: u64 = 0
+    let hi = n
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let k = record_key(g, record_at(g, ref_id(xs), mid))
+        if k == key { return mid }
+        if k < key { lo = mid + 1 } else { hi = mid }
+    }
+    n
+}
+priv fn overlay(mut g: Graph, xs: Value, len: u64, offset: u64, move patch: Vec<Value>) -> Value {
+    let next = pack(mut g, [], move patch, true)
+    let id = ref_id(next)
+    g.heap.data[id].base = .Some(ref_id(xs))
+    g.heap.data[id].offset = offset
+    let length = g.heap.data[id].length
+    g.nodes[length].value = .Num(len.to_i64())
+    next
+}
+priv fn lower_bound(items: Vec<Match>, key: i64) -> u64 {
+    let lo: u64 = 0
+    let hi = items.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if items[mid].key < key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+priv fn test_item(mut s: State, mut m: Match, dirty: bool) -> bool {
+    let before = m.visible
+    if dirty || s.graph.all_row { m.dirty = s.serial }
+    if dirty {
+        for cell_id in s.graph.heap.data[m.record].cells { s.graph.nodes[cell_id].record_key = m.key }
+    }
+    if dirty || s.graph.all_visible {
+        m.visible = test_0(mut s.graph, .Ref(m.record))
+        s.tested += 1
+    }
+    if dirty || s.graph.all_count {
+        let yes = test_1(mut s.graph, .Ref(m.record))
+        s.counted += 1
+        if m.counted != yes { s.index.count += if yes { 1 } else { -1 } }
+        m.counted = yes
+    }
+    before != m.visible
+}
+priv fn stamp(mut s: State, i: u64) {
+    let b = s.options.block_size
+    if b == 0 { return }
+    while i / b >= s.versions.len() { s.versions.push(s.serial) }
+    s.versions[i / b] = s.serial
+}
+priv fn patch_item(mut s: State, i: u64, m: Match) {
+    let next = project_item(mut s.graph, .Ref(m.record))
+    s.projected += 1
+    if next == s.page.rows[i] { return }
+    s.page.rows[i] = move next
+    s.changes.push(.Patch(i, m.key))
+    stamp(mut s, i)
+}
+priv fn push_item(mut s: State, m: Match) {
+    let i = s.page.rows.len()
+    s.changes.push(.Insert(i, m.key))
+    let next = project_item(mut s.graph, .Ref(m.record))
+    s.projected += 1
+    s.page.rows.push(move next)
+}
+// Stable merge. Retained rows move, including owned strings. Only entrants
+// and dirtied survivors are materialized. Indices are sequential edit indices.
+priv fn merge_rows(mut s: State) {
+    let old = std.mem.take(mut s.page.rows)
+    let i: u64 = 0
+    let n = s.index.items.len()
+    let first = old.len()
+    for row in move old {
+        while i < n && (!s.index.items[i].visible || s.index.items[i].key < row.key) {
+            let item = s.index.items[i]
+            if item.visible { first = std.num.min(first, s.page.rows.len()); push_item(mut s, item) }
+            i += 1
+        }
+        let j = s.page.rows.len()
+        if i < n && s.index.items[i].key == row.key {
+            let item = s.index.items[i]
+            s.page.rows.push(move row)
+            if item.dirty == s.serial { patch_item(mut s, j, item) }
+            i += 1
+        } else {
+            first = std.num.min(first, j)
+            s.changes.push(.Remove(j, row.key))
+        }
+    }
+    while i < n {
+        let item = s.index.items[i]
+        if item.visible { push_item(mut s, item) }
+        i += 1
+    }
+    let b = s.options.block_size
+    // Removing a suffix must also invalidate the last short memo block.
+    if b != 0 && first == s.page.rows.len() && first % b != 0 { stamp(mut s, first - 1) }
+    if b != 0 && first < s.page.rows.len() {
+        let last = s.page.rows.len() - 1
+        stamp(mut s, last)
+        for j in (first / b)..(last / b + 1) { s.versions[j] = s.serial }
+    }
+}
+priv fn rebuild_index(mut s: State, list: u64) {
+    let old = std.mem.take(mut s.index.items)
+    let prev: u64 = 0
+    let n = number(s.graph.nodes[s.graph.heap.data[list].length].value).to_u64()
+    for i in 0..n {
+        let r = record_at(s.graph, list, i)
+        let key = record_key(s.graph, r)
+        while prev < old.len() && old[prev].key < key {
+            if old[prev].counted { s.index.count -= 1 }
+            prev += 1
+        }
+        let retained = prev < old.len() && old[prev].key == key
+        let item = if retained { old[prev] } else { Match { key, record: r } }
+        if retained { prev += 1 }
+        let dirty = !retained || item.record != r || s.graph.touched.contains(key)
+        item.record = r
+        let _ = test_item(mut s, mut item, dirty)
+        s.index.items.push(item)
+    }
+    while prev < old.len() { if old[prev].counted { s.index.count -= 1 }; prev += 1 }
+}
+priv fn refresh(mut s: State) -> bool {
+    s.serial += 1
+    let n = s.page.rows.len()
+    let list = ref_id(input_list(mut s.graph))
+    let full = true
+    if s.index.source is .Some(old) {
+        full = old != list
+        // A direct persistent overlay or its reversal carries the only
+        // possibly changed position. Never dereference a freed old list.
+        if s.graph.heap.data[list].base == .Some(old) {
+            let i = s.graph.heap.data[list].offset
+            if i < s.index.items.len() { let key = s.index.items[i].key; touch(mut s.graph, key) }
+            full = false
+        } else if s.graph.heap.data[old].base == .Some(list) {
+            let i = s.graph.heap.data[old].offset
+            if i < s.index.items.len() { let key = s.index.items[i].key; touch(mut s.graph, key) }
+            full = false
+        }
+    }
+    let merge = full || s.graph.all_visible || s.graph.all_count || s.graph.all_row
+    if full { rebuild_index(mut s, list) }
+    else if merge {
+        for i in 0..s.index.items.len() {
+            let item = s.index.items[i]
+            let dirty = s.graph.touched.contains(item.key)
+            if dirty { item.record = record_at(s.graph, list, i) }
+            let _ = test_item(mut s, mut item, dirty)
+            s.index.items[i] = item
+        }
+    } else {
+        for i in 0..s.graph.touched.len() {
+            let key = s.graph.touched[i]
+            let k = lower_bound(s.index.items, key)
+            if k == s.index.items.len() || s.index.items[k].key != key { continue }
+            let item = s.index.items[k]
+            item.record = record_at(s.graph, list, k)
+            if test_item(mut s, mut item, true) { merge = true }
+            s.index.items[k] = item
+            if !merge && item.visible { let j = row_index(s.page.rows, key); patch_item(mut s, j, item) }
+        }
+    }
+    if merge { merge_rows(mut s) }
+    s.index.source = .Some(list)
+    s.graph.touched.clear()
+    s.graph.all_visible = false
+    s.graph.all_count = false
+    s.graph.all_row = false
+    let len = s.page.rows.len()
+    let next = project_header(mut s.graph, len, s.index.count)
+    let diff = !s.changes.is_empty() || @PAGE_CHANGED@s.page.filter != next.filter || s.page.count != next.count || s.page.status != next.status || s.page.show != next.show || s.page.empty != next.empty
+    // A root style change can arrive through normal transaction settlement
+    // rather than the isolated-write shortcut (for example during a claim).
+    let palette_changed = @PALETTE_CHANGED@
+    if palette_changed {
+        s.changes.push(.Theme)
+        for version in mut s.versions { version = s.serial }
+    }
+    s.bypass = s.options.adaptive && s.serial > 1 && (palette_changed || n != len || s.changes.len() * 4 > len)
+    next.rows = std.mem.take(mut s.page.rows)
+    @PUBLISH@
+    s.page = move next
+    if s.graph.allocated >= 256 { collect(mut s.graph); s.graph.allocated = 0 }
+    !s.options.skip || diff
+}

@@ -1,0 +1,109 @@
+namespace lists
+enum FieldMessage { Change { change: ui.FieldChange } }
+struct FieldModel { field: ui.TextField = ui.TextField {}, removed: bool = false }
+
+fn field_draw(s: FieldModel, mut v: ui.View<FieldMessage>) {
+    let root = v.open_col("root", ui.Box.fixed(120.0, 96.0))
+    if s.removed { v.end(move root); return }
+    let row = v.open_col("row", ui.Box.fixed(120.0, 32.0))
+    v.text_field("f", "", s.field, ui.FieldSpec { w: .Fixed(63.0), h: .Fixed(23.0) },
+        |move change| { FieldMessage.Change { change: move change } })
+    v.end(move row)
+    v.end(move root)
+}
+
+fn field_update(mut s: FieldModel, move msg: FieldMessage, move cmds: ui.Cmds<FieldMessage>) -> ui.Cmds<FieldMessage> {
+    match msg { .Change { change } => { let _ = s.field.apply_change(change) } }
+    move cmds
+}
+
+fn composing() needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    for mode in 0..5 { field_trace(mode)? }
+}
+
+fn field_trace(mode: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let model = FieldModel {}
+    model.field.set("value-1295")
+    let scene = ui.Scene.open<FieldMessage>(32, 120.0, 96.0)
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Light)
+    let c = clots.Catalog { templates: [
+        clots.Template { nodes: [clots.Spec { kind: .Col(.Start), box: ui.Box.fixed(120.0, 96.0) }],
+            holes: [clots.HoleSpec { node: 1, port: .Rows }] },
+        clots.Template { bytes: [102], nodes: [
+            clots.Spec { kind: .Col(.Start), box: ui.Box.fixed(120.0, 32.0) },
+            clots.Spec { parent_local: 1, name: clots.Span { len: 1 }, kind: .Button, action: .Field,
+                box: ui.Box.fixed(63.0, 23.0) }],
+            holes: [clots.HoleSpec { node: 2, port: .Field }, clots.HoleSpec { node: 2, port: .Bind }] }
+    ] }
+    let w = clots.Loop.new()
+    let events = clots.Events {}
+    let root = clots.Inst { slot: 1, generation: 1 }
+    let row = clots.Inst { slot: 2, generation: 1 }
+    let count = if mode == 0 { 4u64 } else { 2 }
+    for turn in 0..count {
+        let t = clots.Tape.new()
+        t.begin(turn+1)
+        if turn == 0 {
+            t.mount(root, 1, 1, ui.key("root"))
+            t.mount(row, 2, 2, ui.key("root").child("row"))
+            t.field(clots.Hole { instance: row, local: 1 }, 1, model.field.value)
+            t.bind(clots.Hole { instance: row, local: 2 }, 1, 2)
+            t.insert(clots.Hole { instance: root, local: 1 }, row, clots.Inst {})
+        } else if turn < 3 {
+            let ev = ui.engine.HostEvent { kind: if mode == 0 && turn == 1 { ui.engine.EV_MOVE } else { ui.engine.EV_DOWN },
+                a: 24*16, b: 12*16, mods: 0, t_ns: turn }
+            if mode == 1 { ev = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 9, b: 0, mods: 0, t_ns: turn } }
+            if mode == 2 {
+                let key = ui.key("root").child("row").child("f").bits
+                ev = ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_FOCUS,
+                    a: (key & 0xFFFFFFFFu64).to_u32().to_i32(), b: (key >> 32).to_u32().to_i32(), t_ns: turn }
+            }
+            assert w.event(c, 0, ev, mut events) is .Ok
+            let .Some(input) = ev.input(scene.eph.pointer_x, scene.eph.pointer_y) else { assert false; return }
+            scene.input_with(mut model, input, field_draw, field_update)
+        }
+        if turn == count-1 {
+            assert w.editor.active && w.editor.id == w.input.focus
+            let pre = ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, a: 3, b: 3, mods: 3, t_ns: 3 }
+            assert w.editor.ime(0, .None, pre, "に", w.revision, mut events)
+            let .Some(input) = pre.ime_input("に") else { assert false; return }
+            scene.input_with(mut model, input, field_draw, field_update)
+            assert w.editor.display.len() > 0
+            if mode == 4 {
+                t.remove(clots.Hole { instance: root, local: 1 }, row)
+                model.removed = true
+                scene.invalidate()
+            }
+        }
+        t.commit()
+        assert w.turn(c, t, clots.Constraints { width: 120.0, height: 96.0 }, false) is .Ok
+        if model.removed {
+            assert w.editor.id.slot == 0 && w.editor.cursor.active == 0 && w.editor.display.is_empty()
+        } else { assert w.p.has_spans }
+        let _ = scene.step_with(model, mut shell, ui.OutlineText {}, field_draw)
+        let stock = std.bytes.Bytes.new()
+        let kept = std.bytes.Bytes.new()
+        let eager = std.bytes.Bytes.new()
+        let p = clots.Projection {}
+        let input = clots.Interaction { focus: w.input.focus, hover: w.input.hover, press: w.input.press,
+            focus_visible: w.input.focus_visible, x: w.input.x, y: w.input.y }
+        let full = clots.Changes { revision: w.revision, full: true }
+        assert p.project(w.r, c, w.layout, full, mut input) is .Ok
+        let fresh = ui.engine.FrameBuffers.new()
+        assert clots.assemble(w.r, c, w.layout, p, w.editor, full, mut fresh) is .Ok
+        snap_draw(mut stock, "field", shell.core.fb, scene.slab.v.decl.bytes.view_of())
+        snap_draw(mut kept, "field", w.fb, [])
+        snap_draw(mut eager, "field", fresh, [])
+        assert std.bytes.eq(kept.view_of(), eager.view_of())
+        if !std.bytes.eq(kept.view_of(), stock.view_of()) {
+            std.sys.Stdio.write_out("field mismatch mode=$mode turn=$turn\n")?
+            std.sys.Stdio.write_out(stock.view_of())?
+            std.sys.Stdio.write_out(kept.view_of())?
+            assert false
+        }
+        let caret = scene.slab.shown.ime_cursor
+        assert w.editor.cursor.sel_start == caret.sel_start && w.editor.cursor.sel_end == caret.sel_end
+        assert w.editor.cursor.x == caret.x && w.editor.cursor.y == caret.y
+    }
+}

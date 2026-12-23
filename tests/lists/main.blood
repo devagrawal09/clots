@@ -1,0 +1,197 @@
+namespace lists
+
+const PROBE_X: [f32; 7] = [-1.0, 2.0, 8.0, 24.0, 44.0, 80.0, 223.0]
+const PROBE_Y: [f32; 21] = [-1.0, 2.0, 22.0, 24.0, 34.0, 48.0, 59.0, 79.0, 80.0,
+    103.0, 104.0, 115.0, 135.0, 136.0, 160.0, 176.0, 213.0, 279.0, 304.0, 329.0, 351.0]
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, ui.WindowHost } {
+        let wrong = (std.sys.Env.arg(0) ?? "") == "wrong"
+        if !wrong { composing()? }
+        if !board_case(wrong)? || !identity_case(false)? || !groups_case()?
+            || !counts_case(100)? || !counts_case(10000)?
+            || !work_case(100)? || !work_case(10000)? { 1 } else { 0 }
+    }
+}
+
+fn hit_point(mut out: std.bytes.Bytes, cp: str, x: f32, y: f32) {
+    snap_record(mut out, cp, "hit", "point")
+    snap_f(mut out, x)
+    snap_f(mut out, y)
+}
+
+fn hit_target(mut out: std.bytes.Bytes, key: u64, action: u64) {
+    if key == 0 { snap_word(mut out, "none") }
+    else { snap_u(mut out, key); snap_u(mut out, action) }
+}
+
+fn topology_head(mut out: std.bytes.Bytes, cp: str, count: u64) {
+    snap_record(mut out, cp, "topology", "v1")
+    snap_u(mut out, count)
+    out.push_byte(10)
+}
+
+fn topology_node(mut out: std.bytes.Bytes, cp: str, key: u64, parent: u64, kind: ui.engine.Kind, text: [u8]) {
+    snap_record(mut out, cp, "topology", "node")
+    snap_u(mut out, key)
+    snap_u(mut out, parent)
+    snap_word(mut out, match kind {
+        .Col { align: _ } => "col",
+        .Text => "text",
+        .Button => "button",
+        _ => "unexpected"
+    })
+    snap_bytes(mut out, text)
+    out.push_byte(10)
+}
+
+fn boundary(mut out: std.bytes.Bytes, cp: str, nodes: Vec<ui.engine.A11yNode>,
+    bytes: Vec<u8>, focus: Option<ui.Id>, fb: ui.engine.FrameBuffers, fallback: [u8]) {
+    snap_draw(mut out, cp, fb, fallback)
+    snap_record(mut out, cp, "a11y", "v1")
+    snap_u(mut out, nodes.len())
+    snap_focus(mut out, focus)
+    out.push_byte(10)
+    for n in nodes {
+        snap_record(mut out, cp, "a11y", "node")
+        snap_ax_fields(mut out, n)
+        snap_text(mut out, bytes.view_of(), n.label_at, n.label_len)
+        snap_text(mut out, bytes.view_of(), n.value_at, n.value_len)
+        out.push_byte(10)
+    }
+}
+
+struct Engine {
+    records: clots.Records = clots.Records.new()
+    layout: clots.Layout = clots.Layout.new()
+    projection: clots.Projection = clots.Projection {}
+    input: clots.Interaction = clots.Interaction {}
+    editor: clots.Editor = clots.Editor.new()
+    ax: clots.Semantics = clots.Semantics.new()
+    paint: clots.Paint = clots.Paint.new()
+    fb: ui.engine.FrameBuffers = ui.engine.FrameBuffers.new()
+    records_work: [u64; 4] = [0, 0, 0, 0]
+}
+
+fn Engine.turn(mut e: Engine, c: clots.Catalog, t: clots.Tape) needs { ui.WindowHost } {
+    let changes = clots.Changes {}
+    let limits = clots.Constraints { width: WIDTH, height: HEIGHT }
+    assert e.records.apply(c, t, mut changes) is .Ok
+    e.records_work = [changes.dirty.len(), changes.retired.len(), changes.removed_keys.len(), changes.splices.len()]
+    assert e.layout.solve(e.records, c, limits, changes) is .Ok
+    for row in e.layout.heights {
+        assert e.records.set_height(row.range, row.child, row.height) is .Ok
+    }
+    assert e.projection.project_indexed(e.records, c, e.layout, changes, mut e.input) is .Ok
+    assert e.editor.sync(0, e.records, c, e.projection, e.input) is .Ok
+    assert e.ax.sync_with_catalog(e.records, c, e.layout, e.projection, e.input, e.editor, changes) is .Ok
+    assert e.paint.assemble(e.records, c, e.layout, e.projection, e.editor, changes, mut e.fb) is .Ok
+}
+
+fn dump_node(mut out: std.bytes.Bytes, cp: str, r: clots.Records, id: clots.Handle, parent: u64) {
+    let node = r.nodes[id.slot.to_u64() - 1]
+    assert node.id == id
+    if node.text.slot == 0 { topology_node(mut out, cp, node.key.bits, parent, node.kind, []) }
+    else {
+        let text = r.strings[node.text.slot.to_u64() - 1]
+        assert text.id == node.text
+        topology_node(mut out, cp, node.key.bits, parent, node.kind, text.bytes.view_of())
+    }
+    let child = node.first
+    while child.slot != 0 {
+        assert r.nodes[child.slot.to_u64() - 1].parent == id
+        dump_node(mut out, cp, r, child, node.key.bits)
+        child = r.nodes[child.slot.to_u64() - 1].next
+    }
+}
+
+fn Engine.frame(e: Engine, cp: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let count: u64 = 0
+    for node in e.records.nodes { if node.id.slot != 0 { count += 1 } }
+    topology_head(mut out, cp, count)
+    dump_node(mut out, cp, e.records, e.records.instances[e.records.root.slot.to_u64() - 1].roots[0], 0)
+    let packet = clots.AxPacket {}
+    e.ax.pack_full(mut packet)
+    // Stock Access.pack_full uses Some(Id.none()) for an unfocused frame.
+    boundary(mut out, cp, packet.nodes, packet.bytes, .Some(packet.focus), e.fb, [])
+    for y in PROBE_Y {
+        for x in PROBE_X {
+            hit_point(mut out, cp, x, y)
+            for lane in [ui.authority.Lane.Control, ui.authority.Lane.Scroll] {
+                if e.projection.pick_layout(e.records, e.layout, lane, x, y) is .Some(pick) {
+                    hit_target(mut out, pick.key, pick.action.to_u64())
+                } else { hit_target(mut out, 0, 0) }
+            }
+            out.push_byte(10)
+        }
+    }
+    move out
+}
+
+fn Engine.button(e: Engine, code: str) -> clots.Pick {
+    let key = board_button(code)
+    for n in e.records.nodes {
+        if n.id.slot == 0 || n.key != key { continue }
+        let .Some(pose) = e.projection.resolve_pose(e.records, e.layout, n.id) else { assert false; break }
+        let at = pose.presented
+        let .Some(pick) = e.projection.pick_layout(e.records, e.layout, .Control, at.x + at.w * 0.5, at.y + at.h * 0.5)
+            else { assert false; break }
+        assert pick.key == key.bits && pick.id == n.id && pick.action == 1 && pick.binding.site != 0
+        return pick
+    }
+    assert false
+    clots.Pick { id: clots.Handle {}, key: 0, action: 0, binding: clots.Binding {} }
+}
+
+// Six work counts are independent of total nodes or geometry:
+// mount, text, bind, insert, move, remove. A no-op permits only begin/commit.
+fn tally(t: clots.Tape, cp: str, expected: [u64; 6]) -> bool
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let got: [u64; 6] = [0, 0, 0, 0, 0, 0]
+    let envelope: u64 = 0
+    let extra: u64 = 0
+    for call in t.calls {
+        match call {
+            .Mount { .. } => { got[0] += 1 }
+            .Text { .. } => { got[1] += 1 }
+            .Bind { .. } => { got[2] += 1 }
+            .Insert { .. } => { got[3] += 1 }
+            .MoveBefore { .. } => { got[4] += 1 }
+            .Remove { .. } => { got[5] += 1 }
+            .Begin { .. } | .Commit => { envelope += 1 }
+            _ => { extra += 1 }
+        }
+    }
+    let same = extra == 0 && envelope == 2
+    for i in 0..6u64 { if got[i] != expected[i] { same = false } }
+    if same { return true }
+    std.sys.Stdio.write_out("bad tape counts at $cp:\n")?
+    let log = t.log()
+    std.sys.Stdio.write_out(log.view_of())?
+    false
+}
+
+fn compare(cp: str, kept: Engine, c: clots.Catalog, snapshot: clots.Tape, s: Stock, wrong: bool) -> bool
+    needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let fresh = Engine {}
+    fresh.turn(c, snapshot)
+    assert fresh.records.revision == kept.records.revision
+    let a = stock_frame(cp, s, wrong)
+    let d = kept.frame(cp)
+    let f = fresh.frame(cp)
+    let a_text = std.text.from_utf8_lossy(a.view_of())
+    let d_text = std.text.from_utf8_lossy(d.view_of())
+    let f_text = std.text.from_utf8_lossy(f.view_of())
+    if a_text == d_text && d_text == f_text {
+        std.sys.Stdio.write_out("pass $cp\n")?
+        return true
+    }
+    std.sys.Stdio.write_out("snapshot mismatch at $cp\n--- stock ---\n")?
+    std.sys.Stdio.write_out(a.view_of())?
+    std.sys.Stdio.write_out("--- retained ---\n")?
+    std.sys.Stdio.write_out(d.view_of())?
+    std.sys.Stdio.write_out("--- fresh ---\n")?
+    std.sys.Stdio.write_out(f.view_of())?
+    false
+}

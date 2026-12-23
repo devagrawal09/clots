@@ -1,0 +1,178 @@
+/// Selection in run-local coordinates. Realization, layout and publication
+/// happen after this plan, using the same ordered logical row identities.
+namespace clots
+
+pub fn window_want(run: WindowRun, start: f32, end: f32, overscan: f32,
+    pins: Vec<u64>, mut wanted: Vec<WindowWant>, edges: WindowEdges = .ListAt,
+    offset_units: i64 = -1, view_units: i64 = -1) -> bool {
+    wanted.clear()
+    if !std.f32.is_finite(start) || !std.f32.is_finite(end)
+        || !std.f32.is_finite(overscan) || overscan < 0.0 || end < start { return false }
+    let extent = run.extent()
+    if !std.f32.is_finite(extent) { return false }
+    let lo = std.num.max<f32>(0.0, start-overscan)
+    let hi = std.num.min<f32>(extent, end+overscan)
+    let extra: Vec<WindowPoint> = []
+    for key in pins {
+        if run.find(key) is .Some(point) { extra.push(point) }
+    }
+    if extra.len() > 1 {
+        extra.sort_by(|a: WindowPoint, b: WindowPoint| -> std.Ordering { a.rank.cmp(b.rank) })
+    }
+    let pin: u64 = 0
+    let stock = edges is .VList
+    let cursor: Option<WindowPoint> = .None
+    let last = 0u64
+    if stock && (start < end || view_units > 0) {
+        let off = if offset_units >= 0 { offset_units } else { ui.engine.units(start) }
+        let view = if view_units >= 0 { view_units } else { ui.engine.height_units(end-start) }
+        let extra_units = ui.engine.height_units(overscan)
+        let bottom = window_unit_add(window_unit_add(off, view), extra_units)
+        let first = window_unit_seek(run, std.num.max(0i64, off) - extra_units, false)
+        if bottom >= 0 {
+            last = window_unit_seek(run, bottom, true)
+            cursor = run.at(first)
+        }
+    } else if start < end && end + overscan >= 0.0 && lo <= extent {
+        cursor = run.seek(lo)
+    }
+    while cursor is .Some(point) && ((stock && point.rank <= last) || (!stock && point.top < hi)) {
+        while pin < extra.len() && extra[pin].rank < point.rank {
+            window_want_pin(mut wanted, extra[pin])
+            pin += 1
+        }
+        // A visible seat is not pin-only even when also referenced by input.
+        wanted.push(WindowWant { point })
+        while pin < extra.len() && extra[pin].rank == point.rank { pin += 1 }
+        // Use the next exact prefix, not rounded top+height. Coordinate
+        // seek skips zero-height spans, including long zero-height seams.
+        cursor = if stock { run.at(point.rank+1) }
+            else if run.at(point.rank+1) is .Some(after) && after.top < hi { run.seek(after.top) } else { .None }
+        if cursor is .Some(next) && next.rank <= point.rank { wanted.clear(); return false }
+    }
+    while pin < extra.len() {
+        window_want_pin(mut wanted, extra[pin])
+        pin += 1
+    }
+    true
+}
+
+fn window_want_pin(mut wanted: Vec<WindowWant>, point: WindowPoint) {
+    if wanted.len() > 0 && wanted[wanted.len()-1].point.rank == point.rank { return }
+    wanted.push(WindowWant { point, pinned: true })
+}
+
+/// Collect per-run keys before advancing the logical graph. The editor
+/// handle is supplied only while the host needs to retain its session.
+/// Hover, press without capture, and selection alone do not pin.
+pub fn window_pins(r: Records, hole: Hole, input: Interaction, editor: Handle, mut pins: Vec<u64>,
+    retain: bool = false) {
+    pins.clear()
+    if !retain { return }
+    for range in r.window.ranges {
+        if range.hole != hole { continue }
+        for target in [input.focus, input.capture, editor] {
+            if window_pin_key(r, range, target) is .Some(key) {
+                let duplicate = false
+                for old in pins { if old == key { duplicate = true; break } }
+                if !duplicate { pins.push(key) }
+            }
+        }
+        break
+    }
+}
+
+fn window_pin_key(r: Records, range: WindowRange, target: Handle) -> Option<u64> {
+    let node = target
+    while project_live(r, node) {
+        let n = r.nodes[node.slot.to_u64()-1]
+        if n.instance == range.hole.instance { break }
+        if project_instance(r, n.instance) && r.instances[n.instance.slot.to_u64()-1].range == .Some(range.hole) {
+            for i in range.start..range.end {
+                let seat = r.window.seats[i]
+                if seat.instance == n.instance { return .Some(seat.point.row.key) }
+            }
+            return .None
+        }
+        node = n.parent
+    }
+    .None
+}
+
+/// Advance an occurrence for a uniform, statically eligible focus site.
+/// No wrap: the driver continues at the next site/run/static sibling.
+/// For deletion, save the successor while the old key still exists.
+pub fn window_tab_point(run: WindowRun, current: Option<u64>, reverse: bool) -> Option<WindowPoint> {
+    let n = run.len()
+    if n == 0 { return .None }
+    if current is .Some(key) {
+        let .Some(point) = run.find(key) else { return .None }
+        if reverse { return if point.rank == 0 { .None } else { run.at(point.rank-1) } }
+        return run.at(point.rank+1)
+    }
+    run.at(if reverse { n-1 } else { 0u64 })
+}
+
+/// Convert the displayed scroll's inherited clip to run-local coordinates
+/// for a requested (already clamped) offset. `inner_y` is the layout inset
+/// measured from the scroll's outer top, before range.top is applied.
+pub fn Projection.window_interval(p: Projection, r: Records, l: Layout, scroll: Handle,
+    range: WindowRange, inner_y: f32, offset: f32) -> Option<(f32, f32)> {
+    if !project_live(r, scroll) || !project_scroll(r.nodes[scroll.slot.to_u64()-1])
+        || !std.f32.is_finite(offset) || !std.f32.is_finite(inner_y) { return .None }
+    let .Some(frame) = project_exact(p, r, l, scroll) else { return .None }
+    let clip = frame.child.clip.rect
+    if !project_clip_has_area(clip) || !std.f32.is_finite(frame.pose.alpha)
+        || frame.pose.alpha <= 0.0 { return .Some((0.0, 0.0)) }
+    let top = frame.pose.presented.y + inner_y + range.top
+    .Some(((clip.y-top)+offset, ((clip.y+clip.h)-top)+offset))
+}
+
+/// Commit a staged logical Tab/deletion destination after realization.
+/// Validate the exact generation, local focus site, and modal/clip state
+/// against the displayed tab lane before changing focus or emitting events.
+pub fn Projection.window_focus(p: Projection, r: Records, mut input: Interaction, hole: Hole,
+    key: u64, local: u32, mut out: Events) -> Status {
+    if !p.window_active || p.revision != r.revision || local == 0 { return .Invalid }
+    for range in r.window.ranges {
+        if range.hole != hole { continue }
+        for i in range.start..range.end {
+            let seat = r.window.seats[i]
+            if seat.point.row.key != key { continue }
+            if seat.pinned || !project_instance(r, seat.instance) { return .Invalid }
+            let row = r.instances[seat.instance.slot.to_u64()-1]
+            if local.to_u64() > row.nodes.len() { return .Invalid }
+            let id = row.nodes[local.to_u64()-1]
+            for pick in p.tab_picks {
+                if pick.id == id && project_pick_live(r, pick) {
+                    project_focus(p, r, mut input, mut out, .Some(pick), true)
+                    return .Ok
+                }
+            }
+            return .Invalid
+        }
+        break
+    }
+    .Invalid
+}
+
+fn project_window_prepare(mut p: Projection, r: Records, c: Catalog) {
+    p.window_runs.clear()
+    p.window_pins.clear()
+    p.window_scrolls.clear()
+    for range in r.window.ranges {
+        p.window_runs.insert(project_run_key(range.hole), range.hole.instance.generation)
+        if r.resolve(c, range.hole) is .Some(parent) { p.window_scrolls.insert(parent.slot, parent) }
+    }
+    for seat in r.window.seats {
+        if seat.pinned { p.window_pins.insert(seat.instance.slot, seat.instance) }
+    }
+}
+
+fn project_window_run(p: Projection, range: Hole) -> bool {
+    p.window_runs.get_cloned(project_run_key(range)) is .Some(gen) && gen == range.instance.generation
+}
+
+fn project_window_pin_only(p: Projection, id: Inst) -> bool {
+    p.window_pins.get_cloned(id.slot) is .Some(pin) && pin == id
+}

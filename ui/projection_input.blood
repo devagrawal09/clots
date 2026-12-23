@@ -1,0 +1,440 @@
+/// Confirmed input (controls and scrolling) and ephemeral control state.
+namespace clots
+
+fn project_holds(a: ui.Rect, x: f32, y: f32) -> bool {
+    x >= a.x && x < a.x+a.w && y >= a.y && y < a.y+a.h
+}
+
+fn project_corner(x: f32, y: f32, cx: f32, cy: f32, radius: f32, left: bool, top: bool) -> bool {
+    if !(radius > 0.01 && radius < 1.0e9) { return true }
+    if (if left { x < cx } else { x > cx }) && (if top { y < cy } else { y > cy }) {
+        let dx = x-cx
+        let dy = y-cy
+        dx*dx+dy*dy <= radius*radius
+    } else { true }
+}
+
+fn project_hit_holds(h: ProjectHit, x: f32, y: f32) -> bool {
+    if !project_holds(h.at, x, y) { return false }
+    let r = h.clip.radii
+    if !ui.has_clip_radii(r.to_array()) { return true }
+    let clip = h.clip.rect
+    let a = if project_clip_has_area(clip) && clip.w < 1.0e9 && clip.h < 1.0e9 { clip } else { h.at }
+    if !project_holds(a, x, y) { return false }
+    let x1 = a.x+a.w
+    let y1 = a.y+a.h
+    project_corner(x, y, a.x+r.tl, a.y+r.tl, r.tl, true, true)
+        && project_corner(x, y, x1-r.tr, a.y+r.tr, r.tr, false, true)
+        && project_corner(x, y, x1-r.br, y1-r.br, r.br, false, false)
+        && project_corner(x, y, a.x+r.bl, y1-r.bl, r.bl, true, false)
+}
+
+// The flattened BVH is ranked by exact paint order. Walking its right side
+// first gives the frontmost match; subtree AABBs exclude whole spans of rows.
+// Overlapping geometry can require testing more than one candidate.
+fn project_hit_at(p: Projection, lane: ui.authority.Lane,
+    x: f32, y: f32, index: u64, lo: u64, hi: u64, before: u64) -> (Option<u64>, u64) {
+    if index >= p.bounds.len() || lo >= before { return (.None, 0) }
+    let bounds = p.bounds[index]
+    if !(x >= bounds.x0 && x < bounds.x1 && y >= bounds.y0 && y < bounds.y1) { return (.None, 0) }
+    if hi-lo == 1 {
+        if lo >= p.hits.len() { return (.None, 0) }
+        let hit = p.hits[lo]
+        if !project_hit_holds(hit, x, y) { return (.None, 1) }
+        if hit.pick is .Some(_) && hit.lane != lane { return (.None, 1) }
+        return (.Some(lo), 1)
+    }
+    let mid = lo+(hi-lo)/2
+    let (above, tested) = project_hit_at(p, lane, x, y, index*2+1, mid, hi, before)
+    if above is .Some(_) { return (above, tested) }
+    let (below, more) = project_hit_at(p, lane, x, y, index*2, lo, mid, before)
+    (below, tested+more)
+}
+
+pub fn Projection.pick_counted(p: Projection, r: Records, lane: ui.authority.Lane,
+    x: f32, y: f32) -> (Option<Pick>, u64) {
+    if p.window_active && lane == .Scroll {
+        // A windowed list presents itself as a List, not a stock Scroll
+        // pick. Keep the underlying Scroll's private hit for wheel routing.
+        let before = p.hits.len()
+        let tested: u64 = 0
+        loop {
+            let (hit, count) = project_hit_at(p, lane, x, y, 1, 0, p.hit_base, before)
+            tested += count
+            let .Some(i) = hit else { return (.None, tested) }
+            let .Some(target) = p.hits[i].pick else { return (.None, tested) }
+            if !project_pick_live(r, target) { return (.None, tested) }
+            if !(p.window_scrolls.get_cloned(target.id.slot) is .Some(parent) && parent == target.id) {
+                return (.Some(target), tested)
+            }
+            before = i
+        }
+    }
+    let (at, tested) = project_hit_at(p, lane, x, y, 1, 0, p.hit_base, p.hits.len())
+    if at is .Some(i) && p.hits[i].pick is .Some(target) && project_pick_live(r, target) {
+        (.Some(target), tested)
+    } else { (.None, tested) }
+}
+
+pub fn Projection.pick(p: Projection, r: Records, lane: ui.authority.Lane,
+    x: f32, y: f32) -> Option<Pick> {
+    let (pick, _) = p.pick_counted(r, lane, x, y)
+    pick
+}
+
+fn project_input_state(i: Interaction) -> ProjectState {
+    ProjectState { focus: i.focus, hover: i.hover, press: i.press, focus_visible: i.focus_visible }
+}
+
+fn project_is_covered(p: Projection, r: Records, l: Layout, id: Handle) -> bool {
+    if p.backdrop.len() == 0 || id.slot == 0 { return false }
+    let .Some(frame) = project_exact(p, r, l, id) else { return false }
+    project_frame_is_covered(p, r, frame)
+}
+
+fn project_frame_is_covered(p: Projection, r: Records, frame: ProjectFrame) -> bool {
+    if p.backdrop.len() == 0 { return false }
+    let k = frame.pose.id.slot.to_u64()-1
+    let order = if k < p.cache.len() && p.cache[k].pass == p.walk_pass { p.cache[k].sequence } else { std.u64.MAX }
+    project_frame_covered_at(p, r, frame, order)
+}
+
+fn project_frame_covered_at(p: Projection, r: Records, frame: ProjectFrame, order: u64) -> bool {
+    if p.backdrop.len() == 0 { return false }
+    let area = project_visible_area(frame)
+    let at = if !project_clip_has_area(area) && frame.pose.clip != 0 { frame.clip.rect } else { area }
+    if !project_clip_has_area(at) { return false }
+    project_covered(p, r, frame, at, order, false)
+}
+
+fn project_default_pick(r: Records, id: Handle) -> Option<Pick> {
+    if !project_live(r, id) { return .None }
+    let n = r.nodes[id.slot.to_u64()-1]
+    if !project_control(n) { return .None }
+    let pick = project_pick(n)
+    if project_pick_live(r, pick) { .Some(pick) } else { .None }
+}
+
+fn project_window_owned(p: Projection, r: Records, id: Handle) -> bool {
+    if !p.window_active { return false }
+    let h = id
+    while project_live(r, h) {
+        let n = r.nodes[h.slot.to_u64()-1]
+        if project_instance(r, n.instance)
+            && r.instances[n.instance.slot.to_u64()-1].range is .Some(range)
+            && project_window_run(p, range) { return true }
+        h = n.parent
+    }
+    false
+}
+
+/// Match a compatible display control surviving this atomic turn, never
+/// a window lease or a recycled address with a different display key.
+fn project_surviving_pick(p: Projection, r: Records, changes: Changes, before: Pick) -> Option<Pick> {
+    if project_live(r, before.id) { return .None }
+    let retired = false
+    for dead in changes.retired { if dead == before.id { retired = true; break } }
+    if !retired { return .None }
+    for d in changes.dirty {
+        if !project_live(r, d.node) { continue }
+        let n = r.nodes[d.node.slot.to_u64()-1]
+        if n.key.bits != before.key { continue }
+        if project_action(n) != before.action || project_window_owned(p, r, d.node) { return .None }
+        return project_default_pick(r, d.node)
+    }
+    .None
+}
+
+fn project_owner(n: Node) -> ProjectOwner {
+    ProjectOwner { key: n.key.bits, role: if project_scroll(n) || project_control(n) { project_action(n) } else { 0u32 } }
+}
+
+fn project_owner_path(r: Records, id: Handle, mut path: Vec<ProjectOwner>) {
+    path.clear()
+    let h = id
+    while project_live(r, h) {
+        let node = r.nodes[h.slot.to_u64()-1]
+        path.push(project_owner(node))
+        h = node.parent
+    }
+}
+
+fn project_owner_matches(r: Records, id: Handle, path: Vec<ProjectOwner>) -> bool {
+    let h = id
+    for owner in path {
+        if !project_live(r, h) { return false }
+        let node = r.nodes[h.slot.to_u64()-1]
+        if project_owner(node) != owner { return false }
+        h = node.parent
+    }
+    path.len() != 0 && h.slot == 0
+}
+
+fn project_rebind_input(mut i: Interaction, p: Projection, r: Records, changes: Changes) {
+    if i.focused is .Some(before) && before.id == i.focus
+        && project_surviving_pick(p, r, changes, before) is .Some(after)
+        && project_owner_matches(r, after.id, i.focus_path) {
+        i.focus = after.id
+        i.focused = .Some(after)
+        i.focus_rebound_from = before.id
+    }
+    if i.hovered is .Some(before) && before.id == i.hover
+        && project_surviving_pick(p, r, changes, before) is .Some(after)
+        && project_owner_matches(r, after.id, i.hover_path) {
+        i.hover = after.id
+        i.hovered = .Some(after)
+    }
+    // Use the current binding on release. Gesture continuity never
+    // authorizes an already-routed message on the retired binding.
+    if i.grip is .Some(before) && before.id == i.capture
+        && project_surviving_pick(p, r, changes, before) is .Some(after)
+        && project_owner_matches(r, after.id, i.grip_path) {
+        i.grip = .Some(after)
+        i.capture = after.id
+        if i.press == before.id { i.press = after.id }
+    }
+}
+
+fn project_repair(mut i: Interaction, p: Projection, r: Records, l: Layout) {
+    let focus = i.focused
+    if !(focus is .Some(f) && f.id == i.focus) { focus = project_default_pick(r, i.focus) }
+    if focus is .Some(f) && project_pick_live(r, f) && !project_is_covered(p, r, l, f.id) {
+        if i.focus_path.is_empty() { project_owner_path(r, f.id, mut i.focus_path) }
+        i.focused = focus
+    } else {
+        i.focused = .None
+        i.focus_path.clear()
+        i.focus = Handle {}
+        i.focus_visible = false
+    }
+    let cap = i.grip
+    if !(cap is .Some(f) && f.id == i.capture) { cap = project_default_pick(r, i.capture) }
+    // Occlusion releases logical focus, not an already-live pointer grab.
+    // Up still has to pick the original target through the displayed modal
+    // floor to activate it (and always releases the grab).
+    if cap is .Some(f) && project_pick_live(r, f) {
+        i.grip = cap
+    } else {
+        i.grip = .None
+        i.grip_path.clear()
+        i.capture = Handle {}
+        i.press = Handle {}
+    }
+}
+
+fn project_event(mut out: Events, p: Projection, target: Pick, kind: EventKind, offset: f32 = 0.0,
+    offset_units: i64 = -1) {
+    out.items.push(Routed { revision: p.revision, target, kind, offset, offset_units })
+}
+
+fn project_dirty(mut input: Interaction, id: Handle) {
+    if id.slot == 0 { return }
+    for old in input.dirty { if old == id { return } }
+    input.dirty.push(id)
+}
+
+fn project_focus(p: Projection, r: Records, mut i: Interaction, mut out: Events, target: Option<Pick>, visible: bool) {
+    let before = i.focus
+    let id = if target is .Some(t) { t.id } else { Handle {} }
+    if before != id || i.focus_visible != visible {
+        project_dirty(mut i, before)
+        project_dirty(mut i, id)
+    }
+    if before != id {
+        if i.focused is .Some(old) && project_pick_live(r, old) { project_event(mut out, p, old, .Blur) }
+        if target is .Some(next) { project_event(mut out, p, next, .Focus) }
+        project_owner_path(r, id, mut i.focus_path)
+    }
+    i.focus = id
+    i.focus_visible = visible && id.slot != 0
+    i.focused = target
+}
+
+fn project_hover(mut i: Interaction, r: Records, target: Option<Pick>) {
+    let id = if target is .Some(h) { h.id } else { Handle {} }
+    i.hovered = target
+    if i.hover != id {
+        project_dirty(mut i, i.hover)
+        project_dirty(mut i, id)
+        i.hover = id
+        project_owner_path(r, id, mut i.hover_path)
+    }
+}
+
+fn project_press(mut i: Interaction, id: Handle) {
+    if i.press != id {
+        project_dirty(mut i, i.press)
+        project_dirty(mut i, id)
+        i.press = id
+    }
+}
+
+fn project_pointer(p: Projection, r: Records, l: Layout, mut i: Interaction, x: f32, y: f32) -> Option<Pick> {
+    i.x = x
+    i.y = y
+    let (pick, tests) = project_pick_layout_counted(p, r, l, .Control, x, y)
+    i.hit_tests += tests
+    pick
+}
+
+fn project_tab(p: Projection, r: Records, id: Handle, reverse: bool) -> Option<Pick> {
+    let first: Option<Pick> = .None
+    let seen = id.slot == 0
+    for k in 0..p.tabs.len() {
+        let ix = if reverse { p.tabs.len()-k-1 } else { k }
+        let target = p.tab_picks[ix]
+        if !project_pick_live(r, target) { continue }
+        if seen { return .Some(target) }
+        if first is .None { first = .Some(target) }
+        if id == target.id { seen = true }
+    }
+    first
+}
+
+fn project_tab_visible(r: Records, frame: ProjectFrame) -> bool {
+    if !project_live(r, frame.pose.id) || frame.disabled
+        || !std.f32.is_finite(frame.pose.alpha) || frame.pose.alpha <= 0.0 { return false }
+    let n = r.nodes[frame.pose.id.slot.to_u64()-1]
+    n.tab_stop && project_control(n) && project_clip_has_area(project_visible_area(frame))
+}
+
+fn project_displayed(p: Projection, r: Records, key: u64) -> Option<Pick> {
+    let k = p.hits.len()
+    while k > 0 {
+        k -= 1
+        let hit = p.hits[k]
+        if hit.lane != .Control || !project_clip_has_area(hit.at) { continue }
+        if hit.pick is .Some(target) && target.key == key && project_pick_live(r, target) { return .Some(target) }
+    }
+    .None
+}
+
+fn project_activate(p: Projection, mut out: Events, target: Pick) {
+    if target.action == 1 && target.binding.site != 0 { project_event(mut out, p, target, .Activate) }
+}
+
+fn project_wheel(p: Projection, r: Records, mut i: Interaction, mut out: Events, x: f32, y: f32, dx: f32, dy: f32) -> Status {
+    if !std.f32.is_finite(dy) || dy == 0.0 {
+        // No horizontal scroll lane in layout or scrolling.
+        return if dx != 0.0 { .Invalid } else { .Ok }
+    }
+    let before = p.hits.len()
+    loop {
+        let (hit, count) = project_hit_at(p, .Scroll, x, y, 1, 0, p.hit_base, before)
+        i.hit_tests += count
+        let .Some(h) = hit else { break }
+        let row = p.hits[h]
+        let .Some(target) = row.pick else { break }
+        if !project_pick_live(r, target) { break }
+        let at = row.scroll.to_u64()-1
+        let scroll = p.scrolls[at]
+        let pending = if at < i.scrolls.len() && i.scrolls[at].id == scroll.id { i.scrolls[at] } else { scroll }
+        let old = pending.offset
+        let offset = project_clamp(old+dy, scroll.limit)
+        let units = -1i64
+        if scroll.limit_units >= 0 {
+            let start = if pending.offset_units >= 0 && ui.engine.points(pending.offset_units) == old {
+                pending.offset_units
+            } else { ui.engine.height_units(old) }
+            let delta = ui.engine.units(dy)
+            units = if delta >= 0 { std.num.min(scroll.limit_units, window_unit_add(start, delta)) }
+                else { std.num.max(0i64, start + delta) }
+            offset = ui.engine.points(units)
+        }
+        if old != offset || (units >= 0 && pending.offset_units != units) {
+            if i.scrolls.len() != p.scrolls.len() {
+                i.scrolls.clear()
+                for s in p.scrolls { i.scrolls.push(s) }
+            }
+            i.scrolls[at].offset = offset
+            i.scrolls[at].offset_units = units
+            let queued = false
+            for id in i.pending_scroll { if id == scroll.id { queued = true; break } }
+            if !queued { i.pending_scroll.push(scroll.id) }
+            project_event(mut out, p, target, .Scroll, offset, units)
+            break
+        }
+        before = h
+    }
+    .Ok
+}
+
+pub fn Projection.route(p: Projection, r: Records, mut input: Interaction,
+    event: ui.engine.HostEvent, mut out: Events) -> Status {
+    if p.has_spans { return .Invalid }
+    project_route(p, r, Layout.new(), mut input, event, mut out)
+}
+
+fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
+    event: ui.engine.HostEvent, mut out: Events) -> Status {
+    // Field events are consumed by Editor.handle, never translated twice.
+    if event.kind == ui.engine.EV_COMMIT || event.kind == ui.engine.EV_PREEDIT { return .Invalid }
+    let .Some(ev) = event.input(input.x, input.y) else { return .Ok }
+    match ev {
+        .Move { x, y } => {
+            let pick = project_pointer(p, r, l, mut input, x, y)
+            project_hover(mut input, r, pick)
+        }
+        .Down { x, y } => {
+            if (event.mods & ui.engine.BUTTON_MASK) != 0 { return .Ok }
+            let pick = project_pointer(p, r, l, mut input, x, y)
+            let id = if pick is .Some(h) { h.id } else { Handle {} }
+            input.grip = pick
+            project_owner_path(r, id, mut input.grip_path)
+            input.capture = id
+            project_press(mut input, id)
+            let visible = pick is .Some(h) && h.action == 2 && (r.nodes[h.id.slot.to_u64()-1].flags & ui.READ_ONLY) == 0
+            project_focus(p, r, mut input, mut out, pick, visible)
+        }
+        .Up { x, y } => {
+            if (event.mods & ui.engine.BUTTON_MASK) != 0 { return .Ok }
+            let pick = project_pointer(p, r, l, mut input, x, y)
+            if input.grip is .Some(down) && pick is .Some(up) && input.capture == down.id
+                && down.id == up.id && down.key == up.key && down.action == up.action
+                && project_bound(r, down.binding, up.binding) {
+                project_activate(p, mut out, up)
+            }
+            input.grip = .None
+            input.grip_path.clear()
+            input.capture = Handle {}
+            project_press(mut input, Handle {})
+        }
+        .Cancel => {
+            input.grip = .None
+            input.grip_path.clear()
+            input.capture = Handle {}
+            project_press(mut input, Handle {})
+            project_hover(mut input, r, .None)
+        }
+        .Wheel { x, y, dx, dy, .. } => { return project_wheel(p, r, mut input, mut out, x, y, dx, dy) }
+        .Key { key, mods } => {
+            if input.focus.slot != 0 && !input.focus_visible {
+                input.focus_visible = true
+                project_dirty(mut input, input.focus)
+            }
+            if mods.cmd || mods.ctrl || mods.opt { return .Ok }
+            if key is .Tab {
+                let next = project_tab_layout(p, r, l, input.focus, mods.shift)
+                project_focus(p, r, mut input, mut out, next, true)
+            } else if key is .Enter | .Space && !mods.shift {
+                if input.focused is .Some(target) && project_displayed_layout(p, r, l, target.key) is .Some(shown)
+                    && target.id == shown.id && project_bound(r, target.binding, shown.binding)
+                    && !(key is .Space && target.action == 2) {
+                    project_activate(p, mut out, shown)
+                }
+            } else if key is .Hotkey { id: _ } { return .Invalid }
+        }
+        .Activate { id } => {
+            if project_displayed_layout(p, r, l, id.bits) is .Some(shown) { project_activate(p, mut out, shown) }
+        }
+        .Focus { id } => {
+            if id.is_none() { project_focus(p, r, mut input, mut out, .None, false) }
+            else if project_displayed_layout(p, r, l, id.bits) is .Some(shown) {
+                project_focus(p, r, mut input, mut out, .Some(shown), true)
+            }
+        }
+        .Pan { .. } => { return .Invalid }
+        _ => {}
+    }
+    .Ok
+}

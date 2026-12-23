@@ -1,0 +1,182 @@
+/// Physical residency is independent of the logical WindowRun index.
+/// Only the working set owns instances, and all runs share the same pool.
+namespace clots
+
+@derive(Copy)
+priv struct WindowResident { key: u64, birth: u64, owner: u64 = 0, instance: Inst }
+
+@derive(Copy)
+priv struct WindowLease { generation: u32, live: bool = true }
+
+pub struct WindowPool {
+    priv first: u32
+    priv slots: Vec<WindowLease> = []
+    priv free: Vec<u32> = []
+}
+
+pub fn WindowPool.new(first: u32) -> WindowPool { WindowPool { first } }
+
+priv fn window_pool_live(pool: WindowPool, id: Inst) -> bool {
+    if pool.first == 0 || id.slot < pool.first || id.generation == 0 { return false }
+    let at = (id.slot - pool.first).to_u64()
+    at < pool.slots.len() && pool.slots[at].live && pool.slots[at].generation == id.generation
+}
+
+priv fn window_pool_retire(mut pool: WindowPool, id: Inst) {
+    let at = (id.slot - pool.first).to_u64()
+    pool.slots[at].live = false
+    if id.generation != 0xffff_ffffu32 { pool.free.push(id.slot) }
+}
+
+priv fn window_pool_take(mut pool: WindowPool) -> Inst {
+    let .Some(slot) = pool.free.try_pop() else {
+        let slot = (pool.first.to_u64() + pool.slots.len()).to_u32()
+        pool.slots.push(WindowLease { generation: 1 })
+        return Inst { slot, generation: 1 }
+    }
+    let at = (slot - pool.first).to_u64()
+    let generation = pool.slots[at].generation + 1
+    pool.slots[at] = WindowLease { generation }
+    Inst { slot, generation }
+}
+
+@derive(Copy)
+priv struct WindowDecision {
+    point: WindowPoint
+    birth: u64
+    pinned: bool
+    instance: Inst = Inst {}
+}
+
+priv fn window_same_point(a: WindowPoint, b: WindowPoint) -> bool {
+    a.rank == b.rank && a.top == b.top && a.row.key == b.row.key
+        && a.row.data == b.row.data && a.row.owner == b.row.owner
+        && a.row.revision == b.row.revision && a.row.height == b.row.height
+        && a.row.estimated == b.row.estimated && (b.top_units == -1 || a.top_units == b.top_units)
+}
+
+/// The generated code names same-key reincarnations not seen by the logical
+/// index, including incompatible template replacements across strategies.
+pub fn WindowRun.reconcile(mut run: WindowRun, mut pool: WindowPool, wanted: Vec<WindowWant>,
+    mut retired: Vec<Inst>, mut seats: Vec<WindowSeat>, invalidated: Vec<u64> = []) -> bool {
+    window_reconcile_leases(mut run, mut pool, wanted, false, 0, 0.0, mut retired, mut seats, invalidated)
+}
+
+/// Prove that both the direct product and stock's sequential f32
+/// accumulation return exactly the same prefix at every rank. Strip powers
+/// of two before checking the f32 significand budget.
+pub fn window_uniform_extent(count: u64, height: f32) -> Option<f32> {
+    if !std.f32.is_finite(height) || height <= 0.0 { return .None }
+    let bits = height.to_bits()
+    let fraction = bits & 0x007f_ffffu32
+    let significant = if (bits & 0x7f80_0000u32) == 0 { fraction } else { fraction | 0x0080_0000u32 }
+    let odd = (significant >> std.u32.trailing_zeros(significant)).to_u64()
+    if count > 0x0100_0000u64 / odd { return .None }
+    let extent = count.to_f32() * height
+    if std.f32.is_finite(extent) { .Some(extent) } else { .None }
+}
+
+/// An exactly uniform run uses the app's own key/rank index, not the
+/// logical AVL. For VList the caller supplies its stock-quantized advance.
+/// The app supplies invalidations when the same key/owner represents
+/// a new occurrence, including when switching index strategies.
+pub fn WindowRun.reconcile_uniform(mut run: WindowRun, mut pool: WindowPool, wanted: Vec<WindowWant>,
+    count: u64, height: f32, mut retired: Vec<Inst>, mut seats: Vec<WindowSeat>,
+    invalidated: Vec<u64> = []) -> bool {
+    if !(window_uniform_extent(count, height) is .Some(_)) { return false }
+    if !window_reconcile_leases(mut run, mut pool, wanted, true, count, height, mut retired, mut seats, invalidated) {
+        return false
+    }
+    // Drop capacity as well as length, including after an indexed-to-
+    // uniform transition. Keep the logical birth sequence for future
+    // indexed edits; the working set has its own lease table.
+    run.root = 0
+    run.nodes = []
+    run.free = []
+    run.by_key = Map.new<u64, u32>()
+    run.slots = []
+    true
+}
+
+priv fn window_reconcile_leases(mut run: WindowRun, mut pool: WindowPool, wanted: Vec<WindowWant>,
+    uniform: bool, count: u64, height: f32, mut retired: Vec<Inst>, mut seats: Vec<WindowSeat>,
+    invalidated: Vec<u64>) -> bool {
+    if pool.first == 0 { return false }
+    // Validate the entire working set before changing any lease or output.
+    // `birth` distinguishes a true removal/reinsertion from an update or
+    // move even when the same occurrence key returns in one turn.
+    let next = Vec.with_capacity<WindowDecision>(wanted.len())
+    let kept = Vec.with_capacity<bool>(run.residents.len())
+    for old in run.residents {
+        if !window_pool_live(pool, old.instance) { return false }
+        kept.push(false)
+    }
+    let last = 0u64
+    let needed = 0u64
+    let keys = Map.new<u64, bool>()
+    let replaced = Map.new<u64, bool>()
+    for key in invalidated { replaced.insert(key, true) }
+    for w in wanted {
+        let point = w.point
+        let key = point.row.key
+        let birth = 0u64
+        if !next.is_empty() && point.rank <= last { return false }
+        if uniform {
+            if key == 0 || point.rank >= count || point.row.height != height || point.row.estimated { return false }
+            let top = point.rank.to_f32() * height
+            if point.top != top || keys.get_cloned(key) is .Some(_) { return false }
+            point.top = top
+            keys.insert(key, true)
+        } else {
+            let .Some(actual) = run.find(key) else { return false }
+            if !window_same_point(actual, point) { return false }
+            point = actual
+            birth = window_birth(run, key)
+        }
+        last = point.rank
+        let d = WindowDecision { point, birth, pinned: w.pinned }
+        let old_at = run.resident_index.get_cloned(key) ?? 0
+        let keep = false
+        if old_at != 0 && !(replaced.get_cloned(key) is .Some(_)) {
+            let old = run.residents[old_at - 1]
+            // An indexed-to-indexed edit must preserve the logical birth.
+            // Across a switch, only the app can certify continuity;
+            // today's indexed birth is saved for the next indexed turn.
+            keep = old.owner == point.row.owner
+                && (uniform || run.resident_uniform || old.birth == birth)
+            if keep {
+                d.instance = old.instance
+                kept[old_at - 1] = true
+            }
+        }
+        if !keep { needed += 1 }
+        next.push(d)
+    }
+    let available = 0xffff_ffffu64 - pool.first.to_u64() + 1 - pool.slots.len() + pool.free.len()
+    for i in 0..run.residents.len() {
+        if !kept[i] && run.residents[i].instance.generation != 0xffff_ffffu32 { available += 1 }
+    }
+    if needed > available { return false }
+
+    retired.clear()
+    seats.clear()
+    for i in 0..run.residents.len() {
+        if kept[i] { continue }
+        let id = run.residents[i].instance
+        retired.push(id)
+        window_pool_retire(mut pool, id)
+    }
+    run.residents.clear()
+    run.resident_index.clear()
+    run.resident_uniform = uniform
+    seats.reserve(next.len())
+    for d in next {
+        let fresh = d.instance.slot == 0
+        let instance = if fresh { window_pool_take(mut pool) } else { d.instance }
+        let key = d.point.row.key
+        run.residents.push(WindowResident { key, birth: d.birth, owner: d.point.row.owner, instance })
+        run.resident_index.insert(key, run.residents.len())
+        seats.push(WindowSeat { point: d.point, instance, pinned: d.pinned, fresh })
+    }
+    true
+}

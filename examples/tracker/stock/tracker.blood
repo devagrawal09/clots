@@ -1,0 +1,147 @@
+namespace tracker_stock
+
+const WIDTH: f32 = 480.0
+const NARROW: f32 = 400.0
+const HEIGHT: f32 = 300.0
+const ROW: f32 = 24.0
+const PAGE: u64 = 9
+const NONE: u64 = 0
+
+enum Msg {
+    Filter, Theme, New, Edit(ui.FieldChange), Select(u64), Take(u64),
+    Reply(u64, u64, bool), Delete(u64), Top(u64)
+}
+
+struct Issue {
+    title: str
+    owner: str = ""
+    claim: u64 = 0
+    stamp: u64 = 0
+}
+
+struct Tracker {
+    issues: Vec<Issue> = []
+    order: Vec<u64> = []
+    visible: Vec<u64> = []
+    unassigned: u64 = 0
+    field: ui.TextField = ui.TextField {}
+    open: bool = false
+    dark: bool = false
+    status: str = ""
+    selected: u64 = NONE
+    revision: u64 = 1
+    arrangement: u64 = 1
+    unread: u64 = 0
+    offset: u64 = 0
+    wrapping: bool = false
+    narrow: bool = false
+    heights: Vec<i64> = []
+    list: ui.VList = empty_list()
+}
+
+fn width(t: Tracker) -> f32 { if t.narrow { NARROW } else { WIDTH } }
+
+fn append(mut t: Tracker, count: u64) {
+    for _ in 0..count {
+        let id = t.issues.len()
+        let title = if id % 2 == 0 { "task $id" } else { "issue $id" }
+        if t.wrapping {
+            for _ in 0..((id - 1) % 4) { title.push(" wrap sample ticket") }
+        }
+        t.issues.push(Issue { title, owner: if id % 2 == 0 { "alex" } else { "" }, stamp: t.revision })
+        t.order.push(id)
+        if VIEWPORT && t.wrapping { t.heights.push(0) }
+    }
+}
+
+fn build(n: u64, wrapping: bool = false) -> Tracker {
+    let t = Tracker { wrapping }
+    // Index zero is reserved; IDs are never reused, even after deletion.
+    t.issues.push(Issue { title: "" })
+    if VIEWPORT && wrapping { t.heights.push(0) }
+    append(mut t, n)
+    refresh(mut t)
+    t
+}
+
+fn maximum(t: Tracker) -> u64 {
+    if t.visible.len() > PAGE { t.visible.len() - PAGE } else { 0 }
+}
+
+fn refresh(mut t: Tracker) {
+    t.visible.clear()
+    t.unassigned = 0
+    for id in t.order {
+        let issue = t.issues[id]
+        let open = issue.claim == 0 && issue.owner.is_empty()
+        if open { t.unassigned += 1 }
+        if (!t.open || open) && (t.field.value.is_empty() || issue.title.contains(t.field.value)) {
+            t.visible.push(id)
+        }
+    }
+    t.offset = std.num.min(t.offset, maximum(t))
+}
+
+fn select(mut t: Tracker, id: u64) {
+    if t.selected != NONE { t.issues[t.selected].stamp = t.revision }
+    t.selected = id
+    t.issues[id].stamp = t.revision
+}
+
+fn take(mut t: Tracker, id: u64) {
+    // Leave the underlying owner intact until settlement; "me" is the overlay.
+    t.issues[id].claim = t.revision
+    t.issues[id].stamp = t.revision
+    if t.open { t.arrangement = t.revision }
+}
+
+fn reply(mut t: Tracker, id: u64, token: u64, ok: bool) {
+    if t.issues[id].claim != token || token == 0 { return }
+    if ok { t.issues[id].owner = "sam" }
+    t.issues[id].claim = 0
+    t.issues[id].stamp = t.revision
+    t.status = if ok { "" } else { "Could not assign #$id" }
+    if t.open { t.arrangement = t.revision }
+}
+
+fn remove(mut t: Tracker, at: u64) {
+    if t.order.try_remove(at) is .Some(id) {
+        if t.selected == id { t.selected = NONE }
+        t.issues[id].claim = 0
+        t.arrangement = t.revision
+    }
+}
+
+fn top(mut t: Tracker, at: u64) {
+    if at >= t.order.len() { return }
+    let id = t.order[at]
+    for i in 0..at { t.order[at - i] = t.order[at - i - 1] }
+    t.order[0] = id
+    t.arrangement = t.revision
+}
+
+fn locate(t: Tracker, id: u64) -> u64 {
+    for i in 0..t.order.len() { if t.order[i] == id { return i } }
+    t.order.len()
+}
+
+fn on(mut t: Tracker, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    t.revision += 1
+    match msg {
+        .Filter => { t.open = !t.open; t.arrangement = t.revision; t.offset = 0 }
+        .New => append(mut t, 1)
+        .Theme => { t.dark = !t.dark; t.arrangement = t.revision }
+        .Edit(change) => {
+            let before = t.field.rev
+            let _ = t.field.apply_change(change)
+            if t.field.rev != before { t.arrangement = t.revision; t.offset = 0 }
+        }
+        .Select(id) => select(mut t, id)
+        .Take(id) => { take(mut t, id); cmds.after(std.time.millis(150), .Reply(id, t.revision, true)) }
+        .Reply(id, rev, ok) => reply(mut t, id, rev, ok)
+        .Delete(id) => remove(mut t, locate(t, id))
+        .Top(id) => top(mut t, locate(t, id))
+    }
+    refresh(mut t)
+    move cmds
+}

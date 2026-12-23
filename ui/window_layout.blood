@@ -1,0 +1,215 @@
+/// Exact logical columns. The resident tree contains no spacer records.
+namespace clots
+
+@derive(Copy)
+struct LayoutWindow { parent: Handle, anchor: Handle, range: WindowRange }
+
+fn layout_window_site(r: Records, c: Catalog, range: WindowRange) -> Option<LayoutWindow> {
+    let .Some(parent) = r.resolve(c, range.hole) else { return .None }
+    let n = r.nodes[li(parent.slot)]
+    if !(n.kind is .Scroll) || n.box.h is .Hug || !(n.box.justify is .Start)
+        || range.start > range.end || range.end > r.window.seats.len()
+        || range.end - range.start > range.count
+        || !std.f32.is_finite(range.content) || !std.f32.is_finite(range.top) || !std.f32.is_finite(range.extent)
+        || range.top < 0.0 || range.extent < 0.0 || range.content < 0.0 { return .None }
+    let owner = r.instances[li(range.hole.instance.slot)]
+    let port = c.templates[li(owner.template)].holes[li(range.hole.local)]
+    if !(port.port is .Rows) || port.before_local.to_u64() > owner.nodes.len() { return .None }
+    let anchor = if port.before_local == 0 { Handle {} } else { owner.nodes[li(port.before_local)] }
+    .Some(LayoutWindow { parent, anchor, range })
+}
+
+// VList.shown converts only the signed within-anchor displacement to f32.
+// Beyond 2^24 units, even a snapped f32 prefix can have lost its low bits.
+// Older hand-built frames are unambiguous only below that boundary.
+priv fn layout_list_top(edges: WindowEdges, point: WindowPoint, offset: f32, off: i64) -> Option<f32> {
+    if edges is .ListAt { return .Some(point.top - offset) }
+    let prefix = point.top_units
+    if prefix < 0 {
+        if point.top >= 262144.0 { return .None }
+        prefix = ui.engine.height_units(point.top)
+        if ui.engine.points(prefix) != point.top { return .None }
+    }
+    if off < 0 { return .None }
+    .Some(ui.engine.points(prefix - off))
+}
+
+// A complete list has a stock maximum in integer units. A mixed column's
+// run extent is not its scroll extent; in that case the app resolves
+// the shared parent offset. A tail seat can also prove the total.
+fn layout_list_limit(l: Layout, r: Records, i: u64, range: WindowRange) -> i64 {
+    if range.top != 0.0 || range.extent != range.content { return -1 }
+    let extent = range.extent_units
+    if extent < 0 && range.end > range.start {
+        let last = r.window.seats[range.end - 1].point
+        if last.rank + 1 == range.count && last.top_units >= 0 {
+            extent = window_unit_add(last.top_units, ui.engine.height_units(last.row.height))
+        }
+    }
+    if extent < 0 { return -1 }
+    let view = ui.nonneg_f32(l.boxes[i].viewport.h - pad_y(l.cells[i].pad))
+    std.num.max(0i64, extent - ui.engine.height_units(view))
+}
+
+// The logical prefix may be in list units, but the realized slice is a raw
+// height fold. Stock places that slice from the anchor minus the natural
+// heights above it. Pin-only seats never contribute to this accumulation.
+priv fn layout_list_origin(l: Layout, r: Records, range: WindowRange, origin: f32, offset: f32, off: i64) -> Option<f32> {
+    let above = 0.0f32
+    let first = origin
+    let found = false
+    for i in range.start..range.end {
+        let s = r.window.seats[i]
+        if s.pinned { continue }
+        if !found || s.point.rank == range.anchor {
+            let .Some(top) = layout_list_top(range.edges, s.point, offset, off) else { return .None }
+            if s.point.rank == range.anchor { return .Some(origin + top - above) }
+            first += top
+            found = true
+        }
+        if s.point.rank > range.anchor { break }
+        if s.instance.slot == 0 || s.instance.slot.to_u64() > r.instances.len() { return .None }
+        let row = r.instances[li(s.instance.slot)]
+        if row.id != s.instance || row.roots.len() != 1 || !layout_live(r, row.roots[0]) { return .None }
+        above += l.boxes[li(row.roots[0].slot)].natural.h
+    }
+    .Some(first)
+}
+
+/// Stock computes ListAt.top before stacking the raw resident heights.
+/// Subtracting the scroll offset from each unscrolled target instead changes
+/// the rounding of every addition. Keep ancestor transforms in projection.
+pub fn Layout.window_fold(l: Layout, r: Records, range: WindowRange, offset: f32,
+    mut ys: Vec<Option<f32>>) -> bool {
+    if !l.ready || range.start > range.end
+        || range.end > r.window.seats.len() || !std.f32.is_finite(offset) { return false }
+    for site in l.windows {
+        if site.range.hole != range.hole { continue }
+        let i = li(site.parent.slot)
+        let at = l.cells[i].target
+        let (top, _) = ui.engine.inset_span(at.y, at.h, l.cells[i].border)
+        let origin = top + ui.nonneg_f32(l.cells[i].pad.top) + range.top
+        let off = range.offset_units
+        if range.edges is .VList && off < 0 {
+            off = ui.engine.height_units(offset)
+            let limit = layout_list_limit(l, r, i, range)
+            if limit >= 0 {
+                // Older callers pass the projected f32 after clamping.
+                // A matching overshoot request disambiguates a rounded-
+                // down endpoint from an ordinary near-tail position.
+                if ui.engine.height_units(r.nodes[i].scroll_request) > limit && offset == ui.engine.points(limit) {
+                    off = limit
+                } else { off = std.num.min(off, limit) }
+            }
+        }
+        let .Some(y) = layout_list_origin(l, r, range, origin, offset, off) else { return false }
+        for k in range.start..range.end {
+            let seat = r.window.seats[k]
+            let row = r.instances[li(seat.instance.slot)]
+            if row.id != seat.instance || row.roots.len() != 1 { return false }
+            let j = li(row.roots[0].slot)
+            if j >= ys.len() || l.boxes[j].id != row.roots[0] { return false }
+            if seat.pinned { ys[j] = .None; continue }
+            ys[j] = .Some(y)
+            // View.open_list passes a zero gap to open_box_id.
+            y += l.boxes[j].natural.h
+        }
+        return true
+    }
+    false
+}
+
+// Each window supplies the complete run advance, including omitted rows.
+// Anchor handling is needed even when no physical root of a run survives.
+fn layout_window_column(mut l: Layout, r: Records, i: u64, top: f32, content: f32) -> bool {
+    if l.cells[i].dynamic { return false }
+    let parent = r.nodes[i].id
+    let gap = ui.nonneg_f32(r.nodes[i].box.gap)
+    let expected: u64 = 0
+    for site in l.windows {
+        if site.parent == parent {
+            if site.range.content != content { return false }
+            expected += site.range.end - site.range.start
+        }
+    }
+    let next = r.nodes[i].first
+    let y = top
+    let seen: u64 = 0
+    let seat: u64 = 0
+    let end: u64 = 0
+    let run_top: f32 = 0.0
+    let physical = 0.0f32
+    let vlist = false
+    let windowed = false
+    let active = Hole { instance: Inst {}, local: 0 }
+    while next.slot != 0 {
+        let j = li(next.slot)
+        if l.cells[j].height is .Fill { return false }
+        let h = l.boxes[j].natural.h
+        let inst = r.nodes[j].instance
+        let ordered = inst != r.nodes[i].instance && r.instances[li(inst.slot)].block != 0
+        if ordered {
+            let .Some(hole) = r.instances[li(inst.slot)].range else { return false }
+            if active != hole {
+                if seat != end { return false }
+                active = hole
+                windowed = false
+                for site in l.windows {
+                    if site.parent == parent && site.range.hole == hole {
+                        windowed = true
+                        seat = site.range.start
+                        end = site.range.end
+                        run_top = site.range.top
+                        vlist = site.range.edges is .VList
+                        let .Some(start) = layout_list_origin(l, r, site.range, top + run_top, 0.0, 0) else { return false }
+                        physical = start
+                        y = top + (run_top + site.range.extent)
+                        break
+                    }
+                }
+            }
+            if windowed {
+                if seat >= end { return false }
+                let at = r.window.seats[seat]
+                if at.instance != inst || !std.f32.is_finite(at.point.top) || at.point.top < 0.0 { return false }
+                let advance = if vlist { ui.engine.points(ui.engine.height_units(h)) } else { h }
+                if at.point.row.height != advance { return false }
+                // Never add the resident order's prefix a second time.
+                if !at.pinned {
+                    l.cells[j].target.y = physical
+                    physical += h
+                } else { l.cells[j].target.y = top + (run_top + at.point.top) }
+                seat += 1
+                seen += 1
+            } else {
+                // Realization policy is per site, not per scroll. An
+                // ordinary run in the same column still uses a stock fold.
+                if seat != end { return false }
+                l.cells[j].target.y = y
+                y = y + h + gap
+            }
+            l.cells[j].fold_y = l.cells[j].target.y
+        } else {
+            for site in l.windows {
+                if site.parent == parent && site.anchor == next {
+                    y = more(y, top + (site.range.top + site.range.extent))
+                }
+            }
+            l.cells[j].target.y = y
+            y = y + h + gap
+        }
+        l.cells[j].row = ordered
+        l.cells[j].target.h = h
+        layout_place(mut l, j)
+        next = r.nodes[j].next
+    }
+    if seen != expected || seat != end { return false }
+    l.cells[i].integral = false
+    l.cells[i].independent = false
+    l.cells[i].step = gap
+    let vh = l.boxes[i].viewport.h
+    let total = content + pad_y(l.cells[i].pad)
+    l.boxes[i].content.h = total
+    l.boxes[i].max_scroll = if vh > 0.0 { ui.nonneg_f32(total - vh) } else { 0.0 }
+    true
+}

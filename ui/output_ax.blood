@@ -1,0 +1,815 @@
+namespace clots
+
+/// Declare OrderedIdentity only if the host permutes surviving slots by
+/// incoming order, preserves native objects by ID and does not emit events
+/// merely because an unchanged object was included. Never infer from OS.
+pub enum AxReceiver { Stock, OrderedIdentity }
+
+/// Bytes here stay valid after Records.release and across delivery retries.
+struct AxSlot {
+    id: Handle = Handle {}
+    wire: Option<ui.engine.A11yNode> = .None
+    bytes: Vec<u8> = []
+    rank: u64 = 0
+    seen: u64 = 0
+    changed: bool = false
+    added: bool = false
+    token: u32 = 0
+    flags: u8 = 0
+    clipped: bool = false
+    closed: bool = false
+    viewport_closed: bool = false
+    flat: bool = false
+    edge: f32 = 0.0
+    modal: bool = false
+    expanded: u64 = 0
+    splice_epoch: u64 = 0
+    target_y: f32 = 0.0
+    offset: f32 = 0.0
+    area_epoch: u64 = 0
+    area: ui.Rect = ui.Rect.zero()
+}
+
+pub struct Semantics {
+    // Desired receiver for the next publication, not an edit to delta.
+    receiver: AxReceiver = .Stock
+    priv delta_ordered: bool = false
+    revision: u64 = 0
+    delta: AxPacket = AxPacket {}
+    rebuilt: u64 = 0
+    batch_rows: u64 = 0
+    batch_slots: u64 = 0
+    batch_reused: u64 = 0
+    estimated_sparse: u64 = 0
+    estimated_batch: u64 = 0
+    geometry_frames: u64 = 0
+    rank_queries: u64 = 0
+    byte_growths: u64 = 0
+    scratch_bytes: u64 = 0
+    compared: u64 = 0
+    ranks_rewritten: u64 = 0
+    priv ordered_pass: bool = false
+    priv width: f32 = 0.0
+    priv prior_state: ProjectState = ProjectState {}
+    priv covered: bool = false
+    priv retain_flat: bool = false
+    priv isolated_resize: bool = false
+    priv geometry: AxGeometry = AxGeometry.new()
+    priv window: Vec<WindowMark> = []
+    priv spans: Vec<ProjectSpan> = []
+    priv epoch: u64 = 0
+    priv slots: Vec<AxSlot> = []
+    priv order: Vec<u64> = []
+    priv previous: Vec<u64> = []
+    priv pending: Vec<(u64, u64)> = []
+    priv lost: Vec<(u64, u64)> = []
+    priv removed_at: u64 = 0
+    priv removed_count: u64 = 0
+    priv scratch: Vec<u8> = []
+    priv focus: ui.Id = ui.Id.none()
+    priv editing: Handle = Handle {}
+    priv field_revision: u64 = 0
+}
+
+pub fn Semantics.new() -> Semantics { Semantics {} }
+
+/// Report the cached packet's contract (or the requested contract before
+/// the first turn). Assignments between turns do not relabel a retry.
+pub fn Semantics.receiver_name(ax: Semantics) -> str {
+    let ordered = if ax.epoch == 0 { ax.receiver is .OrderedIdentity } else { ax.delta_ordered }
+    if ordered { "ordered-identity" } else { "stock" }
+}
+
+fn AxPacket.reset(mut packet: AxPacket, focus: ui.Id, changed: bool) {
+    packet.nodes.clear()
+    packet.removed.clear()
+    packet.bytes.clear()
+    packet.focus = focus
+    packet.focus_changed = changed
+}
+
+fn AxPacket.add(mut packet: AxPacket, slot: AxSlot) {
+    let .Some(n) = slot.wire else { return }
+    let at = packet.bytes.len().to_u32()
+    packet.bytes.push_bytes(slot.bytes.view_of())
+    packet.nodes.push(ui.engine.A11yNode {
+        label_at: if n.label_len == 0 { 0 } else { at }
+        value_at: if n.value_len == 0 { 0 } else { at + n.label_len }
+        ..n
+    })
+}
+
+pub fn Semantics.pack_full(ax: Semantics, mut packet: AxPacket) {
+    packet.reset(ax.focus, true)
+    for i in ax.order { packet.add(ax.slots[i]) }
+}
+
+/// A parent can disable or hide otherwise unchanged children. Its own wire
+/// crossing one of these boundaries invalidates just that descendant range.
+fn ax_inherited(wire: Option<ui.engine.A11yNode>) -> u8 {
+    if wire is .Some(n) { n.flags & ui.DISABLED } else { 255u8 }
+}
+
+fn ax_role(n: Node) -> Option<ui.engine.Role> {
+    if n.role is .Some(role) { return .Some(role) }
+    if n.action is .Field { return .Some(.TextField) }
+    if n.action is .Press { return .Some(.Button) }
+    match n.kind {
+        .Row { align: _ } | .Col { align: _ } | .Stack => .Some(.Group)
+        .Grid { at: _, cols: _ } => .Some(.Grid)
+        .Scroll => .Some(.ScrollView)
+        .List { at: _ } => .Some(.List)
+        .Button => .Some(.Button)
+        .Text => .Some(.Label)
+        .Surface { slot: _ } => .Some(.Embed)
+        .Spacer | .Icon => .None
+    }
+}
+
+/// A scroll viewport clips pixels but not the reachable AX subtree.
+fn Semantics.compute_area(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection, id: Handle) -> ui.Rect {
+    let i = id.slot.to_u64() - 1
+    if r.nodes[i].first.slot == 0 {
+        let st = output_style(r, c, i)
+        if ax.geometry.leaf(ax.epoch, p, r, layout, i, st) is .Some(area) {
+            ax.slots[i].target_y = ax.geometry.target_y
+            if r.nodes[i].kind is .Text { return output_inset(area, output_layout_pad(layout, r, i, st.pad)) }
+            return area
+        }
+    }
+    let .Some((pose, clip)) = ax.geometry.resolve(ax.epoch, p, r, layout, id) else { return ui.Rect.zero() }
+    ax.slots[id.slot.to_u64()-1].target_y = ax.geometry.target_y
+    if !(pose.alpha > 0.0) || pose.blocked { return ui.Rect.zero() }
+    let area = if r.nodes[i].kind is .Text {
+        output_inset(pose.presented, output_layout_pad(layout, r, i, output_style(r, c, i).pad))
+    } else { pose.presented }
+    let parent = r.nodes[i].parent
+    while parent.slot != 0 {
+        let k = parent.slot.to_u64() - 1
+        if r.nodes[k].kind is .Scroll | .List { at: _ } { return area }
+        if r.nodes[k].clip_children {
+            let .Some((up, _)) = ax.geometry.resolve(ax.epoch, p, r, layout, parent) else { return ui.Rect.zero() }
+            let (inner, _) = ui.engine.inner_clip_box(output_style(r, c, k), up.presented)
+            area = ui.engine.clip_to(inner, area)
+        }
+        parent = r.nodes[k].parent
+    }
+    if ui.engine.is_no_clip(clip.rect) { area } else { ui.engine.clip_to(clip.rect, area) }
+}
+
+/// The resolver may need a row-rank query and a walk to the root. Siblings
+/// reuse the parent's result, but never beyond this sync (scroll is lazy).
+fn Semantics.area(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection, id: Handle) -> ui.Rect {
+    let i = id.slot.to_u64() - 1
+    if ax.slots[i].area_epoch != ax.epoch {
+        let area = ax.compute_area(r, c, layout, p, id)
+        if r.nodes[i].kind is .Scroll | .List { at: _ } {
+            // Offscreen content is reachable only through an open viewport.
+            // Use the raw box for its inner edge and the clipped AX box for
+            // the intersection, exactly as stock a11y_viewport_open does.
+            let open = false
+            if area.w > 0.0 && area.h > 0.0 &&
+                ax.geometry.resolve(ax.epoch, p, r, layout, id) is .Some((pose, _)) {
+                let (inner, _) = ui.engine.inner_clip_box(project_style(p, r.nodes[i].style_token), pose.presented)
+                let vp = ui.engine.clip_to(area, inner)
+                open = vp.w > 0.0 && vp.h > 0.0
+            }
+            ax.slots[i].viewport_closed = !open
+        }
+        ax.slots[i].area = area
+        ax.slots[i].area_epoch = ax.epoch
+    }
+    ax.slots[i].area
+}
+
+fn ax_decorative(r: Records, c: Catalog, i: u64) -> bool {
+    let inst = r.nodes[i].instance
+    if inst.slot == 0 || inst.slot.to_u64() > r.instances.len() { return false }
+    let t = r.instances[inst.slot.to_u64()-1].template.to_u64()
+    let local = r.nodes[i].local.to_u64()
+    t != 0 && t <= c.templates.len() && local != 0 && local <= c.templates[t-1].nodes.len() &&
+        c.templates[t-1].nodes[local-1].decorative
+}
+
+fn ax_decorative_path(r: Records, c: Catalog, id: Handle) -> bool {
+    let h = id
+    while h.slot != 0 {
+        let i = h.slot.to_u64()-1
+        if ax_decorative(r, c, i) { return true }
+        h = r.nodes[i].parent
+    }
+    false
+}
+
+fn Semantics.wire(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection, id: Handle,
+    editor: Editor) -> Option<ui.engine.A11yNode> {
+    let i = id.slot.to_u64() - 1
+    let .Some(role) = ax.window_role(r, i) else { return .None }
+    let seat = if ax.window.is_empty() { WindowMark {} } else { ax.window[i] }
+    if seat.hidden || ax_decorative(r, c, i) { return .None }
+    let a = ax.area(r, c, layout, p, id)
+    if !(a.w > 0.0 && a.h > 0.0) { return .None }
+    let origin = ui.Rect.zero()
+    let parent = r.nodes[i].parent
+    let key: u64 = 0
+    let flags = r.nodes[i].flags
+    while parent.slot != 0 {
+        let k = parent.slot.to_u64() - 1
+        if ax_decorative(r, c, k) { return .None }
+        if r.nodes[k].kind is .Scroll | .List { at: _ } {
+            let _ = ax.area(r, c, layout, p, parent)
+            if ax.slots[k].viewport_closed { return .None }
+        }
+        flags |= r.nodes[k].flags & ui.DISABLED
+        if !ax.window.is_empty() && ax.window[k].hidden { return .None }
+        if key == 0 && ax.window_role(r, k) is .Some(_) {
+            let up = ax.area(r, c, layout, p, parent)
+            if up.w > 0.0 && up.h > 0.0 { origin = up; key = r.nodes[k].key.bits }
+            else if r.nodes[k].clip_children || r.nodes[k].kind is .Scroll { return .None }
+        }
+        parent = r.nodes[k].parent
+    }
+    let label = r.nodes[i].text
+    if label.slot != 0 { ax.scratch.push_bytes(r.strings[label.slot.to_u64() - 1].bytes.view_of()) }
+    let len = ax.scratch.len().to_u32()
+    let value = r.nodes[i].value
+    if editor.id == id && role is .TextField { ax.scratch.push_str(editor.field.value) }
+    else if value.slot != 0 { ax.scratch.push_bytes(r.strings[value.slot.to_u64() - 1].bytes.view_of()) }
+    .Some(ui.engine.A11yNode {
+        id: r.nodes[i].key.bits, parent: key, role: role.raw(), flags,
+        x: a.x - origin.x, y: a.y - origin.y, w: a.w, h: a.h,
+        label_at: 0, label_len: len, value_at: len, value_len: ax.scratch.len().to_u32() - len,
+        pos_in_set: seat.position, set_size: seat.count, reserved: 0, pad: 0
+    })
+}
+
+fn ax_same(a: Vec<u8>, b: Vec<u8>) -> bool {
+    std.bytes.eq(a.view_of(), b.view_of())
+}
+
+fn ax_modal(n: Node, st: ui.Style) -> bool {
+    (st.overlay || n.tier >= 2) && (n.blocks_input || (st.overlay && st.blocks_input))
+}
+
+/// Label-only turns do not need a row-rank lookup. Require a stable action,
+/// style, flags and geometry; an interactive opacity/clip still takes the
+/// ordinary path through the exact projection.
+fn Semantics.label(mut ax: Semantics, r: Records, c: Catalog, id: Handle) -> bool {
+    if !output_live(r, id) { return false }
+    let i = id.slot.to_u64()-1
+    if ax.slots[i].id != id || ax.slots[i].seen == ax.epoch ||
+        !(r.nodes[i].kind is .Text) || r.nodes[i].value.slot != 0 ||
+        r.nodes[i].first.slot != 0 || r.nodes[i].style_token != ax.slots[i].token ||
+        r.nodes[i].flags != ax.slots[i].flags || r.nodes[i].text.slot == 0 { return false }
+    let .Some(w) = ax.slots[i].wire else { return false }
+    let st = output_style(r, c, i)
+    if st.hover_opacity is .Some(_) || st.pressed_opacity is .Some(_) || w.value_len != 0 { return false }
+    let text = r.nodes[i].text
+    if !output_string(r, text) { return false }
+    let j = text.slot.to_u64()-1
+    ax.slots[i].seen = ax.epoch
+    ax.slots[i].added = false
+    ax.slots[i].changed = !ax_same(ax.slots[i].bytes, r.strings[j].bytes)
+    ax.rebuilt += 1
+    if ax.slots[i].changed {
+        let len = r.strings[j].bytes.len().to_u32()
+        ax.slots[i].wire = .Some(ui.engine.A11yNode { label_len: len, value_at: len, ..w })
+        ax.slots[i].bytes.clear()
+        ax.slots[i].bytes.push_bytes(r.strings[j].bytes.view_of())
+        ax.pending.push((ax.slots[i].rank, i))
+    }
+    true
+}
+
+/// Clip or disabled-state edits can cross a non-emitting ancestor, so do
+/// not stop when one of the intermediate wire records compares equal.
+fn Semantics.expand(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection,
+    editor: Editor, id: Handle) -> bool {
+    // The indexed splice walk revisits just this parent's affected suffix.
+    let i = id.slot.to_u64() - 1
+    if ax.slots[i].splice_epoch == ax.epoch { return true }
+    if ax.slots[i].expanded == ax.epoch { return true }
+    ax.slots[i].expanded = ax.epoch
+    let h = r.nodes[i].first
+    while h.slot != 0 {
+        if !ax.refresh(r, c, layout, p, editor, h) || !ax.expand(r, c, layout, p, editor, h) { return false }
+        h = r.nodes[h.slot.to_u64() - 1].next
+    }
+    true
+}
+
+/// A Start row without a top inset places every direct leaf at the same
+/// target y as itself. Only then is translation known to preserve every
+/// child's parent-relative y. Other subtrees need fresh absolute operands:
+/// even an unchanged local offset can round differently after a move.
+fn ax_flat(r: Records, l: Layout, i: u64, st: ui.Style) -> bool {
+    if r.nodes[i].first.slot == 0 { return true }
+    if i >= l.cells.len() || !(r.nodes[i].kind is .Row { align: .Start }) || r.nodes[i].clip_children ||
+        st.clip_children || ui.nonneg_f32(l.cells[i].pad.top) != 0.0 { return false }
+    let h = r.nodes[i].first
+    while h.slot != 0 {
+        let j = h.slot.to_u64()-1
+        if j >= l.cells.len() || r.nodes[j].first.slot != 0 || r.nodes[j].instance != r.nodes[i].instance ||
+            !(r.nodes[j].kind is .Button | .Text) ||
+            (r.nodes[j].kind is .Text && ui.nonneg_f32(l.cells[j].pad.top) != 0.0) { return false }
+        h = r.nodes[j].next
+    }
+    true
+}
+
+fn Semantics.refresh(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection,
+    editor: Editor, id: Handle) -> bool {
+    if !output_live(r, id) { return false }
+    let i = id.slot.to_u64() - 1
+    if ax.slots[i].seen == ax.epoch { return true }
+    if !output_string(r, r.nodes[i].text) || !output_string(r, r.nodes[i].value) { return false }
+    ax.scratch.clear()
+    let wire = ax.wire(r, c, layout, p, id, editor)
+    let old = ax.slots[i].wire
+    ax.scratch_bytes += ax.scratch.len()
+    if old is .Some(_) { ax.compared += 1 }
+    ax.slots[i].seen = ax.epoch
+    ax.slots[i].id = id
+    ax.slots[i].token = r.nodes[i].style_token
+    ax.slots[i].flags = r.nodes[i].flags
+    ax.rebuilt += 1
+    ax.slots[i].added = old is .None && wire is .Some(_)
+    ax.slots[i].changed = wire != old || !ax_same(ax.scratch, ax.slots[i].bytes)
+    let st = output_style(r, c, i)
+    let clip = r.nodes[i].clip_children || st.clip_children
+    ax.slots[i].flat = ax_flat(r, layout, i, st)
+    if r.nodes[i].parent.slot != 0 && (r.nodes[i].first.slot != 0 ||
+        (r.nodes[i].kind is .Text && ui.nonneg_f32(output_layout_pad(layout, r, i, st.pad).top) != 0.0)) {
+        ax.slots[r.nodes[i].parent.slot.to_u64()-1].flat = false
+    }
+    let edge = if !clip { 0.0 } else if i < layout.cells.len() { layout.cells[i].border }
+        else { ui.nonneg_f32(st.border_w) }
+    let cut = ax.slots[i].closed != ax.slots[i].viewport_closed ||
+        clip != ax.slots[i].clipped || edge != ax.slots[i].edge ||
+        (clip && !(r.nodes[i].kind is .Scroll | .List { at: _ }) && wire != old)
+    ax.slots[i].clipped = clip
+    ax.slots[i].closed = ax.slots[i].viewport_closed
+    ax.slots[i].edge = edge
+    ax.slots[i].modal = ax_modal(r.nodes[i], st)
+    if cut || ax_inherited(old) != ax_inherited(wire) {
+        ax.slots[i].splice_epoch = 0
+    }
+    if ax.slots[i].changed {
+        if old is .Some(n) && wire is .None {
+            // Single physical remove has already closed the rank gap.
+            let rank = ax.slots[i].rank
+            if rank > ax.removed_at { rank += ax.removed_count }
+            ax.lost.push((rank, n.id))
+        }
+        ax.slots[i].wire = wire
+        ax.slots[i].bytes.clear()
+        if ax.scratch.len() > ax.slots[i].bytes.cap() { ax.byte_growths += 1 }
+        ax.slots[i].bytes.push_bytes(ax.scratch.view_of())
+        if !ax.ordered_pass && ax.slots[i].rank != 0 { ax.pending.push((ax.slots[i].rank, i)) }
+    }
+    if ax.ordered_pass { return true }
+    // At an unclipped root, a width-only change with no descendant
+    // placement, inherited state or scroll change cannot move a child.
+    if ax.isolated_resize && r.nodes[i].parent.slot == 0 && !clip && !cut &&
+        r.nodes[i].kind is .Col(.Start) && old is .Some(before) && wire is .Some(after) &&
+        (ui.engine.A11yNode { w: after.w, ..before }) == after { return true }
+    if ax.slots[i].rank != 0 && (cut || ax_inherited(old) != ax_inherited(wire) ||
+        (!ax.slots[i].flat && wire != old && !(r.nodes[i].kind is .Scroll))) {
+        let parent = r.nodes[i].parent
+        if !cut && parent.slot != 0 && ax.slots[parent.slot.to_u64()-1].splice_epoch == ax.epoch &&
+            old is .Some(before) && wire is .Some(after) {
+            let translated = ui.engine.A11yNode { y: after.y, ..before }
+            if translated == after { return true }
+        }
+        return ax.expand(r, c, layout, p, editor, id)
+    }
+    true
+}
+
+fn AxSlot.survives(s: AxSlot, epoch: u64) -> bool {
+    s.wire is .Some(_) && !(s.seen == epoch && s.added)
+}
+
+/// A removal invalidates native element identity, even for a key reissued
+/// in the same packet. Renumber survivors only, then permute displaced slots.
+fn Semantics.survivor_ranks(mut ax: Semantics) {
+    let n: u64 = 0
+    for i in ax.previous {
+        if i < ax.slots.len() && ax.slots[i].survives(ax.epoch) {
+            n += 1
+            ax.slots[i].rank = n
+        }
+    }
+}
+
+/// Insertions need a successor anchor. Rank zero is reserved for new slots.
+fn Semantics.splice(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection,
+    editor: Editor, full: bool, batch_parent: Handle) -> bool {
+    let old = move ax.previous
+    ax.previous = move ax.order
+    ax.order = move old
+    ax.order.clear()
+    let moved = false
+    let prior: u64 = 0
+    let batch = AxBatch {}
+    let direct = full && !ax.delta_ordered
+    let need_anchor = false
+    if r.root.slot != 0 {
+        for root in r.instances[r.root.slot.to_u64() - 1].roots {
+            let h = root
+            while h.slot != 0 {
+                if !output_live(r, h) || ax.order.len() >= r.nodes.len() { return false }
+                let i = h.slot.to_u64() - 1
+                if full || ax.slots[i].id != h {
+                    if (batch.parent.slot == 0 || !ax.batch_node(r, c, layout, h, mut batch)) &&
+                        !ax.refresh(r, c, layout, p, editor, h) { return false }
+                    if h == batch_parent { batch = ax.begin_batch(r, h) }
+                }
+                let rank = ax.slots[i].rank
+                if rank != 0 && ax.slots[i].survives(ax.epoch) {
+                    if rank <= prior { moved = true }
+                    prior = rank
+                }
+                ax.order.push(i)
+                if direct {
+                    ax.slots[i].rank = ax.order.len()
+                    if !moved && ax.slots[i].wire is .Some(_) {
+                        if need_anchor || ax.slots[i].changed { ax.delta.add(ax.slots[i]) }
+                        need_anchor = ax.slots[i].added
+                    }
+                }
+                if r.nodes[i].first.slot != 0 { h = r.nodes[i].first; continue }
+                while h != root && r.nodes[h.slot.to_u64() - 1].next.slot == 0 {
+                    h = r.nodes[h.slot.to_u64() - 1].parent
+                }
+                if h == root { break }
+                h = r.nodes[h.slot.to_u64() - 1].next
+            }
+        }
+    }
+    ax.ranks_rewritten += ax.order.len()
+    // Access.diff sends all current records at the first inversion of
+    // surviving IDs. Repack cached records; do not rebuild their semantics.
+    let resend = moved && !ax.delta_ordered
+    if direct {
+        if resend {
+            ax.delta.nodes.clear()
+            ax.delta.bytes.clear()
+            for i in ax.order { ax.delta.add(ax.slots[i]) }
+        }
+        return true
+    }
+    if moved && !resend { ax.survivor_ranks() }
+    let anchor = false
+    let position: u64 = 0
+    let k: u64 = 0
+    for i in ax.order {
+        position += 1
+        let rank = ax.slots[i].rank
+        ax.slots[i].rank = position
+        if ax.slots[i].wire is .None { continue }
+        let dirty = ax.slots[i].seen == ax.epoch && ax.slots[i].changed
+        let insert = dirty && ax.slots[i].added
+        let reorder = false
+        if moved && !resend && !insert {
+            k += 1
+            reorder = k != rank
+        }
+        if resend || reorder || insert || dirty || anchor { ax.delta.add(ax.slots[i]) }
+        anchor = insert
+    }
+    true
+}
+
+pub fn Semantics.sync(mut ax: Semantics, r: Records, layout: Layout, p: Projection,
+    input: Interaction, editor: Editor, changes: Changes) -> Status {
+    ax.sync_with_catalog(r, Catalog {}, layout, p, input, editor, changes)
+}
+
+pub fn Semantics.sync_with_catalog(mut ax: Semantics, r: Records, c: Catalog, layout: Layout,
+    p: Projection, input: Interaction, editor: Editor, changes: Changes) -> Status {
+    let focus = if output_live(r, input.focus) { r.nodes[input.focus.slot.to_u64() - 1].key } else { ui.Id.none() }
+    let previous_focus = ax.focus
+    ax.delta.reset(focus, previous_focus != focus)
+    ax.delta_ordered = ax.receiver is .OrderedIdentity
+    ax.focus = focus
+    ax.rebuilt = 0
+    ax.batch_rows = 0
+    ax.batch_slots = 0
+    ax.batch_reused = 0
+    ax.estimated_sparse = 0
+    ax.estimated_batch = 0
+    ax.geometry.frames = 0
+    ax.geometry.queries = 0
+    ax.byte_growths = 0
+    ax.scratch_bytes = 0
+    ax.compared = 0
+    ax.ranks_rewritten = 0
+    ax.ordered_pass = false
+    ax.pending.clear()
+    ax.lost.clear()
+    ax.removed_count = 0
+    ax.epoch += 1
+    if ax.slots.len() < r.nodes.len() { ax.slots.reserve(r.nodes.len()-ax.slots.len()) }
+    if ax.epoch == 1 {
+        ax.delta.nodes.reserve(r.nodes.len())
+        ax.order.reserve(r.nodes.len())
+        ax.previous.reserve(r.nodes.len())
+    }
+    while ax.slots.len() < r.nodes.len() { ax.slots.push(AxSlot {}) }
+    // Once most boxes moved, a single preorder pass has better locality
+    // than chasing changed columns, deduplicating, then revisiting order.
+    // This is a full comparison, never an unconditional full wire resend.
+    // Every declared seat may have a new logical rank/count even with
+    // no physical change or layout movement. Plain Scroll stays sparse.
+    let window = !r.window.ranges.is_empty() || !r.window.lists.is_empty()
+    let ended = !window && !ax.window.is_empty()
+    if window && !ax.window_marks(r, c) { return .Rebuild }
+    if ended { ax.window.clear() }
+    let remounted = changes.retired.len() > changes.removed_keys.len()
+    let resize = ax.epoch != 1 && layout.limits.width != ax.width
+    ax.width = layout.limits.width
+    ax.isolated_resize = resize && layout.viewport_only && (layout.moved.is_empty() ||
+        (layout.moved.len() == 1 && r.nodes[layout.moved[0].slot.to_u64()-1].parent.slot == 0)) &&
+        changes.dirty.is_empty() && changes.retired.is_empty() && changes.splices.is_empty() &&
+        layout.heights.is_empty() && p.ax_ranges.is_empty() && !p.scroll_moved &&
+        !ax.covered && p.backdrop.is_empty() && ax.prior_state == p.eph
+    let tail = if window || ended || remounted || changes.full || resize { Handle {} }
+        else { ax.tail_cut(r, changes) }
+    ax.retain_flat = !resize && !changes.full && !changes.theme_changed &&
+        !ax.covered && ax.prior_state == p.eph && editor.id.slot == 0 && ax.editing.slot == 0 &&
+        changes.dirty.len()+layout.moved.len()+p.changed.len() < ax.order.len()
+    let batch_parent = if window || ended || remounted || ax.epoch == 1 || tail.slot != 0 || ax.isolated_resize { Handle {} }
+        else { ax.batch_parent(r, layout, p, changes, resize) }
+    if batch_parent.slot != 0 && ax.retain_flat {
+        // Mark only the exceptions. If marking them costs a whole preorder
+        // walk, the direct comparison is already cheaper.
+        // A full preorder never calls expand(), so reuse its epoch stamp.
+        for dirty in changes.dirty { ax.slots[dirty.node.slot.to_u64()-1].expanded = ax.epoch }
+        for h in layout.moved { ax.slots[h.slot.to_u64()-1].expanded = ax.epoch }
+        for h in p.changed { ax.slots[h.slot.to_u64()-1].expanded = ax.epoch }
+    }
+    ax.covered = !p.backdrop.is_empty()
+    ax.prior_state = p.eph
+    let full = batch_parent.slot != 0 || window || ended || changes.full || ax.epoch == 1 || layout.moved.len() * 2 > r.nodes.len()
+    // Check the old generations before remount moves their saved wires.
+    // Rebuilding preorder for a compound tape does not require re-encoding
+    // every surviving node in the tree.
+    if !full {
+        let certified = ax.certify_splices(r, c, layout, p, changes)
+        if remounted && !certified { full = true }
+    }
+    let structural = full || changes.retired.len() != 0
+    let edit = if full { AxEdit {} } else if tail.slot != 0 {
+        ax.order.truncate(ax.order.len()-changes.retired.len())
+        AxEdit { parent: tail }
+    } else { ax.sparse_edit(r, layout, changes) }
+    if edit.parent.slot != 0 {
+        // Stock needs the old survivor ranks until visibility is final.
+        structural = !ax.delta_ordered && changes.splices[0].kind is .Move
+    }
+    // Records drops reissued keys from removed_keys, but retired still
+    // names every dead generation. Preserve native identity across that
+    // one turn, without reviving the old handle or input binding.
+    if remounted {
+        if !ax.remount(r, changes) { return .Rebuild }
+    } else {
+        for h in changes.retired {
+            if h.slot == 0 || h.slot.to_u64() > ax.slots.len() { return .Rebuild }
+            let i = h.slot.to_u64() - 1
+            if ax.slots[i].id == h {
+                if ax.slots[i].modal { full = true; structural = true }
+                if ax.slots[i].wire is .Some(n) { ax.lost.push((ax.slots[i].rank, n.id)) }
+                let bytes = std.mem.take(mut ax.slots[i].bytes)
+                bytes.clear()
+                ax.slots[i] = AxSlot { bytes: move bytes }
+            }
+        }
+    }
+    if !full {
+        // A changed modal backdrop can hide nodes in *other* subtrees.
+        // Conservative full diff on barrier edits, not on ordinary scrolls.
+        for h in p.changed {
+            if !output_live(r, h) { return .Rebuild }
+            let i = h.slot.to_u64() - 1
+            if ax.slots[i].modal || ax_modal(r.nodes[i], output_style(r, c, i)) {
+                full = true
+                structural = true
+                break
+            }
+        }
+    }
+    if !full {
+        // A pure reorder dirties the column's order port, not its AX
+        // properties. Its children carry the permutation. Require an
+        // unchanged, unclipped span, including the parent's geometry.
+        if edit.parent.slot != 0 && changes.splices.len() == 1 && changes.splices[0].kind is .Move &&
+            changes.dirty.len() == 1 && changes.dirty[0].node == edit.parent &&
+            layout.moved.is_empty() && layout.heights.is_empty() && !changes.theme_changed &&
+            !p.scroll_moved && p.backdrop.is_empty() {
+            let i = edit.parent.slot.to_u64()-1
+            let n = r.nodes[i]
+            if n.kind is .Col(.Start) && n.text.slot == 0 && n.value.slot == 0 &&
+                ax.slots[i].wire is .Some(_) && n.flags == ax.slots[i].flags && n.style_token == ax.slots[i].token {
+                for span in p.spans {
+                    if span.first != n.first || span.last != n.last { continue }
+                    let old = ax.slots[i].area
+                    if ax.area(r, c, layout, p, edit.parent) == old {
+                        ax.slots[i].seen = ax.epoch
+                        ax.slots[i].changed = false
+                        ax.slots[i].added = false
+                    }
+                    break
+                }
+            }
+        }
+        if ax.editing != editor.id || ax.field_revision != editor.field.rev {
+            for h in [ax.editing, editor.id] {
+                if output_live(r, h) && !ax.refresh(r, c, layout, p, editor, h) { return .Rebuild }
+            }
+        }
+        let labels = !changes.theme_changed && layout.moved.is_empty() && layout.heights.is_empty() &&
+            p.ax_ranges.is_empty() && changes.splices.is_empty() && changes.retired.is_empty()
+        for d in changes.dirty {
+            if (d.mask & (SIZE | ORDER | ROUTES)) != 0 { labels = false; break }
+        }
+        for d in changes.dirty {
+            if (d.mask & ORDER) != 0 && edit.parent.slot == 0 { structural = true }
+            if labels && (d.mask & SEMANTICS) != 0 && ax.label(r, c, d.node) { continue }
+            if (d.mask & SEMANTICS) != 0 && !ax.refresh(r, c, layout, p, editor, d.node) { return .Rebuild }
+        }
+        for h in layout.moved { if !ax.refresh(r, c, layout, p, editor, h) { return .Rebuild } }
+        for h in p.changed { if !ax.refresh(r, c, layout, p, editor, h) { return .Rebuild } }
+        for parent in p.ax_ranges {
+            if !output_live(r, parent) { return .Rebuild }
+            let pi = parent.slot.to_u64()-1
+            let h = r.nodes[pi].first
+            let stop = Handle {}
+            let suffix = Handle {}
+            let offset = ax.slots[pi].offset
+            for sc in p.scrolls { if sc.id == parent { offset = sc.offset; break } }
+            let only_scroll = !structural && (changes.splices.is_empty() || (edit.parent == parent && edit.appended))
+            let stable = true
+            for change in layout.heights {
+                if !edit.appended || change.child != r.nodes[edit.from.slot.to_u64()-1].instance { stable = false; break }
+            }
+            let indexed = ax.slots[pi].splice_epoch == ax.epoch
+            let compound = indexed && edit.parent != parent
+            if indexed && !compound {
+                h = edit.from
+                stop = edit.stop
+            } else if edit.parent == parent && stable && ax.slots[pi].offset == offset {
+                if edit.skip_middle {
+                    if !ax.refresh(r, c, layout, p, editor, edit.from) ||
+                        !ax.refresh(r, c, layout, p, editor, edit.other) { return .Rebuild }
+                    continue
+                }
+                h = edit.from
+                // A changed fractional left fold can propagate past the
+                // permutation. Stop only if the unchanged suffix starts
+                // with the same accumulator (or every prefix is exact).
+                if pi < layout.cells.len() && layout.cells[pi].integral { stop = edit.stop }
+                else { suffix = edit.stop }
+            }
+            let scroll = stable && only_scroll && r.nodes[pi].kind is .Scroll &&
+                ax.slots[pi].offset != offset && ax.slots[pi].wire is .Some(_)
+            // A pure permutation below a stable scroll changes only the
+            // height prefix of untouched flat rows. Seek it once and
+            // advance it in order, not once per shifted row.
+            let permute = edit.count != 0 && edit.parent == parent && stable && h.slot != 0 &&
+                r.nodes[pi].kind is .Scroll && ax.slots[pi].offset == offset && ax.slots[pi].wire is .Some(_) &&
+                !changes.theme_changed && p.backdrop.is_empty() &&
+                layout.ready && layout.cells[pi].integral && layout.moved.is_empty() &&
+                changes.dirty.len() == 1 && changes.dirty[0].node == parent &&
+                project_order_root(r, r.nodes[h.slot.to_u64()-1])
+            let origin = if scroll || permute { ax.area(r, c, layout, p, parent).y } else { 0.0 }
+            let dy = (origin - ax.slots[pi].target_y) - offset
+            let compare_prefix = false
+            let prefix = 0.0f32
+            if permute {
+                prefix = project_row_prefix(r, r.nodes[h.slot.to_u64()-1])
+                ax.geometry.queries += 1
+            }
+            while h.slot != 0 && h != stop {
+                let i = h.slot.to_u64()-1
+                if compound {
+                    // Two operations can cancel on either side of a short
+                    // interval. Walk only row keys and the certified exact
+                    // height fold; never derive a wire just to compare it.
+                    // A label/moved leaf may already have resolved its parent
+                    // this epoch, so don't mistake that fresh y for an old one.
+                    if r.nodes[i].instance == r.nodes[pi].instance {
+                        // Static leading leaves get their own dirty/moved
+                        // notifications. They don't enter the run's prefix.
+                        h = r.nodes[i].next
+                        continue
+                    }
+                    let y = layout.target(r, h, layout.cells[pi].target, prefix).y
+                    prefix = prefix + layout.boxes[i].local.h + ui.nonneg_f32(r.nodes[pi].box.gap)
+                    if ax.slots[i].id == h && ax.slots[i].area_epoch != ax.epoch &&
+                        ax.slots[i].target_y.to_bits() == y.to_bits() {
+                        h = r.nodes[i].next
+                        continue
+                    }
+                }
+                if h == suffix { compare_prefix = true }
+                // Layout's fold_y is the exact f32 accumulator used by
+                // Layout.target, not a regrouped tree sum. Equal bits plus
+                // identical remaining operands imply an identical suffix.
+                // Don't use a value refreshed earlier in this same turn.
+                if compare_prefix && i < layout.cells.len() && layout.cells[i].row && layout.cells[i].dynamic &&
+                    r.nodes[i].parent == parent && ax.slots[i].id == h &&
+                    ax.slots[i].area_epoch != ax.epoch && ax.slots[i].wire is .Some(_) &&
+                    layout.cells[i].fold_y.to_bits() == ax.slots[i].target_y.to_bits() { break }
+                if permute && (!layout.cells[i].row || !project_order_root(r, r.nodes[i])) { permute = false }
+                if (scroll || permute) && ax.slots[i].flat && ax.slots[i].seen != ax.epoch && ax.slots[i].id == h &&
+                    !(r.nodes[i].kind is .Text) && ax.slots[i].wire is .Some(w) && w.parent == r.nodes[pi].key.bits {
+                    if permute {
+                        ax.slots[i].target_y = layout.target(r, h, layout.cells[pi].target, prefix).y
+                    }
+                    // Preserve the exact project_frame addition order, not
+                    // old relative y minus delta (which can lose low bits).
+                    let y = (ax.slots[i].target_y + dy + 0.0) - origin
+                    if y.to_bits() != w.y.to_bits() {
+                        ax.slots[i].wire = .Some(ui.engine.A11yNode { y, ..w })
+                        if structural {
+                            // The surviving endpoint proof may still fail.
+                            // Preserve the dirty bit for the general packer.
+                            ax.slots[i].seen = ax.epoch
+                            ax.slots[i].changed = true
+                            ax.slots[i].added = false
+                        } else { ax.pending.push((ax.slots[i].rank, i)) }
+                        ax.rebuilt += 1
+                    }
+                } else if !ax.refresh(r, c, layout, p, editor, h) { return .Rebuild }
+                if permute { prefix = prefix + layout.boxes[i].local.h + ui.nonneg_f32(r.nodes[pi].box.gap) }
+                // A rounded presented row can compare equal even when its
+                // unscrolled target changed. Descendant targets are computed
+                // before the inherited transform, so compare them as well.
+                let translated = indexed && ax.slots[i].wire is .Some(_) && !ax.slots[i].added
+                if !translated && !ax.slots[i].flat && !ax.expand(r, c, layout, p, editor, h) { return .Rebuild }
+                h = r.nodes[h.slot.to_u64() - 1].next
+            }
+        }
+    }
+    if structural {
+        ax.ordered_pass = full
+        if (full || ax.delta_ordered || !ax.resend_move(r, changes, edit)) &&
+            !ax.splice(r, c, layout, p, editor, full, batch_parent) { return .Rebuild }
+    } else {
+        // ax_ranges already iterates siblings in tree order. Don't pay for a
+        // comparison sort on every scroll when the emitted ranks are monotone.
+        let last: u64 = 0
+        let ordered = true
+        for pair in ax.pending {
+            if pair.0 < last { ordered = false; break }
+            last = pair.0
+        }
+        if !ordered {
+            ax.pending.sort_by(|a: (u64, u64), b: (u64, u64)| -> std.Ordering {
+                if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal }
+            })
+        }
+        let through: u64 = 0
+        for pair in ax.pending {
+            if pair.0 == 0 { return .Rebuild }
+            if pair.0 > through { ax.delta.add(ax.slots[pair.1]); through = pair.0 }
+            if ax.slots[pair.1].seen == ax.epoch && ax.slots[pair.1].added {
+                let j = pair.0
+                while j < ax.order.len() && ax.slots[ax.order[j]].wire is .None { j += 1 }
+                if j < ax.order.len() { ax.delta.add(ax.slots[ax.order[j]]); through = j + 1 }
+            }
+        }
+    }
+    ax.spans.clear()
+    for span in p.spans { ax.spans.push(span) }
+    // Access.diff removes IDs in previous-tree order, not mutation order.
+    let removed_ordered = true
+    let previous_rank = 0u64
+    for pair in ax.lost {
+        if pair.0 < previous_rank { removed_ordered = false; break }
+        previous_rank = pair.0
+    }
+    if !removed_ordered {
+        ax.lost.sort_by(|a: (u64, u64), b: (u64, u64)| -> std.Ordering {
+            if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal }
+        })
+    }
+    for pair in ax.lost { ax.delta.removed.push(pair.1) }
+    // Full-mode stock publishes logical focus changes only, even when
+    // opacity removes the focused wire. Window eviction is a separate policy.
+    if !r.window.ranges.is_empty() &&
+        !focus.is_none() && ax.slots[input.focus.slot.to_u64()-1].wire is .None &&
+        !ax_decorative_path(r, c, input.focus) {
+        ax.focus = ui.Id.none()
+        ax.delta.focus = ax.focus
+        ax.delta.focus_changed = previous_focus != ax.focus
+    }
+    for sc in p.scrolls { ax.slots[sc.id.slot.to_u64()-1].offset = sc.offset }
+    ax.revision = changes.revision
+    ax.geometry_frames = ax.geometry.frames
+    ax.rank_queries = ax.geometry.queries
+    ax.editing = editor.id
+    ax.field_revision = editor.field.rev
+    .Ok
+}

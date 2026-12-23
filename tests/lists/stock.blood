@@ -1,0 +1,69 @@
+namespace lists
+
+const WIDTH: f32 = 224.0
+const HEIGHT: f32 = 352.0
+
+// The board and groups written by hand with Blood's own UI toolkit. Nothing from clots is used.
+struct Row { key: str, title: str, checked: bool = false }
+struct Stock { board: bool, rows: Vec<Row> }
+
+fn draw(s: Stock, mut v: ui.View<u8>) {
+    let theme = ui.Theme.light()
+    let ink = ui.Style { color: .Some(theme.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR) }
+    let label = v.style(ink)
+    let button = v.style(ui.Style { bg: .Some(theme.surface), ..ink })
+    let root = v.open_col("root", ui.Box {})
+    v.text_box("b-1", if s.board { "Board" } else { "Groups" }, .Hug, .Fixed(24.0), label)
+    let range = v.open_col("for-2", ui.Box {})
+    for r in s.rows {
+        let row = v.open_col(r.key, ui.Box {})
+        let title = if s.board { r.title } else { "Group: ${r.title}" }
+        v.text_box("span-1", title, .Hug, .Fixed(24.0), label)
+        if s.board {
+            v.button_box("button-2", if r.checked { "Undo" } else { "Check" },
+                .Hug, .Fixed(32.0), button, 1)
+        }
+        v.end(move row)
+    }
+    v.end(move range)
+    v.text_box("em-3", "End", .Hug, .Fixed(24.0), label)
+    v.end(move root)
+}
+
+fn board_button(code: str) -> ui.Id { ui.key("root").child("for-2").child(code).child("button-2") }
+
+fn stock_frame(cp: str, s: Stock, wrong: bool) -> std.bytes.Bytes needs { ui.WindowHost } {
+    let w = ui.Scene.open<u8>(32, WIDTH, HEIGHT)
+    let shell = ui.Window.headless(.Light)
+    let model = Stock { board: s.board, rows: s.rows.clone() }
+    if wrong { model.rows[0].title = "Alphx" }
+    w.prefer(.Instant)
+    let _ = w.step_outline_with(model, mut shell, ui.OutlineText {}, draw)
+    let decl = w.slab.v.decl
+    let out = std.bytes.Bytes.new()
+    topology_head(mut out, cp, decl.id.len())
+    for i in 0..decl.id.len() {
+        let parent = decl.parent[i]
+        let parent_key = if parent == ui.NO_NODE { 0u64 } else { decl.id[parent.to_u64()].bits }
+        let from = decl.text_at[i].to_u64()
+        let to = from + decl.text_len[i].to_u64()
+        topology_node(mut out, cp, decl.id[i].bits, parent_key, decl.kind[i], decl.bytes.view_of()[from..to])
+    }
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let removed: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let focus = w.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    boundary(mut out, cp, nodes, bytes, focus, shell.core.fb, decl.bytes.view_of())
+    for y in PROBE_Y {
+        for x in PROBE_X {
+            hit_point(mut out, cp, x, y)
+            for lane in [ui.authority.Lane.Control, ui.authority.Lane.Scroll] {
+                if w.pick(lane, x, y) is .Some(pick) {
+                    hit_target(mut out, pick.target.owner.key, pick.target.action.to_u64())
+                } else { hit_target(mut out, 0, 0) }
+            }
+            out.push_byte(10)
+        }
+    }
+    move out
+}

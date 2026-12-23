@@ -1,0 +1,154 @@
+/// Shared types. Zero handles are absent, table indices are one-based.
+/// Each phase owns its own column group, never a position-ordered copy.
+namespace clots
+
+@derive(Copy, Eq)
+pub struct Handle { slot: u32 = 0, generation: u32 = 0 }
+
+@derive(Copy, Eq)
+pub struct StringId { slot: u32 = 0, generation: u32 = 0 }
+
+@derive(Copy)
+pub enum Port { Text, Style, Bind, Field, Disabled, Checked, Selected, Show, Rows, Scroll }
+
+@derive(Copy)
+pub struct HoleSpec {
+    node: u32
+    port: Port
+    before_local: u32 = 0
+    extra_dirty: u32 = 0
+}
+
+pub struct Spec {
+    parent_local: u32 = 0
+    name: Span = Span {}
+    kind: ui.engine.Kind
+    box: ui.Box = ui.Box {}
+    viewport_width_minus: Option<f32> = .None
+    style_token: u32 = 0
+    label: Span = Span {}
+    role: Option<ui.engine.Role> = .None
+    action: ui.engine.Action = .Scope
+    flags: u8 = 0
+    tab_stop: Option<bool> = .None
+    decorative: bool = false
+    inherit_hover: bool = false
+    blocks_input: bool = false
+    transition: ui.Transition = .Snap
+    fade_exit: bool = false
+    fixed_x: bool = false
+    fixed_y: bool = false
+    tier: u8 = 0
+    z: i32 = 0
+    payload: u32 = 0
+}
+
+pub struct Template {
+    nodes: Vec<Spec> = []
+    holes: Vec<HoleSpec> = []
+    bytes: Vec<u8> = []
+}
+
+pub struct Catalog {
+    templates: Vec<Template> = []
+    tracks: Vec<ui.GridTrack> = []
+    light: Vec<ui.Style> = []
+    dark: Vec<ui.Style> = []
+}
+
+@derive(Copy)
+pub struct Binding {
+    site: u32 = 0
+    occurrence: u64 = 0
+    instance: Inst = Inst {}
+    owner: u64 = 0
+}
+
+pub struct Node {
+    id: Handle
+    key: ui.Id
+    instance: Inst
+    local: u32
+    parent: Handle = Handle {}
+    first: Handle = Handle {}
+    last: Handle = Handle {}
+    prev: Handle = Handle {}
+    next: Handle = Handle {}
+    kind: ui.engine.Kind
+    box: ui.Box = ui.Box {}
+    viewport_width_minus: Option<f32> = .None
+    fixed_x: bool = false
+    fixed_y: bool = false
+    style_token: u32 = 0
+    style_revision: u64 = 0
+    text: StringId = StringId {}
+    value: StringId = StringId {}
+    field_revision: u64 = 0
+    role: Option<ui.engine.Role> = .None
+    flags: u8 = 0
+    action: ui.engine.Action = .Scope
+    binding: Binding = Binding {}
+    tab_stop: bool = false
+    inherit_hover: bool = false
+    tier: u8 = 0
+    z: i32 = 0
+    clip_children: bool = false
+    blocks_input: bool = false
+    transition: ui.Transition = .Snap
+    fade_exit: bool = false
+    track: u32 = 0
+    ghost: u32 = 0
+    payload: u32 = 0
+    scroll_request: f32 = 0.0
+    order: u32 = 0
+    dirty: u32 = 0
+}
+
+pub struct Instance {
+    id: Inst
+    owner: u64
+    template: u32
+    key: ui.Id
+    nodes: Vec<Handle> = []
+    roots: Vec<Handle> = []
+    range: Option<Hole> = .None
+    block: u32 = 0
+    within: u32 = 0
+}
+
+pub const SIZE: u32 = 1
+pub const PAINT: u32 = 2
+pub const SEMANTICS: u32 = 4
+pub const ORDER: u32 = 8
+pub const ROUTES: u32 = 16
+pub const SCROLL: u32 = 32
+
+@derive(Copy)
+pub struct Dirty { node: Handle, mask: u32 }
+
+@derive(Copy)
+pub enum SpliceKind { Insert, Move, Remove }
+
+@derive(Copy)
+pub struct Splice {
+    kind: SpliceKind
+    parent: Handle
+    root: Handle
+    before: Handle
+    /// Number of contiguous instances, not the number of roots or nodes.
+    rows: u64 = 1
+}
+
+pub struct Changes {
+    revision: u64 = 0
+    full: bool = false
+    theme_changed: bool = false
+    dirty: Vec<Dirty> = []
+    retired: Vec<Handle> = []
+    removed_keys: Vec<u64> = []
+    splices: Vec<Splice> = []
+}
+
+@derive(Copy)
+pub enum Status { Ok, Invalid, Rebuild }
+

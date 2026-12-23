@@ -1,0 +1,132 @@
+/// Static containment certificate for a subset of Rows templates. This
+/// bounds geometry, not paint; the run window separately includes the
+/// catalog's shadow, glyph and ring reach.
+namespace clots
+
+fn project_leaf(kind: ui.engine.Kind) -> bool {
+    kind is .Text | .Button | .Spacer | .Icon | .Surface { slot: _ }
+}
+
+fn project_fixed_height(b: ui.Box, height: f32) -> f32 {
+    let floor = ui.nonneg_f32(b.min_h)
+    let cap = ui.nonneg_f32(b.max_h)
+    let value = ui.nonneg_f32(height)
+    if cap > 0.0 { std.num.max<f32>(floor, std.num.min<f32>(value, cap)) }
+    else { std.num.max<f32>(floor, value) }
+}
+
+fn project_zero_y(pad: ui.Insets, both_edges: bool) -> bool {
+    ui.nonneg_f32(pad.top) == 0.0 && (!both_edges || ui.nonneg_f32(pad.bottom) == 0.0)
+}
+
+fn project_fit_pad(c: Catalog, t: Template, s: Spec, both_edges: bool) -> bool {
+    if s.box.pad.specified { return project_zero_y(s.box.pad, both_edges) }
+    for h in t.holes {
+        if h.node == 1 && h.port is .Style {
+            // The tape can bind any palette token to this local. Check
+            // both palettes, not just whichever theme mounted first.
+            for st in c.light { if !project_zero_y(st.pad, both_edges) { return false } }
+            for st in c.dark { if !project_zero_y(st.pad, both_edges) { return false } }
+            return true
+        }
+    }
+    let token = s.style_token.to_u64()
+    if token == 0 { return true }
+    token <= c.light.len() && token <= c.dark.len()
+        && project_zero_y(c.light[token-1].pad, both_edges)
+        && project_zero_y(c.dark[token-1].pad, both_edges)
+}
+
+fn project_contained_template(c: Catalog, t: Template) -> bool {
+    if t.nodes.len() == 0 { return false }
+    let root = t.nodes[0]
+    if root.parent_local != 0 || root.fade_exit || !(root.transition is .Snap) { return false }
+    for h in t.holes { if h.port is .Rows | .Show | .Scroll { return false } }
+    let fixed = if root.box.h is .Fixed(pt) { project_fixed_height(root.box, pt) } else { 0.0 }
+    let hug = root.box.h is .Hug && root.box.min_h > 0.0 && std.f32.is_finite(root.box.min_h)
+        && ui.nonneg_f32(root.box.max_h) == 0.0
+    if !(fixed > 0.0 || hug) { return false }
+    if t.nodes.len() == 1 { return project_leaf(root.kind) || root.kind is .Row(_) | .Col(_) | .Stack }
+    let column = root.kind is .Col(_)
+    let centered = root.kind is .Row { align: .Center }
+    if !(column || centered || root.kind is .Stack | .Row { align: .Start })
+        || !project_fit_pad(c, t, root, centered) { return false }
+    let gap = ui.nonneg_f32(root.box.gap)
+    let used = 0.0f64
+    if column {
+        // At large f32 world origins each rounded addition can advance
+        // by up to twice its exact increment (the prior float is itself
+        // a rounding candidate). Bound each child using that allowance.
+        if fixed <= 0.0 || !(root.box.justify is .Start) || (gap != 0.0 && !project_integral_height(gap)) {
+            return false
+        }
+    }
+    if centered && fixed <= 0.0 { return false }
+    for i in 1..t.nodes.len() {
+        let child = t.nodes[i]
+        if child.parent_local != 1 || !project_leaf(child.kind)
+            || child.fade_exit || !(child.transition is .Snap) { return false }
+        if fixed > 0.0 {
+            let .Fixed(height) = child.box.h else { return false }
+            let h = project_fixed_height(child.box, height)
+            if h > fixed { return false }
+            if centered {
+                // Layout adds this offset to the absolute parent y once.
+                // Prove that even rounding away from the origin fits.
+                let offset = ((fixed-h)*0.5).to_f64()
+                if offset*2.0+h.to_f64() > fixed.to_f64() { return false }
+            }
+            if column {
+                if h != 0.0 && !project_integral_height(h) { return false }
+                if used*2.0+h.to_f64() > fixed.to_f64() || used > 8388608.0 { return false }
+                used += h.to_f64()+gap.to_f64()
+            }
+        } else if child.box.h is .Fill { return false }
+    }
+    true
+}
+
+/// Within one scroll-free instance, jump from any of its nodes directly
+/// to the sealing Scroll when the occurrence geometry is proved to fit.
+/// A dynamically mounted child has its own instance and is checked separately.
+fn project_contained_scroll(p: Projection, r: Records, l: Layout, n: Node) -> Option<(Handle, Handle)> {
+    if !project_instance(r, n.instance) { return .None }
+    let inst = r.instances[n.instance.slot.to_u64()-1]
+    if inst.block == 0 || inst.roots.len() != 1 || inst.template == 0
+        || inst.template.to_u64() > p.contained_templates.len() { return .None }
+    let root = inst.roots[0]
+    if !project_live(r, root) { return .None }
+    let parent = r.nodes[root.slot.to_u64()-1].parent
+    if !project_live(r, parent) || !project_scroll(r.nodes[parent.slot.to_u64()-1]) { return .None }
+    let k = inst.template.to_u64()-1
+    if p.contained_templates[k] || (p.scroll_free_templates[k] && l.revision == r.revision && l.row_contained(root)) {
+        .Some((root, parent))
+    } else { .None }
+}
+
+fn project_clear_row_bound(mut p: Projection, root: Handle) {
+    let k = root.slot.to_u64()-1
+    if !p.row_flags[k].bounded { return }
+    project_bound_set(mut p, p.row_flags[k].range, root.slot, ProjectBound {})
+    p.row_flags[k].bounded = false
+}
+
+fn project_repair_contained(mut p: Projection, r: Records, l: Layout, n: Node, prepare: bool) -> bool {
+    let .Some((root, parent)) = project_contained_scroll(p, r, l, n) else { return false }
+    project_clear_row_bound(mut p, root)
+    if prepare { project_queue_contained_scroll(mut p, r, parent) }
+    true
+}
+
+fn project_queue_contained_scroll(mut p: Projection, r: Records, parent: Handle) {
+    let s = p.owners[parent.slot.to_u64()-1]
+    if s.epoch != p.turn_stamp || (s.queued & 1u8) == 0 { project_queue_scroll(mut p, r, parent, false) }
+}
+
+/// A real, current Layout can prove the property for an occurrence with
+/// an arbitrary realized subtree, e.g. a fitting Show arm. Bounds can be
+/// skipped even when scroll ownership for that subtree cannot be short-circuited.
+fn project_layout_contained(r: Records, l: Layout, n: Node) -> bool {
+    l.revision == r.revision && project_order_root(r, n) && project_scroll(r.nodes[n.parent.slot.to_u64()-1])
+        && r.instances[n.instance.slot.to_u64()-1].roots.len() == 1 && l.row_contained(n.id)
+}

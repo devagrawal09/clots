@@ -1,0 +1,16 @@
+{
+  "site": "feed",
+  "profile": "wrapping",
+  "realization": "window",
+  "extent": "estimated",
+  "accessibility": "visible",
+  "edges": "VList",
+  "overscan": 48,
+  "estimate": {
+    "kind": "monospace",
+    "element": "title",
+    "advance": 7.5,
+    "lineHeight": 16,
+    "minimum": 24
+  }
+}

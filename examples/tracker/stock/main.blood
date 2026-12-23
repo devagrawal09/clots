@@ -1,0 +1,136 @@
+// The issue tracker written by hand with Blood's own UI toolkit. The generated app is compared
+// with this one. It runs without a window: the arguments are fixed or wrapping, then the number
+// of issues. It prints its output after every step.
+namespace tracker_stock
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, ui.WindowHost } { run()? }
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let kind = std.sys.Env.arg(0) ?? ""
+    let n = std.num.parse_u64(std.sys.Env.arg(1) ?? "") ?? 0
+    if (kind != "fixed" && kind != "wrapping") || n < 120 || n % 2 != 0 { return 2 }
+    let wrapping = kind == "wrapping"
+    let wrong = (std.sys.Env.arg(2) ?? "") == "wrong"
+    let sh = ui.Window.headless(.Light)
+    let t = build(n, wrapping)
+    // A deliberate mistake, so that the comparison can be seen to fail.
+    if wrong { t.issues[1].title = "wrong 1" }
+    let list_cap = n + 1008
+    let w = ui.Scene.open<Msg>(if VIEWPORT { 108u64 } else { 6 * (n + 1000) + 16 }, WIDTH, HEIGHT)
+    w.prefer(.Instant)
+    let before: f32 = 0.0
+    let before_next: f32 = 0.0
+    for i in 0..step_count(wrapping) {
+        let step = step_at(wrapping, i)
+        if i > 0 { apply(mut t, step) }
+        if VIEWPORT && wrapping { prepare_virtual(mut t, step, list_cap) }
+        render(mut w, mut t, mut sh, i, step)
+        if VIEWPORT && wrapping {
+            let passes: u64 = 0
+            while learn_heights(mut t, w, feed_node(w), step) {
+                passes += 1
+                assert passes <= 8
+                redraw(mut w, t, mut sh)
+            }
+        }
+        check_state(t, step, n)
+        if wrapping {
+            if step == "first" && !wrong { check_wrapping_seed(w) }
+            if step == "title-grow" && !VIEWPORT {
+                assert first_row_height(w) > before
+                assert second_row_top(w) > before_next
+            }
+            if step == "resize-narrow" {
+                assert w.vp().w == NARROW
+                if !VIEWPORT { assert first_row_height(w) > before }
+            }
+            if step == "append-bottom" && !VIEWPORT {
+                let feed = ui.key("root").child("feed")
+                for s in w.routing.displayed.scrolls {
+                    if s.key == feed.bits { assert std.f32.abs(s.most - w.scroll_of(feed)) <= 1.0 }
+                }
+            }
+            if t.visible.len() > 1 && w.slab.v.decl.end[first_row(w)].to_u64() < w.node_count() {
+                before = first_row_height(w)
+                before_next = second_row_top(w)
+            }
+        }
+        snapshot(step, w, sh.core.fb)?
+    }
+    0
+}
+
+fn append_height(t: Tracker) -> f32 {
+    let title = t.issues[t.order[t.order.len()-1]].title
+    let bytes: Vec<u8> = []
+    bytes.push_str(title)
+    let len = bytes.len().to_u32()
+    let m = ui.engine.TextSystem.wrap(ui.OutlineText {}, wrap_font(), bytes, 0, len, title_width(t))
+    std.num.max(ROW, m.h)
+}
+
+fn wrapping_scroll(mut w: ui.Scene<Msg>, t: Tracker, step: str, feed: ui.Id) {
+    let most: f32 = 0.0
+    for s in w.routing.displayed.scrolls { if s.key == feed.bits { most = s.most; break } }
+    let before = w.scroll_of(feed)
+    let cap = if step == "append-bottom" { most + append_height(t) } else { most }
+    let target = match step {
+        "scroll-bottom" => most,
+        "append-bottom" => cap,
+        "scroll-page" => std.num.min(before + ROW * PAGE.to_f32(), most),
+        "scroll-top" | "filter-open" | "search-1" | "clear" => 0.0,
+        _ => before,
+    }
+    let _ = w.eph.scroll_by(feed, target - before, cap, w.now_ns)
+}
+
+fn redraw(mut w: ui.Scene<Msg>, t: Tracker, mut sh: ui.Window) needs { ui.WindowHost } {
+    w.invalidate()
+    let _ = w.step_outline_with(t, mut sh, ui.OutlineText {}, draw)
+}
+
+fn render(mut w: ui.Scene<Msg>, mut t: Tracker, mut sh: ui.Window, i: u64, step: str) needs { ui.WindowHost } {
+    w.rebase_clock((i + 1) * 16_000_000)
+    let dark = sh.core.theme is .Dark
+    if dark != t.dark { let _ = sh.set_theme(if t.dark { .Dark } else { .Light }) }
+    if step == "resize-narrow" {
+        w.input_with(mut t, .Resize { width: NARROW, height: HEIGHT }, draw, on)
+    }
+    if !VIEWPORT {
+        let feed = ui.key("root").child("feed")
+        if t.wrapping { wrapping_scroll(mut w, t, step, feed) }
+        else {
+            let y = t.offset.to_f32() * ROW
+            let _ = w.eph.scroll_by(feed, y - w.scroll_of(feed), maximum(t).to_f32() * ROW, w.now_ns)
+        }
+    }
+    redraw(mut w, t, mut sh)
+}
+
+fn feed_node(w: ui.Scene<Msg>) -> u64 {
+    let feed = ui.key("root").child("feed")
+    for i in 0..w.slab.v.decl.id.len() { if w.slab.v.decl.id[i] == feed { return i } }
+    assert false
+    0
+}
+
+fn first_row(w: ui.Scene<Msg>) -> u64 { feed_node(w) + 1 }
+
+fn first_row_height(w: ui.Scene<Msg>) -> f32 { w.slab.laid.target[first_row(w)].h }
+
+fn second_row_top(w: ui.Scene<Msg>) -> f32 {
+    w.slab.laid.target[w.slab.v.decl.end[first_row(w)].to_u64()].y
+}
+
+fn check_wrapping_seed(w: ui.Scene<Msg>) {
+    let i = first_row(w)
+    let height: f32 = 0.0
+    for _ in 0..4u64 {
+        let next = w.slab.laid.target[i].h
+        assert next > height
+        height = next
+        i = w.slab.v.decl.end[i].to_u64()
+    }
+}

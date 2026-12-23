@@ -1,0 +1,5 @@
+Package {
+    name: "clots"
+    caps: []
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.authority" }]
+}

@@ -1,0 +1,63 @@
+namespace clots
+
+/// With only surfaces and text the sole inversion is a later quad
+/// intersecting earlier glyphs. Match Blood's window's 16-box budget:
+/// merge into the box with the smallest increase in area (first on ties).
+struct InkBand {
+    number: u32 = 0
+    count: u64 = 0
+    boxes: [InkBox; 16] = [InkBox {}; 16]
+}
+
+@derive(Copy)
+struct InkBox { l: f32 = 0.0, t: f32 = 0.0, r: f32 = 0.0, b: f32 = 0.0 }
+
+fn InkBox.area(a: InkBox) -> f64 {
+    (a.r.to_f64() - a.l.to_f64()) * (a.b.to_f64() - a.t.to_f64())
+}
+
+fn InkBox.union(a: InkBox, b: InkBox) -> InkBox {
+    InkBox { l: std.num.min<f32>(a.l, b.l), t: std.num.min<f32>(a.t, b.t),
+        r: std.num.max<f32>(a.r, b.r), b: std.num.max<f32>(a.b, b.b) }
+}
+
+fn InkBand.place(mut band: InkBand, rect: ui.Rect, clip: ui.Rect, glyph: bool) -> u32 {
+    if band.number == ui.engine.MAX_DRAW_BAND { return band.number }
+    let box = InkBox { l: rect.x, t: rect.y, r: rect.right(), b: rect.bottom() }
+    if !ui.engine.is_no_clip(clip) {
+        box.l = std.num.max<f32>(box.l, clip.x)
+        box.t = std.num.max<f32>(box.t, clip.y)
+        box.r = std.num.min<f32>(box.r, clip.right())
+        box.b = std.num.min<f32>(box.b, clip.bottom())
+    }
+    if !(box.r > box.l && box.b > box.t) { return band.number }
+    if !glyph {
+        for i in 0..band.count {
+            let b = band.boxes[i]
+            if box.l < b.r && box.r > b.l && box.t < b.b && box.b > b.t {
+                band.number += 1
+                band.count = 0
+                break
+            }
+        }
+    } else if band.count < 16 {
+        band.boxes[band.count] = box
+        band.count += 1
+    } else {
+        let best: u64 = 0
+        let cost: f64 = 0.0
+        for i in 0..band.count {
+            let b = band.boxes[i]
+            let extra = b.union(box).area() - b.area()
+            if i == 0 || extra < cost { best = i; cost = extra }
+        }
+        band.boxes[best] = band.boxes[best].union(box)
+    }
+    band.number
+}
+
+fn paint_touches(r: ui.Rect, clip: ui.Rect, pad: f32) -> bool {
+    ui.engine.is_no_clip(clip) || (clip.w > 0.0 && clip.h > 0.0 &&
+        r.x - pad < clip.right() && r.y - pad < clip.bottom() &&
+        r.right() + pad > clip.x && r.bottom() + pad > clip.y)
+}

@@ -1,0 +1,167 @@
+/// Generated code writes one owned command tape per turn. No engine imports.
+namespace clots
+
+@derive(Copy, Eq)
+pub struct Inst { slot: u32 = 0, generation: u32 = 0 }
+
+@derive(Copy, Eq)
+pub struct Hole { instance: Inst, local: u32 }
+
+@derive(Copy)
+pub struct Span { at: u64 = 0, len: u64 = 0 }
+
+@derive(Copy)
+pub enum Call {
+    Begin { revision: u64 }
+    Mount { instance: Inst, template: u32, owner: u64, key: ui.Id }
+    Text { hole: Hole, bytes: Span }
+    Style { hole: Hole, token: u32 }
+    Bind { hole: Hole, site: u32, occurrence: u64 }
+    Field { hole: Hole, revision: u64, bytes: Span }
+    State { hole: Hole, value: bool }
+    Show { hole: Hole, arm: u32, child: Inst }
+    Insert { hole: Hole, child: Inst, before: Inst }
+    MoveBefore { hole: Hole, child: Inst, before: Inst }
+    Remove { hole: Hole, child: Inst }
+    Theme { dark: bool }
+    Scroll { hole: Hole, y: f32 }
+    Commit
+}
+
+pub struct Tape {
+    window: WindowFrame = WindowFrame {}
+    calls: Vec<Call> = []
+    bytes: Vec<u8> = []
+    priv writing: bool = false
+}
+
+pub fn Tape.new() -> Tape { Tape {} }
+
+/// The loop rejects open tapes, empty recordings and revision zero before
+/// handing anything to Records. Begin may skip revisions on rebuild.
+pub fn Tape.sealed_revision(t: Tape) -> u64 {
+    if t.writing || t.calls.len() < 2 || !(t.calls[t.calls.len() - 1] is .Commit) { return 0 }
+    match t.calls[0] { .Begin { revision } => revision, _ => 0 }
+}
+
+priv fn record(mut t: Tape, c: Call) {
+    assert t.writing
+    t.calls.push(c)
+}
+
+priv fn save(mut t: Tape, value: str) -> Span {
+    let at = t.bytes.len()
+    t.bytes.push_str(value)
+    Span { at, len: value.len }
+}
+
+pub fn Tape.begin(mut t: Tape, revision: u64) {
+    assert !t.writing
+    t.window.ranges.clear()
+    t.window.seats.clear()
+    t.window.lists.clear()
+    t.window.counts = WindowCounts {}
+    t.calls.clear()
+    t.bytes.clear()
+    t.writing = true
+    record(mut t, .Begin { revision })
+}
+pub fn Tape.mount(mut t: Tape, instance: Inst, template: u32, owner: u64, key: ui.Id) {
+    record(mut t, .Mount { instance, template, owner, key })
+}
+pub fn Tape.text(mut t: Tape, hole: Hole, value: str) {
+    let bytes = save(mut t, value)
+    record(mut t, .Text { hole, bytes })
+}
+pub fn Tape.style(mut t: Tape, hole: Hole, token: u32) {
+    record(mut t, .Style { hole, token })
+}
+pub fn Tape.bind(mut t: Tape, hole: Hole, site: u32, occurrence: u64) {
+    record(mut t, .Bind { hole, site, occurrence })
+}
+pub fn Tape.field(mut t: Tape, hole: Hole, revision: u64, value: str) {
+    let bytes = save(mut t, value)
+    record(mut t, .Field { hole, revision, bytes })
+}
+pub fn Tape.state(mut t: Tape, hole: Hole, value: bool) {
+    record(mut t, .State { hole, value })
+}
+pub fn Tape.show(mut t: Tape, hole: Hole, arm: u32, child: Inst) {
+    record(mut t, .Show { hole, arm, child })
+}
+pub fn Tape.insert(mut t: Tape, hole: Hole, child: Inst, before: Inst) {
+    record(mut t, .Insert { hole, child, before })
+}
+pub fn Tape.moveBefore(mut t: Tape, hole: Hole, child: Inst, before: Inst) {
+    record(mut t, .MoveBefore { hole, child, before })
+}
+pub fn Tape.remove(mut t: Tape, hole: Hole, child: Inst) {
+    record(mut t, .Remove { hole, child })
+}
+pub fn Tape.theme(mut t: Tape, dark: bool) {
+    record(mut t, .Theme { dark })
+}
+pub fn Tape.scroll(mut t: Tape, hole: Hole, y: f32) {
+    record(mut t, .Scroll { hole, y })
+}
+pub fn Tape.commit(mut t: Tape) {
+    record(mut t, .Commit)
+    t.writing = false
+}
+
+priv fn number(mut out: std.bytes.Bytes, value: u64) {
+    out.push_byte(32)
+    out.push_u64(value)
+}
+priv fn inst_id(mut out: std.bytes.Bytes, id: Inst) {
+    number(mut out, id.slot.to_u64())
+    number(mut out, id.generation.to_u64())
+}
+priv fn address(mut out: std.bytes.Bytes, name: str, hole: Hole) {
+    out.push_str(name)
+    inst_id(mut out, hole.instance)
+    number(mut out, hole.local.to_u64())
+}
+priv fn payload(mut out: std.bytes.Bytes, bytes: Vec<u8>, span: Span) {
+    out.push_str(" x")
+    for i in span.at..(span.at + span.len) { out.push_hex(bytes[i].to_u64(), 2, .Lower) }
+}
+
+/// A readable, lossless listing of the tape, for tests and debugging.
+pub fn Tape.log(t: Tape) -> std.bytes.Bytes {
+    assert !t.writing
+    let out = std.bytes.Bytes.new()
+    for c in t.calls {
+        match c {
+            .Begin { revision } => { out.push_str("begin"); number(mut out, revision) }
+            .Mount { instance, template, owner, key } => {
+                out.push_str("mount"); inst_id(mut out, instance)
+                number(mut out, template.to_u64()); number(mut out, owner); number(mut out, key.bits)
+            }
+            .Text { hole, bytes } => { address(mut out, "text", hole); payload(mut out, t.bytes, bytes) }
+            .Style { hole, token } => { address(mut out, "style", hole); number(mut out, token.to_u64()) }
+            .Bind { hole, site, occurrence } => {
+                address(mut out, "bind", hole); number(mut out, site.to_u64()); number(mut out, occurrence)
+            }
+            .Field { hole, revision, bytes } => {
+                address(mut out, "field", hole); number(mut out, revision); payload(mut out, t.bytes, bytes)
+            }
+            .State { hole, value } => { address(mut out, "state", hole); number(mut out, if value { 1 } else { 0 }) }
+            .Show { hole, arm, child } => {
+                address(mut out, "show", hole); number(mut out, arm.to_u64()); inst_id(mut out, child)
+            }
+            .Insert { hole, child, before } => {
+                address(mut out, "insert", hole); inst_id(mut out, child); inst_id(mut out, before)
+            }
+            .MoveBefore { hole, child, before } => {
+                address(mut out, "moveBefore", hole); inst_id(mut out, child); inst_id(mut out, before)
+            }
+            .Remove { hole, child } => { address(mut out, "remove", hole); inst_id(mut out, child) }
+            .Theme { dark } => { out.push_str("theme"); number(mut out, if dark { 1 } else { 0 }) }
+            .Scroll { hole, y } => { address(mut out, "scroll", hole); number(mut out, y.to_bits().to_u64()) }
+            .Commit => out.push_str("commit")
+        }
+        out.push_byte(10)
+    }
+    move out
+}

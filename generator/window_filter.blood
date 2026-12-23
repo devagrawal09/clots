@@ -1,0 +1,57 @@
+// The membership bit is canonical. A published window does not need a
+// second, per-row Insert/Remove journal. Snapshot only the nearest prior
+// survivors for the single implicit scroll anchor; the pool will reconcile
+// the wanted slice (including any surviving input pins) by occurrence.
+priv fn window_refilter(mut s: State) {
+@INVARIANTS@
+    let n = s.index.items.len()
+    let old_anchor = s.out.order_anchor
+    let before = 0u64
+    let after = 0u64
+    let old_rank = 0u64
+    let old = std.mem.take(mut s.page.rows)
+    let rows: Vec<Row> = Vec.with_capacity(n)
+    let changed = false
+    for i in 0..n {
+        let item = s.index.items[i]
+        let record = item.record
+        let first = s.graph.heap.data[record].start
+        let visible = @PREDICATE@
+        if visible != item.visible {
+            changed = true
+            s.index.items[i].visible = visible
+        }
+        if visible {
+            if item.visible {
+                if old_rank < old_anchor.rank { before = item.key.to_u64() }
+                else if old_rank > old_anchor.rank && after == 0 { after = item.key.to_u64() }
+                // Membership changed, not row inputs. Keep both realized
+                // signatures and deferred estimates with their occurrence.
+                rows.push(std.mem.replace(mut old[old_rank], Row {}))
+            } else {
+                rows.push(window_logical_row(mut s, item, first))
+            }
+        }
+        if item.visible { old_rank += 1 }
+    }
+    s.tested = n
+    s.page.rows = move rows
+    if !changed { return }
+    s.out.order_changed = true
+    s.out.after = clots.WindowAnchor { key: after }
+    s.out.before = clots.WindowAnchor { key: before }
+}
+priv fn window_logical_row(mut s: State, item: Match, first: u64) -> Row {
+    let key = item.key
+    if !s.out.wrapping { return Row { key, deferred: true } }
+    @LOGICAL@
+}
+priv fn window_realize(mut s: State, rank: u64, refresh_paint: bool = false) {
+    if !s.page.rows[rank].deferred && !refresh_paint { return }
+    let key = s.page.rows[rank].key
+    let i = row_offset(s, key)
+    assert i < s.index.items.len() && s.index.items[i].visible
+    let record = s.index.items[i].record
+    s.page.rows[rank] = project_item(mut s.graph, .Ref(record))
+    s.projected += 1
+}

@@ -1,0 +1,99 @@
+namespace clots_app
+
+priv fn order_key(id: clots.Inst) -> u64 {
+    (id.slot.to_u64() << 32) | id.generation.to_u64()
+}
+
+/// Mark one longest increasing subsequence of nonzero old positions.
+/// `tails[k]` is the next index (plus one) of the smallest tail of length k+1.
+priv fn order_stable(positions: Vec<u64>) -> Vec<bool> {
+    let count = positions.len()
+    let tails = Vec.with_capacity<u64>(count)
+    let prev = Vec.filled<u64>(count, 0)
+    for i in 0..count {
+        let rank = positions[i]
+        if rank == 0 { continue }
+        let size = tails.len()
+        let lo: u64 = 0
+        let hi = size
+        // Increasing runs can extend the LIS without searching its tails.
+        if size > 0 && positions[tails[size - 1] - 1] < rank { lo = size }
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if positions[tails[mid] - 1] < rank { lo = mid + 1 }
+            else { hi = mid }
+        }
+        if lo > 0 { prev[i] = tails[lo - 1] }
+        if lo == size { tails.push(i + 1) }
+        else { tails[lo] = i + 1 }
+    }
+    let stable = Vec.filled<bool>(count, false)
+    let tail = tails[tails.len() - 1]
+    while tail != 0 {
+        stable[tail - 1] = true
+        tail = prev[tail - 1]
+    }
+    move stable
+}
+
+/// Record the minimum structural edits for one Rows hole on an open tape.
+/// Inputs are sibling orders with unique, nonzero instances. New instances
+/// are already mounted detached; retained instances keep their owner.
+/// Expected O(old.len + next.len + k log k) time and linear scratch in
+/// the unmatched middle, where k is the number of survivors in that middle.
+pub fn reconcile(mut tape: clots.Tape, range: clots.Hole, old: Vec<clots.Inst>, next: Vec<clots.Inst>) {
+    // Common ends can be part of any optimum. In particular, append/truncate
+    // needs no scratch allocation, and the common suffix is a live anchor.
+    let start: u64 = 0
+    let old_end = old.len()
+    let next_end = next.len()
+    while start < old_end && start < next_end && old[start] == next[start] {
+        start = start + 1
+    }
+    while old_end > start && next_end > start && old[old_end - 1] == next[next_end - 1] {
+        old_end = old_end - 1
+        next_end = next_end - 1
+    }
+    let before = if next_end < next.len() { next[next_end] } else { clots.Inst {} }
+    if next_end == start {
+        for i in start..old_end { tape.remove(range, old[i]) }
+        return
+    }
+    if old_end == start {
+        // With no survivors to move, insert forward at the unchanged anchor.
+        for i in start..next_end { tape.insert(range, next[i], before) }
+        return
+    }
+
+    let index = Map.with_capacity<u64, u64>(old_end - start)
+    for i in start..old_end { index.insert(order_key(old[i]), i - start + 1) }
+    let seen = Vec.filled<bool>(old_end - start, false)
+    let positions = Vec.with_capacity<u64>(next_end - start)
+    let increasing = true
+    let last: u64 = 0
+    for i in start..next_end {
+        let rank = index.lookup(order_key(next[i])) ?? 0
+        positions.push(rank)
+        if rank != 0 {
+            seen[rank - 1] = true
+            if rank < last { increasing = false }
+            last = rank
+        }
+    }
+    for i in start..old_end {
+        if !seen[i - start] { tape.remove(range, old[i]) }
+    }
+
+    // Untouched survivors must have increasing old positions. Keeping a
+    // longest such sequence minimizes moves; all other survivors move once.
+    // From right to left, the next sibling is already available as an anchor.
+    let stable = if increasing { Vec.new<bool>() } else { order_stable(positions) }
+    let i = next_end
+    while i > start {
+        i = i - 1
+        let child = next[i]
+        if positions[i - start] == 0 { tape.insert(range, child, before) }
+        else if !increasing && !stable[i - start] { tape.moveBefore(range, child, before) }
+        before = child
+    }
+}

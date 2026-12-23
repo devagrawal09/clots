@@ -1,0 +1,81 @@
+/// Bounded pages for the two retained identity sets. Unlike the temporary
+/// validation maps, entries here span tapes. Splitting copies at most a
+/// leaf's worth of keys at one radix level, never a whole retained table.
+namespace clots
+
+priv const KEY_PAGE: u64 = 16
+
+priv struct KeyPage {
+    keys: Vec<u64> = []
+    children: Vec<KeyPage> = []
+}
+
+// Bijective diffusion: adversarial nearby IDs remain distinct and each
+// partition consumes four bits of the unique mixed key.
+priv fn record_key_mix(k: u64) -> u64 {
+    let a = (k ^ (k >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9u64)
+    let b = (a ^ (a >> 27)).wrapping_mul(0x94d0_49bb_1331_11ebu64)
+    b ^ (b >> 31)
+}
+
+priv fn record_key_digit(mixed: u64, shift: u32) -> u64 { (mixed >> shift) & 15u64 }
+
+priv fn key_page_contains(page: KeyPage, mixed: u64, shift: u32) -> bool {
+    if !page.children.is_empty() {
+        return key_page_contains(page.children[record_key_digit(mixed, shift)], mixed, shift + 4)
+    }
+    for key in page.keys { if key == mixed { return true } }
+    false
+}
+
+priv fn key_contains(page: KeyPage, key: u64) -> bool {
+    key_page_contains(page, record_key_mix(key), 0)
+}
+
+/// Caller has validated uniqueness. Return the number of retained entries
+/// reindexed by splits (a key can move once at each newly split level).
+priv fn key_page_insert(mut page: KeyPage, mixed: u64, shift: u32) -> u64 {
+    if !page.children.is_empty() {
+        return key_page_insert(mut page.children[record_key_digit(mixed, shift)], mixed, shift + 4)
+    }
+    if page.keys.len() < KEY_PAGE {
+        if page.keys.cap() == 0 { page.keys.reserve(KEY_PAGE) }
+        page.keys.push(mixed)
+        return 0
+    }
+    assert shift < 64
+    page.children.reserve(KEY_PAGE)
+    for _ in 0..KEY_PAGE { page.children.push(KeyPage {}) }
+    // There are exactly KEY_PAGE old keys, so redistribution alone cannot
+    // split a child. If all share a digit, the one new key may split again.
+    for i in 0..KEY_PAGE {
+        let old = page.keys[i]
+        let slot = record_key_digit(old, shift)
+        if page.children[slot].keys.cap() == 0 { page.children[slot].keys.reserve(KEY_PAGE) }
+        page.children[slot].keys.push(old)
+    }
+    page.keys = []
+    KEY_PAGE + key_page_insert(mut page.children[record_key_digit(mixed, shift)], mixed, shift + 4)
+}
+
+priv fn key_insert(mut page: KeyPage, key: u64) -> u64 {
+    key_page_insert(mut page, record_key_mix(key), 0)
+}
+
+priv fn key_page_remove(mut page: KeyPage, mixed: u64, shift: u32) {
+    if !page.children.is_empty() {
+        key_page_remove(mut page.children[record_key_digit(mixed, shift)], mixed, shift + 4)
+        return
+    }
+    for i in 0..page.keys.len() {
+        if page.keys[i] == mixed {
+            page.keys[i] = page.keys[page.keys.len() - 1]
+            let _ = page.keys.try_pop()
+            return
+        }
+    }
+}
+
+priv fn key_remove(mut page: KeyPage, key: u64) {
+    key_page_remove(mut page, record_key_mix(key), 0)
+}

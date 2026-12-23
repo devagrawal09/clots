@@ -1,0 +1,133 @@
+/// Exact projection geometry for AX, including unrealized scroll rows.
+namespace clots
+
+@derive(Copy)
+struct AxGeometryMark { epoch: u64 = 0, sample: u32 = 0 }
+
+@derive(Copy)
+struct AxGeometrySample {
+    pose: Pose
+    target_y: f32
+    child_context: u32 = 0
+}
+
+pub struct AxGeometry {
+    priv frames: u64 = 0
+    priv queries: u64 = 0
+    target_y: f32 = 0.0
+    priv epoch: u64 = 0
+    priv marks: Vec<AxGeometryMark> = []
+    priv samples: Vec<AxGeometrySample> = []
+    priv contexts: Vec<ProjectContext> = []
+    priv path: Vec<Handle> = []
+}
+
+pub fn AxGeometry.new() -> AxGeometry { AxGeometry {} }
+
+/// A leaf in its parent's instance has no independent row prefix. Under
+/// a scroll with no intervening clip, AX needs only the absolute target
+/// and inherited translation; no child context or hit/order record.
+fn AxGeometry.leaf(mut a: AxGeometry, epoch: u64, p: Projection, r: Records,
+    l: Layout, i: u64, style: ui.Style) -> Option<ui.Rect> {
+    if a.epoch != epoch || p.backdrop.len() != 0 || r.nodes[i].first.slot != 0 { return .None }
+    let parent = r.nodes[i].parent
+    if parent.slot == 0 || r.nodes[parent.slot.to_u64()-1].instance != r.nodes[i].instance { return .None }
+    let at = a.sample_at(parent)
+    if at == 0 { return .None }
+    let index = a.samples[at.to_u64()-1].child_context
+    if index == 0 { return .None }
+    let base = a.contexts[index.to_u64()-1]
+    if base.scroll.slot == 0 || base.clip_id != base.scroll.slot ||
+        style.hover_opacity is .Some(_) || style.pressed_opacity is .Some(_) ||
+        !(base.alpha * style.opacity_window.apply(style.opacity) > 0.0) { return .None }
+    let target = l.target(r, r.nodes[i].id, base.target, 0.0)
+    a.target_y = target.y
+    .Some(ui.Rect { x: target.x + base.transform.dx + 0.0,
+        y: target.y + base.transform.dy + 0.0, w: target.w, h: target.h })
+}
+
+fn AxGeometry.sample_at(a: AxGeometry, id: Handle) -> u32 {
+    let k = id.slot.to_u64() - 1
+    if k >= a.marks.len() { return 0 }
+    let mark = a.marks[k]
+    if mark.epoch != a.epoch || mark.sample == 0 { return 0 }
+    if a.samples[mark.sample.to_u64() - 1].pose.id != id { return 0 }
+    mark.sample
+}
+
+/// Records, layout and projection must be fixed within an epoch. A new epoch
+/// invalidates slot stamps without visiting the preceding tree.
+fn AxGeometry.resolve(mut a: AxGeometry, epoch: u64, p: Projection, r: Records,
+    l: Layout, id: Handle) -> Option<(Pose, Clip)> {
+    if !project_live(r, id) { return .None }
+    if a.epoch != epoch {
+        if epoch < a.epoch {
+            // Also accept a reset or wrap of the caller's epoch counter.
+            a.marks.clear()
+        }
+        a.epoch = epoch
+        a.samples.clear()
+        a.contexts.clear()
+    }
+    let at = a.sample_at(id)
+    if at == 0 {
+        a.path.clear()
+        let h = id
+        let base = ProjectContext {}
+        // Stop at any memoized ancestor, not just the last resolved branch.
+        while h.slot != 0 {
+            if !project_live(r, h) || a.path.len() >= r.nodes.len() { return .None }
+            let cached = a.sample_at(h)
+            if cached != 0 {
+                let context = a.samples[cached.to_u64() - 1].child_context
+                if context == 0 { return .None }
+                base = a.contexts[context.to_u64() - 1]
+                break
+            }
+            a.path.push(h)
+            h = r.nodes[h.slot.to_u64() - 1].parent
+        }
+        let depth = a.path.len()
+        while depth != 0 {
+            depth -= 1
+            let node = a.path[depth]
+            let k = node.slot.to_u64() - 1
+            let n = r.nodes[k]
+            let style = project_style(p, n.style_token)
+            a.frames += 1
+            if project_order_root(r, n) { a.queries += 1 }
+            let prefix = project_row_prefix(r, n)
+            let target = project_target(r, l, n, base, prefix)
+            let state = project_state(r, n, style, p.eph)
+            let frame = project_frame(p, n, style, base, target, state, p.eph.focus == node && p.eph.focus_visible)
+            if project_clips(n, style) {
+                frame.child.clip = project_effective_clip(frame, style)
+                frame.child.clip_id = node.slot
+            }
+            let pose = frame.pose
+            pose.blocked = project_frame_is_covered(p, r, frame)
+            let context: u32 = 0
+            if depth != 0 || n.first.slot != 0 {
+                a.contexts.push(frame.child)
+                context = a.contexts.len().to_u32()
+            }
+            a.samples.push(AxGeometrySample { pose, target_y: frame.child.target.y, child_context: context })
+            while a.marks.len() <= k { a.marks.push(AxGeometryMark {}) }
+            a.marks[k] = AxGeometryMark { epoch, sample: a.samples.len().to_u32() }
+            base = frame.child
+        }
+        at = a.sample_at(id)
+    }
+    let sample = a.samples[at.to_u64() - 1]
+    a.target_y = sample.target_y
+    // Pose.clip names the clipping ancestor's node slot. Its exact child
+    // context owns the clip; leaves don't duplicate the inherited rectangle.
+    let root = ProjectContext {}
+    let clip = root.clip
+    if sample.pose.clip != 0 {
+        let mark = a.marks[sample.pose.clip.to_u64() - 1]
+        let context = a.samples[mark.sample.to_u64() - 1].child_context
+        clip = a.contexts[context.to_u64() - 1].clip
+    }
+    .Some((sample.pose, clip))
+}

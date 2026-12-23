@@ -1,0 +1,72 @@
+// Occurrences are compact tokens, not authored IDs or positions. A numeric
+// 1..N prefix needs no map. Arbitrary later values use exact typed equality;
+// a token never changes when its row moves, exits, or re-enters the list.
+priv struct Keys {
+    prefix: i64 = 0
+    by_id: Map<@TYPE@, i64> = Map.new<@TYPE@, i64>()
+    values: Vec<@TYPE@> = []
+}
+priv fn occurrence(keys: Keys, id: @TYPE@) -> i64 {
+    @PREFIX_LOOKUP@
+    keys.by_id.lookup(id) ?? 0
+}
+priv fn remember(mut keys: Keys, id: @TYPE@) -> i64 {
+    @PREFIX_ADD@
+    let old = occurrence(keys, id)
+    if old != 0 { return old }
+    let token = keys.prefix + keys.values.len().to_i64() + 1
+    keys.by_id.insert(@COPY@, token)
+    keys.values.push(@COPY@)
+    token
+}
+priv fn business(keys: Keys, token: i64) -> @TYPE@ {
+    @PREFIX_RETURN@
+    keys.values[(token - keys.prefix - 1).to_u64()]@CLONE@
+}
+priv fn validate_rows(s: State, rows: Vec<SourceRow>, replace: bool) -> bool {
+    @FAST@
+    let seen = Map.new<@TYPE@, bool>()
+    for row in rows {
+        let id = row.@ID@
+        if seen.lookup(id) is .Some(_) { return false }
+        seen.insert(@COPY@, true)
+        if !replace {
+            let token = occurrence(s.graph.keys, id)
+            if token != 0 && row_offset(s, token) < source_length(s) { return false }
+        }
+    }
+    true
+}
+
+// Replacement may permute survivors. Give the keyed merge the old survivors
+// in the new order, retaining their projected values and physical owners.
+priv fn rank_input(mut s: State, list: u64, replace: bool) {
+    let n = s.graph.heap.data[list].cells.len()
+    if !replace {
+        let start = s.index.items.len()
+        let rank = if start == 0 { 0i64 } else { order_rank(s.graph, s.index.items[start - 1].key) }
+        for i in start..n {
+            let key = record_key(s.graph, record_at(s.graph, list, i))
+            rank += 1
+            if order_rank(s.graph, key) != rank { s.graph.ranks.insert(key, rank) }
+        }
+        return
+    }
+    s.graph.ranks = Map.new<i64, i64>()
+    if s.out.revision == 0 && s.graph.keys.values.is_empty() { return }
+    let old = std.mem.take(mut s.page.rows)
+    let positions = Map.new<i64, u64>()
+    for i in 0..old.len() { positions.insert(old[i].key, i) }
+    let previous: u64 = 0
+    for i in 0..n {
+        let key = record_key(s.graph, record_at(s.graph, list, i))
+        if key != i.to_i64() + 1 { s.graph.ranks.insert(key, i.to_i64() + 1) }
+        if positions.lookup(key) is .Some(j) {
+            if j < previous { s.reordered = true }
+            previous = j
+            s.page.rows.push(std.mem.replace(mut old[j], Row {}))
+        }
+    }
+    for row in old { if row.key != 0 { s.changes.push(.Remove(0, row.key)) } }
+    s.index = Index {}
+}

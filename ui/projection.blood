@@ -1,0 +1,492 @@
+/// Projection: where everything is on screen. Coordinates in points. Interaction belongs to the displayed tree.
+namespace clots
+
+@derive(Copy, Eq)
+pub struct Transform { dx: f32 = 0.0, dy: f32 = 0.0 }
+
+@derive(Copy, Eq)
+pub struct Clip { parent: u32, rect: ui.Rect, radii: ui.CornerRadii }
+
+@derive(Copy)
+pub struct Scroll {
+    id: Handle
+    ancestor: Handle = Handle {}
+    offset: f32 = 0.0
+    limit: f32 = 0.0
+    priv offset_units: i64 = -1
+    priv limit_units: i64 = -1
+    viewport: ui.Rect
+}
+
+@derive(Copy)
+pub struct Pose {
+    id: Handle
+    transform: Transform
+    presented: ui.Rect
+    clip: u32
+    scroll_parent: Handle
+    tier: u8
+    z: i32
+    overlay: bool
+    alpha: f32
+    state: u8
+    focus_visible: bool
+    blocked: bool
+}
+
+pub struct Projection {
+    revision: u64 = 0
+    poses: Vec<Pose> = []
+    clips: Vec<Clip> = []
+    scrolls: Vec<Scroll> = []
+    visible: Vec<Handle> = []
+    has_spans: bool = false
+    span_mode: bool = false
+    span_catalog: bool = false
+    spans: Vec<ProjectSpan> = []
+    span_rows: Vec<ProjectSpanRow> = []
+    span_templates: Vec<bool> = []
+    span_solid_styles: Vec<bool> = []
+    span_proofs: Map<u64, ProjectSpanProof> = Map.new<u64, ProjectSpanProof>()
+    span_keys: Map<u64, Handle> = Map.new<u64, Handle>()
+    changed: Vec<Handle> = []
+    tabs: Vec<Handle> = []
+    ax_ranges: Vec<Handle> = []
+    nodes_projected: u64 = 0
+    clips_rebuilt: u64 = 0
+    hit_tests: u64 = 0
+    nodes_visited: u64 = 0
+    bounds_visited: u64 = 0
+    owner_visited: u64 = 0
+    scrolls_prepared: u64 = 0
+    row_lookups: u64 = 0
+    unclipped_rows: u64 = 0
+    degenerate_rows: u64 = 0
+    unindexed_rows: u64 = 0
+    overflow_rows: u64 = 0
+    cache: Vec<ProjectCache> = []
+    frames: Vec<ProjectMemo> = []
+    free_frames: Vec<u32> = []
+    scroll_free_templates: Vec<bool> = []
+    contained_templates: Vec<bool> = []
+    styles: Vec<ui.Style> = []
+    style_tokens: Vec<u32> = []
+    theme_geometry: Vec<bool> = []
+    scroll_index: Vec<u32> = []
+    row_flags: Vec<ProjectRowFlag> = []
+    run_proofs: Map<u64, ProjectRunProof> = Map.new<u64, ProjectRunProof>()
+    run_bounds: Map<ProjectBoundKey, ProjectBound> = Map.new<ProjectBoundKey, ProjectBound>()
+    window_runs: Map<u64, u32> = Map.new<u64, u32>()
+    window_pins: Map<u32, Inst> = Map.new<u32, Inst>()
+    window_scrolls: Map<u32, Handle> = Map.new<u32, Handle>()
+    window_y: Vec<Option<f32>> = []
+    window_active: bool = false
+    owners: Vec<ProjectOwners> = []
+    pending_bounds: Vec<Handle> = []
+    pending_scrolls: Vec<Handle> = []
+    eph: ProjectState = ProjectState {}
+    hover_lag: Handle = Handle {}
+    entries: Vec<ProjectEntry> = []
+    tab_picks: Vec<Pick> = []
+    sort_tmp: Vec<ProjectEntry> = []
+    hits: Vec<ProjectHit> = []
+    bounds: Vec<ProjectBounds> = []
+    backdrop: Vec<u32> = []
+    hit_base: u64 = 1
+    ready: bool = false
+    scroll_moved: bool = false
+    scroll_updates: Vec<u32> = []
+    scroll_shape_changed: bool = false
+    style_epoch: u64 = 0
+    walk_pass: u64 = 0
+    turn_stamp: u64 = 0
+    paint_reach: f32 = 16.0
+}
+
+pub struct Interaction {
+    focus: Handle = Handle {}
+    focus_visible: bool = false
+    hover: Handle = Handle {}
+    press: Handle = Handle {}
+    capture: Handle = Handle {}
+    scrolls: Vec<Scroll> = []
+    x: f32 = -1.0
+    y: f32 = -1.0
+    dirty: Vec<Handle> = []
+    pending_scroll: Vec<Handle> = []
+    grip: Option<Pick> = .None
+    grip_path: Vec<ProjectOwner> = []
+    hovered: Option<Pick> = .None
+    hover_path: Vec<ProjectOwner> = []
+    focused: Option<Pick> = .None
+    focus_path: Vec<ProjectOwner> = []
+    focus_rebound_from: Handle = Handle {}
+    hit_tests: u64 = 0
+}
+
+@derive(Copy, Eq)
+struct ProjectOwner { key: u64, role: u32 }
+
+@derive(Copy)
+pub struct Pick { id: Handle, key: u64, action: u32, binding: Binding }
+
+@derive(Copy)
+pub enum EventKind { Activate, Field, Scroll, Focus, Blur }
+
+pub struct Routed {
+    revision: u64
+    target: Pick
+    kind: EventKind
+    value: Span = Span {}
+    field_revision: u64 = 0
+    offset: f32 = 0.0
+    offset_units: i64 = -1
+}
+
+pub struct Events { items: Vec<Routed> = [], bytes: Vec<u8> = [] }
+
+@derive(Copy, Eq)
+struct ProjectState {
+    focus: Handle = Handle {}
+    hover: Handle = Handle {}
+    press: Handle = Handle {}
+    focus_visible: bool = false
+}
+
+@derive(Copy, Eq)
+struct ProjectContext {
+    before_scroll: f32 = 0.0
+    target: ui.Rect = ui.Rect.zero()
+    transform: Transform = Transform {}
+    clip: Clip = Clip { parent: 0, rect: ui.Rect.zero(), radii: ui.CornerRadii.zero() }
+    clip_id: u32 = 0
+    scroll: Handle = Handle {}
+    tier: u8 = 0
+    z: i32 = 0
+    alpha: f32 = 1.0
+    disabled: bool = false
+}
+
+@derive(Copy)
+struct ProjectFrame { pose: Pose, clip: Clip, child: ProjectContext, disabled: bool, blocker: bool }
+
+@derive(Copy)
+struct ProjectCache {
+    memo: u32 = 0
+    mark: u8 = 0
+    changed_at: u64 = 0
+    range_at: u64 = 0
+    pass: u64 = 0
+    sequence: u64 = 0
+    tab_blocked: bool = false
+}
+
+/// Full presentation inputs/results are needed only for realized slots.
+@derive(Copy)
+struct ProjectMemo {
+    frame: ProjectFrame
+    parent: ProjectContext = ProjectContext {}
+    target: ui.Rect = ui.Rect.zero()
+    state: u8 = 0
+    focus: bool = false
+    token: u32 = 0
+    style_epoch: u64 = 0
+}
+
+@derive(Copy)
+struct ProjectOwners {
+    epoch: u64 = 0
+    row: Handle = Handle {}
+    scroll: Handle = Handle {}
+    queued: u8 = 0
+    summarized_at: u64 = 0
+    envelope: ProjectEnvelope = ProjectEnvelope {}
+}
+
+@derive(Copy)
+struct ProjectEnvelope {
+    lo: f64 = 0.0
+    hi: f64 = 0.0
+}
+
+@derive(Copy)
+struct ProjectRowFlag {
+    range: Hole = Hole { instance: Inst {}, local: 0 }
+    flags: u8 = 0
+    bounded: bool = false
+}
+
+@derive(Copy)
+struct ProjectRunProof {
+    generation: u32 = 0
+    zero: u32 = 0
+    fractional: u32 = 0
+    uncertain: u32 = 0
+}
+
+@derive(Copy, Eq, Hash)
+struct ProjectBoundKey {
+    range: u64
+    generation: u32
+    branch: u64
+}
+
+@derive(Copy, Eq)
+struct ProjectBound {
+    lo: f32 = 0.0
+    hi: f32 = 0.0
+    count: u32 = 0
+}
+
+@derive(Copy)
+struct ProjectEntry { id: Handle, tier: u8, z: i32, sequence: u64, span: u32 = 0 }
+
+@derive(Copy)
+struct ProjectHit {
+    pick: Option<Pick>
+    lane: ui.authority.Lane
+    at: ui.Rect
+    clip: Clip
+    scroll: u32 = 0
+    sequence: u64
+    blocker: Handle = Handle {}
+}
+
+@derive(Copy)
+struct ProjectBounds { x0: f32 = 0.0, y0: f32 = 0.0, x1: f32 = 0.0, y1: f32 = 0.0 }
+
+fn project_live(r: Records, id: Handle) -> bool {
+    id.slot > 0 && id.slot.to_u64() <= r.nodes.len() && r.nodes[id.slot.to_u64()-1].id == id
+        && id.generation != 0
+}
+
+fn project_instance(r: Records, id: Inst) -> bool {
+    id.slot > 0 && id.slot.to_u64() <= r.instances.len()
+        && r.instances[id.slot.to_u64()-1].id == id && id.generation != 0
+}
+
+fn project_bound(r: Records, a: Binding, b: Binding) -> bool {
+    if a.site != b.site || a.occurrence != b.occurrence || a.owner != b.owner || a.instance != b.instance { return false }
+    (a.instance.slot == 0 && a.site == 0)
+        || (project_instance(r, a.instance) && r.instances[a.instance.slot.to_u64()-1].owner == a.owner)
+}
+
+fn project_scroll(n: Node) -> bool { n.kind is .Scroll }
+
+fn project_control(n: Node) -> bool {
+    !project_scroll(n) && (n.kind is .Button || n.action is .Press | .Field)
+}
+
+fn project_action(n: Node) -> u32 {
+    if project_scroll(n) { 3 }
+    else if n.action is .Field || (n.action is .Scope && n.kind is .Button) { 2 }
+    else { 1 }
+}
+
+fn project_pick(n: Node) -> Pick {
+    Pick { id: n.id, key: n.key.bits, action: project_action(n), binding: n.binding }
+}
+
+fn project_pick_live(r: Records, target: Pick) -> bool {
+    if !project_live(r, target.id) { return false }
+    let n = r.nodes[target.id.slot.to_u64()-1]
+    if n.key.bits != target.key || project_action(n) != target.action
+        || !(project_scroll(n) || project_control(n)) || !project_bound(r, n.binding, target.binding) { return false }
+    if n.instance.slot != 0 && !project_instance(r, n.instance) { return false }
+    let cur = target.id
+    while project_live(r, cur) {
+        let path = r.nodes[cur.slot.to_u64()-1]
+        if (path.flags & ui.DISABLED) != 0 { return false }
+        cur = path.parent
+    }
+    true
+}
+
+/// Generated dispatch should call this again if applying a tape can retire a
+/// target between event admission and dispatch. Do not retarget by stable key.
+pub fn Projection.admits(p: Projection, r: Records, event: Routed) -> bool {
+    if event.revision != p.revision || !project_pick_live(r, event.target) { return false }
+    let t = event.target
+    match event.kind {
+        .Activate => t.action == 1 && t.binding.site != 0
+        .Field => t.action == 2 && t.binding.site != 0
+        .Scroll => t.action == 3
+        .Focus | .Blur => t.action == 1 || t.action == 2
+    }
+}
+
+fn project_child_of(r: Records, id: Handle, owner: Handle) -> bool {
+    if owner.slot == 0 { return false }
+    let cur = id
+    while project_live(r, cur) {
+        if cur == owner { return true }
+        cur = r.nodes[cur.slot.to_u64()-1].parent
+    }
+    false
+}
+
+fn project_style_at(styles: Vec<ui.Style>, token: u32) -> ui.Style {
+    if token == 0 || token.to_u64() > styles.len() { ui.Style {} } else { styles[token.to_u64()-1] }
+}
+
+fn project_style(p: Projection, token: u32) -> ui.Style {
+    project_style_at(p.styles, token)
+}
+
+fn project_same_style(a: ui.Style, b: ui.Style) -> bool {
+    a.opacity == b.opacity && a.hover_opacity == b.hover_opacity && a.pressed_opacity == b.pressed_opacity
+        && a.opacity_window == b.opacity_window && a.inherit_hover == b.inherit_hover
+        && a.clip_children == b.clip_children && a.radius == b.radius && a.radii == b.radii
+        && a.border_w == b.border_w && a.corners == b.corners && a.squircle == b.squircle
+        && a.overlay == b.overlay && a.blocks_input == b.blocks_input
+        && a.pad == b.pad && a.shadow_alpha == b.shadow_alpha && a.shadow_blur == b.shadow_blur
+        && a.shadow_dy == b.shadow_dy && a.font.effective_scale() == b.font.effective_scale()
+}
+
+fn project_state(r: Records, n: Node, style: ui.Style, e: ProjectState) -> u8 {
+    let bits: u8 = 0
+    if n.id == e.hover { bits |= ui.engine.HOVER }
+    if n.id == e.press { bits |= ui.engine.PRESS }
+    if n.id == e.focus { bits |= ui.engine.FOCUS }
+    if (n.inherit_hover || style.inherit_hover) && (e.hover.slot != 0 || e.press.slot != 0) {
+        let owner = n.parent
+        let cur = owner
+        while project_live(r, cur) {
+            let anc = r.nodes[cur.slot.to_u64()-1]
+            if project_control(anc) { owner = cur; break }
+            cur = anc.parent
+        }
+        if project_child_of(r, e.hover, owner) { bits |= ui.engine.HOVER }
+        if project_child_of(r, e.press, owner) { bits |= ui.engine.PRESS }
+    }
+    bits
+}
+
+fn project_opacity(st: ui.Style, state: u8, focus_visible: bool) -> f32 {
+    let focus = focus_visible && (state & ui.engine.FOCUS) != 0
+    let pressed = focus || (state & ui.engine.PRESS) != 0
+    let hovered = (state & ui.engine.HOVER) != 0
+    if pressed {
+        if st.pressed_opacity is .Some(op) { return ui.clamp01(op) }
+    }
+    if pressed || hovered {
+        if st.hover_opacity is .Some(op) { return ui.clamp01(op) }
+    }
+    st.opacity
+}
+
+fn project_scroll_ix(p: Projection, id: Handle) -> u32 {
+    if id.slot == 0 || id.slot.to_u64() > p.scroll_index.len() { return 0 }
+    let at = p.scroll_index[id.slot.to_u64()-1]
+    if at > 0 && p.scrolls[at.to_u64()-1].id == id { at } else { 0 }
+}
+
+fn project_offset(p: Projection, id: Handle) -> f32 {
+    let at = project_scroll_ix(p, id)
+    if at == 0 { 0.0 } else { p.scrolls[at.to_u64()-1].offset }
+}
+
+fn project_row_prefix(r: Records, n: Node) -> f32 {
+    if !project_instance(r, n.instance) { return 0.0 }
+    if r.instances[n.instance.slot.to_u64()-1].block == 0 { return 0.0 }
+    if project_live(r, n.parent) && r.nodes[n.parent.slot.to_u64()-1].instance == n.instance { return 0.0 }
+    let .Some(range) = r.instances[n.instance.slot.to_u64()-1].range else { return 0.0 }
+    let .Some(row) = r.rank(range, n.instance) else { return 0.0 }
+    let gap = if project_live(r, n.parent) { ui.nonneg_f32(r.nodes[n.parent.slot.to_u64()-1].box.gap) } else { 0.0 }
+    row.top + row.rank.to_f32()*gap
+}
+
+fn project_order_root(r: Records, n: Node) -> bool {
+    project_live(r, n.parent) && r.nodes[n.parent.slot.to_u64()-1].instance != n.instance
+        && project_instance(r, n.instance) && r.instances[n.instance.slot.to_u64()-1].block != 0
+}
+
+fn project_integral_height(h: f32) -> bool {
+    h > 0.0 && h <= 16777216.0 && h.to_u32().to_f32() == h
+}
+
+fn project_target(r: Records, l: Layout, n: Node, parent: ProjectContext, prefix: f32) -> ui.Rect {
+    let k = n.id.slot.to_u64()-1
+    if k >= l.boxes.len() || l.boxes[k].id != n.id { return ui.Rect.zero() }
+    l.target(r, n.id, parent.target, prefix)
+}
+
+fn project_frame(p: Projection, n: Node, st: ui.Style, base: ProjectContext,
+    target: ui.Rect, state: u8, focus: bool) -> ProjectFrame {
+    let at = ui.Rect {
+        x: target.x + base.transform.dx + 0.0, y: target.y + base.transform.dy + 0.0, w: target.w, h: target.h
+    }
+    let own_tier = if st.overlay && n.tier < 2 { 2u8 } else { n.tier }
+    let enters = own_tier > base.tier || (own_tier != 0 && own_tier == base.tier)
+    let tier = if enters { own_tier } else { base.tier }
+    let z = if enters || (base.tier == 0 && n.z != 0) { n.z } else { base.z }
+    let container = !(n.kind is .Text | .Button | .Spacer | .Icon | .Surface { slot: _ })
+    let blocks = own_tier >= 2 && container && (n.blocks_input || (st.overlay && st.blocks_input))
+    let alpha = base.alpha * st.opacity_window.apply(project_opacity(st, state, focus))
+    let disabled = base.disabled || (n.flags & ui.DISABLED) != 0
+    let child = ProjectContext {
+        target, transform: Transform { dx: at.x - target.x, dy: at.y - target.y },
+        clip: base.clip, clip_id: base.clip_id, scroll: base.scroll, tier, z, alpha, disabled
+    }
+    if project_scroll(n) {
+        child.before_scroll = child.transform.dy
+        child.transform.dy -= project_offset(p, n.id)
+        child.scroll = n.id
+    }
+    ProjectFrame {
+        pose: Pose {
+            id: n.id, transform: base.transform, presented: at, clip: base.clip_id,
+            scroll_parent: base.scroll, tier, z, overlay: tier >= 2, alpha, state,
+            focus_visible: focus, blocked: false
+        },
+        clip: base.clip, child, disabled, blocker: blocks
+    }
+}
+
+fn project_clips(n: Node, st: ui.Style) -> bool {
+    n.clip_children || st.clip_children || n.kind is .Scroll | .List { at: _ }
+}
+
+fn project_effective_clip(frame: ProjectFrame, st: ui.Style) -> Clip {
+    let (inner, radii) = ui.engine.inner_clip_box(st, frame.pose.presented)
+    let (rect, corners) = ui.engine.clip_rounded_to(frame.clip.rect, frame.clip.radii.to_array(), inner, radii)
+    Clip { parent: frame.pose.clip, rect, radii: ui.CornerRadii.from_array(corners) }
+}
+
+fn project_exact(p: Projection, r: Records, l: Layout, id: Handle) -> Option<ProjectFrame> {
+    if !project_live(r, id) { return .None }
+    let n = r.nodes[id.slot.to_u64()-1]
+    let ctx = ProjectContext {}
+    if n.parent.slot != 0 {
+        let .Some(parent) = project_exact(p, r, l, n.parent) else { return .None }
+        ctx = parent.child
+    }
+    let st = project_style(p, n.style_token)
+    let prefix = if p.window_active && project_instance(r, n.instance)
+        && r.instances[n.instance.slot.to_u64()-1].range is .Some(range) && project_window_run(p, range) {
+        0.0
+    } else { project_row_prefix(r, n) }
+    let target = project_target(r, l, n, ctx, prefix)
+    project_fold_target(p, n.id, mut ctx, mut target)
+    let state = project_state(r, n, st, p.eph)
+    let frame = project_frame(p, n, st, ctx, target, state, p.eph.focus == id && p.eph.focus_visible)
+    if project_clips(n, st) {
+        frame.child.clip = project_effective_clip(frame, st)
+        frame.child.clip_id = id.slot
+    }
+    .Some(frame)
+}
+
+/// Exact current geometry for any live slot, including unrealized scroll rows.
+/// The returned clip is the effective inherited rounded intersection.
+pub fn Projection.resolve_geometry(p: Projection, r: Records, layout: Layout, id: Handle) -> Option<(Pose, Clip)> {
+    let .Some(frame) = project_exact(p, r, layout, id) else { return .None }
+    let pose = frame.pose
+    pose.blocked = project_frame_is_covered(p, r, frame)
+    .Some((pose, frame.clip))
+}
+
+pub fn Projection.resolve_pose(p: Projection, r: Records, layout: Layout, id: Handle) -> Option<Pose> {
+    let .Some((pose, _)) = p.resolve_geometry(r, layout, id) else { return .None }
+    .Some(pose)
+}

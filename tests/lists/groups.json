@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "font": { "size": 13 },
+  "roles": {
+    "Label": { "h": 24, "token": 1 }
+  },
+  "list": { "key": "serial", "leafWidth": "hug" }
+}

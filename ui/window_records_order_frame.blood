@@ -1,0 +1,163 @@
+/// Validate the physical counterpart of the frame by replaying only its
+/// resident Rows splices. This never materializes the logical sequence.
+namespace clots
+
+@derive(Copy)
+priv struct WindowPhysicalLink {
+    before: Inst = Inst {}
+    after: Inst = Inst {}
+}
+
+priv struct WindowPhysicalRun {
+    hole: Hole
+    first: Inst = Inst {}
+    last: Inst = Inst {}
+}
+
+priv struct WindowPhysical {
+    runs: Vec<WindowPhysicalRun> = []
+    indices: Map<u64, u64> = Map.new<u64, u64>()
+    links: Map<u64, WindowPhysicalLink> = Map.new<u64, WindowPhysicalLink>()
+}
+
+priv fn window_inst_key(id: Inst) -> u64 { (id.slot.to_u64() << 32) | id.generation.to_u64() }
+
+priv fn window_physical_index(p: WindowPhysical, h: Hole) -> u64 {
+    let i = p.indices.get_cloned(preview_address(h)) ?? 0u64
+    if i == 0 || p.runs[i - 1].hole != h { 0u64 } else { i }
+}
+
+priv fn window_physical_unlink(mut p: WindowPhysical, run: u64, child: Inst) -> bool {
+    let key = window_inst_key(child)
+    let .Some(link) = p.links.remove(key) else { return false }
+    if link.before.slot == 0 { p.runs[run].first = link.after }
+    else {
+        let prior_key = window_inst_key(link.before)
+        let .Some(prior) = p.links.get_cloned(prior_key) else { return false }
+        prior.after = link.after
+        p.links.insert(prior_key, prior)
+    }
+    if link.after.slot == 0 { p.runs[run].last = link.before }
+    else {
+        let next_key = window_inst_key(link.after)
+        let .Some(next) = p.links.get_cloned(next_key) else { return false }
+        next.before = link.before
+        p.links.insert(next_key, next)
+    }
+    true
+}
+
+priv fn window_physical_insert(mut p: WindowPhysical, run: u64, child: Inst, before: Inst) -> bool {
+    let prior = p.runs[run].last
+    if before.slot != 0 {
+        let next_key = window_inst_key(before)
+        let .Some(next) = p.links.get_cloned(next_key) else { return false }
+        prior = next.before
+        next.before = child
+        p.links.insert(next_key, next)
+    } else { p.runs[run].last = child }
+    if prior.slot == 0 { p.runs[run].first = child }
+    else {
+        let prior_key = window_inst_key(prior)
+        let .Some(prev) = p.links.get_cloned(prior_key) else { return false }
+        prev.after = child
+        p.links.insert(prior_key, prev)
+    }
+    p.links.insert(window_inst_key(child), WindowPhysicalLink { before: prior, after: before })
+    true
+}
+
+priv fn window_validate_unchanged_physical(r: Records, frame: WindowFrame) -> bool {
+    for range in frame.ranges {
+        let h = range.hole
+        if range.start == range.end { continue } // validated count is zero
+        let existed = false
+        for old in r.window.ranges { if old.hole == h { existed = true; break } }
+        if !existed { return false }
+        let port = r.links[ii(h.instance)].ports[hi(h)]
+        let child = port.first
+        for i in range.start..range.end {
+            if child != frame.seats[i].instance { return false }
+            if child == port.last { child = Inst {} }
+            else {
+                let next = r.nodes[ni(record_last(r, child))].next
+                child = r.nodes[ni(next)].instance
+            }
+        }
+        if child.slot != 0 { return false }
+    }
+    true
+}
+
+priv fn window_validate_physical(r: Records, tape: Tape) -> bool {
+    if tape.window.ranges.is_empty() { return true }
+    let edits = false
+    for call in tape.calls {
+        if call is .Insert { .. } || call is .Remove { .. } || call is .MoveBefore { .. } {
+            edits = true
+            break
+        }
+    }
+    if !edits { return window_validate_unchanged_physical(r, tape.window) }
+    let p = WindowPhysical {}
+    let old_windows = Map.new<u64, u32>()
+    for old in r.window.ranges { old_windows.insert(preview_address(old.hole), old.hole.instance.generation) }
+    for range in tape.window.ranges {
+        let h = range.hole
+        let run = WindowPhysicalRun { hole: h }
+        let addr = preview_address(h)
+        if record_order(r, h) != 0 {
+            let port = r.links[ii(h.instance)].ports[hi(h)]
+            run.first = port.first
+            run.last = port.last
+            if run.first.slot != 0 && (old_windows.get_cloned(addr) ?? 0u32) != h.instance.generation {
+                // Opting a live full range into window mode requires a
+                // fresh mount. Never enumerate a full range here.
+                return false
+            }
+            let prev = Inst {}
+            let child = run.first
+            while child.slot != 0 {
+                let next = Inst {}
+                if child != run.last {
+                    let node = r.nodes[ni(record_last(r, child))].next
+                    next = r.nodes[ni(node)].instance
+                }
+                p.links.insert(window_inst_key(child), WindowPhysicalLink { before: prev, after: next })
+                prev = child
+                child = next
+            }
+        }
+        p.runs.push(move run)
+        p.indices.insert(addr, p.runs.len())
+    }
+    for call in tape.calls {
+        match call {
+            .Insert { hole, child, before } => {
+                let i = window_physical_index(p, hole)
+                if i != 0 && !window_physical_insert(mut p, i - 1, child, before) { return false }
+            }
+            .Remove { hole, child } => {
+                let i = window_physical_index(p, hole)
+                if i != 0 && !window_physical_unlink(mut p, i - 1, child) { return false }
+            }
+            .MoveBefore { hole, child, before } => {
+                let i = window_physical_index(p, hole)
+                if i != 0 && child != before && (!window_physical_unlink(mut p, i - 1, child)
+                    || !window_physical_insert(mut p, i - 1, child, before)) { return false }
+            }
+            _ => {}
+        }
+    }
+    for i in 0..p.runs.len() {
+        let range = tape.window.ranges[i]
+        let child = p.runs[i].first
+        for s in range.start..range.end {
+            if child != tape.window.seats[s].instance { return false }
+            let .Some(link) = p.links.get_cloned(window_inst_key(child)) else { return false }
+            child = link.after
+        }
+        if child.slot != 0 { return false }
+    }
+    true
+}

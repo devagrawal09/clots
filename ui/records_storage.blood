@@ -1,0 +1,84 @@
+/// Reuse only the empty vectors of a retired instance. A packed candidate
+/// bitset lets expiry find marked slots, without hot owner-link writes or
+/// widening the instance table. Warm reentry leaves the marker alone.
+namespace clots
+
+priv const RECORD_STORAGE_FLOOR: u64 = 65_536
+priv const RECORD_STORAGE_TURNS: u64 = 8
+
+priv struct RecordStorage {
+    live: u64 = 0
+    kept: u64 = 0
+    evicted: u64 = 0
+    peak_at: u64 = 0
+    recent_live: [u64; 8] = [0,0,0,0,0,0,0,0]
+    candidates: Vec<u64> = []
+    pages: Vec<u32> = []
+}
+
+/// Empty per-instance node, root and port vector capacity in bytes.
+/// Does not include the live vectors, primary tables, or string storage.
+pub fn Records.kept_capacity(r: Records) -> u64 { r.storage.kept }
+
+/// Count dead instance buffers actually evicted during the latest publish.
+pub fn Records.kept_evictions(r: Records) -> u64 { r.storage.evicted }
+
+@inline(always)
+priv fn record_storage_bytes(nodes: u64, roots: u64, ports: u64) -> u64 {
+    (nodes + roots) * std.mem.size_of<Handle>() + ports * std.mem.size_of<RangeSlot>()
+}
+
+@inline(always)
+priv fn record_storage_at(r: Records, i: u64) -> u64 {
+    record_storage_bytes(r.instances[i].nodes.cap(), r.instances[i].roots.cap(), r.links[i].ports.cap())
+}
+
+priv fn record_storage_clear(mut r: Records, i: u64) {
+    r.instances[i].nodes = []
+    r.instances[i].roots = []
+    r.links[i].ports = []
+}
+
+priv fn record_storage_retired(mut r: Records, id: Inst) {
+    let i = ii(id)
+    let bytes = record_storage_at(r, i)
+    r.storage.live -= bytes
+    if bytes == 0 || id.generation == 0xffff_ffffu32 {
+        record_storage_clear(mut r, i)
+        return
+    }
+    let page = i >> 6
+    while page >= r.storage.candidates.len() { r.storage.candidates.push(0) }
+    let bits = r.storage.candidates[page]
+    if bits == 0 { r.storage.pages.push(page.to_u32()) }
+    r.storage.candidates[page] = bits | (1u64 << (i & 63))
+    r.storage.kept += bytes
+}
+
+priv fn record_storage_settle(mut r: Records, before: u64) {
+    r.storage.evicted = 0
+    let at = r.storage.peak_at
+    r.storage.recent_live[at] = std.num.max(before, r.storage.live)
+    r.storage.peak_at = (at + 1) % RECORD_STORAGE_TURNS
+    if r.storage.kept <= RECORD_STORAGE_FLOOR { return }
+    let peak = 0u64
+    for n in r.storage.recent_live { peak = std.num.max(peak, n) }
+    let budget = std.num.max(RECORD_STORAGE_FLOOR, 2 * std.num.min(peak, std.u64.MAX / 2))
+    while r.storage.kept > budget {
+        let page = r.storage.pages[r.storage.pages.len() - 1].to_u64()
+        let bits = r.storage.candidates[page]
+        while bits != 0 && r.storage.kept > budget {
+            let i = (page << 6) + bits.trailing_zeros()
+            bits = bits & (bits - 1)
+            // A warmed slot may be live again since it was marked.
+            if r.instances[i].id.slot != 0 { continue }
+            let bytes = record_storage_at(r, i)
+            if bytes == 0 { continue }
+            record_storage_clear(mut r, i)
+            r.storage.kept -= bytes
+            r.storage.evicted += 1
+        }
+        r.storage.candidates[page] = bits
+        if bits == 0 { let _ = r.storage.pages.try_pop() }
+    }
+}

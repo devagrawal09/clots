@@ -1,0 +1,199 @@
+// Only this boundary connects an external dataset to the checked store.
+// A host supplies values, never signal IDs, row slots or a tape.
+pub struct SourceRow { @SHAPE@ }
+pub enum HostInput {
+    Replace(Vec<SourceRow>), Patch(Vec<SourceRow>), Append(Vec<SourceRow>), Swap(u64,u64), Front(i64), Clear, Scroll(f32), Resize(bool)@HOSTED@, Membership(str,Vec<i64>), Failure(str), Status(str)@END@
+}
+pub fn source_length(t: State) -> u64 { t.index.items.len() }
+pub fn source_row(t: State, i: u64) -> SourceRow {
+    let record = t.index.items[i].record
+    let item = Value.Ref(record)
+    let first = t.graph.heap.data[record].start
+    SourceRow { @FIELDS@ }
+}
+pub fn visible_count(g: State) -> u64 { g.page.rows.len() }
+pub fn key_at(g: State, i: u64) -> u64 { g.page.rows[i].key.to_u64() }
+pub fn is_wrapping(g: State) -> bool { g.out.wrapping }
+pub fn scroll_position(g: State) -> f32 { g.out.offset }
+pub fn published_scroll(mut s: State, y: f32) { s.out.offset = y; s.out.sent = y }
+pub fn host_reply(mut g: State, call: u64, owner: Option<@REPLY@>) -> bool { reply(mut g, call, owner) }
+pub fn latest_call(g: State) -> u64 { g.graph.actions.calls[0] }
+// For deterministic hosts without native hit testing. Native events still
+// require App.route and its Records/handle validation.
+pub fn host_activate(mut g: State, site: u32, key: u64 = 0, value: Option<str> = .None) -> bool {
+    if key >= g.out.rows.len() { return false }
+    let instance = if key == 0 { ROOT } else { g.out.rows[key].instance }
+    let binding = clots.Binding { site, instance, occurrence: key, owner: instance.slot.to_u64() }
+    let target = clots.Pick { id: clots.Handle {}, key: 0, action: 1, binding }
+    let bytes: Vec<u8> = []
+    if value is .Some(v) { bytes.push_str(v) }
+    let event = clots.Routed { target, revision: g.out.revision, kind: if value is .Some(_) { .Field } else { .Activate }, value: clots.Span { len: bytes.len() }, field_revision: g.out.field_rev + 1 }
+    dispatch(mut g, event, bytes)
+}
+priv fn row_offset(s: State, key: i64) -> u64 {
+    if key == 0 { return s.index.items.len() }
+    let candidate = (key - 1).to_u64()
+    if candidate < s.index.items.len() && s.index.items[candidate].key == key { return candidate }
+    let i = lower_bound(s.graph, s.index.items, key)
+    if i < s.index.items.len() && s.index.items[i].key == key { return i }
+    s.index.items.len()
+}
+// External rows go directly into the cell arena. No per-record Vec of keys,
+// cells or intermediate Values. Dynamic records still use ordinary pack.
+priv fn import_rows(mut g: Graph, list: u64, move rows: Vec<SourceRow>) {
+    let n = rows.len()
+    g.nodes.reserve(n * @WIDTH@)
+    g.heap.data.reserve(n)
+    g.heap.data[list].cells.reserve(n)
+    for row in move rows {
+        let key = row.id
+        let record = g.heap.data.len()
+        g.heap.data.push(Collection { start: g.nodes.len() })
+        @CELLS@
+        let slot = g.nodes.len()
+        g.nodes.push(Node { data: true, value: .Ref(record) })
+        g.heap.data[list].cells.push(slot)
+    }
+    let length = g.heap.data[list].length
+    g.nodes[length].value = .Num(g.heap.data[list].cells.len().to_i64())
+}
+priv fn new_list(mut s: State, move rows: Vec<SourceRow>, replace: bool) -> bool {
+    let last: i64 = 0
+    if !replace { last = s.high_key }
+    for row in rows {
+        if row.id != last + 1 { return false }
+        last = row.id
+    }
+    if replace && !s.graph.ranks.is_empty() { return false }
+    begin_update(mut s)
+    let list = if replace { ref_id(pack(mut s.graph, [], [], true)) } else { ref_id(input_list(mut s.graph)) }
+    import_rows(mut s.graph, list, move rows)
+    rank_input(mut s, list, replace)
+    if replace { stage(mut s.graph, s.graph.actions.lanes[0].base, .Ref(list)) }
+    @ALLOCATOR@
+    follow_bases(mut s.graph, 0)
+    flush(mut s.graph)
+    if replace && s.out.revision == 0 {
+        s.serial = 0
+        s.index = Index {}
+        s.page = Page {}
+    }
+    s.high_key = last
+    if replace { s.index.source = .None }
+    true
+}
+// Separate setup and evaluation for the profiling harness. The same loader
+// handles Replace before first publication and after a committed render.
+pub fn host_setup(move input: HostInput, wrapping: bool) -> State {
+    let s = State { graph: init_graph(0, wrapping) }
+    s.out.wrapping = wrapping
+    assert input is .Replace(_) && host_input(mut s, move input)
+    move s
+}
+pub fn host_render(mut s: State) { assert s.serial == 0; let _ = refresh(mut s) }
+pub fn host_input(mut s: State, move input: HostInput) -> bool {
+    let setup = s.serial == 0
+    // Before there is a published order only replacement can establish the
+    // initial collection. Do not enqueue patches against unmounted handles.
+    if s.out.revision == 0 && !(input is .Replace(_)) { return false }
+    @HOSTED@
+    if has_request(s) {
+        match input {
+            .Append(rows) => if rows.len() != 1 || !(s.pending.effect is .Append) { return false }
+            .Front(id) => if !(s.pending.effect is .Front) || request_key(s, s.pending.occurrence) != id { return false }
+            .Membership(q, _) => if !(s.pending.effect is .Membership) || s.pending.argument != q { return false }
+            .Status(value) => {
+                if !(s.pending.effect is .Status) { return false }
+                complete(mut s, .Some(value.clone()))
+                return true
+            }
+            .Failure(_) => { complete(mut s, .None); return true }
+            _ => return false
+        }
+    }
+    @END@
+    match input {
+        .Scroll(y) => { return ui_scroll(mut s, y) }
+        .Resize(narrow) => { ui_resize(mut s, narrow); return true }
+        _ => {}
+    }
+    if !s.graph.actions.flights.is_empty() { return false }
+    match move input {
+        .Replace(rows) => { if !new_list(mut s, move rows, true) { return false } }
+        .Append(rows) => { if !new_list(mut s, move rows, false) { return false } }
+        .Patch(rows) => {
+            let slots = std.mem.take(mut s.patch_slots)
+            slots.reserve(rows.len())
+            for row in rows {
+                let i = row_offset(s, row.id)
+                if i == source_length(s) {
+                    slots.clear()
+                    s.patch_slots = move slots
+                    return false
+                }
+                slots.push(s.index.items[i].record)
+            }
+            begin_update(mut s)
+            let i: u64 = 0
+            for row in move rows {
+                let record = slots[i]
+                let item = Value.Ref(record)
+                let first = s.graph.heap.data[record].start
+                @PATCH@
+                i += 1
+            }
+            slots.clear()
+            s.patch_slots = move slots
+            flush(mut s.graph)
+        }
+        .Swap(a,b) => {
+            if a >= b || b >= source_length(s) || visible_count(s) != source_length(s) || !s.changes.is_empty() { return false }
+            host_swap(mut s, a, b)
+            return true
+        }
+        .Front(id) => {
+            let i = row_offset(s, id)
+            if i >= source_length(s) || !s.index.items[i].visible { return false }
+            begin_update(mut s)
+            host_front(mut s, id)
+        }
+        .Clear => {
+            s.graph.ranks = Map.new<i64,i64>()
+            @CLEAR@
+            let _ = new_list(mut s, [], true)
+            s.out.offset = 0.0
+        }
+        @HOSTED@
+        .Membership(query, ids) => {
+            if !has_request(s) { return false }
+            let last: i64 = 0
+            let selected = Vec.filled<bool>(source_length(s), false)
+            for id in ids {
+                let i = row_offset(s, id)
+                if id <= last || i == source_length(s) { return false }
+                selected[i] = true
+                last = id
+            }
+            for i in 0..source_length(s) {
+                let item = Value.Ref(s.index.items[i].record)
+                let dest = field(s.graph, item, MATCH_FIELD)
+                s.graph.nodes[dest].value = .Flag(selected[i])
+            }
+            s.graph.all_visible = true
+            @MASK_DIRTY@
+        }
+        @END@
+        _ => return false
+    }
+    @HOSTED@
+    if has_request(s) { complete(mut s, .Some("")); return true }
+    @END@
+    if !setup { let _ = refresh(mut s) }
+    true
+}
+pub fn App.input(mut app: App, move input: HostInput) -> bool {
+    if app.ready && app.graph.out.revision != 0 @HOSTED@&& !has_request(app.graph)@END@ { return false }
+    if !host_input(mut app.graph, move input) { return false }
+    app.ready = true
+    true
+}

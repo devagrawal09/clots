@@ -1,0 +1,644 @@
+/// Layout. Target geometry in unscrolled parent space. Scrolling and
+/// presentation transforms belong to projection, never to measurement.
+namespace clots
+
+@derive(Copy)
+pub struct Constraints {
+    width: f32
+    height: f32
+    font_revision: u64 = 0
+    host: u64 = 0
+}
+
+@derive(Copy)
+pub struct Placed {
+    id: Handle
+    local: ui.Rect
+    natural: ui.Size
+    baseline: f32
+    content: ui.Size
+    viewport: ui.Size
+    max_scroll: f32
+}
+
+@derive(Copy)
+pub struct HeightChange { range: Hole, child: Inst, height: f32 }
+
+pub struct Layout {
+    revision: u64 = 0
+    layout_refusal: LayoutRefusal = .None
+    boxes: Vec<Placed> = []
+    moved: Vec<Handle> = []
+    heights: Vec<HeightChange> = []
+    measured: u64 = 0
+    placed: u64 = 0
+    probes: u64 = 0
+    shared_rows: u64 = 0
+    shared_boxes: u64 = 0
+    priv samples: Vec<u32> = []
+    indexed_runs: u64 = 0
+    fallback_runs: u64 = 0
+    fallback_reason: LayoutFallback = .None
+    priv runs: Vec<LayoutRun> = []
+    priv epoch: u64 = 0
+    priv cells: Vec<LayoutCell> = []
+    priv tracks: Vec<f32> = []
+    priv limits: Constraints = Constraints { width: 0.0, height: 0.0 }
+    priv ready: bool = false
+    priv viewport_only: bool = false
+    priv windows: Vec<LayoutWindow> = []
+}
+
+pub fn Layout.new() -> Layout { Layout {} }
+
+/// Sufficient proof only: positive ordered root, with every descendant's
+/// vertical target interval inside it. Does not bound paint, transforms,
+/// shadows or horizontal overflow. Query only against the solved revision.
+pub fn Layout.row_contained(layout: Layout, id: Handle) -> bool {
+    if !layout.ready || id.slot == 0 || id.slot.to_u64() > layout.cells.len() { return false }
+    let i = li(id.slot)
+    layout.boxes[i].id == id && layout.cells[i].row && layout.cells[i].within && layout.cells[i].target.h > 0.0
+}
+
+/// Resolve a local box including its current ordered-range prefix, without
+/// rewriting later rows on prepend. Call after applying height changes.
+pub fn Layout.rect(layout: Layout, r: Records, id: Handle) -> ui.Rect {
+    let i = li(id.slot)
+    assert r.nodes[i].id == id && layout.boxes[i].id == id
+    let box = layout.boxes[i].local
+    if i < layout.cells.len() && layout.cells[i].dynamic {
+        let parent = layout_ancestor(layout, r, r.nodes[i].parent)
+        let abs = layout.target(r, id, parent, layout_prefix(layout, r, i))
+        box.y = abs.y - parent.y
+    }
+    box
+}
+
+priv fn layout_prefix(l: Layout, r: Records, i: u64) -> f32 {
+    if !l.cells[i].row { return 0.0 }
+    let parent = li(r.nodes[i].parent.slot)
+    if !l.cells[parent].integral { return 0.0 }
+    let inst = r.nodes[i].instance
+    let owner = li(inst.slot)
+    assert r.instances[owner].id == inst
+    let .Some(range) = r.instances[owner].range else { assert false; return 0.0 }
+    let .Some(row) = r.rank(range, inst) else { assert false; return 0.0 }
+    row.top + row.rank.to_f32() * ui.nonneg_f32(r.nodes[parent].box.gap)
+}
+
+priv fn layout_ancestor(l: Layout, r: Records, id: Handle) -> ui.Rect {
+    let i = li(id.slot)
+    assert l.boxes[i].id == id && r.nodes[i].id == id
+    if !l.cells[i].dynamic { return l.cells[i].target }
+    let parent = layout_ancestor(l, r, r.nodes[i].parent)
+    l.target(r, id, parent, layout_prefix(l, r, i))
+}
+
+/// Absolute, unscrolled target. The cached origin excludes ordered prefixes.
+/// Never reconstruct an absolute float by subtracting and re-adding its parent.
+/// For a translated row replay only the y arithmetic whose origin changed.
+pub fn Layout.target(layout: Layout, r: Records, id: Handle, parent: ui.Rect, prefix: f32) -> ui.Rect {
+    let i = li(id.slot)
+    assert r.nodes[i].id == id && layout.boxes[i].id == id
+    if !layout.ready || i >= layout.cells.len() {
+        let b = layout.boxes[i].local
+        return ui.Rect.new(b.x + parent.x, b.y + prefix + parent.y, b.w, b.h)
+    }
+    let at = layout.cells[i].target
+    if !layout.cells[i].dynamic { return at }
+    let p = li(r.nodes[i].parent.slot)
+    if layout.cells[i].row {
+        // Stock's f32 left fold is already available from distribution.
+        // Only substitute a tree prefix when all intermediate sums are exact.
+        at.y = if layout.cells[p].integral { layout.runs[li(layout.cells[i].run)].origin + prefix } else { layout.cells[i].fold_y }
+        return at
+    }
+    if layout.cells[p].target.y == parent.y { return at }
+    at.y = layout_replay_y(layout, r, p, i, parent.y)
+    at
+}
+
+@inline(always)
+fn li(slot: u32) -> u64 { slot.to_u64() - 1 }
+
+@derive(Copy)
+struct LayoutCell {
+    kind: ui.engine.Kind = .Spacer
+    pad: ui.Insets = ui.Insets.unset()
+    border: f32 = 0.0
+    width: ui.Sizing = .Hug
+    height: ui.Sizing = .Hug
+    min_w: f32 = 0.0
+    min_h: f32 = 0.0
+    max_w: f32 = 0.0
+    max_h: f32 = 0.0
+    line: f32 = 0.0
+    line_h: f32 = 0.0
+    cap: f32 = 0.0
+    single_h: f32 = 0.0
+    font: ui.Font = ui.Font {}
+    trim: bool = false
+    skip_ink: bool = false
+    target: ui.Rect = ui.Rect.zero()
+    cross_room: f32 = 0.0
+    origin_x: f32 = 0.0
+    origin_y: f32 = 0.0
+    fold_y: f32 = 0.0
+    ordered_below: bool = false
+    fixed_line: bool = false
+    sample: u32 = 0
+    copies: u32 = 0
+    within: bool = false
+    heap: u32 = 0
+    position: u32 = 0
+    run: u32 = 0
+    lead: f32 = 0.0
+    step: f32 = 0.0
+    dynamic: bool = false
+    integral: bool = false
+    before_h: f32 = 0.0
+    before_base: f32 = 0.0
+    assigned_base: f32 = 0.0
+    base_input: bool = false
+    child: u32 = 0
+    sibling: u32 = 0
+    mask: u32 = 0
+    queued: bool = false
+    fresh: bool = false
+    distribute: bool = false
+    needs_x: bool = false
+    assigned: bool = false
+    stack: bool = false
+    row: bool = false
+    independent: bool = false
+    sparse: bool = false
+    counted: bool = false
+}
+
+fn layout_live(r: Records, id: Handle) -> bool {
+    id.slot != 0 && id.generation != 0 && id.slot.to_u64() <= r.nodes.len() && r.nodes[li(id.slot)].id == id
+}
+
+// Link dirty paths bottom up. No scan of siblings, even when an ancestor is a scroll.
+priv fn enqueue(mut l: Layout, r: Records, root: Handle, id: Handle, mask: u32) -> bool {
+    if !layout_live(r, id) { return false }
+    // A detached mount can receive writes before it is inserted. Don't leave
+    // a dangling queue on it: first attachment measures the whole fresh tree.
+    let top = id
+    while top != root && !l.cells[li(top.slot)].queued {
+        top = r.nodes[li(top.slot)].parent
+        if top.slot == 0 { return true }
+        if !layout_live(r, top) { return false }
+    }
+    l.cells[li(id.slot)].mask = l.cells[li(id.slot)].mask | mask
+    let h = id
+    while h.slot != 0 {
+        let i = li(h.slot)
+        if l.cells[i].queued { break }
+        l.cells[i].queued = true
+        let p = r.nodes[i].parent
+        if p.slot != 0 {
+            if !layout_live(r, p) { return false }
+            let next = l.cells[li(p.slot)].child
+            l.cells[i].sibling = next
+            l.cells[li(p.slot)].child = h.slot
+        }
+        h = p
+    }
+    true
+}
+
+fn layout_count(mut l: Layout, i: u64) {
+    if !l.cells[i].counted { l.measured += 1; l.cells[i].counted = true }
+}
+
+fn layout_place(mut l: Layout, i: u64) {
+    if !l.cells[i].assigned { l.placed += 1; l.cells[i].assigned = true }
+}
+
+fn layout_style(r: Records, c: Catalog, i: u64) -> ui.Style {
+    let token = r.nodes[i].style_token
+    if token == 0 { return ui.Style {} }
+    if r.dark && token.to_u64() <= c.dark.len() { c.dark[li(token)] } else { c.light[li(token)] }
+}
+
+priv fn prepare_cell(mut l: Layout, r: Records, c: Catalog, i: u64) -> bool {
+    let token = r.nodes[i].style_token.to_u64()
+    if token > c.light.len() && (!r.dark || token > c.dark.len()) { return false }
+    let st = layout_style(r, c, i)
+    let b = r.nodes[i].box
+    let w = if r.nodes[i].viewport_width_minus is .Some(m) { ui.Sizing.Fixed(ui.nonneg_f32(l.limits.width - m)) } else { b.w }
+    l.cells[i].kind = r.nodes[i].kind
+    l.cells[i].width = w
+    l.cells[i].height = b.h
+    l.cells[i].min_w = b.min_w
+    l.cells[i].min_h = b.min_h
+    l.cells[i].max_w = b.max_w
+    l.cells[i].max_h = b.max_h
+    l.cells[i].pad = if b.pad.specified { b.pad } else { st.pad }
+    l.cells[i].border = ui.nonneg_f32(st.border_w)
+    l.cells[i].font = ui.Font { face: ui.engine.effective_face(st.font, st), ..st.font }
+    l.cells[i].trim = st.text_trim == ui.TextTrim.Cap
+    l.cells[i].skip_ink = st.skip_text_measure
+    if r.nodes[i].kind is .List(_) { return false }
+    if r.nodes[i].first.slot != 0 && r.nodes[i].kind is .Spacer | .Icon | .Text | .Button | .Surface(_) { return false }
+    if r.nodes[i].kind is .Grid { at, cols } {
+        if (cols == 0 && r.nodes[i].first.slot != 0) || at.to_u64() + cols.to_u64() > c.tracks.len() { return false }
+    }
+    true
+}
+
+fn layout_first(l: Layout, r: Records, i: u64, all: bool) -> u32 {
+    if all { r.nodes[i].first.slot } else { l.cells[i].child }
+}
+fn layout_next(l: Layout, r: Records, j: u64, all: bool) -> u32 {
+    if all { r.nodes[j].next.slot } else { l.cells[j].sibling }
+}
+
+// Return invalid, unchanged, or changed natural width.
+priv fn widths(mut l: Layout, r: Records, c: Catalog, i: u64, full: bool) -> i32 needs { ui.WindowHost } {
+    let fresh = l.boxes[i].id != r.nodes[i].id
+    let all = full || fresh
+    // A full subtree has no upward stop decisions. Fixed leaf dimensions
+    // are final after the ink pass, independent of parent distribution.
+    if all && r.nodes[i].first.slot == 0 && (r.nodes[i].kind is .Text | .Button) {
+        l.cells[i].fresh = fresh
+        l.cells[i].ordered_below = false
+        layout_count(mut l, i)
+        if l.viewport_only && !fresh {
+            // Preserve line ink, not the wrapped result. Text receives a
+            // new wrap request below once the new width is assigned.
+            if r.nodes[i].viewport_width_minus is .Some(m) {
+                let w = ui.nonneg_f32(l.limits.width - m)
+                l.cells[i].width = .Fixed(w)
+                l.boxes[i].natural.w = bound(r.nodes[i].box, w, true)
+            }
+        } else {
+            if !prepare_cell(mut l, r, c, i) || !layout_label(mut l, r, i) { return -1 }
+        }
+        l.cells[i].distribute = r.nodes[i].kind is .Text && !(l.cells[i].height is .Fixed(_))
+        l.cells[i].stack = l.cells[i].distribute
+        return 1
+    }
+    let mask = l.cells[i].mask
+    let own = all || (mask & SIZE) != 0
+    let old_w = l.boxes[i].natural.w
+    let old_sizing = l.cells[i].width
+    let old_height = l.cells[i].height
+    let old_kind = l.cells[i].kind
+    let b = r.nodes[i].box
+    let bounds_changed = own && (b.min_w != l.cells[i].min_w || b.max_w != l.cells[i].max_w
+        || b.min_h != l.cells[i].min_h || b.max_h != l.cells[i].max_h)
+    let old_pad = l.cells[i].pad
+    let old_border = l.cells[i].border
+    let old_line = l.cells[i].line_h
+    let old_cap = l.cells[i].cap
+    let old_trim = l.cells[i].trim
+    let old_pt = l.cells[i].font.effective_pt()
+    l.cells[i].fresh = fresh
+    if (own || (mask & ORDER) != 0) && !prepare_cell(mut l, r, c, i) { return -1 }
+    let order = r.nodes[i].order
+    let kind_changed = old_kind != l.cells[i].kind
+    let sparse = !all && l.cells[i].independent && order != 0
+        && !kind_changed && !bounds_changed && old_height == l.cells[i].height
+        && old_pad == l.cells[i].pad && old_border == l.cells[i].border && old_sizing == l.cells[i].width
+        && (r.nodes[i].kind is .Scroll || b.justify is .Start)
+    // Fixed parents don't read the heap. Keep it current anyway: a SIZE
+    // edit can make the next fit read it without visiting retained siblings.
+    let max_index = order != 0 && (r.nodes[i].kind is .Scroll | .Col(_))
+    let changed = all || (mask & ORDER) != 0
+    // With no flex/justify or cross-axis alignment, assigned leaf widths
+    // are already the clamped naturals. Fuse both distribution sweeps at
+    // publication; wrapped text still measures at its assigned width.
+    let fixed_line = all && r.nodes[i].kind is .Row(.Start) && b.justify is .Start && r.nodes[i].order == 0
+    let wraps = false
+    if all { l.cells[i].ordered_below = r.nodes[i].order != 0 }
+    else if r.nodes[i].order != 0 { l.cells[i].ordered_below = true }
+    let s = layout_first(l, r, i, all)
+    while s != 0 {
+        let j = li(s)
+        if j >= r.nodes.len() || r.nodes[j].parent != r.nodes[i].id { return -1 }
+        // Check the actual occurrence, not the splice head. The sparse
+        // traversal visits every attached root even for coalesced inserts.
+        if order != 0 && r.nodes[j].instance != r.nodes[i].instance {
+            let owner = li(r.nodes[j].instance.slot)
+            if r.instances[owner].block != 0 && r.instances[owner].roots.len() != 1 {
+                l.layout_refusal = .MultipleRowRoots
+                return -1
+            }
+        }
+        let candidate = max_index && !l.samples.is_empty() && l.boxes[j].id != r.nodes[j].id
+            && layout_run_id(r, i, j) != 0
+        let result = if candidate && layout_share_line(mut l, r, c, j) { 1i32 }
+            else { widths(mut l, r, c, j, all) }
+        if result < 0 { return -1 }
+        if candidate && l.cells[j].sample == 0 { layout_sample_line(mut l, r, j) }
+        if max_index { layout_width_update(mut l, order, j) }
+        let empty_fixed = fixed_line && r.nodes[j].first.slot == 0 && r.nodes[j].kind is .Col(_)
+            && l.cells[j].height is .Fixed(_) && l.cells[j].width is .Fixed(_)
+        if empty_fixed { layout_fit_h(mut l, r, j) }
+        if fixed_line && ((!empty_fixed && !(r.nodes[j].kind is .Text | .Button)) || !(l.cells[j].width is .Fixed(_))
+            || l.cells[j].height is .Fill || r.nodes[j].order != 0) { fixed_line = false }
+        if fixed_line && !empty_fixed && l.cells[j].distribute { wraps = true }
+        if l.cells[j].ordered_below { l.cells[i].ordered_below = true }
+        if result > 0 { changed = true; l.cells[j].needs_x = true }
+        if sparse {
+            if l.cells[j].height is .Fill || (l.cells[j].ordered_below && layout_run_id(r, i, j) != 0) {
+                sparse = false
+            }
+        }
+        s = layout_next(l, r, j, all)
+    }
+    l.cells[i].sparse = sparse
+    l.cells[i].fixed_line = fixed_line
+    l.cells[i].distribute = (changed || own) && !sparse
+    l.cells[i].stack = own || changed
+    if own || changed {
+        layout_count(mut l, i)
+        if !layout_fit_w(mut l, r, c, i) { return -1 }
+    }
+    if fixed_line {
+        if wraps {
+            let slot = r.nodes[i].first.slot
+            while slot != 0 {
+                let j = li(slot)
+                if l.cells[j].distribute {
+                    l.cells[j].target.w = l.boxes[j].natural.w
+                    layout_grow_w(mut l, r, c, j, true)
+                }
+                slot = r.nodes[j].next.slot
+            }
+        }
+        layout_fit_h(mut l, r, i)
+        return 1
+    }
+    // A baseline evaluated at an assigned height may change even when the
+    // natural box and its reported first-line ascent happen to agree.
+    l.cells[i].base_input = (mask & ORDER) != 0 || kind_changed || bounds_changed || old_height != l.cells[i].height
+        || (own && (old_line != l.cells[i].line_h || old_cap != l.cells[i].cap
+        || old_trim != l.cells[i].trim || old_pt != l.cells[i].font.effective_pt()
+        || old_pad != l.cells[i].pad || old_border != l.cells[i].border))
+    if all || bounds_changed || old_w != l.boxes[i].natural.w || old_sizing != l.cells[i].width || old_height != l.cells[i].height { 1 } else { 0 }
+}
+
+// Width assignment and post-order height measurement share a descent.
+priv fn heights(mut l: Layout, r: Records, c: Catalog, i: u64) -> bool needs { ui.WindowHost } {
+    if l.cells[i].fixed_line { return true }
+    let w_changed = l.cells[i].target.w != l.boxes[i].local.w
+    let x_changed = l.cells[i].target.x != l.cells[i].origin_x && r.nodes[i].first.slot != 0
+    if w_changed || x_changed { l.cells[i].sparse = false; l.cells[i].distribute = true }
+    if l.cells[i].distribute || l.cells[i].sparse { layout_grow_w(mut l, r, c, i, l.cells[i].distribute) }
+    let all = l.cells[i].distribute
+    let s = layout_first(l, r, i, all)
+    while s != 0 {
+        let j = li(s)
+        if l.cells[j].queued || l.cells[j].fresh || l.cells[j].distribute || l.cells[j].stack
+            || l.cells[j].target.w != l.boxes[j].local.w || l.cells[j].target.x != l.cells[j].origin_x {
+            if heights(mut l, r, c, j) {
+                l.cells[i].stack = true
+                // A grandparent may ask this container for a baseline at
+                // *another* height while fitting a constrained ancestor.
+                // Conservatively propagate that dependence through variable
+                // containers. Fixed sizing closes the curve to one point.
+                l.cells[i].base_input = true
+            }
+        }
+        s = layout_next(l, r, j, all)
+    }
+    if l.cells[i].stack || w_changed {
+        layout_count(mut l, i)
+        if l.cells[i].sparse && !layout_measure_runs(mut l, r, i) { l.cells[i].sparse = false }
+        layout_fit_h(mut l, r, i)
+    }
+    if l.cells[i].fresh || l.cells[i].before_h != l.boxes[i].natural.h || l.cells[i].before_base != l.boxes[i].baseline { return true }
+    if !l.cells[i].stack && !w_changed { return false }
+    // Leaf baseline curves are completely determined by the saved ink,
+    // style and sizing inputs above. Propagating any change avoids computing
+    // an unused assigned baseline for every control on every full solve.
+    if r.nodes[i].kind is .Text | .Button { return l.cells[i].base_input }
+    let previous_h = l.boxes[i].local.h
+    if base_at(l, r, i, previous_h, true) != l.cells[i].assigned_base { return true }
+    l.cells[i].base_input && !(l.cells[i].height is .Fixed(_))
+}
+
+priv fn finish_line(mut l: Layout, r: Records, i: u64) {
+    let parent = l.cells[i].target
+    let pad = l.cells[i].pad
+    let x = parent.x + ui.nonneg_f32(pad.left)
+    let y = parent.y + ui.nonneg_f32(pad.top)
+    let inner = ui.nonneg_f32(parent.h - pad_y(pad))
+    let gap = ui.nonneg_f32(r.nodes[i].box.gap)
+    let within = ui.nonneg_f32(pad.top) == 0.0
+    let slot = r.nodes[i].first.slot
+    while slot != 0 {
+        let j = li(slot)
+        let w = l.boxes[j].natural.w
+        let h = if l.cells[j].height is .Fixed(_) { l.boxes[j].natural.h } else { cross_h(l, r, j, inner) }
+        l.cells[j].within = true
+        within = within && h <= parent.h
+        l.cells[j].target = ui.Rect.new(x, y, w, h)
+        l.cells[j].origin_x = x
+        l.cells[j].origin_y = y
+        l.cells[j].dynamic = l.cells[i].dynamic
+        let local = ui.Rect.new(x - parent.x, y - parent.y, w, h)
+        if l.cells[j].fresh || l.boxes[j].local != local {
+            let id = r.nodes[j].id
+            l.moved.push(id)
+            l.boxes[j].id = id
+            l.boxes[j].local = local
+        }
+        l.placed += 1
+        finish_cell(mut l, j)
+        x = x + w + gap
+        slot = r.nodes[j].next.slot
+    }
+    l.cells[i].within = within
+}
+
+priv fn finish_boxes(mut l: Layout, r: Records, i: u64) -> bool {
+    let next = l.cells[i].target
+    let old = l.boxes[i].local
+    let fresh = l.cells[i].fresh
+    let id = r.nodes[i].id
+    let parent = r.nodes[i].parent
+    let y_changed = next.y != l.cells[i].origin_y
+    l.cells[i].origin_x = next.x
+    l.cells[i].origin_y = next.y
+    if parent.slot != 0 {
+        let p = li(parent.slot)
+        next.x -= l.cells[p].target.x
+        next.y -= l.cells[p].target.y
+        l.cells[i].dynamic = l.cells[i].row || l.cells[p].dynamic
+        // A nested order must start its own fold at the actual translated
+        // origin. Outer ranges with nested orders never use sparse placement.
+        if l.cells[i].ordered_below && !l.cells[i].row {
+            l.cells[i].fold_y = if l.cells[i].dynamic {
+                layout_replay_y(l, r, p, i, l.cells[p].fold_y)
+            } else { l.cells[i].target.y }
+        }
+    }
+    if fresh || old != next {
+        l.moved.push(id)
+        l.boxes[i].id = id
+        l.boxes[i].local = next
+    }
+    // Records inserts with a provisional zero extent, even on slot reuse.
+    if (l.cells[i].row || l.cells[i].run != 0) && (if fresh { 0.0 } else { old.h }) != next.h {
+        let inst = r.nodes[i].instance
+        let .Some(range) = r.instances[li(inst.slot)].range else { return false }
+        l.heights.push(HeightChange { range, child: inst, height: next.h })
+    }
+    // A translated column can move all of its runs by changing their
+    // origins. The placement pass checks the new absolute f32 lattice.
+    if y_changed && l.cells[i].independent && !l.cells[i].distribute && !l.cells[i].stack {
+        l.cells[i].sparse = true
+    }
+    let arrange = y_changed || l.cells[i].stack || old.h != next.h || old.w != next.w
+        || (l.cells[i].dynamic && l.cells[i].ordered_below)
+    if (arrange || fresh || old != next) && l.cells[i].sample == 0 { layout_place(mut l, i) }
+    if l.cells[i].sample != 0 && layout_publish_line(mut l, r, i) {
+        finish_cell(mut l, i)
+        return true
+    }
+    if l.cells[i].sample != 0 { layout_place(mut l, i) }
+    if l.cells[i].fixed_line {
+        finish_line(mut l, r, i)
+        l.cells[i].assigned_base = base_at(l, r, i, next.h, true)
+        finish_cell(mut l, i)
+        return true
+    }
+    if arrange && !(r.nodes[i].kind is .Text | .Button) && !layout_grow_h(mut l, r, i) { return false }
+    if (arrange || fresh) && !(r.nodes[i].kind is .Text | .Button) {
+        l.cells[i].assigned_base = base_at(l, r, i, next.h, true)
+    }
+    let all = (arrange && !l.cells[i].sparse) || l.cells[i].distribute
+    // A sparse revisit can invalidate a certificate but cannot restore one
+    // without checking the omitted children. Coincident origins preserve the
+    // proof across arbitrary prefix changes, including fractional rounding.
+    let within = r.nodes[i].first.slot == 0 || ((all || l.cells[i].within)
+        && (r.nodes[i].kind is .Row(.Start) | .Stack) && ui.nonneg_f32(l.cells[i].pad.top) == 0.0)
+    let s = layout_first(l, r, i, all)
+    while s != 0 {
+        let j = li(s)
+        s = layout_next(l, r, j, all)
+        if !finish_boxes(mut l, r, j) { return false }
+        within = within && l.cells[j].within && l.cells[j].target.h <= next.h
+    }
+    l.cells[i].within = within
+    finish_cell(mut l, i)
+    true
+}
+
+@inline(always)
+priv fn finish_cell(mut l: Layout, i: u64) {
+    l.cells[i].fixed_line = false
+    l.cells[i].sample = 0
+    l.cells[i].copies = 0
+    l.cells[i].queued = false
+    l.cells[i].mask = 0
+    l.cells[i].child = 0
+    l.cells[i].sibling = 0
+    l.cells[i].fresh = false
+    l.cells[i].base_input = false
+    l.cells[i].distribute = false
+    l.cells[i].needs_x = false
+    l.cells[i].assigned = false
+    l.cells[i].stack = false
+    l.cells[i].counted = false
+    l.cells[i].before_h = l.boxes[i].natural.h
+    l.cells[i].before_base = l.boxes[i].baseline
+}
+
+pub fn Layout.solve(mut layout: Layout, r: Records, catalog: Catalog, constraints: Constraints,
+    changes: Changes) -> Status needs { ui.WindowHost } {
+    // Raw Records.apply already advanced. A later repair can omit changes
+    // from the refused revision, so don't reuse partial queues or heaps.
+    if !(layout.layout_refusal is .None) {
+        layout.cells.clear()
+        layout.boxes.clear()
+        layout.runs.clear()
+        layout.layout_refusal = .None
+    }
+    layout.moved.clear()
+    layout.heights.clear()
+    layout.measured = 0
+    layout.placed = 0
+    layout.probes = 0
+    layout.shared_rows = 0
+    layout.shared_boxes = 0
+    layout.samples.clear()
+    // Records can publish a whole contiguous insertion as one splice.
+    // The hint does not imply how many instance roots were attached.
+    if !changes.splices.is_empty() && r.window.ranges.is_empty()
+        && (changes.splices.len() > 1 || changes.splices[0].kind is .Insert) {
+        for _ in 0..catalog.templates.len() { layout.samples.push(0) }
+    }
+    layout.epoch += 1
+    layout.indexed_runs = 0
+    layout.fallback_runs = 0
+    layout.fallback_reason = .None
+    while layout.runs.len() < r.orders.len() { layout.runs.push(LayoutRun {}) }
+    let full = changes.full || !layout.ready || constraints.width != layout.limits.width || constraints.height != layout.limits.height
+        || constraints.font_revision != layout.limits.font_revision || constraints.host != layout.limits.host
+    layout.viewport_only = full && layout.ready && !changes.full && !changes.theme_changed
+        && constraints.font_revision == layout.limits.font_revision && constraints.host == layout.limits.host
+    if layout.viewport_only {
+        for d in changes.dirty {
+            if (d.mask & (SIZE | ORDER)) != 0 { layout.viewport_only = false; break }
+        }
+    }
+    layout.ready = false
+    layout.limits = constraints
+    let empty = ui.Size { w: 0.0, h: 0.0 }
+    let blank = Placed { id: Handle {}, local: ui.Rect.zero(), natural: empty, baseline: 0.0, content: empty, viewport: empty, max_scroll: 0.0 }
+    if layout.boxes.len() == 0 {
+        layout.boxes = Vec.filled(r.nodes.len(), blank)
+        layout.cells = Vec.filled(r.nodes.len(), LayoutCell {})
+        layout.moved.reserve(r.nodes.len())
+        layout.heights.reserve(r.instances.len())
+    } else if layout.boxes.len() < r.nodes.len() {
+        let additional = r.nodes.len() - layout.boxes.len()
+        layout.boxes.reserve(additional)
+        layout.cells.reserve(additional)
+        while layout.boxes.len() < r.nodes.len() { layout.boxes.push(blank); layout.cells.push(LayoutCell {}) }
+    }
+    while layout.tracks.len() < catalog.tracks.len() { layout.tracks.push(0.0) }
+    for id in changes.retired {
+        if id.slot != 0 && id.slot.to_u64() <= layout.boxes.len() && layout.boxes[li(id.slot)].id == id {
+            if layout.cells[li(id.slot)].heap != 0 { layout_width_remove(mut layout, li(id.slot)) }
+            layout.boxes[li(id.slot)] = blank
+            layout.cells[li(id.slot)] = LayoutCell {}
+        }
+    }
+    if r.root.slot == 0 || r.root.slot.to_u64() > r.instances.len() { return .Invalid }
+    let owner = li(r.root.slot)
+    if r.instances[owner].id != r.root { return .Invalid }
+    if r.instances[owner].roots.len() != 1 { layout.layout_refusal = .MultipleSceneRoots; return .Invalid }
+    let root = r.instances[owner].roots[0]
+    if !layout_live(r, root) { return .Invalid }
+    let i = li(root.slot)
+    layout.windows.clear()
+    for range in r.window.ranges {
+        let .Some(site) = layout_window_site(r, catalog, range) else { return .Invalid }
+        layout.windows.push(site)
+        // Logical prefixes can change without any physical tape edits.
+        let p = li(site.parent.slot)
+        layout.cells[p].independent = false
+        if !full && !enqueue(mut layout, r, root, site.parent, ORDER) { return .Invalid }
+    }
+    if !full {
+        for d in changes.dirty {
+            if (d.mask & (SIZE | ORDER)) != 0 && !enqueue(mut layout, r, root, d.node, d.mask) { return .Invalid }
+        }
+    }
+    if full || layout.cells[i].queued {
+        if widths(mut layout, r, catalog, i, full) < 0 { return .Invalid }
+        let b = r.nodes[i].box
+        layout.cells[i].target = ui.Rect.new(0.0, 0.0, bound(b, constraints.width, true), bound(b, constraints.height, false))
+        let _ = heights(mut layout, r, catalog, i)
+        if !finish_boxes(mut layout, r, i) { return .Invalid }
+    }
+    layout.ready = true
+    layout.revision = changes.revision
+    .Ok
+}

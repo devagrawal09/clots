@@ -1,0 +1,22 @@
+export default component Board() {
+  source board := {
+    cards: [
+      { code: "a", title: "Alpha", checked: false },
+      { code: "b", title: "Beta", checked: true },
+      { code: "c", title: "Gamma", checked: false },
+    ],
+  };
+
+  <section>
+    <b>Board</b>
+    {for card in board.cards {
+      <p>
+        <span>{card.title}</span>
+        <button onClick={() => {
+          board.cards[indexOf(board.cards, c => c.code == card.code)].checked := !card.checked
+        }}>{card.checked ? "Undo" : "Check"}</button>
+      </p>
+    }}
+    <em>End</em>
+  </section>
+}

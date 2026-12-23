@@ -1,0 +1,65 @@
+// moveToTop, newIssue and searchTitles change the list in the program around the component, so the
+// component only asks for them. searchTitles sets every row's `matches`. host.blood answers them.
+import { assignIssue, moveToTop, newIssue, searchTitles } from "./api";
+
+export default component Tracker() {
+  source issues := {
+    list: [
+      { id: 1, title: "issue 1", assignee: "", matches: true },
+      { id: 2, title: "task 2", assignee: "alex", matches: true },
+      { id: 3, title: "issue 3", assignee: "", matches: true },
+      { id: 4, title: "task 4", assignee: "alex", matches: true },
+    ],
+  };
+  source shown = issues.list;
+  source mode := "all";
+  source query := "";
+  source selected := 0;
+  source theme := "light";
+  source status := "";
+
+  visible = filter(shown, issue => issue.matches && (mode == "all" || issue.assignee == ""));
+  unassigned = filter(shown, issue => issue.assignee == "").length;
+
+  action claim(id: number) {
+    optimistic shown := list => map(list, issue => issue.id == id ? { id: issue.id, title: issue.title, assignee: "me", matches: issue.matches } : issue);
+    try {
+      let owner = await assignIssue(id);
+      issues.list[indexOf(issues.list, issue => issue.id == id)].assignee := owner;
+      status := "";
+    } catch (error) {
+      status := "Could not assign #" + id;
+    }
+  }
+
+  action addIssue() { try { let result = await newIssue(); status := result; } catch (error) { status := "The request failed"; } }
+
+  action deleteIssue(id: number) {
+    issues.list := filter(issues.list, issue => issue.id != id);
+    selected := selected == id ? 0 : selected;
+  }
+
+  action top(id: number) { try { let result = await moveToTop(id); status := result; } catch (error) { status := "The request failed"; } }
+  action search(text: string) { try { let result = await searchTitles(text); status := result; } catch (error) { status := "The request failed"; } }
+
+  <section class={theme}>
+    <button onClick={() => { mode := mode == "all" ? "open" : "all" }}>Filter: {mode}</button>
+    <button onClick={() => { addIssue() }}>New issue</button>
+    <button onClick={() => { theme := theme == "light" ? "dark" : "light" }}>{theme == "dark" ? "Light theme" : "Dark theme"}</button>
+    <b>{"" + unassigned} open</b>
+    <label>Search titles</label>
+    <input value={query} onInput={e => { query := e.target.value; search(e.target.value) }} />
+    <em>{status != "" ? status : visible.length == 0 ? "Nothing to triage" : ""}</em>
+    {if visible.length > 0 {
+      for issue in visible {
+        <p class={selected == issue.id ? "selected" : "row"}>
+          <button onClick={() => { selected := issue.id }}>{issue.title}</button>
+          <button onClick={() => { selected := issue.id }}>{issue.assignee || "nobody"}</button>
+          <button onClick={() => { claim(issue.id) }}>Take</button>
+          <button onClick={() => { deleteIssue(issue.id) }}>Delete</button>
+          <button onClick={() => { top(issue.id) }}>Move to top</button>
+        </p>
+      }
+    }}
+  </section>
+}

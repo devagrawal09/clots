@@ -1,0 +1,430 @@
+namespace clots
+
+/// The local recipes do not own strings, offsets or clip-table pointers.
+/// Packed slots are reusable only while the recipe AND framebuffer placement
+/// (including inherited clip and draw band) are unchanged.
+@derive(Copy, Eq)
+struct SurfaceRecipe {
+    local: ui.Rect
+    fill: ui.Color
+    stroke: ui.Color
+    width: f32
+    corners: ui.CornerRadii
+    blur: f32 = 0.0
+    dy: f32 = 0.0
+    shadow: f32 = 0.0
+}
+
+@derive(Copy, Eq)
+struct GlyphRecipe {
+    local: ui.Rect
+    size: f32
+    face: u8
+    align: u8
+    ink: ui.Color
+    slide: f32
+}
+
+@derive(Copy, Eq)
+struct Placement {
+    x: f32
+    y: f32
+    clip: ui.Rect
+    slot: u32
+    flags: u32
+    alpha: f32
+}
+
+@derive(Copy, Eq)
+struct SurfaceSlot { recipe: SurfaceRecipe, at: Placement }
+
+@derive(Copy, Eq)
+struct GlyphSlot { recipe: GlyphRecipe, at: Placement, start: u32, len: u32 }
+
+pub struct Paint {
+    changed: bool = false
+    repacked: u64 = 0
+    rewritten: u64 = 0
+    span_expanded: u64 = 0
+    span_resolved: u64 = 0
+    // Includes expansion, address/index scans, focus, emit, backdrop and
+    // the root-to-leaf path of every extra layout-aware resolution.
+    poses_visited: u64 = 0
+    priv stream: bool = false
+    priv vertical: bool = false
+    priv ink_bottom: f32 = 0.0
+    priv labels: Vec<PaintLabel> = []
+    priv rows: Vec<PaintRow> = []
+    priv addresses: Vec<PaintAddress> = []
+    priv edges: Vec<Handle> = []
+    priv sparse: bool = false
+    priv run: PaintRun = PaintRun {}
+    priv stamp: u64 = 0
+    priv state: ProjectState = ProjectState {}
+    priv edited: bool = false
+    priv expanded: Vec<ProjectionVisible> = []
+    priv expanded_at: Vec<u32> = []
+    priv valid: bool = false
+    priv quads: Vec<SurfaceSlot> = []
+    priv runs: Vec<GlyphSlot> = []
+    priv clips: Vec<ui.engine.ClipRect> = []
+    priv index: ui.engine.ClipIndex = ui.engine.ClipIndex {}
+    priv q: u64 = 0
+    priv g: u64 = 0
+    priv end: u64 = 0
+}
+
+pub fn Paint.new() -> Paint { Paint {} }
+
+fn paint_state(pose: Pose) -> u8 {
+    if pose.focus_visible { pose.state } else { pose.state & (255u8 ^ ui.engine.FOCUS) }
+}
+
+fn paint_color(state: u8, base: Option<ui.Color>, hover: Option<ui.Color>,
+    down: Option<ui.Color>, fallback: ui.Color) -> ui.Color {
+    if (state & (ui.engine.PRESS | ui.engine.FOCUS)) != 0 {
+        if down is .Some(c) { return c }
+        if hover is .Some(c) { return c }
+    } else if (state & ui.engine.HOVER) != 0 && hover is .Some(c) { return c }
+    base ?? fallback
+}
+
+fn paint_fill(st: ui.Style, state: u8, button: bool, pal: ui.Theme) -> ui.Color {
+    let fallback = if !button { ui.Color.clear() }
+        else if (state & (ui.engine.PRESS | ui.engine.FOCUS)) != 0 { pal.border }
+        else if (state & ui.engine.HOVER) != 0 { pal.surface } else { pal.bg }
+    paint_color(state, st.bg, st.hover_bg, st.pressed_bg, fallback)
+}
+
+fn luminance(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+fn Paint.backdrop(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, start: Handle, pal: ui.Theme) -> Option<f32> {
+    let h = start
+    while h.slot != 0 {
+        let i = h.slot.to_u64() - 1
+        let kind = r.nodes[i].kind
+        if !(kind is .Text | .Spacer | .Icon | .Surface { slot: _ }) {
+            a.poses_visited += 1
+            let pose = if !p.has_spans { p.poses[i] } else {
+                // expanded_at is scratch. A previous entry is usable only
+                // if this frame has the same generation at that index.
+                let at = if i < a.expanded_at.len() { a.expanded_at[i].to_u64() } else { 0u64 }
+                if a.stream && at == 0 && i < p.cache.len() && p.cache[i].pass == p.walk_pass &&
+                    i < p.poses.len() && p.poses[i].id == h {
+                    p.poses[i]
+                } else if at != 0 && at <= a.expanded.len() && a.expanded[at-1].pose.id == h {
+                    a.expanded[at-1].pose
+                } else {
+                    a.span_resolved += 1
+                    a.poses_visited += paint_depth(r, h)-1
+                    let .Some((up, _)) = p.resolve_geometry(r, l, h) else { return .None }
+                    up
+                }
+            }
+            let fill = paint_fill(output_style(r, c, i), paint_state(pose), kind is .Button, pal)
+            if fill.a * pose.alpha >= 0.5 { return .Some(luminance(fill)) }
+        }
+        h = r.nodes[i].parent
+    }
+    .Some(luminance(pal.bg))
+}
+
+fn Paint.slot(mut a: Paint, clip: ui.Rect, radii: ui.CornerRadii, banded: bool) -> u32 {
+    if !(clip.w > 0.0 && clip.h > 0.0) || (!banded && !ui.has_clip_radii(radii.to_array())) {
+        return ui.engine.NO_CLIP
+    }
+    if a.clips.len() == 32 { a.index.ensure(); for k in 0..a.clips.len() { a.index.seed(a.clips, k) } }
+    // The stock ABI interner has a zero-allocation budget even on a miss.
+    a.clips.reserve(1)
+    a.index.intern(mut a.clips, ui.engine.clip_rect_rounded(clip, radii.tl, radii.tr, radii.br, radii.bl))
+}
+
+fn Paint.surface(mut a: Paint, recipe: SurfaceRecipe, at: Placement, mut fb: ui.engine.FrameBuffers) {
+    let k = a.q
+    a.q += 1
+    let item = SurfaceSlot { recipe, at }
+    if k < a.quads.len() && a.quads[k] == item { return }
+    let rs = recipe.corners
+    let q = ui.engine.quad(recipe.local.offset(at.x, at.y), at.clip, ui.engine.QUAD_RECT, at.flags,
+        rs.tl, recipe.width, recipe.fill, recipe.stroke, recipe.blur, recipe.dy, recipe.shadow, at.alpha)
+    if rs.tr != rs.tl || rs.br != rs.tl || rs.bl != rs.tl { q = q.with_radii(rs.tl, rs.tr, rs.br, rs.bl) }
+    if at.slot != ui.engine.NO_CLIP { q = q.with_clip_ix(at.slot) }
+    if k == a.quads.len() { a.quads.push(item); fb.quads.push(q) }
+    else { a.quads[k] = item; fb.quads[k] = q }
+    a.repacked += 1
+    a.rewritten += 80
+}
+
+fn Paint.glyph(mut a: Paint, recipe: GlyphRecipe, at: Placement, bytes: [u8], mut fb: ui.engine.FrameBuffers) {
+    let k = a.g
+    a.g += 1
+    let item = GlyphSlot { recipe, at, start: a.end.to_u32(), len: bytes.len.to_u32() }
+    for j in 0..bytes.len {
+        if a.end == fb.text.len() { fb.text.push(bytes[j]); a.rewritten += 1 }
+        else if fb.text[a.end] != bytes[j] { fb.text[a.end] = bytes[j]; a.rewritten += 1 }
+        a.end += 1
+    }
+    // Reserve small aligned text slots, not a suffix shift for every edit.
+    // Zero the slack: a shorter label must not leak prior/hidden text to FFI.
+    let limit = ((a.end + 15u64) / 16u64) * 16u64
+    while a.end < limit {
+        if a.end == fb.text.len() { fb.text.push(0); a.rewritten += 1 }
+        else if fb.text[a.end] != 0 { fb.text[a.end] = 0; a.rewritten += 1 }
+        a.end += 1
+    }
+    // A TextRun owns the offset and length, not the source StringId or
+    // payload. Text writes alone still mark this frame for submission.
+    if k < a.runs.len() && a.runs[k] == item { return }
+    let ink = recipe.ink
+    let run = ui.engine.text_run(recipe.local.offset(at.x, at.y), at.clip, item.start, item.len,
+        recipe.size, recipe.face, recipe.align, ui.linear_to_srgb_u8(ink.r),
+        ui.linear_to_srgb_u8(ink.g), ui.linear_to_srgb_u8(ink.b), (ui.clamp01(ink.a * at.alpha) * 255.0 + 0.5).to_u8())
+    if recipe.slide != 0.0 { run = run.shifted(recipe.slide, 0.0, 0.0) }
+    if at.slot != ui.engine.NO_CLIP || at.flags != 0 {
+        run.align |= ui.engine.RUN_CLIP_INDEX
+        if at.flags != 0 { run.align |= ui.engine.RUN_BANDED }
+        run.clip = std.simd.f32x4.from_array([std.f32.from_bits(at.slot), std.f32.from_bits(at.flags), 0.0, 0.0])
+    }
+    if k == a.runs.len() { a.runs.push(item); fb.runs.push(run) }
+    else { a.runs[k] = item; fb.runs[k] = run }
+    a.repacked += 1
+    a.rewritten += 64
+}
+
+fn paint_anchor(r: Records, c: Catalog, p: Projection, expanded: Vec<ProjectionVisible>, mut visits: u64) -> Handle {
+    let focus = ui.Id.none()
+    let count = if p.has_spans { expanded.len() } else { p.visible.len() }
+    for j in 0..count {
+        visits += 1
+        let h = if p.has_spans { expanded[j].pose.id } else { p.visible[j] }
+        if !output_live(r, h) || (!p.has_spans && h.slot.to_u64() > p.poses.len()) { continue }
+        let i = h.slot.to_u64() - 1
+        let pose = if p.has_spans { expanded[j].pose } else { p.poses[i] }
+        if !pose.focus_visible || (pose.state & ui.engine.FOCUS) == 0 || pose.blocked || !(pose.alpha > 0.0) { continue }
+        if pose.clip != 0 {
+            if !p.has_spans && pose.clip.to_u64() > p.clips.len() { continue }
+            let clip = if p.has_spans { expanded[j].clip } else { p.clips[pose.clip.to_u64()-1] }
+            let cut = ui.engine.clip_to(clip.rect, pose.presented)
+            if !(cut.w > 0.0 && cut.h > 0.0) { continue }
+        }
+        focus = r.nodes[i].key
+        break
+    }
+    let anchor = Handle {}
+    if !focus.is_none() {
+        for j in 0..count {
+            visits += 1
+            let h = if p.has_spans { expanded[j].pose.id } else { p.visible[j] }
+            let i = h.slot.to_u64() - 1
+            let alpha = if p.has_spans { expanded[j].pose.alpha } else { p.poses[i].alpha }
+            if output_style(r, c, i).focus_for == focus && alpha > 0.0 { anchor = h }
+        }
+    }
+    anchor
+}
+
+fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e: Editor, i: u64, pose: Pose, inherited: Clip,
+    pal: ui.Theme, ring: bool, mut band: InkBand, mut fb: ui.engine.FrameBuffers) -> bool {
+    let st = output_style(r, c, i)
+    let box = pose.presented
+    let state = paint_state(pose)
+    let layer = pose.overlay
+    let kind = r.nodes[i].kind
+    let button = kind is .Button
+    let field = r.nodes[i].action is .Field
+    let active = field && e.id == pose.id
+    let clip = inherited.rect
+    let radii = inherited.radii
+    let body = !(kind is .Text | .Spacer | .Icon | .Surface { slot: _ })
+    if body && box.w > 0.0 && box.h > 0.0 {
+        let fill = paint_fill(st, state, button, pal)
+        let width = ui.nonneg_f32(st.border_w)
+        let border = paint_color(state, st.border, st.hover_border, st.pressed_border,
+            if width > 0.0 { pal.border } else { ui.Color.clear() })
+        let pad: f32 = if ring { 5.0 } else { 1.5 }
+        let reach = if ring { box.inset(-3.5) } else { box }
+        if st.shadow_alpha > 0.0 && st.shadow_blur > 0.0 {
+            let dy = st.shadow_dy
+            let qdy = dy.to_f16().to_f32()
+            pad = std.num.max<f32>(pad, st.shadow_blur * 2.5 + std.num.max<f32>(dy.abs(), qdy.abs()) + 2.0)
+            let blur = st.shadow_blur.to_f16().to_f32()
+            if blur > 0.01 && (st.shadow_alpha * pose.alpha).to_f16().to_f32() > 0.001 {
+                let extent = std.num.max<f32>(st.shadow_blur, blur) * 2.5 + 2.0
+                let x = std.num.min<f32>(reach.x, box.x - extent)
+                let y = std.num.min<f32>(reach.y, box.y + std.num.min<f32>(0.0, std.num.min<f32>(dy, qdy)) - extent)
+                let right = std.num.max<f32>(reach.right(), box.right() + extent)
+                let bottom = std.num.max<f32>(reach.bottom(), box.bottom() + std.num.max<f32>(0.0, std.num.max<f32>(dy, qdy)) + extent)
+                reach = ui.Rect.new(x, y, right - x, bottom - y)
+            }
+        }
+        let painted = fill.a > 0.0 || width > 0.0 || st.shadow_alpha > 0.0
+        if (painted || ring) && paint_touches(box, clip, pad + width) {
+            if reach.y < a.ink_bottom { a.vertical = false }
+            let b = if pose.alpha > 0.0 { band.place(reach, clip, false) } else { band.number }
+            let flags = ui.engine.quad_flags_for_band(b, layer)
+            if st.corners is .Squircle || (st.corners is .Rounded && st.squircle) { flags |= ui.engine.QUAD_SQUIRCLE }
+            let slot = a.slot(clip, radii, false)
+            let at = Placement { x: box.x, y: box.y, clip, slot, flags, alpha: pose.alpha }
+            let corners = ui.CornerRadii.from_array(ui.engine.resolve_corner_radii(st, box))
+            let local = ui.Rect.new(0.0, 0.0, box.w, box.h)
+            if ring {
+                a.surface(SurfaceRecipe { local: local.inset(-3.5), fill: ui.Color.clear(),
+                    stroke: ui.Color { a: 0.80, ..pal.text }, width: 1.5,
+                    corners: ui.CornerRadii.new(corners.tl + 3.5, corners.tr + 3.5, corners.br + 3.5, corners.bl + 3.5) },
+                    at, mut fb)
+            }
+            if painted {
+                a.surface(SurfaceRecipe { local, fill, stroke: border, width, corners,
+                    blur: st.shadow_blur, dy: st.shadow_dy, shadow: st.shadow_alpha }, at, mut fb)
+            }
+        }
+    }
+    if !(button || kind is .Text) { return true }
+    let text = r.nodes[i].text
+    let value = r.nodes[i].value
+    if !output_string(r, text) || !output_string(r, value) { return false }
+    if field && !active && output_len(r, value) > 0 { text = value }
+    let composed = active && e.display.len() > 0
+    let editing = active && e.field.value.len > 0
+    let text_pad = output_layout_pad(l, r, i, st.pad)
+    let tr = if button { ui.engine.button_text_rect(box, text_pad) } else { output_inset(box, text_pad) }
+    let (own, own_r) = if field {
+        ui.engine.clip_rounded_to(clip, radii.to_array(), box, ui.engine.resolve_corner_radii(st, box))
+    } else { (clip, radii.to_array()) }
+    let (rc, rr) = if field {
+        ui.engine.clip_rounded_to(own, own_r, tr, [0.0, 0.0, 0.0, 0.0])
+    } else { (clip, radii.to_array()) }
+    let f = st.font
+    if (composed || editing || output_len(r, text) != 0) && f.effective_pt() > 0.0 &&
+        paint_touches(if button { box } else { tr }, clip, 16.0 * f.effective_scale()) {
+        fb.glyph_layers |= if layer { 2u8 } else { 1u8 }
+        let ink = paint_color(state, st.color, st.hover_color, st.pressed_color, pal.text)
+        let .Some(base) = a.backdrop(r, c, l, p, if button { pose.id } else { r.nodes[i].parent }, pal) else { return false }
+        let align: u8 = match st.text_align ?? f.align { .Left => 0, .Center => 1, .Right => 2 }
+        // Stock emits a TextSlide for every field, including unfocused
+        // values wider than their viewport. Recycling the previous editor
+        // must not change the run width for the same unedited field.
+        let min_w = if active { e.min_w }
+            else if field && output_len(r, value) != 0 && i < l.cells.len() && l.cells[i].line > tr.w {
+                l.cells[i].line + 4.0
+            } else { 0.0 }
+        let wide = min_w > tr.w
+        if wide { align = 0 }
+        align |= if luminance(ink) < base { ui.engine.RUN_ON_LIGHT } else { ui.engine.RUN_ON_DARK }
+        if layer { align |= 128 }
+        if !field && st.text_trim is .Cap { align |= ui.engine.RUN_TRIM_CAP }
+        let slide = if active { e.slide } else { 0.0 }
+        let line = ui.Rect { w: if wide { min_w } else { tr.w }, ..tr }
+        a.ink_bottom = std.num.max<f32>(a.ink_bottom, line.bottom())
+        let b = if ink.a * pose.alpha * 255.0 >= 0.5 { band.place(line.offset(slide, 0.0), rc, true) } else { band.number }
+        let slot = a.slot(rc, ui.CornerRadii.from_array(rr), b != 0)
+        let recipe = GlyphRecipe { local: line.offset(-box.x, -box.y), size: f.effective_pt(),
+            face: ui.engine.effective_face(f, st), align, ink, slide }
+        let at = Placement { x: box.x, y: box.y, clip: rc, slot, flags: b, alpha: pose.alpha }
+        if a.stream && kind is .Text {
+            while a.labels.len() <= i { a.labels.push(PaintLabel {}) }
+            a.labels[i] = PaintLabel { id: pose.id, stamp: a.stamp, token: r.nodes[i].style_token,
+                run: a.g, bottom: line.bottom() }
+        }
+        if composed { a.glyph(recipe, at, e.display.view_of(), mut fb) }
+        else if editing { a.glyph(recipe, at, std.bytes.of_str(e.field.value), mut fb) }
+        else { a.glyph(recipe, at, r.strings[text.slot.to_u64() - 1].bytes.view_of(), mut fb) }
+    }
+    if active {
+        for m in e.marks {
+            if !paint_touches(m.at.offset(box.x, box.y), own, 1.5) { continue }
+            let slot = a.slot(own, ui.CornerRadii.from_array(own_r), false)
+            let flags = ui.engine.quad_flags_for_band(band.number, layer) | ui.engine.QUAD_FIELD_MARK
+            a.surface(SurfaceRecipe { local: m.at, fill: m.fill, stroke: m.border_color, width: m.border_w,
+                corners: ui.CornerRadii.new(m.radius, m.radius, m.radius, m.radius) },
+                Placement { x: box.x, y: box.y, clip: own, slot, flags, alpha: pose.alpha }, mut fb)
+        }
+    }
+    true
+}
+
+/// Projection owns viewport seek and edge overdraw. Never walk all dirty
+/// handles, all rows or all clips here, even when a theme invalidates them.
+pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout, p: Projection,
+    editor: Editor, changes: Changes, mut fb: ui.engine.FrameBuffers) -> Status {
+    a.changed = !a.valid
+    if !a.valid { fb.clear() }
+    a.repacked = 0
+    a.rewritten = 0
+    a.poses_visited = 0
+    a.span_expanded = 0
+    a.span_resolved = 0
+    if a.patch_label(r, catalog, layout, p, editor, changes, mut fb) { return .Ok }
+    a.q = 0
+    a.g = 0
+    a.end = 0
+    a.clips.clear()
+    a.index.reset()
+    let base = InkBand {}
+    let overlay = InkBand {}
+    let pal = if r.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let streamed = p.has_spans && !p.spans.is_empty() && !p.eph.focus_visible &&
+        a.stream_frame(r, catalog, layout, p, editor, changes, pal, mut fb)
+    a.state = p.eph
+    a.edited = editor.id.slot != 0
+    if !streamed {
+        a.stream = false
+        a.q = 0
+        a.g = 0
+        a.end = 0
+        a.clips.clear()
+        a.index.reset()
+        if p.has_spans {
+            a.expanded.clear()
+            p.expand_visible(r, layout, mut a.expanded)
+            a.span_expanded += a.expanded.len()
+            a.poses_visited += 2*a.expanded.len()
+            for j in 0..a.expanded.len() {
+                let id = a.expanded[j].pose.id
+                if !output_live(r, id) { return .Rebuild }
+                while a.expanded_at.len() < id.slot.to_u64() { a.expanded_at.push(0) }
+                a.expanded_at[id.slot.to_u64()-1] = (j+1).to_u32()
+            }
+        }
+        let anchor = paint_anchor(r, catalog, p, a.expanded, mut a.poses_visited)
+        fb.glyph_layers = 0
+        let count = if p.has_spans { a.expanded.len() } else { p.visible.len() }
+        let empty = Clip { parent: 0, rect: ui.Rect.zero(), radii: ui.CornerRadii {} }
+        for j in 0..count {
+            a.poses_visited += 1
+            let id = if p.has_spans { a.expanded[j].pose.id } else { p.visible[j] }
+            if !p.has_spans && (!output_live(r, id) || id.slot.to_u64() > p.poses.len()) { return .Rebuild }
+            let i = id.slot.to_u64() - 1
+            let pose = if p.has_spans { a.expanded[j].pose } else { p.poses[i] }
+            if pose.id != id || (!p.has_spans && pose.clip.to_u64() > p.clips.len()) { return .Rebuild }
+            let clip = if p.has_spans { a.expanded[j].clip }
+                else if pose.clip == 0 { empty } else { p.clips[pose.clip.to_u64()-1] }
+            if pose.overlay {
+                if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut overlay, mut fb) { return .Rebuild }
+            } else if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut base, mut fb) { return .Rebuild }
+        }
+    }
+    for k in 0..a.clips.len() {
+        let cr = a.clips[k]
+        if k == fb.clips.len() { fb.clips.push(cr); a.rewritten += 32 }
+        else if !ui.engine.same_f32x4_bits(cr.rect, fb.clips[k].rect) || !ui.engine.same_f32x4_bits(cr.radii, fb.clips[k].radii) {
+            fb.clips[k] = cr
+            a.rewritten += 32
+        }
+    }
+    a.changed = a.changed || a.rewritten != 0 || a.q != fb.quads.len() || a.g != fb.runs.len() || fb.clips.len() != a.clips.len()
+    fb.clips.truncate(a.clips.len())
+    fb.quads.truncate(a.q)
+    fb.runs.truncate(a.g)
+    fb.text.truncate(a.end)
+    a.quads.truncate(a.q)
+    a.runs.truncate(a.g)
+    a.valid = true
+    .Ok
+}
+
+pub fn assemble(r: Records, catalog: Catalog, layout: Layout, p: Projection, editor: Editor,
+    changes: Changes, mut fb: ui.engine.FrameBuffers) -> Status {
+    let paint = Paint.new()
+    paint.assemble(r, catalog, layout, p, editor, changes, mut fb)
+}

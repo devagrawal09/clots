@@ -1,0 +1,32 @@
+# What is where
+
+| Directory | What it holds |
+|---|---|
+| `frontend/` | Reads an RX component and turns it into a checked plan. TypeScript, run directly by Node. `sh scripts/setup.sh` puts the ReactiveScript compiler in `frontend/upstream/` |
+| `generator/` | Turns a plan and a style sheet into Blood. The `.blood` files in it are pieces of the generated code. See [generator.md](generator.md) |
+| `ui/` | The UI library that the generated code drives, as a Blood package called `clots`. See [library.md](library.md) |
+| `examples/todo/` | The todo list from the README: component, style sheet and generated Blood |
+| `examples/window/` | The small window program that `build-app.mjs` puts around a generated app |
+| `examples/tracker/` | An issue tracker, twice: generated from RX, and written by hand with Blood's own toolkit in `stock/` |
+| `tests/lists/` | Four small lists, checked against hand-written versions |
+| `scripts/` | Setup, build, and the tracker check |
+
+## Checks
+
+All of these need `sh scripts/setup.sh`, `BLOOD_SRC` and `BLOOD_BIN`, as in the README. The last
+argument is a new directory for the build. No window opens and nothing is timed.
+
+```sh
+node --conditions=browser scripts/check-tracker.mjs build/tracker
+node --conditions=browser tests/lists/check.mjs build/lists
+```
+
+The tracker check runs the same steps through the generated tracker and the hand-written one, and
+compares drawing commands, accessibility tree and hit-test results after every step. It covers rows
+of one height and rows with wrapped titles, with every row built and with only the visible rows
+built. The list is 120 issues long unless you add other sizes at the end of the command.
+
+The list check does the same for four small lists. It also counts the work done for one change in a
+list of 100 rows and of 10,000 rows, and fails if the counts grow with the list.
+
+Both also run once with a deliberate mistake, to show that they would notice one.

@@ -1,0 +1,94 @@
+namespace clots
+
+/// Indexed by physical node, never by logical rank. A list remains a
+/// physical Scroll for layout and input even when there are no seats.
+@derive(Copy)
+struct WindowMark {
+    list: bool = false
+    heading: bool = false
+    hidden: bool = false
+    position: u32 = 0
+    count: u32 = 0
+}
+
+fn window_u32(n: u64) -> u32 {
+    if n > 4294967295u64 { 4294967295u32 } else { n.to_u32() }
+}
+
+/// Saturate before adding: wire positions are only 32 bits, but either
+/// the declared base or the row rank can already be near u64::MAX.
+fn window_position(first: u64, rank: u64) -> u32 {
+    if first >= 4294967295u64 || rank >= 4294967295u64 { return 4294967295u32 }
+    window_u32(first + rank + 1)
+}
+
+fn Semantics.window_marks(mut ax: Semantics, r: Records, c: Catalog) -> bool {
+    ax.window.clear()
+    while ax.window.len() < r.nodes.len() { ax.window.push(WindowMark {}) }
+    // Stock seat_all walks the direct children of a declared List,
+    // including static children. A sticky final child is not a row.
+    for list in r.window.lists {
+        let .Some(parent) = r.resolve(c, list.hole) else { return false }
+        let resident = false
+        for run in r.window.ranges {
+            if run.hole == list.hole { resident = true; break }
+        }
+        if resident {
+            if list.sticky { return false }
+            continue
+        }
+        ax.window[parent.slot.to_u64()-1].list = true
+        let child = r.nodes[parent.slot.to_u64()-1].first
+        let rank = 0u64
+        while child.slot != 0 {
+            if !output_live(r, child) || rank >= r.nodes.len() { return false }
+            let i = child.slot.to_u64()-1
+            child = r.nodes[i].next
+            if child.slot == 0 && list.sticky { ax.window[i].heading = true }
+            else {
+                ax.window[i].position = window_position(list.first, rank)
+                ax.window[i].count = window_u32(list.count)
+            }
+            rank += 1
+        }
+    }
+    for run in r.window.ranges {
+        let .Some(parent) = r.resolve(c, run.hole) else { return false }
+        if run.end > r.window.seats.len() || run.start > run.end { return false }
+        ax.window[parent.slot.to_u64()-1].list = true
+        let first = 0u64
+        let count = run.count
+        for list in r.window.lists {
+            if list.hole == run.hole { first = list.first; count = list.count; break }
+        }
+        for j in run.start..run.end {
+            let seat = r.window.seats[j]
+            let inst = seat.instance
+            if inst.slot == 0 || inst.slot.to_u64() > r.instances.len() || seat.point.rank >= run.count { return false }
+            let row = r.instances[inst.slot.to_u64()-1]
+            if row.id != inst || row.range != .Some(run.hole) { return false }
+            for root in row.roots {
+                if !output_live(r, root) || r.nodes[root.slot.to_u64()-1].parent != parent { return false }
+                let i = root.slot.to_u64()-1
+                ax.window[i].hidden = seat.pinned
+                ax.window[i].position = window_position(first, seat.point.rank)
+                ax.window[i].count = window_u32(count)
+            }
+        }
+    }
+    true
+}
+
+fn Semantics.window_role(ax: Semantics, r: Records, i: u64) -> Option<ui.engine.Role> {
+    if !ax.window.is_empty() {
+        // Stock applies field/switch/dialog marks *after* role_of(kind,
+        // seat, clickable). A template's ordinary Group/Button fallback
+        // isn't a mark. The seat still supplies position and set size.
+        if r.nodes[i].action is .Field { return .Some(.TextField) }
+        if r.nodes[i].role is .Some(role) && role is .TextField | .Switch | .Dialog { return .Some(role) }
+        if ax.window[i].heading { return .Some(.Heading) }
+        if ax.window[i].position != 0 { return .Some(.ListItem) }
+        if ax.window[i].list { return .Some(.List) }
+    }
+    ax_role(r.nodes[i])
+}

@@ -1,0 +1,362 @@
+namespace clots
+
+/// Save outgoing slots before assigning any destination. In particular,
+/// a pair of keys may trade physical slots, or the same slot can occur in
+/// several generations in one tape. Every final mount is dirty in Records.
+fn Semantics.remount(mut ax: Semantics, r: Records, changes: Changes) -> bool {
+    let base = ax.slots.len()
+    let saved = Map.new<u64, u64>()
+    for h in changes.retired {
+        if h.slot == 0 || h.slot.to_u64() > base { return false }
+        let i = h.slot.to_u64()-1
+        if ax.slots[i].id != h { continue }
+        let rank = ax.slots[i].rank
+        if rank != 0 { ax.order[rank-1] = base }
+        if ax.slots[i].wire is .Some(w) {
+            let at = ax.slots.len()
+            saved.insert(w.id, at)
+            ax.slots.push(AxSlot {})
+            ax.slots.swap(i, at)
+        } else { ax.slots[i] = AxSlot {} }
+    }
+    for dirty in changes.dirty {
+        if !output_live(r, dirty.node) { continue }
+        let i = dirty.node.slot.to_u64()-1
+        let .Some(at) = saved.get_cloned(r.nodes[i].key.bits) else { continue }
+        let rank = ax.slots[at].rank
+        if rank == 0 || ax.slots[i].id.slot != 0 { return false }
+        ax.slots.swap(i, at)
+        ax.order[rank-1] = i
+    }
+    for at in base..ax.slots.len() {
+        if ax.slots[at].wire is .Some(w) { ax.lost.push((ax.slots[at].rank, w.id)) }
+    }
+    ax.slots.truncate(base)
+    true
+}
+
+/// An edited half-open interval in the final preorder. Keep ranks outside
+/// the interval stable. The physical edit can cover fewer rows than a bounds
+/// change (e.g. removing one row shifts every following origin).
+struct AxEdit {
+    parent: Handle = Handle {}
+    from: Handle = Handle {}
+    stop: Handle = Handle {}
+    other: Handle = Handle {}
+    skip_middle: bool = false
+    appended: bool = false
+    lo: u64 = 0
+    hi: u64 = 0
+    count: u64 = 0
+    backward: bool = false
+}
+
+/// A presentation span proves an unclipped, untransformed run of leaf or
+/// fixed-height shallow column rows. For this AX shortcut we also require
+/// a common binary y lattice: layout's absolute adds and the AX subtraction
+/// preserve every child's relative y bit-for-bit. In particular, a Text
+/// inset is another absolute add, not part of the row height proof.
+fn ax_exact_span(c: Catalog, p: Projection, before: ProjectSpan, span: ProjectSpan, r: Records) -> bool {
+    if p.span_templates.len() != c.templates.len() || !(span.origin >= 0.0) { return false }
+    let scale = layout_scale(layout_scale(1.0, span.origin), span.gap)
+    let top = 0.0f32
+    for i in 0..p.span_templates.len() {
+        if !p.span_templates[i] { continue }
+        let t = c.templates[i]
+        let root = t.nodes[0].box
+        // The children of a column span are integral, but a group root's
+        // own fixed size or clamp can introduce a fractional row prefix.
+        scale = layout_scale(scale, ui.nonneg_f32(root.min_h))
+        scale = layout_scale(scale, ui.nonneg_f32(root.max_h))
+        if root.h is .Fixed(h) { scale = layout_scale(scale, ui.nonneg_f32(h)) }
+        for s in t.nodes {
+            if !(s.kind is .Text) { continue }
+            let token = s.style_token.to_u64()
+            if token > c.light.len() || (r.dark && token > c.dark.len()) { return false }
+            let st = if token == 0 { ui.Style {} }
+                else if r.dark { c.dark[token-1] } else { c.light[token-1] }
+            let pad = if s.box.pad.specified { s.box.pad } else { st.pad }
+            let inset = ui.nonneg_f32(pad.top)
+            scale = layout_scale(scale, inset)
+            top = std.num.max(top, inset)
+        }
+    }
+    let a = before.order.extent.to_f64() + before.order.count.to_f64()*span.gap.to_f64()
+    let b = span.order.extent.to_f64() + span.order.count.to_f64()*span.gap.to_f64()
+    let edge = span.origin.to_f64() + std.num.max(a, b) + top.to_f64()
+    scale <= 65536.0 && edge*scale.to_f64() <= 8388608.0
+}
+
+// The edits are a proof about this run, not a requirement that it was the
+// tape's only write. Changed labels are refreshed separately by sync; newly
+// mounted instances (including a key with a new generation) are fully dirty.
+fn ax_inserted(r: Records, changes: Changes, child: Inst) -> bool {
+    for op in changes.splices {
+        if op.kind is .Insert && output_live(r, op.root) && r.nodes[op.root.slot.to_u64()-1].instance == child {
+            return true
+        }
+    }
+    false
+}
+
+fn Semantics.certify_splices(mut ax: Semantics, r: Records, c: Catalog, l: Layout,
+    p: Projection, changes: Changes) -> bool {
+    // Avoid a quadratic proof for a bulk replace.
+    if changes.splices.is_empty() || changes.splices.len() > 8 || changes.theme_changed ||
+        p.spans.is_empty() || ax.spans.is_empty() || !p.backdrop.is_empty() || p.scroll_moved { return false }
+    for d in changes.dirty {
+        if !output_live(r, d.node) { return false }
+        let i = d.node.slot.to_u64()-1
+        let n = r.nodes[i]
+        let port = false
+        for op in changes.splices { if d.node == op.parent { port = true; break } }
+        if port || ax_inserted(r, changes, n.instance) { continue }
+        if !(n.kind is .Text | .Button) || n.first.slot != 0 || ax.slots[i].id != d.node ||
+            n.flags != ax.slots[i].flags || n.style_token != ax.slots[i].token ||
+            (d.mask & (ORDER | ROUTES | SCROLL)) != 0 { return false }
+    }
+    for h in l.heights { if !ax_inserted(r, changes, h.child) { return false } }
+    let all = true
+    for op in changes.splices {
+        if !output_live(r, op.parent) { all = false; continue }
+        let pi = op.parent.slot.to_u64()-1
+        if ax.slots[pi].splice_epoch == ax.epoch { continue }
+        if ax.indexed_splice(r, c, l, p, changes, op.parent) {
+            ax.slots[pi].splice_epoch = ax.epoch
+        } else { all = false }
+    }
+    all
+}
+
+fn Semantics.indexed_splice(ax: Semantics, r: Records, c: Catalog, l: Layout,
+    p: Projection, changes: Changes, parent: Handle) -> bool {
+    let inserts = 0u64
+    let removes = 0u64
+    for op in changes.splices {
+        if op.parent != parent { continue }
+        if op.kind is .Insert { inserts += 1 }
+        if op.kind is .Remove { removes += 1 }
+    }
+    // The ordinary permutation path already has an exact interval and
+    // must publish the moved descendants as native order anchors.
+    if inserts == 0 && removes == 0 && changes.splices.len() == 1 { return false }
+    let pi = parent.slot.to_u64()-1
+    if ax.slots[pi].id != parent || ax.slots[pi].wire is .None || ax.slots[pi].clipped ||
+        r.nodes[pi].style_token != ax.slots[pi].token || r.nodes[pi].flags != ax.slots[pi].flags { return false }
+    let queued = false
+    for h in p.ax_ranges { if h == parent { queued = true; break } }
+    if !queued { return false }
+    for h in l.moved {
+        let n = r.nodes[h.slot.to_u64()-1]
+        if h != parent && (n.parent == parent ||
+            (n.parent.slot != 0 && r.nodes[n.parent.slot.to_u64()-1].parent == parent)) &&
+            !ax_inserted(r, changes, n.instance) && n.first.slot != 0 { return false }
+    }
+    // Static captions before a run are not row instances and never
+    // participate in its height fold. Their own dirty/moved bits suffice.
+    let first = r.nodes[pi].first
+    while first.slot != 0 {
+        let k = first.slot.to_u64()-1
+        if r.nodes[k].instance != r.nodes[pi].instance || !(r.nodes[k].kind is .Text) { break }
+        first = r.nodes[k].next
+    }
+    let last = r.nodes[pi].last
+    for span in p.spans {
+        // No other run or ordinary child may be interleaved.
+        if span.first != first || span.last != last { continue }
+        for before in ax.spans {
+            if before.order.range != span.order.range { continue }
+            let old = before.parent.target
+            let now = span.parent.target
+            if old.x != now.x || old.y != now.y || old.w != now.w || old.h <= 0.0 || now.h <= 0.0 ||
+                before.origin != span.origin || before.gap != span.gap ||
+                before.parent.alpha != span.parent.alpha || span.parent.alpha != 1.0 ||
+                before.order.count+inserts != span.order.count+removes ||
+                !ax_exact_span(c, p, before, span, r) { return false }
+            return true
+        }
+    }
+    false
+}
+
+fn Semantics.old_index(ax: Semantics, id: Handle) -> u64 {
+    if id.slot == 0 || id.slot.to_u64() > ax.slots.len() { return ax.order.len() }
+    let i = id.slot.to_u64() - 1
+    if ax.slots[i].id != id || ax.slots[i].rank == 0 { return ax.order.len() }
+    ax.slots[i].rank - 1
+}
+
+/// Only use a flat instance as one movable interval when its declaration
+/// really is the current physical preorder, without nested range children.
+fn ax_block(r: Records, root: Handle) -> u64 {
+    if !output_live(r, root) { return 0 }
+    let inst = r.nodes[root.slot.to_u64() - 1].instance
+    let j = inst.slot.to_u64() - 1
+    if r.instances[j].roots.len() != 1 || r.instances[j].roots[0] != root { return 0 }
+    let h = root
+    for id in r.instances[j].nodes {
+        if h != id { return 0 }
+        let i = h.slot.to_u64() - 1
+        if r.nodes[i].first.slot != 0 { h = r.nodes[i].first; continue }
+        while h != root && r.nodes[h.slot.to_u64()-1].next.slot == 0 {
+            h = r.nodes[h.slot.to_u64()-1].parent
+        }
+        if h == root { h = Handle {} } else { h = r.nodes[h.slot.to_u64()-1].next }
+    }
+    if h.slot == 0 { r.instances[j].nodes.len() } else { 0 }
+}
+
+fn Semantics.sparse_edit(mut ax: Semantics, r: Records, l: Layout, changes: Changes) -> AxEdit {
+    let no = AxEdit {}
+    if changes.splices.is_empty() || changes.splices.len() > 2 { return no }
+    let op = changes.splices[0]
+    if !output_live(r, op.parent) { return no }
+    let n = ax.order.len()
+    let at = ax.old_index(op.root)
+    let before = ax.old_index(op.before)
+    if op.before.slot != 0 && before == n { return no }
+    for d in changes.dirty {
+        if (d.mask & ORDER) == 0 || d.node == op.parent { continue }
+        if !(op.kind is .Insert) || !output_live(r, op.root) ||
+            r.nodes[d.node.slot.to_u64()-1].instance != r.nodes[op.root.slot.to_u64()-1].instance { return no }
+    }
+    if op.kind is .Remove {
+        let count = changes.retired.len()
+        if changes.splices.len() != 1 || count == 0 || at + count > n || before != at + count { return no }
+        for h in changes.retired {
+            let k = ax.old_index(h)
+            if k < at || k >= before { return no }
+        }
+        ax.removed_at = at
+        ax.removed_count = count
+        for k in before..n {
+            let i = ax.order[k]
+            ax.order[k-count] = i
+            ax.slots[i].rank = k-count+1
+        }
+        ax.order.truncate(n-count)
+        return AxEdit { parent: op.parent, from: op.before }
+    }
+    if !changes.retired.is_empty() || !output_live(r, op.root) { return no }
+    let count = ax_block(r, op.root)
+    let root = op.root.slot.to_u64()-1
+    if count == 0 || r.nodes[root].parent != op.parent || r.nodes[root].next != op.before { return no }
+    if op.kind is .Insert {
+        if changes.splices.len() != 1 || at != n { return no }
+        let inst = r.nodes[root].instance.slot.to_u64()-1
+        if before == n {
+            // End of this container is not necessarily end of the forest.
+            let last = r.nodes[root].prev
+            if last.slot == 0 {
+                if ax.old_index(op.parent) + 1 != n { return no }
+            } else {
+                let size = ax_block(r, last)
+                if size == 0 || ax.old_index(last) + size != n { return no }
+            }
+        }
+        for id in r.instances[inst].nodes { if ax.old_index(id) != n { return no } }
+        for _ in 0..count { ax.order.push(0) }
+        let k = n
+        while k > before {
+            k -= 1
+            let i = ax.order[k]
+            ax.order[k+count] = i
+            ax.slots[i].rank = k+count+1
+        }
+        for j in 0..count {
+            let i = r.instances[inst].nodes[j].slot.to_u64()-1
+            ax.order[before+j] = i
+            ax.slots[i].rank = before+j+1
+        }
+        return AxEdit { parent: op.parent, from: op.root, appended: before == n }
+    }
+    if at + count > n { return no }
+    let lo = at
+    let hi = before
+    let left = op.root
+    let right = op.root
+    let swap = changes.splices.len() == 2
+    if swap {
+        let b = changes.splices[1]
+        if !(b.kind is .Move) || b.parent != op.parent || b.root == op.root ||
+            ax_block(r, b.root) != count || r.nodes[b.root.slot.to_u64()-1].next != b.before { return no }
+        let j = ax.old_index(b.root)
+        if j + count > n || before != j+count || ax.old_index(b.before) != at+count { return no }
+        lo = std.num.min(at, j)
+        hi = std.num.max(at, j)+count
+        if j > at { left = b.root } else { right = b.root }
+    } else {
+        if before == at || before == at+count { return no }
+        if before < at {
+            lo = before
+            hi = at + count
+        } else {
+            if before < at+count { return no }
+            if before == n {
+                let prev = r.nodes[root].prev
+                let length = ax_block(r, prev)
+                if length == 0 || ax.old_index(prev)+length != n { return no }
+            }
+            left = ax.slots[ax.order[at+count]].id
+        }
+    }
+    for j in 0..count {
+        if ax.slots[ax.order[lo+j]].wire is .None || ax.slots[ax.order[hi-count+j]].wire is .None { return no }
+    }
+    let stop = if hi == n { Handle {} } else { ax.slots[ax.order[hi]].id }
+    let equal = swap && l.boxes[left.slot.to_u64()-1].local.h == l.boxes[right.slot.to_u64()-1].local.h
+    let edit = AxEdit { parent: op.parent, from: left, stop, skip_middle: equal, other: right,
+        lo, hi, count, backward: before < at }
+    // Still bound geometry repair to this interval. Keep the prior ranks
+    // intact for the stock survivor-order and visibility comparison.
+    if !ax.delta_ordered { return edit }
+    if !swap {
+        for j in lo..hi { if ax.slots[ax.order[j]].wire is .None { return no } }
+    }
+    ax.apply_move(r, changes, edit)
+    edit
+}
+
+fn Semantics.apply_move(mut ax: Semantics, r: Records, changes: Changes, edit: AxEdit) {
+    let lo = edit.lo
+    let hi = edit.hi
+    let count = edit.count
+    let swap = changes.splices.len() == 2
+    if swap {
+        for j in 0..count {
+            let i = ax.order[lo+j]
+            ax.order[lo+j] = ax.order[hi-count+j]
+            ax.order[hi-count+j] = i
+        }
+    } else {
+        if edit.backward {
+            let k = hi-count
+            while k > lo { k -= 1; ax.order[k+count] = ax.order[k] }
+        } else {
+            for k in (lo+count)..hi { ax.order[k-count] = ax.order[k] }
+        }
+        let root = changes.splices[0].root.slot.to_u64()-1
+        let inst = r.nodes[root].instance.slot.to_u64()-1
+        let dest = if edit.backward { lo } else { hi-count }
+        for j in 0..count { ax.order[dest+j] = r.instances[inst].nodes[j].slot.to_u64()-1 }
+    }
+    let touched = if swap { 2*count } else { hi-lo }
+    ax.ranks_rewritten += touched
+    for j in 0..touched {
+        let k = if swap && j >= count { hi - 2*count + j } else { lo+j }
+        let i = ax.order[k]
+        ax.slots[i].rank = k+1
+        if ax.delta_ordered { ax.pending.push((k+1, i)) }
+    }
+}
+
+// The two old endpoints crossed each other. Only an inversion between
+// surviving wires proves a full stock resend. Defer permutation until
+// refresh recorded removals against the old ranks.
+fn Semantics.resend_move(mut ax: Semantics, r: Records, changes: Changes, edit: AxEdit) -> bool {
+    if edit.count == 0 || !ax.slots[ax.order[edit.lo]].survives(ax.epoch) ||
+        !ax.slots[ax.order[edit.hi-1]].survives(ax.epoch) { return false }
+    ax.apply_move(r, changes, edit)
+    for i in ax.order { ax.delta.add(ax.slots[i]) }
+    true
+}

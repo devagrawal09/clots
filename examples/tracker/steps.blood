@@ -1,0 +1,19 @@
+namespace @APP@
+
+// The actions of the check, in order. The wrapping list has two more, just before "clear".
+const STEPS: [str; 26] = [
+    "first", "claim", "reply", "bulk", "select", "swap", "move-top",
+    "delete-top", "delete-middle", "append-offscreen", "scroll-bottom", "append-bottom",
+    "append-1000", "filter-open", "filter-all", "search-1", "search-2", "search-3",
+    "search-4", "search-5", "search-clear", "scroll-top", "scroll-page", "theme", "unread", "clear",
+]
+
+fn step_count(wrapping: bool) -> u64 { STEPS.len() + (if wrapping { 2u64 } else { 0u64 }) }
+
+fn step_at(wrapping: bool, i: u64) -> str {
+    let last = STEPS.len() - 1
+    if wrapping && i >= last {
+        return if i == last { "title-grow" } else if i == last + 1 { "resize-narrow" } else { STEPS[last] }
+    }
+    STEPS[i]
+}

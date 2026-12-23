@@ -1,0 +1,59 @@
+// An explicit external permutation, not a synthetic RX event. Rank labels
+// travel with positions, so later ordered merges, overlays and filters use
+// exactly the same order as the backing array. No DOM ordering is consulted.
+fn order_rank(g: Graph, id: i64) -> i64 {
+    if g.ranks.is_empty() { return id }
+    g.ranks.lookup(id) ?? id
+}
+fn host_swap(mut s: State, left: u64, right: u64) {
+    assert s.graph.actions.flights.is_empty() && s.page.rows.len() == s.index.items.len()
+    assert s.changes.is_empty() && left < right && right < s.page.rows.len()
+    let list = ref_id(input_list(mut s.graph))
+    assert s.graph.heap.data[list].base is .None
+    let a = s.page.rows[left].key
+    let b = s.page.rows[right].key
+    let x = order_rank(s.graph, a)
+    let y = order_rank(s.graph, b)
+    begin_update(mut s)
+    s.graph.heap.data[list].cells.swap(left, right)
+    s.graph.ranks.insert(a, y)
+    s.graph.ranks.insert(b, x)
+    s.index.items.swap(left, right)
+    s.page.rows.swap(left, right)
+    s.changes.push(.Swap(left, right))
+}
+priv fn live_at(s: State, i: u64) -> clots.Inst {
+    if i == s.page.rows.len() { return clots.Inst {} }
+    s.out.rows[s.page.rows[i].key.to_u64()].instance
+}
+// A transposition has LIS n-2 (n-1 for neighbors). The two right anchors
+// are final successors, so this is the constant-time special case of LIS.
+priv fn emit_swap(s: State, mut t: clots.Tape, left: u64, right: u64) {
+    let range = hole(s.out.viewport, RANGE)
+    t.moveBefore(range, live_at(s, right), live_at(s, right + 1))
+    if right > left + 1 { t.moveBefore(range, live_at(s, left), live_at(s, left + 1)) }
+}
+
+// Rotate the canonical prefix and its visible subsequence. Rank labels are
+// reassigned from right to left; the row's identity and owner do not change.
+fn host_front(mut s: State, key: i64) {
+    assert s.graph.actions.flights.is_empty()
+    let list = ref_id(input_list(mut s.graph))
+    assert s.graph.heap.data[list].base is .None
+    let at = lower_bound(s.graph, s.index.items, key)
+    assert at < s.index.items.len() && s.index.items[at].key == key && s.index.items[at].visible
+    let visible = row_index(s.graph, s.page.rows, key)
+    let rank = order_rank(s.graph, key)
+    for j in 0..at {
+        let i = at - j
+        let prior = s.index.items[i - 1].key
+        let old = order_rank(s.graph, prior)
+        s.graph.ranks.insert(prior, rank)
+        rank = old
+        s.graph.heap.data[list].cells.swap(i - 1, i)
+        s.index.items.swap(i - 1, i)
+    }
+    s.graph.ranks.insert(key, rank)
+    for j in 0..visible { s.page.rows.swap(visible - j - 1, visible - j) }
+    if visible != 0 { s.changes.push(.Front) }
+}

@@ -1,0 +1,480 @@
+namespace clots_app
+
+const WRAP: bool = false
+const RANGE: u32 = 1
+const ROWS_READ_LIST: bool = false
+const FIXED_ROOT: u32 = 1
+const FIXED_ROW: u32 = 2
+const WRAPPED_ROOT: u32 = 3
+const WRAPPED_ROW: u32 = 4
+
+pub struct SourceRow { r#id: i64 = 0, r#title: str = "", r#done: bool = false }
+priv struct Signals {  }
+priv fn signals() -> Signals { Signals {  } }
+priv fn seed() -> Vec<SourceRow> { [SourceRow { r#id: 1i64, r#title: ("Buy milk").clone(), r#done: false }, SourceRow { r#id: 2i64, r#title: ("Water the plants").clone(), r#done: true }, SourceRow { r#id: 3i64, r#title: ("Call the bank").clone(), r#done: false }] }
+priv fn row_key(row: SourceRow) -> i64 { row.r#id }
+priv fn row_id(key: i64) -> ui.Id { ui.key("root").child("for-2").child("$key") }
+priv fn valid_row(row: SourceRow) -> bool {
+    row.r#id >= -9007199254740991 && row.r#id <= 9007199254740991
+}
+
+
+priv fn literal_node(mut t: clots.Template, value: str) -> clots.Span {
+    let at = t.bytes.len()
+    t.bytes.push_str(value)
+    clots.Span { at, len: value.len }
+}
+priv fn styles(theme: ui.Theme) -> Vec<ui.Style> {
+    let ink = ui.Style { color: .Some(theme.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR) }
+    [ink, ui.Style { bg: .Some(theme.surface), ..ink }]
+}
+pub fn app_catalog() -> clots.Catalog {
+    let c = clots.Catalog { light: styles(ui.Theme.light()), dark: styles(ui.Theme.dark()) }
+    if true {
+        let t = clots.Template {}
+        let name = literal_node(mut t, "")
+        let label = literal_node(mut t, "")
+        t.nodes.push(clots.Spec { parent_local: 0, name, label, kind: .Col { align: .Start }, box: ui.Box {  }, style_token: 0, role: .Some(.Group), action: .Scope, fixed_y: false })
+        let name = literal_node(mut t, "b-1")
+        let label = literal_node(mut t, "Todo")
+        t.nodes.push(clots.Spec { parent_local: 1, name, label, kind: .Text, box: ui.Box { w: .Hug, h: .Fixed(24.0) }, style_token: 1, role: .Some(.Label), action: .Scope, fixed_y: true })
+        let name = literal_node(mut t, "for-2")
+        let label = literal_node(mut t, "")
+        t.nodes.push(clots.Spec { parent_local: 1, name, label, kind: .Col { align: .Start }, box: ui.Box {  }, style_token: 0, role: .None, action: .Scope, fixed_y: false })
+        t.holes.push(clots.HoleSpec { node: 3, port: .Rows })
+        c.templates.push(move t)
+    }
+    if true {
+        let t = clots.Template {}
+        let name = literal_node(mut t, "")
+        let label = literal_node(mut t, "")
+        t.nodes.push(clots.Spec { parent_local: 0, name, label, kind: .Col { align: .Start }, box: ui.Box {  }, style_token: 0, role: .Some(.Group), action: .Scope, fixed_y: false })
+        let name = literal_node(mut t, "span-1")
+        let label = literal_node(mut t, "")
+        t.nodes.push(clots.Spec { parent_local: 1, name, label, kind: .Text, box: ui.Box { w: .Hug, h: .Fixed(24.0) }, style_token: 1, role: .Some(.Label), action: .Scope, fixed_y: true })
+        let name = literal_node(mut t, "button-2")
+        let label = literal_node(mut t, "")
+        t.nodes.push(clots.Spec { parent_local: 1, name, label, kind: .Button, box: ui.Box { w: .Hug, h: .Fixed(32.0) }, style_token: 2, role: .Some(.Button), action: .Press, fixed_y: true })
+        let name = literal_node(mut t, "button-3")
+        let label = literal_node(mut t, "Remove")
+        t.nodes.push(clots.Spec { parent_local: 1, name, label, kind: .Button, box: ui.Box { w: .Hug, h: .Fixed(32.0) }, style_token: 2, role: .Some(.Button), action: .Press, fixed_y: true })
+        t.holes.push(clots.HoleSpec { node: 2, port: .Text })
+        t.holes.push(clots.HoleSpec { node: 3, port: .Text })
+        t.holes.push(clots.HoleSpec { node: 3, port: .Bind })
+        t.holes.push(clots.HoleSpec { node: 4, port: .Bind })
+        c.templates.push(move t)
+    }
+    if true {
+        let t = clots.Template {}
+        let name = literal_node(mut t, "")
+        let label = literal_node(mut t, "")
+        t.nodes.push(clots.Spec { parent_local: 0, name, label, kind: .Col { align: .Start }, box: ui.Box {  }, style_token: 0, role: .Some(.Group), action: .Scope, fixed_y: false })
+        let name = literal_node(mut t, "b-1")
+        let label = literal_node(mut t, "Todo")
+        t.nodes.push(clots.Spec { parent_local: 1, name, label, kind: .Text, box: ui.Box { w: .Hug, h: .Hug, min_h: 24.0 }, style_token: 1, role: .Some(.Label), action: .Scope, fixed_y: false })
+        let name = literal_node(mut t, "for-2")
+        let label = literal_node(mut t, "")
+        t.nodes.push(clots.Spec { parent_local: 1, name, label, kind: .Col { align: .Start }, box: ui.Box {  }, style_token: 0, role: .None, action: .Scope, fixed_y: false })
+        t.holes.push(clots.HoleSpec { node: 3, port: .Rows })
+        c.templates.push(move t)
+    }
+    if true {
+        let t = clots.Template {}
+        let name = literal_node(mut t, "")
+        let label = literal_node(mut t, "")
+        t.nodes.push(clots.Spec { parent_local: 0, name, label, kind: .Col { align: .Start }, box: ui.Box {  }, style_token: 0, role: .Some(.Group), action: .Scope, fixed_y: false })
+        let name = literal_node(mut t, "span-1")
+        let label = literal_node(mut t, "")
+        t.nodes.push(clots.Spec { parent_local: 1, name, label, kind: .Text, box: ui.Box { w: .Hug, h: .Hug, min_h: 24.0 }, style_token: 1, role: .Some(.Label), action: .Scope, fixed_y: false })
+        let name = literal_node(mut t, "button-2")
+        let label = literal_node(mut t, "")
+        t.nodes.push(clots.Spec { parent_local: 1, name, label, kind: .Button, box: ui.Box { w: .Hug, h: .Hug, min_h: 32.0 }, style_token: 2, role: .Some(.Button), action: .Press, fixed_y: false })
+        let name = literal_node(mut t, "button-3")
+        let label = literal_node(mut t, "Remove")
+        t.nodes.push(clots.Spec { parent_local: 1, name, label, kind: .Button, box: ui.Box { w: .Hug, h: .Hug, min_h: 32.0 }, style_token: 2, role: .Some(.Button), action: .Press, fixed_y: false })
+        t.holes.push(clots.HoleSpec { node: 2, port: .Text })
+        t.holes.push(clots.HoleSpec { node: 3, port: .Text })
+        t.holes.push(clots.HoleSpec { node: 3, port: .Bind })
+        t.holes.push(clots.HoleSpec { node: 4, port: .Bind })
+        c.templates.push(move t)
+    }
+    move c
+}
+
+priv fn bind_root(mut t: clots.Tape, id: clots.Inst) {
+    
+}
+priv fn draw_root(mut app: App, mut t: clots.Tape) {
+    let id = ROOT
+}
+priv fn bind_row(mut t: clots.Tape, id: clots.Inst) {
+    t.bind(hole(id, 3), 1, id.slot.to_u64())
+    t.bind(hole(id, 4), 2, id.slot.to_u64())
+}
+priv fn draw_row(mut app: App, mut t: clots.Tape, slot: u32) {
+    let index = slot.to_u64() - 1
+    let id = app.rows[index].id
+    let item = app.rows[index].value
+    let label = ((item).r#title).clone()
+    if app.rows[index].texts.len() == 0 {
+          t.text(hole(id, 1), label)
+          app.rows[index].texts.push(move label)
+      } else if app.rows[index].texts[0] != label {
+          t.text(hole(id, 1), label)
+          app.rows[index].texts[0] = move label
+      }
+    let label = ((if (item).r#done { "Undo" } else { "Done" })).clone()
+    if app.rows[index].texts.len() == 1 {
+          t.text(hole(id, 2), label)
+          app.rows[index].texts.push(move label)
+      } else if app.rows[index].texts[1] != label {
+          t.text(hole(id, 2), label)
+          app.rows[index].texts[1] = move label
+      }
+}
+
+priv fn dispatch(mut app: App, b: clots.Binding, local: u32) -> bool {
+    match b.site {
+    1 => {
+        if local != 3 || b.instance == ROOT { return false }
+        let source = app.rows[b.instance.slot.to_u64() - 1].value
+        let item = source
+        let v1 = (app.by_key.lookup((item).r#id) ?? 0u32)
+        if v1 == 0 { return false }
+        let value = app.rows[v1.to_u64() - 1].value.clone()
+        value.r#done = !((item).r#done)
+        app.input(.Patch(move value))
+    }
+    2 => {
+        if local != 4 || b.instance == ROOT { return false }
+        let source = app.rows[b.instance.slot.to_u64() - 1].value
+        let item = source
+        if app.by_key.lookup((item).r#id) is .Some { app.input(.Remove((item).r#id)) } else { app.pending = .Signals; true }
+    }
+    _ => false
+}
+}
+
+pub enum HostInput {
+    Replace(Vec<SourceRow>)
+    Insert(u64, SourceRow)
+    Remove(i64)
+    Patch(SourceRow)
+}
+
+priv enum Pending {
+    Idle
+    Input(HostInput)
+    Signals
+}
+
+priv struct LiveRow {
+    id: clots.Inst
+    value: SourceRow
+    texts: Vec<str> = []
+}
+
+pub struct App {
+    priv wrapping: bool
+    priv signals: Signals
+    priv revision: u64 = 0
+    priv mounted: bool = false
+    priv pending: Pending = .Idle
+    // Source order is independent of slot order. Only engine instances are
+    // guaranteed sublinear splicing; changing an RX array can shift this Vec.
+    priv order: Vec<u32> = []
+    priv rows: Vec<LiveRow> = []
+    priv by_key: Map<i64, u32> = Map.new<i64, u32>()
+    priv free: Vec<u32> = []
+    priv root_texts: Vec<str> = []
+}
+
+const ROOT: clots.Inst = clots.Inst { slot: 1, generation: 1 }
+priv fn hole(instance: clots.Inst, local: u32) -> clots.Hole { clots.Hole { instance, local } }
+// Every ordinary For publishes one Rows port, even without scrolling. The
+// runtime resolves its order with Records.row_run(app.row_range()).
+pub fn App.row_range(app: App) -> clots.Hole { hole(ROOT, RANGE) }
+
+pub fn App.new(n: u64, wrapping: bool = WRAP) -> App {
+    App { wrapping, signals: signals(), pending: .Input(.Replace(seed())) }
+}
+
+pub fn App.source_length(app: App) -> u64 { app.order.len() }
+pub fn App.source_row(app: App, position: u64) -> SourceRow {
+    app.rows[app.order[position].to_u64() - 1].value.clone()
+}
+
+priv fn row_at(app: App, slot: u32) -> clots.Inst {
+    app.rows[slot.to_u64() - 1].id
+}
+
+priv fn valid_list(rows: Vec<SourceRow>) -> bool {
+    let seen = Map.with_capacity<i64, bool>(rows.len())
+    for row in rows {
+        if !valid_row(row) || seen.lookup(row_key(row)) is .Some { return false }
+        seen.insert(row_key(row), true)
+    }
+    true
+}
+
+pub fn App.input(mut app: App, move input: HostInput) -> bool {
+    if app.mounted && !(app.pending is .Idle) { return false }
+    match input {
+        .Replace(rows) => { if !valid_list(rows) { return false } }
+        .Insert(at, row) => {
+            if !app.mounted || !valid_row(row) || at > app.order.len()
+                || app.by_key.lookup(row_key(row)) is .Some { return false }
+        }
+        .Remove(key) => { if !(app.by_key.lookup(key) is .Some) { return false } }
+        .Patch(row) => {
+            if !valid_row(row) || !(app.by_key.lookup(row_key(row)) is .Some) { return false }
+        }
+    }
+    app.pending = .Input(move input)
+    true
+}
+
+priv fn allocate(mut app: App, move row: SourceRow, mut t: clots.Tape) -> u32 {
+    let id = if app.free.try_pop() is .Some(slot) {
+        let generation = row_at(app, slot).generation
+        assert generation < 0xffff_ffffu32
+        clots.Inst { slot, generation: generation + 1 }
+    } else {
+        let slot = (app.rows.len() + 1).to_u32()
+        clots.Inst { slot, generation: 1 }
+    }
+    let key = row_key(row)
+    app.by_key.insert(key, id.slot)
+    let live = LiveRow { id, value: move row }
+    if id.slot.to_u64() > app.rows.len() { app.rows.push(move live) }
+    else { app.rows[id.slot.to_u64() - 1] = move live }
+    t.mount(id, if app.wrapping { WRAPPED_ROW } else { FIXED_ROW }, id.slot.to_u64(), row_id(key))
+    bind_row(mut t, id)
+    id.slot
+}
+
+priv fn retire(mut app: App, slot: u32) {
+    let i = slot.to_u64() - 1
+    let key = row_key(app.rows[i].value)
+    let id = app.rows[i].id
+    let _ = app.by_key.remove(key)
+    // Keep the generation only; never keep removed source values/labels alive.
+    app.rows[i] = LiveRow { id, value: SourceRow {} }
+    app.free.push(slot)
+}
+
+priv fn remember(mut slots: Vec<u32>, at: u64, slot: u32) {
+    // at was validated against the current model before this turn.
+    try { slots.insert_copy(at, slot)? } catch { std.NotFound {} => assert false }
+}
+
+priv fn replace_list(mut app: App, move rows: Vec<SourceRow>, mut t: clots.Tape) {
+    let old = Vec.with_capacity<clots.Inst>(app.order.len())
+    for slot in app.order { old.push(row_at(app, slot)) }
+    let next = Vec.with_capacity<clots.Inst>(rows.len())
+    let order = Vec.with_capacity<u32>(rows.len())
+    let keep = Map.with_capacity<u32, bool>(rows.len())
+    for row in move rows {
+        let key = row_key(row)
+        let slot = if app.by_key.lookup(key) is .Some(slot) {
+            app.rows[slot.to_u64() - 1].value = move row
+            slot
+        } else { allocate(mut app, move row, mut t) }
+        keep.insert(slot, true)
+        order.push(slot)
+        next.push(row_at(app, slot))
+    }
+    reconcile(mut t, app.row_range(), old, next)
+    let prior = std.mem.replace(mut app.order, move order)
+    for slot in prior {
+        if !(keep.lookup(slot) is .Some) { retire(mut app, slot) }
+    }
+}
+
+pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
+    if app.pending is .Idle { return false }
+    app.revision += 1
+    t.begin(app.revision)
+    if !app.mounted {
+        let root = LiveRow { id: ROOT, value: SourceRow {} }
+        app.rows.push(move root)
+        t.mount(ROOT, if app.wrapping { WRAPPED_ROOT } else { FIXED_ROOT }, 1, ui.key("root"))
+        bind_root(mut t, ROOT)
+        app.mounted = true
+    }
+    let changed: u32 = 0
+    let all = false
+    let pending = std.mem.replace(mut app.pending, Pending.Idle)
+    match move pending {
+        .Idle => assert false
+        .Signals => { all = true }
+        .Input(input) => match move input {
+            .Replace(rows) => { replace_list(mut app, move rows, mut t); all = true }
+            .Patch(row) => {
+                changed = app.by_key.lookup(row_key(row)) ?? 0
+                assert changed != 0
+                app.rows[changed.to_u64() - 1].value = move row
+            }
+            .Insert(at, row) => {
+                let before = if at == app.order.len() { clots.Inst {} } else { row_at(app, app.order[at]) }
+                changed = allocate(mut app, move row, mut t)
+                remember(mut app.order, at, changed)
+                t.insert(app.row_range(), row_at(app, changed), before)
+            }
+            .Remove(key) => {
+                let slot = app.by_key.lookup(key) ?? 0
+                assert slot != 0
+                let at = for i in 0..app.order.len() { if app.order[i] == slot { break i } } else { app.order.len() }
+                let _ = app.order.try_remove(at)
+                t.remove(app.row_range(), row_at(app, slot))
+                retire(mut app, slot)
+            }
+        }
+    }
+    if all || ROWS_READ_LIST {
+        for i in 0..app.order.len() {
+            let slot = app.order[i]
+            draw_row(mut app, mut t, slot)
+        }
+    } else if changed != 0 { draw_row(mut app, mut t, changed) }
+    draw_root(mut app, mut t)
+    t.commit()
+    true
+}
+
+pub fn App.fresh(app: App, mut t: clots.Tape) {
+    assert app.mounted && app.pending is .Idle
+    let rows = Vec.with_capacity<SourceRow>(app.order.len())
+    for slot in app.order { rows.push(app.rows[slot.to_u64() - 1].value.clone()) }
+    let scratch = App { wrapping: app.wrapping, signals: app.signals.clone(), revision: app.revision - 1,
+        pending: .Input(.Replace(move rows)) }
+    assert scratch.emit(mut t)
+}
+
+pub fn App.route(mut app: App, r: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
+    if !(app.pending is .Idle) || !(event.kind is .Activate) || event.revision != app.revision
+        || event.revision != r.revision || event.target.action != 1 { return false }
+    let id = event.target.id
+    let b = event.target.binding
+    if id.slot == 0 || id.slot.to_u64() > r.nodes.len() || b.instance.slot == 0
+        || b.instance.slot.to_u64() > r.instances.len() || b.instance.slot.to_u64() > app.rows.len() { return false }
+    let node = r.nodes[id.slot.to_u64() - 1]
+    let inst = r.instances[b.instance.slot.to_u64() - 1]
+    if node.id != id || node.key.bits != event.target.key || !(node.action is .Press)
+        || (node.flags & ui.DISABLED) != 0 || node.instance != b.instance || inst.id != b.instance
+        || node.binding.site != b.site || node.binding.instance != b.instance
+        || node.binding.owner != b.owner || node.binding.occurrence != b.occurrence
+        || inst.owner != b.owner || b.owner != b.instance.slot.to_u64()
+        || node.local == 0 || node.local.to_u64() > inst.nodes.len()
+        || inst.nodes[node.local.to_u64() - 1] != id || row_at(app, b.instance.slot) != b.instance { return false }
+    if b.instance == ROOT {
+        if b.occurrence != 0 { return false }
+    } else {
+        let slot = b.instance.slot
+        if b.occurrence != slot.to_u64() || (app.by_key.lookup(row_key(app.rows[slot.to_u64() - 1].value)) ?? 0) != slot {
+            return false
+        }
+    }
+    dispatch(mut app, b, node.local)
+}
+
+
+
+
+priv fn order_key(id: clots.Inst) -> u64 {
+    (id.slot.to_u64() << 32) | id.generation.to_u64()
+}
+
+/// Mark one longest increasing subsequence of nonzero old positions.
+/// `tails[k]` is the next index (plus one) of the smallest tail of length k+1.
+priv fn order_stable(positions: Vec<u64>) -> Vec<bool> {
+    let count = positions.len()
+    let tails = Vec.with_capacity<u64>(count)
+    let prev = Vec.filled<u64>(count, 0)
+    for i in 0..count {
+        let rank = positions[i]
+        if rank == 0 { continue }
+        let size = tails.len()
+        let lo: u64 = 0
+        let hi = size
+        // Increasing runs can extend the LIS without searching its tails.
+        if size > 0 && positions[tails[size - 1] - 1] < rank { lo = size }
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if positions[tails[mid] - 1] < rank { lo = mid + 1 }
+            else { hi = mid }
+        }
+        if lo > 0 { prev[i] = tails[lo - 1] }
+        if lo == size { tails.push(i + 1) }
+        else { tails[lo] = i + 1 }
+    }
+    let stable = Vec.filled<bool>(count, false)
+    let tail = tails[tails.len() - 1]
+    while tail != 0 {
+        stable[tail - 1] = true
+        tail = prev[tail - 1]
+    }
+    move stable
+}
+
+/// Record the minimum structural edits for one Rows hole on an open tape.
+/// Inputs are sibling orders with unique, nonzero instances. New instances
+/// are already mounted detached; retained instances keep their owner.
+/// Expected O(old.len + next.len + k log k) time and linear scratch in
+/// the unmatched middle, where k is the number of survivors in that middle.
+pub fn reconcile(mut tape: clots.Tape, range: clots.Hole, old: Vec<clots.Inst>, next: Vec<clots.Inst>) {
+    // Common ends can be part of any optimum. In particular, append/truncate
+    // needs no scratch allocation, and the common suffix is a live anchor.
+    let start: u64 = 0
+    let old_end = old.len()
+    let next_end = next.len()
+    while start < old_end && start < next_end && old[start] == next[start] {
+        start = start + 1
+    }
+    while old_end > start && next_end > start && old[old_end - 1] == next[next_end - 1] {
+        old_end = old_end - 1
+        next_end = next_end - 1
+    }
+    let before = if next_end < next.len() { next[next_end] } else { clots.Inst {} }
+    if next_end == start {
+        for i in start..old_end { tape.remove(range, old[i]) }
+        return
+    }
+    if old_end == start {
+        // With no survivors to move, insert forward at the unchanged anchor.
+        for i in start..next_end { tape.insert(range, next[i], before) }
+        return
+    }
+
+    let index = Map.with_capacity<u64, u64>(old_end - start)
+    for i in start..old_end { index.insert(order_key(old[i]), i - start + 1) }
+    let seen = Vec.filled<bool>(old_end - start, false)
+    let positions = Vec.with_capacity<u64>(next_end - start)
+    let increasing = true
+    let last: u64 = 0
+    for i in start..next_end {
+        let rank = index.lookup(order_key(next[i])) ?? 0
+        positions.push(rank)
+        if rank != 0 {
+            seen[rank - 1] = true
+            if rank < last { increasing = false }
+            last = rank
+        }
+    }
+    for i in start..old_end {
+        if !seen[i - start] { tape.remove(range, old[i]) }
+    }
+
+    // Untouched survivors must have increasing old positions. Keeping a
+    // longest such sequence minimizes moves; all other survivors move once.
+    // From right to left, the next sibling is already available as an anchor.
+    let stable = if increasing { Vec.new<bool>() } else { order_stable(positions) }
+    let i = next_end
+    while i > start {
+        i = i - 1
+        let child = next[i]
+        if positions[i - start] == 0 { tape.insert(range, child, before) }
+        else if !increasing && !stable[i - start] { tape.moveBefore(range, child, before) }
+        before = child
+    }
+}

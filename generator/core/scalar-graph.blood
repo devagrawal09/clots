@@ -1,0 +1,475 @@
+// Numeric ids are local to one mount. Graph slot 0 is the root owner,
+// host slot 0 the document. Host id 0 also means 'no child/anchor'.
+@derive(Eq) priv enum Value { Empty, Num(i64), Text(str), Flag(bool), Element(u64), Ref(u64), Roots(Vec<u64>) }
+@derive(Copy, Eq) priv enum Kind { Signal, Memo, Branch, Render, Test, List }
+priv struct Node {
+    kind: Kind, code: u64 = 0, input: u64 = 0,
+    value: Value = .Empty, pending: Option<Value> = .None,
+    deps: Vec<u64> = [], subs: Vec<u64> = [], used: u64 = 0,
+    height: u64 = 0, queued: bool = false, checked: u64 = 0,
+    owned: Vec<u64> = [], parked: Vec<u64> = [], zombie: bool = false, dead: bool = false,
+    held: bool = false, data: bool = false, item: Value = .Empty, mounted: Vec<u64> = [],
+    parent: u64 = 0, multi: bool = false, current: u64 = 0
+}
+priv struct Graph {
+    nodes: Vec<Node> = [Node { kind: .Signal }],
+    dirty: Vec<u64> = [], staged: Vec<u64> = [], effects: Vec<u64> = [],
+    free: Vec<u64> = [], clock: u64 = 0, running: bool = false, actions: Actions = Actions {}
+}
+
+priv fn truth(v: Value) -> bool {
+    match v {
+        .Empty => false, .Flag(b) => b, .Num(n) => n != 0,
+        .Text(s) => !s.is_empty(), .Element(_) => true, .Ref(_) => true, .Roots(_) => true
+    }
+}
+priv fn number(v: Value) -> i64 {
+    let .Num(n) = v else { assert false; return 0 }
+    n
+}
+priv fn text(v: Value) -> str {
+    if v is .Text(s) { return s.clone() }
+    "${number(v)}"
+}
+priv fn add(a: Value, b: Value) -> Value {
+    if a is .Text(_) || b is .Text(_) { return .Text("${text(a)}${text(b)}") }
+    let n = number(a) + number(b)
+    assert n >= -9007199254740991 && n <= 9007199254740991
+    .Num(n)
+}
+
+priv fn alloc(mut g: Graph, owner: u64, move node: Node) -> u64 {
+    let id = g.free.pop() ?? g.nodes.len()
+    if id == g.nodes.len() { g.nodes.push(move node) }
+    else { g.nodes[id] = move node }
+    g.nodes[owner].owned.push(id)
+    if g.nodes[id].item is .Empty { g.nodes[id].item = g.nodes[owner].item.clone() }
+    if owner != 0 {
+        let h = g.nodes[owner].height + 1
+        g.nodes[id].height = h
+    }
+    id
+}
+
+// graph.rs link/trim: preserve subscriber order for a reused dependency
+// prefix. Drop a mismatched suffix on the first divergence.
+priv fn omit(mut ids: Vec<u64>, id: u64) {
+    let i: u64 = 0
+    while i < ids.len() && ids[i] != id { i += 1 }
+    if i == ids.len() { return }
+    while i + 1 < ids.len() {
+        let next = ids[i + 1]
+        ids[i] = next
+        i += 1
+    }
+    let _ = ids.pop() ?? 0
+}
+priv fn trim(mut g: Graph, id: u64) {
+    while g.nodes[id].deps.len() > g.nodes[id].used {
+        let dep = g.nodes[id].deps.pop() ?? 0
+        omit(mut g.nodes[dep].subs, id)
+    }
+}
+// core.rs pull_computed / update_if_necessary. A dynamic read can cross
+// *above* the current heap row. The source may not yet be queued: first
+// visit its old dependency chain, then run it if an upstream value changed.
+// For a pure DAG, a per-pass stamp avoids walking shared ancestors twice.
+priv fn pull(mut g: Graph, id: u64) {
+    if g.nodes[id].checked == g.clock { return }
+    g.nodes[id].checked = g.clock
+    for i in 0..g.nodes[id].deps.len() {
+        let dep = g.nodes[id].deps[i]
+        if g.nodes[dep].kind != .Signal { pull(mut g, dep) }
+    }
+    if g.nodes[id].queued { update(mut g, id) }
+}
+priv fn read(mut g: Graph, id: u64, by: u64) -> Value {
+    // Outside a tracked pass even the second write sees the committed value.
+    if by == 0 { return g.nodes[id].value.clone() }
+    if g.actions.probing { return preview_read(mut g, id) } // @action
+    if g.running && g.nodes[id].kind != .Signal && g.nodes[id].height >= g.nodes[by].height {
+        pull(mut g, id)
+    }
+    let n = g.nodes[by].used
+    if n == 0 || g.nodes[by].deps[n - 1] != id {
+        if n == g.nodes[by].deps.len() || g.nodes[by].deps[n] != id {
+            // Fold an obsolete suffix before appending new edges.
+            trim(mut g, by)
+            g.nodes[by].deps.push(id)
+            g.nodes[id].subs.push(by)
+        }
+        g.nodes[by].used += 1
+    }
+    if g.nodes[id].kind != .Signal && g.nodes[id].kind != .Test {
+        let h = g.nodes[id].height + 1
+        if h > g.nodes[by].height { g.nodes[by].height = h }
+    }
+    if g.nodes[id].pending is .Some(v) { return v.clone() }
+    g.nodes[id].value.clone()
+}
+
+// owner.rs: children are registered in order, cleaned up in reverse.
+priv fn retire(mut g: Graph, id: u64) {
+    while !g.nodes[id].parked.is_empty() {
+        let child = g.nodes[id].parked.pop() ?? 0
+        dispose(mut g, child)
+    }
+}
+priv fn dispose(mut g: Graph, id: u64) {
+    if g.nodes[id].dead { return }
+    g.nodes[id].dead = true
+    while !g.nodes[id].owned.is_empty() {
+        let child = g.nodes[id].owned.pop() ?? 0
+        dispose(mut g, child)
+    }
+    retire(mut g, id)
+    g.nodes[id].used = 0
+    trim(mut g, id)
+    g.nodes[id].value = .Empty
+    g.nodes[id].pending = .None
+    // Only retire at commit, after compute has drained. There is no
+    // allocation in apply, so queued runs cannot see recycled slots.
+    g.free.push(id)
+}
+
+// core.rs set_signal_fn + scheduler.rs insert_subs. A batch is one event.
+priv fn stage(mut g: Graph, id: u64, move value: Value) {
+    if g.nodes[id].pending is .Some(old) {
+        if old == value { return }
+        g.nodes[id].pending = .Some(move value)
+        return
+    }
+    if g.nodes[id].value == value { return }
+    g.nodes[id].pending = .Some(move value)
+    g.staged.push(id)
+    for i in 0..g.nodes[id].subs.len() {
+        let sub = g.nodes[id].subs[i]
+        if !g.nodes[sub].queued {
+            g.nodes[sub].queued = true
+            g.dirty.push(sub)
+        }
+    }
+    if g.nodes[id].kind == .Render || g.nodes[id].kind == .List { g.effects.push(id) }
+}
+
+priv fn evaluate(mut g: Graph, id: u64) -> Value {
+    g.nodes[id].used = 0
+    let code = g.nodes[id].code
+    let input = g.nodes[id].input
+    let v = compute(mut g, id, code, input)
+    trim(mut g, id)
+    v
+}
+priv fn create(mut g: Graph, owner: u64, move node: Node) -> u64 {
+    let id = alloc(mut g, owner, move node)
+    let v = evaluate(mut g, id)
+    g.nodes[id].value = move v
+    id
+}
+// A branch can disappear in the same batch that dirties a descendant.
+// The old frame is still mounted but must not compute new host nodes.
+priv fn park(mut g: Graph, id: u64) {
+    g.nodes[id].zombie = true
+    for i in 0..g.nodes[id].owned.len() {
+        let child = g.nodes[id].owned[i]
+        park(mut g, child)
+    }
+}
+priv fn update(mut g: Graph, id: u64) {
+    g.nodes[id].queued = false
+    if g.nodes[id].dead || g.nodes[id].zombie { return }
+    if g.nodes[id].kind != .List && !g.nodes[id].owned.is_empty() {
+        let old = std.mem.take(mut g.nodes[id].owned)
+        for child in old { park(mut g, child) }
+        g.nodes[id].parked = move old
+    }
+    let v = evaluate(mut g, id)
+    stage(mut g, id, move v)
+    // Replacing the inner condition memo retires an owner even if the
+    // chosen arm produced an equal value and did not notify subscribers.
+    if !g.nodes[id].parked.is_empty() && g.nodes[id].pending is .None { g.staged.push(id) }
+}
+
+// heap.rs FIFO at equal height. Use a small flat priority queue rather
+// than intrusive height buckets; select before each update (new work).
+priv fn flush(mut g: Graph) {
+    if g.running { return }
+    g.running = true
+    while !g.staged.is_empty() || !g.effects.is_empty() {
+        g.clock += 1
+        while !g.dirty.is_empty() {
+            let id = g.dirty[0]
+            for x in g.dirty {
+                if g.nodes[x].height < g.nodes[id].height { id = x }
+            }
+            omit(mut g.dirty, id)
+            if g.nodes[id].queued { update(mut g, id) }
+        }
+        // scheduler.rs settle -> commit_pending_nodes -> run(EFFECT_RENDER).
+        for i in 0..g.staged.len() {
+            let id = g.staged[i]
+            retire(mut g, id)
+            let p = std.mem.take(mut g.nodes[id].pending)
+            if p is .Some(v) { g.nodes[id].value = v.clone() }
+        }
+        g.staged.clear()
+    }
+    g.running = false
+}
+
+// Flight identity is (host,call); tx is the shared transition, not a lane.
+// Only live flights retain a transaction. Retagging the small live vectors
+// on union avoids keeping completed transactions or borrowed graph pointers.
+@derive(Copy) priv struct Flight { host: u64, call: u64, resume: u64, tx: u64, arg: i64 }
+@derive(Copy) priv struct Lane { base: u64, shown: u64, tx: u64 = 0 }
+priv struct Write { cell: u64, value: Value, tx: u64 = 0, ordinary: bool = false }
+@derive(Copy) priv struct HeldRender { id: u64, tx: u64, child: u64 = 0 }
+priv struct Actions {
+    flights: Vec<Flight> = [], calls: Vec<u64> = [], lanes: Vec<Lane> = [],
+    probing: bool = false, renders: Vec<HeldRender> = [],
+    publishing: bool = false, serial: u64 = 0, dispatch: u64 = 0, held: Vec<Write> = [], writes: Vec<Write> = []
+}
+
+// scheduler.rs::join_future/merge. No active frame references an old id
+// across a merge: the first half and the reply are separate generated arms.
+priv fn join(mut a: Actions, tx: u64) {
+    if tx == 0 || tx == a.dispatch { return }
+    if a.dispatch == 0 { a.dispatch = tx; return }
+    let group = a.dispatch
+    for f in mut a.flights { if f.tx == tx { f.tx = group } }
+    for l in mut a.lanes { if l.tx == tx { l.tx = group } }
+    for w in mut a.held { if w.tx == tx { w.tx = group } }
+    for r in mut a.renders { if r.tx == tx { r.tx = group } }
+}
+priv fn previous_guess(g: Graph, shown: u64) -> Value {
+    if g.nodes[shown].pending is .Some(v) { return v.clone() }
+    g.nodes[shown].value.clone()
+}
+priv fn issue(mut g: Graph, lane: u64, shown: u64, move guess: Value, resume: u64, host: u64, name: str, arg: Option<i64>) {
+    g.actions.serial += 1
+    let invocation = g.actions.serial
+    join(mut g.actions, invocation)
+    // As in Solid, an equal first guess is a no-op,
+    // whereas an equal renewal still joins the existing override.
+    let holder = g.actions.lanes[lane].tx
+    if holder != 0 || guess != previous_guess(g, shown) {
+        join(mut g.actions, holder)
+        // apply_guesses also adopts a held alias without an override.
+        let base = g.actions.lanes[lane].base
+        for i in 0..g.actions.held.len() {
+            if g.actions.held[i].cell == base {
+                let owner = g.actions.held[i].tx
+                join(mut g.actions, owner)
+            }
+        }
+        g.actions.lanes[lane].tx = g.actions.dispatch
+        stage(mut g, shown, move guess)
+    }
+    g.actions.calls[host] += 1
+    let call = g.actions.calls[host]
+    let tx = g.actions.dispatch
+    g.actions.flights.push(Flight { host, call, resume, tx, arg: arg ?? 0 })
+}
+
+// An ordinary event may encounter a computation whose pending result
+// belongs to an open transaction. Follow the actual dynamic read edges;
+// unrelated writes must not be blocked just because some host is pending.
+priv fn depends(g: Graph, node: u64, source: u64) -> bool {
+    if node == source { return true }
+    for d in g.nodes[node].deps { if depends(g, d, source) { return true } }
+    false
+}
+// Speculative scalar reads are deliberately separate from read's live
+// dependency prefix. Re-run pure expressions with the dispatch's edits:
+// taking a new conditional arm can discover a holder not on the old path.
+priv fn preview_read(mut g: Graph, id: u64) -> Value {
+    if g.nodes[id].kind == .Memo {
+        let code = g.nodes[id].code
+        let input = g.nodes[id].input
+        return compute(mut g, id, code, input)
+    }
+    let cell = id
+    for l in g.actions.lanes {
+        if l.shown == id && (l.tx == 0 || l.tx == g.actions.dispatch) { cell = l.base }
+    }
+    let i = g.actions.writes.len()
+    while i > 0 {
+        i -= 1
+        if g.actions.writes[i].cell == cell { return g.actions.writes[i].value.clone() }
+    }
+    i = g.actions.held.len()
+    while i > 0 {
+        i -= 1
+        if g.actions.held[i].cell == cell {
+            let owner = g.actions.held[i].tx
+            join(mut g.actions, owner)
+            return g.actions.held[i].value.clone()
+        }
+    }
+    g.nodes[cell].value.clone()
+}
+priv fn affected(g: Graph, id: u64, cell: u64) -> bool {
+    if depends(g, id, cell) { return true }
+    for l in g.actions.lanes {
+        if l.base == cell && (l.tx == 0 || l.tx == g.actions.dispatch) && depends(g, id, l.shown) { return true }
+    }
+    false
+}
+priv fn probe(mut g: Graph, cell: u64) {
+    for i in 0..g.actions.lanes.len() {
+        let lane = g.actions.lanes[i]
+        if lane.base == cell { join(mut g.actions, lane.tx) }
+    }
+    if g.actions.held.is_empty() { return }
+    for i in 0..g.actions.held.len() {
+        let other = g.actions.held[i].cell
+        if cell == other {
+            let owner = g.actions.held[i].tx
+            join(mut g.actions, owner)
+        }
+    }
+    g.actions.probing = true
+    for id in 1..g.nodes.len() {
+        let kind = g.nodes[id].kind
+        if g.nodes[id].dead || (kind != .Memo && kind != .Render) || !affected(g, id, cell) { continue }
+        // A branch builds owned views. Only probe the pure condition memos.
+        if kind == .Render && g.nodes[id].input != 0 { continue }
+        for i in 0..g.actions.held.len() {
+            let other = g.actions.held[i].cell
+            if affected(g, id, other) {
+                let owner = g.actions.held[i].tx
+                join(mut g.actions, owner)
+            }
+        }
+        let code = g.nodes[id].code
+        let input = g.nodes[id].input
+        let _ = compute(mut g, id, code, input)
+    }
+    g.actions.probing = false
+}
+// Both bubbling handlers and completion arms append to the turn buffer.
+// Resolve membership before publishing anything. A later write replaces
+// the held value in its original slot instead of replaying a stale edit.
+priv fn submit(mut g: Graph, ordinary: bool) {
+    for i in 0..g.actions.writes.len() {
+        let cell = g.actions.writes[i].cell
+        probe(mut g, cell)
+    }
+    let tx = g.actions.dispatch
+    let writes = std.mem.take(mut g.actions.writes)
+    if g.nodes[0].dead { return }
+    let open = for f in g.actions.flights { if f.tx == tx { break true } } else { false }
+    let changed: Vec<u64> = []
+    for w in writes {
+        if tx == 0 { stage(mut g, w.cell, w.value.clone()); continue }
+        let cell = w.cell
+        let found = for i in 0..g.actions.held.len() {
+            if g.actions.held[i].tx == tx && g.actions.held[i].cell == cell { break i }
+        } else { g.actions.held.len() }
+        if found == g.actions.held.len() {
+            if g.nodes[cell].value == w.value { continue }
+            g.actions.held.push(Write { tx, cell, value: w.value.clone(), ordinary })
+        } else {
+            if g.actions.held[found].value == w.value { continue }
+            g.actions.held[found].value = w.value.clone()
+            g.actions.held[found].ordinary = ordinary
+        }
+        if !changed.contains(cell) { changed.push(cell) }
+    }
+    for cell in changed {
+        g.nodes[cell].held = open
+    }
+}
+priv fn finish_dispatch(mut g: Graph) {
+    submit(mut g, true)
+    g.actions.dispatch = 0
+    follow_bases(mut g, 0)
+    flush(mut g)
+}
+priv fn lane_effect(g: Graph, id: u64) -> bool {
+    if !(g.nodes[id].item is .Empty) { return true }
+    for l in g.actions.lanes { if l.tx != 0 && depends(g, id, l.shown) { return true } }
+    false
+}
+priv fn order_actions(mut g: Graph) {
+    if g.actions.publishing {
+        // scheduler.rs::settle: final-turn runs precede released queues.
+        for r in g.actions.renders {
+            if r.tx == g.actions.dispatch && r.id != 0 && g.effects.contains(r.id) {
+                omit(mut g.effects, r.id)
+                g.effects.push(r.id)
+            }
+        }
+        return
+    }
+    if g.actions.flights.is_empty() { return }
+    let runs = std.mem.take(mut g.effects)
+    for id in runs { if lane_effect(g, id) { g.effects.push(id) } }
+    for id in runs { if !lane_effect(g, id) { g.effects.push(id) } }
+}
+
+// Resolve the group's held truth in completion order, then remove just
+// its own guesses. A newer, independent override can still mask a base.
+priv fn publish(mut g: Graph, tx: u64) {
+    let edits = std.mem.take(mut g.actions.held)
+    for w in edits {
+        if w.tx != tx {
+            g.actions.held.push(Write { tx: w.tx, cell: w.cell, value: w.value.clone(), ordinary: w.ordinary })
+        } else if !g.nodes[0].dead && !w.ordinary {
+            stage(mut g, w.cell, w.value.clone())
+        }
+    }
+    if g.nodes[0].dead { return }
+    // Stage ordinary writes before restoring aliases as they can include
+    // replacement of an entire base. Held effects retain their queue order.
+    for w in edits { if w.tx == tx && w.ordinary { stage(mut g, w.cell, w.value.clone()) } }
+    follow_bases(mut g, tx)
+    flush(mut g)
+}
+// Both an at-rest base replacement and a closing group propagate the
+// staged value of the base cell, never the accessor snapshot from mount.
+priv fn follow_bases(mut g: Graph, tx: u64) {
+    for i in 0..g.actions.lanes.len() {
+        let owner = g.actions.lanes[i].tx
+        if owner != 0 && owner != tx { continue }
+        g.actions.lanes[i].tx = 0
+        if g.nodes[0].dead { continue }
+        let base = g.actions.lanes[i].base
+        let shown = g.actions.lanes[i].shown
+        if owner != 0 || g.nodes[base].pending is .Some(_) {
+            let result = previous_guess(g, base)
+            stage(mut g, shown, move result)
+        }
+    }
+}
+priv fn land(mut g: Graph, tx: u64, base: u64, reply: Option<Value>, action: str) {
+    if reply is .Some(v) { g.actions.writes.push(Write { cell: base, value: v.clone() }) }
+    settle(mut g, tx, action)
+}
+priv fn settle(mut g: Graph, tx: u64, action: str) {
+    g.actions.dispatch = tx
+    submit(mut g, false)
+    let open = for f in g.actions.flights { if f.tx == tx { break true } } else { false }
+    if !open {
+        g.actions.publishing = true
+        publish(mut g, tx)
+        g.actions.publishing = false
+        let runs = std.mem.take(mut g.actions.renders)
+        for r in runs {
+            if r.tx != tx && r.id != 0 { g.actions.renders.push(r) }
+        }
+    }
+    g.actions.dispatch = 0
+}
+priv fn answer(mut g: Graph, host: u64, call: u64, reply: Option<Value>) {
+    for i in 0..g.actions.flights.len() {
+        let f = g.actions.flights[i]
+        if f.host == host && f.call == call {
+            let last = g.actions.flights.pop() ?? f
+            if i < g.actions.flights.len() { g.actions.flights[i] = last }
+            resume_action(mut g, f, reply)
+            return
+        }
+    }
+    assert false
+}

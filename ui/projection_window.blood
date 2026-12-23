@@ -1,0 +1,1218 @@
+/// Retained visibility window, route index, and projection turn.
+namespace clots
+
+const PROJECT_EDGE: f32 = 2.0
+
+fn project_reach(st: ui.Style) -> f32 {
+    // Include shaped glyph overhang, shadows and focus ring in the window.
+    let quad = 5.0
+    if st.shadow_alpha > 0.0 && st.shadow_blur > 0.0 {
+        let dy = st.shadow_dy.abs()
+        quad = std.num.max<f32>(quad, st.shadow_blur*2.5 + std.num.max<f32>(dy, dy.to_f16().to_f32()) + 2.0)
+    }
+    let reach = std.num.max<f32>(quad+ui.nonneg_f32(st.border_w), 16.0*st.font.effective_scale())
+    if std.f32.is_finite(reach) { reach } else { 16.0 }
+}
+
+fn project_pad(at: ui.Rect, pad: f32) -> ui.Rect {
+    ui.Rect { x: at.x-pad, y: at.y-pad, w: at.w+pad*2.0, h: at.h+pad*2.0 }
+}
+
+fn project_changed(mut p: Projection, id: Handle) {
+    if id.slot == 0 { return }
+    let ix = id.slot.to_u64()-1
+    if p.cache[ix].changed_at != p.turn_stamp {
+        p.cache[ix].changed_at = p.turn_stamp
+        p.changed.push(id)
+    }
+}
+
+fn project_ax_range(mut p: Projection, id: Handle) {
+    if id.slot == 0 { return }
+    let ix = id.slot.to_u64()-1
+    if p.cache[ix].range_at != p.turn_stamp {
+        p.cache[ix].range_at = p.turn_stamp
+        p.ax_ranges.push(id)
+    }
+}
+
+fn project_clamp(x: f32, limit: f32) -> f32 {
+    ui.engine.clamp(x, limit)
+}
+
+fn project_memo(p: Projection, id: Handle) -> Option<ProjectMemo> {
+    let memo = p.cache[id.slot.to_u64()-1].memo
+    if memo == 0 { .None } else { .Some(p.frames[memo.to_u64()-1]) }
+}
+
+fn project_saved_frame(p: Projection, id: Handle) -> Option<ProjectFrame> {
+    let .Some(memo) = project_memo(p, id) else { return .None }
+    .Some(memo.frame)
+}
+
+fn project_put_memo(mut p: Projection, ix: u64, memo: ProjectMemo) {
+    let at = p.cache[ix].memo
+    if at == 0 {
+        let len = p.free_frames.len()
+        if len > 0 {
+            at = p.free_frames[len-1]
+            p.free_frames.truncate(len-1)
+        } else {
+            p.frames.push(memo)
+            p.cache[ix].memo = p.frames.len().to_u32()
+            return
+        }
+        p.cache[ix].memo = at
+    }
+    p.frames[at.to_u64()-1] = memo
+}
+
+// A declared eager List uses the same app-owned scroll protocol as its
+// resident counterpart. Ordinary Scroll remains native and repicks.
+fn project_host_list(p: Projection, r: Records, c: Catalog, id: Handle) -> bool {
+    if p.window_scrolls.get_cloned(id.slot) is .Some(list) && list == id { return true }
+    for list in r.window.lists {
+        if r.resolve(c, list.hole) is .Some(parent) && parent == id { return true }
+    }
+    false
+}
+
+fn project_prepare_scroll(mut p: Projection, r: Records, l: Layout, c: Catalog, input: Interaction, id: Handle, explicit: bool) {
+    if !project_live(r, id) { return }
+    let ix = id.slot.to_u64()-1
+    let n = r.nodes[ix]
+    if !project_scroll(n) || ix >= l.boxes.len() { return }
+    p.scrolls_prepared += 1
+    let old = project_scroll_ix(p, id)
+    let lmt = ui.nonneg_f32(l.boxes[ix].max_scroll)
+    let x = if old > 0 { p.scrolls[old.to_u64()-1].offset } else { n.scroll_request }
+    let prior = if old > 0 { p.scrolls[old.to_u64()-1].offset_units } else { -1i64 }
+    // The mirror is dense by scroll ordinal, normally an exact match. Accept
+    // a caller-created sparse pending list too (fresh projection / testing).
+    if old > 0 && old.to_u64() <= input.scrolls.len() && input.scrolls[old.to_u64()-1].id == id {
+        x = input.scrolls[old.to_u64()-1].offset
+        prior = input.scrolls[old.to_u64()-1].offset_units
+    } else {
+        for pending in input.scrolls { if pending.id == id { x = pending.offset; prior = pending.offset_units; break } }
+    }
+    if explicit { x = n.scroll_request; prior = -1 }
+    let offset = project_clamp(x, lmt)
+    let units = -1i64
+    let limit_units = -1i64
+    if p.window_active {
+        for range in r.window.ranges {
+            if range.edges is .VList && r.resolve(c, range.hole) is .Some(parent) && parent == id {
+                limit_units = layout_list_limit(l, r, ix, range)
+                if limit_units >= 0 { lmt = ui.engine.points(limit_units) }
+                else { limit_units = ui.engine.height_units(lmt) }
+                let requested = if prior >= 0 && ui.engine.points(prior) == x { prior } else { ui.engine.height_units(x) }
+                units = if range.offset_units >= 0 { range.offset_units } else { std.num.min(requested, limit_units) }
+                offset = ui.engine.points(units)
+                if range.offset_units >= 0 { break }
+            }
+        }
+    }
+    let unit_change = old > 0 && p.scrolls[old.to_u64()-1].offset_units != units
+    if offset != project_offset(p, id) || unit_change {
+        // Restoring a resolved mirror into fresh projection storage is not
+        // wheel motion. Keep the retained stationary-hover decision on a
+        // rebuild unless this turn carries an explicit SCROLL command.
+        if (old > 0 || explicit) && !project_host_list(p, r, c, id) {
+            p.scroll_moved = true
+        }
+        project_ax_range(mut p, id)
+        p.cache[ix].mark |= 1u8
+    }
+    if old == 0 {
+        p.scrolls.push(Scroll { id, offset, limit: lmt, offset_units: units, limit_units, viewport: ui.Rect.zero() })
+        p.scroll_index[ix] = p.scrolls.len().to_u32()
+        p.scroll_shape_changed = true
+    } else {
+        if explicit || unit_change || p.scrolls[old.to_u64()-1].limit_units != limit_units
+            || p.scrolls[old.to_u64()-1].offset != offset || p.scrolls[old.to_u64()-1].limit != lmt {
+            p.scroll_updates.push(old)
+        }
+        p.scrolls[old.to_u64()-1].offset = offset
+        p.scrolls[old.to_u64()-1].limit = lmt
+        p.scrolls[old.to_u64()-1].offset_units = units
+        p.scrolls[old.to_u64()-1].limit_units = limit_units
+    }
+}
+
+fn project_remove_scroll(mut p: Projection, id: Handle) {
+    let at = project_scroll_ix(p, id)
+    if at == 0 { return }
+    let last = p.scrolls[p.scrolls.len()-1]
+    p.scrolls[at.to_u64()-1] = last
+    p.scroll_index[last.id.slot.to_u64()-1] = at
+    p.scroll_index[id.slot.to_u64()-1] = 0
+    p.scrolls.truncate(p.scrolls.len()-1)
+    p.scroll_shape_changed = true
+}
+
+fn project_clip_has_area(clip: ui.Rect) -> bool { clip.w > 0.0 && clip.h > 0.0 }
+
+// A control partly clipped on any side remains in the stock hit/Tab lanes
+// whenever its presented rectangle has a positive inherited intersection.
+// Rounded corners refine point hits, not this rectangular eligibility.
+fn project_visible_area(frame: ProjectFrame) -> ui.Rect {
+    ui.engine.clip_to(frame.clip.rect, frame.pose.presented)
+}
+
+fn project_run_key(range: Hole) -> u64 {
+    (range.instance.slot.to_u64() << 32) | range.local.to_u64()
+}
+
+fn project_adjust_run(mut p: Projection, row: ProjectRowFlag, add: bool) {
+    if row.flags == 0 { return }
+    let key = project_run_key(row.range)
+    let gen = row.range.instance.generation
+    let proof = p.run_proofs.get_cloned(key) ?? ProjectRunProof { generation: gen }
+    if proof.generation != gen {
+        if !add { return }
+        proof = ProjectRunProof { generation: gen }
+    }
+    if (row.flags & 1u8) != 0 { if add { proof.zero += 1 } else { proof.zero -= 1 } }
+    if (row.flags & 2u8) != 0 { if add { proof.fractional += 1 } else { proof.fractional -= 1 } }
+    if (row.flags & 4u8) != 0 { if add { proof.uncertain += 1 } else { proof.uncertain -= 1 } }
+    if proof.zero == 0 && proof.fractional == 0 && proof.uncertain == 0 {
+        let _ = p.run_proofs.remove(key)
+    } else {
+        p.run_proofs.insert(key, proof)
+    }
+}
+
+fn project_run_proof(p: Projection, range: Hole) -> ProjectRunProof {
+    let v = p.run_proofs.get_cloned(project_run_key(range)) ?? ProjectRunProof {}
+    if v.generation == range.instance.generation { v } else { ProjectRunProof { generation: range.instance.generation } }
+}
+
+fn project_bound_key(range: Hole, branch: u64) -> ProjectBoundKey {
+    ProjectBoundKey { range: project_run_key(range), generation: range.instance.generation, branch }
+}
+
+fn project_bound_get(p: Projection, range: Hole, branch: u64) -> ProjectBound {
+    if p.run_bounds.len() == 0 { return ProjectBound {} }
+    p.run_bounds.get_cloned(project_bound_key(range, branch)) ?? ProjectBound {}
+}
+
+/// Sparse tournament over exceptional row extents; ordinary rows are the
+/// implicit zero adjustment. Replace/delete updates at most 33 ancestors,
+/// so deleting a formerly huge overflow never leaves a sticky wide window
+/// or causes a later pointer/scroll turn to rebuild the range.
+fn project_bound_set(mut p: Projection, range: Hole, slot: u32, bound: ProjectBound) {
+    let branch = 0x100000000u64+slot.to_u64()
+    let value = bound
+    loop {
+        if project_bound_get(p, range, branch) == value { break }
+        let key = project_bound_key(range, branch)
+        if value.count == 0 { let _ = p.run_bounds.remove(key) }
+        else { p.run_bounds.insert(key, value) }
+        if branch == 1 { break }
+        let sibling = project_bound_get(p, range, branch ^ 1u64)
+        if value.count == 0 { value = sibling }
+        else if sibling.count != 0 {
+            value = ProjectBound {
+                lo: std.num.min<f32>(value.lo, sibling.lo),
+                hi: std.num.max<f32>(value.hi, sibling.hi),
+                count: value.count+sibling.count
+            }
+        }
+        branch = branch >> 1
+    }
+}
+
+fn project_update_envelope(mut p: Projection, n: Node, range: Hole,
+    out: ProjectEnvelope, height: f32) {
+    let ix = n.id.slot.to_u64()-1
+    // Store overhang relative to the row itself, not to a particular run
+    // position. Padding, border, siblings and retirements can move the run
+    // without changing these contributions.
+    let lo = out.lo.to_f32()
+    let hi = (out.hi-height.to_f64()).to_f32()
+    if lo != 0.0 || hi != 0.0 {
+        project_bound_set(mut p, range, n.id.slot, ProjectBound { lo, hi, count: 1 })
+        p.row_flags[ix].range = range
+        p.row_flags[ix].bounded = true
+    } else if p.row_flags[ix].bounded {
+        project_bound_set(mut p, range, n.id.slot, ProjectBound {})
+        p.row_flags[ix].bounded = false
+    }
+}
+
+/// Regular positive integer rows have no map entry. Exceptional counts are
+/// reversible on relayout/retirement; ordinary siblings never affect them.
+fn project_note_row(mut p: Projection, r: Records, l: Layout, n: Node, indexed_height: Option<f32> = .None) {
+    let ix = n.id.slot.to_u64()-1
+    let old = p.row_flags[ix]
+    let row = ProjectRowFlag {}
+    if project_order_root(r, n) && r.instances[n.instance.slot.to_u64()-1].range is .Some(range) {
+        let inst = r.instances[n.instance.slot.to_u64()-1]
+        let h = if ix < l.boxes.len() && l.boxes[ix].id == n.id { l.boxes[ix].local.h } else { -1.0 }
+        let given = indexed_height ?? h
+        let flags: u8 = 0
+        if h == 0.0 { flags |= 1u8 }
+        else if !project_integral_height(h) { flags |= 2u8 }
+        if !std.f32.is_finite(h) || h < 0.0 || given != h || inst.roots.len() != 1 { flags |= 4u8 }
+        row = ProjectRowFlag { range, flags }
+    }
+    if old.range == row.range { row.bounded = old.bounded }
+    else if old.bounded { project_bound_set(mut p, old.range, n.id.slot, ProjectBound {}) }
+    if old.flags == row.flags && (old.flags == 0 || old.range == row.range) && old.bounded == row.bounded { return }
+    project_adjust_run(mut p, old, false)
+    p.row_flags[ix] = row
+    project_adjust_run(mut p, row, true)
+}
+
+/// Memoize ancestor discovery only for paths touched this turn. During a
+/// bulk restore, each edge is read once even when every descendant moved.
+fn project_owners(mut p: Projection, r: Records, id: Handle) -> ProjectOwners {
+    if !project_live(r, id) { return ProjectOwners {} }
+    let ix = id.slot.to_u64()-1
+    if p.owners[ix].epoch == p.turn_stamp { return p.owners[ix] }
+    p.owner_visited += 1
+    let n = r.nodes[ix]
+    let parent = project_owners(mut p, r, n.parent)
+    p.owners[ix].row = if project_order_root(r, n) { id } else { parent.row }
+    p.owners[ix].scroll = if project_scroll(n) { id } else { parent.scroll }
+    p.owners[ix].queued = 0
+    p.owners[ix].epoch = p.turn_stamp
+    p.owners[ix]
+}
+
+fn project_queue_scroll(mut p: Projection, r: Records, id: Handle, explicit: bool) {
+    let scroll = project_owners(mut p, r, id).scroll
+    while scroll.slot != 0 {
+        let ix = scroll.slot.to_u64()-1
+        if explicit && scroll == id { p.owners[ix].queued |= 2u8 }
+        if (p.owners[ix].queued & 1u8) != 0 { break }
+        p.owners[ix].queued |= 1u8
+        p.pending_scrolls.push(scroll)
+        scroll = project_owners(mut p, r, r.nodes[ix].parent).scroll
+    }
+}
+
+fn project_queue_bounds(mut p: Projection, r: Records, id: Handle) {
+    if r.orders.len() == 0 { return }
+    let row = project_owners(mut p, r, id).row
+    while row.slot != 0 {
+        let ix = row.slot.to_u64()-1
+        if (p.owners[ix].queued & 4u8) != 0 { break }
+        p.owners[ix].queued |= 4u8
+        p.pending_bounds.push(row)
+        row = project_owners(mut p, r, r.nodes[ix].parent).row
+    }
+}
+
+/// A static template without a Scroll cannot interpose a new scroll owner
+/// between one of its own nodes and its sole occurrence root. Dynamic child
+/// instances have their own template/owner and take their own path.
+fn project_moved_owner(p: Projection, r: Records, n: Node) -> Handle {
+    if !project_instance(r, n.instance) { return n.id }
+    let i = r.instances[n.instance.slot.to_u64()-1]
+    if i.block == 0 || i.roots.len() != 1 || i.template == 0
+        || i.template.to_u64() > p.scroll_free_templates.len()
+        || !p.scroll_free_templates[i.template.to_u64()-1] { return n.id }
+    let root = i.roots[0u64]
+    if project_live(r, root) { root } else { n.id }
+}
+
+fn project_note_moved(mut p: Projection, r: Records, l: Layout, id: Handle) {
+    let n = r.nodes[id.slot.to_u64()-1]
+    if project_repair_contained(mut p, r, l, n, true) { return }
+    let owner = project_moved_owner(p, r, n)
+    let column = owner.slot.to_u64()-1
+    let state = project_owners(mut p, r, owner)
+    if (state.queued & 8u8) != 0 { return }
+    p.owners[column].queued |= 8u8
+    project_queue_bounds(mut p, r, owner)
+    project_queue_scroll(mut p, r, owner, false)
+}
+
+/// Subtree extent in parent's local space, excluding this occurrence's
+/// dynamic prefix. One bottom-up visit per node replaces the per-descendant
+/// walks to each ordered ancestor. A clip seals its descendant contribution;
+/// on a cold build still visit inside it to seed independent nested ranges.
+fn project_envelope(mut p: Projection, r: Records, l: Layout, id: Handle, cold: bool) -> ProjectEnvelope {
+    let ix = id.slot.to_u64()-1
+    if ix >= l.boxes.len() || l.boxes[ix].id != id { return ProjectEnvelope {} }
+    if p.owners[ix].summarized_at == p.turn_stamp { return p.owners[ix].envelope }
+    let n = r.nodes[ix]
+    let b = l.boxes[ix].local
+    if project_contained_scroll(p, r, l, n) is .Some(_) || project_layout_contained(r, l, n) {
+        // The parent is a Scroll: its own rectangle seals all descendant
+        // contributions to outer runs. The row itself contributes no
+        // overflow beyond its indexed layout height.
+        project_note_row(mut p, r, l, n)
+        project_clear_row_bound(mut p, id)
+        return ProjectEnvelope { lo: b.y.to_f64(), hi: b.y.to_f64()+b.h.to_f64() }
+    }
+    p.bounds_visited += 1
+    let out = ProjectEnvelope { lo: 0.0, hi: b.h.to_f64() }
+    let seal = n.clip_children || n.kind is .Scroll | .List { at: _ }
+    if cold || !seal {
+        let child = n.first
+        while project_live(r, child) {
+            let summary = project_envelope(mut p, r, l, child, cold)
+            let c = r.nodes[child.slot.to_u64()-1]
+            if !seal {
+                let hi = summary.hi
+                if project_order_root(r, c) && r.instances[c.instance.slot.to_u64()-1].range is .Some(range) {
+                    // An inner non-clipping range can occupy its entire
+                    // span. Its prefix is nonnegative; the whole content
+                    // extent bounds the translation even across mixed ranges.
+                    let extent = ui.nonneg_f32(l.boxes[ix].content.h)
+                    if r.row_run(range) is .Some((o, _, _)) {
+                        let gap = ui.nonneg_f32(n.box.gap)
+                        extent = std.num.max<f32>(extent, o.extent+o.count.to_f32()*gap)
+                    }
+                    hi += extent.to_f64()
+                }
+                out.lo = std.num.min<f64>(out.lo, summary.lo)
+                out.hi = std.num.max<f64>(out.hi, hi)
+            }
+            child = c.next
+        }
+    }
+    if project_order_root(r, n) && r.instances[n.instance.slot.to_u64()-1].range is .Some(range) {
+        if cold || (p.row_flags[ix].flags & 4u8) == 0 { project_note_row(mut p, r, l, n) }
+        project_update_envelope(mut p, n, range, out, b.h)
+    }
+    out.lo += b.y.to_f64()
+    out.hi += b.y.to_f64()
+    p.owners[ix].summarized_at = p.turn_stamp
+    p.owners[ix].envelope = out
+    out
+}
+
+// Stock stacks the realized slice in viewport space. Replay descendants
+// from that origin, retaining only transforms above the owning scroll.
+fn project_fold_target(p: Projection, id: Handle, mut parent: ProjectContext, mut target: ui.Rect) {
+    if p.window_active && id.slot.to_u64() <= p.window_y.len()
+        && p.window_y[id.slot.to_u64()-1] is .Some(y) {
+        target.y = y
+        parent.transform.dy = parent.before_scroll
+    }
+}
+
+fn project_realize(mut p: Projection, r: Records, l: Layout, n: Node, inherited: ProjectContext, prefix: f32) -> ProjectFrame {
+    let parent = inherited
+    let ix = n.id.slot.to_u64()-1
+    let st = project_style(p, n.style_token)
+    let state = project_state(r, n, st, p.eph)
+    let focus = p.eph.focus == n.id && p.eph.focus_visible
+    let at = project_target(r, l, n, parent, prefix)
+    project_fold_target(p, n.id, mut parent, mut at)
+    let prev = project_memo(p, n.id)
+    if prev is .Some(c) && c.frame.pose.id == n.id && c.parent == parent && c.target == at
+        && c.state == state && c.focus == focus && (p.cache[ix].mark & 1u8) == 0 { return c.frame }
+    let frame = project_frame(p, n, st, parent, at, state, focus)
+    if project_clips(n, st) {
+        frame.child.clip_id = n.id.slot
+        if prev is .Some(c) && c.frame.pose.id == n.id && c.frame.child.clip_id == n.id.slot
+            && c.frame.pose.presented == frame.pose.presented && c.frame.clip == frame.clip
+            && c.frame.pose.clip == frame.pose.clip && c.token == n.style_token && c.style_epoch == p.style_epoch {
+            frame.child.clip = c.frame.child.clip
+        } else {
+            frame.child.clip = project_effective_clip(frame, st)
+            p.clips_rebuilt += 1
+        }
+        p.clips[ix] = frame.child.clip
+    }
+    project_put_memo(mut p, ix, ProjectMemo {
+        frame, parent, target: at, state, focus, token: n.style_token, style_epoch: p.style_epoch
+    })
+    p.cache[ix].mark &= 8u8
+    p.poses[ix] = frame.pose
+    let scroll = project_scroll_ix(p, n.id)
+    if scroll > 0 {
+        if p.scrolls[scroll.to_u64()-1].viewport != frame.pose.presented ||
+            p.scrolls[scroll.to_u64()-1].ancestor != frame.pose.scroll_parent { p.scroll_updates.push(scroll) }
+        p.scrolls[scroll.to_u64()-1].viewport = frame.pose.presented
+        p.scrolls[scroll.to_u64()-1].ancestor = frame.pose.scroll_parent
+    }
+    p.nodes_projected += 1
+    project_changed(mut p, n.id)
+    frame
+}
+
+fn project_walk(mut p: Projection, r: Records, l: Layout, id: Handle, parent: ProjectContext, prefix: f32) {
+    if !project_live(r, id) { return }
+    p.nodes_visited += 1
+    let n = r.nodes[id.slot.to_u64()-1]
+    let frame = project_realize(mut p, r, l, n, parent, prefix)
+    let painted = project_pad(frame.pose.presented, project_reach(project_style(p, n.style_token)))
+    let at = ui.engine.clip_to(frame.clip.rect, painted)
+    let alpha = frame.pose.alpha
+    // Stock still publishes transparent quads and glyphs. Keep their
+    // geometry and descendants in paint order, but never in the hit tree.
+    if !std.f32.is_finite(alpha) || alpha < 0.0 { return }
+    if project_clip_has_area(at) {
+        let seq = p.entries.len()
+        let k = id.slot.to_u64()-1
+        p.cache[k].pass = p.walk_pass
+        p.cache[k].sequence = seq
+        p.cache[k].tab_blocked = false
+        p.entries.push(ProjectEntry { id, tier: frame.pose.tier, z: frame.pose.z, sequence: seq })
+    }
+    if frame.child.clip_id != 0 && !project_clip_has_area(frame.child.clip.rect) { return }
+    // The root box is not a viewport: children may overflow it without a
+    // clip. Use actual scroll/clip windows only, as stock hit projection does.
+    let win = if frame.child.clip_id != 0 { project_pad(frame.child.clip.rect, p.paint_reach) } else { ui.Rect.zero() }
+    let child = n.first
+    while project_live(r, child) {
+        let c = r.nodes[child.slot.to_u64()-1]
+        if p.window_active && project_instance(r, c.instance) && c.instance != n.instance
+            && r.instances[c.instance.slot.to_u64()-1].range is .Some(range) && project_window_run(p, range) {
+            // The physical list contains residents only. Its ranks are not
+            // logical coordinates; Layout already placed the exact targets.
+            if !project_window_pin_only(p, c.instance) {
+                project_walk(mut p, r, l, child, frame.child, 0.0)
+            }
+            child = c.next
+            continue
+        }
+        if project_order_root(r, c) && r.instances[c.instance.slot.to_u64()-1].range is .Some(range) {
+            if frame.child.clip_id == 0 {
+                if p.span_mode && r.row_run(range) is .Some((order, first, last))
+                    && first == child && project_live(r, last)
+                    && project_add_span(mut p, r, l, n, order, first, last, frame.child) {
+                    child = r.nodes[last.slot.to_u64()-1].next
+                    continue
+                }
+                // Stock has no effective viewport here. Unclipped overflow
+                // remains both paintable and pickable outside the root box.
+                p.unclipped_rows += 1
+            } else if r.row_run(range) is .Some((order, first, last)) && first == child && project_live(r, last) {
+                let after = r.nodes[last.slot.to_u64()-1].next
+                project_rows(mut p, r, l, order, first, after, frame.child, win, ui.nonneg_f32(n.box.gap))
+                child = after
+                continue
+            } else {
+                p.unindexed_rows += 1
+            }
+            p.row_lookups += 1
+        }
+        project_walk(mut p, r, l, child, frame.child, project_row_prefix(r, c))
+        child = c.next
+    }
+}
+
+fn project_rows_fallback(mut p: Projection, r: Records, l: Layout, first: Handle, after: Handle,
+    parent: ProjectContext, degenerate: bool) {
+    let child = first
+    while child != after && project_live(r, child) {
+        let n = r.nodes[child.slot.to_u64()-1]
+        if degenerate { p.degenerate_rows += 1 } else { p.unindexed_rows += 1 }
+        if project_order_root(r, n) { p.row_lookups += 1 }
+        project_walk(mut p, r, l, child, parent, project_row_prefix(r, n))
+        child = n.next
+    }
+}
+
+fn project_rows(mut p: Projection, r: Records, l: Layout, order: Order, first: Handle, after: Handle,
+    parent: ProjectContext, window: ui.Rect, gap: f32) {
+    let proof = project_run_proof(p, order.range)
+    // The current physical first root is rank zero in *this* run. Resolve
+    // its origin through Layout each walk; no row owns an origin cache.
+    let root = r.nodes[first.slot.to_u64()-1]
+    let world = project_target(r, l, root, parent, 0.0).y
+    let y = world + parent.transform.dy
+    let span = order.extent.to_f64() + order.count.to_f64()*gap.to_f64()
+    let mag = world.abs().to_f64()+parent.transform.dy.abs().to_f64()+span+1.0
+    // Large absolute coordinates or offsets can collapse nonzero row
+    // advances in the stock f32 fold. Seek by the exact mathematical
+    // prefix is not sound there; publish by the actual placed boxes.
+    if !(mag < 8388608.0) || order.count > 1048576 {
+        project_rows_fallback(mut p, r, l, first, after, parent, false)
+        return
+    }
+    let integral = l.run_indexed(r, root.parent, order.range)
+        || (proof.fractional == 0 && std.f32.trunc(world) == world && std.f32.trunc(gap) == gap)
+    // Otherwise the rounded fold can drift from the exact index. Budget
+    // two additions per row plus the presentation transform. The doubled
+    // magnitude allowance covers the drift in the running sum itself.
+    let guard = PROJECT_EDGE + (if integral { 0.0 } else {
+        (mag * (order.count.to_f64()*2.0+8.0) * 0.0000002384185791015625).to_f32()
+    })
+    let bounds = project_bound_get(p, order.range, 1)
+    let before = if bounds.count.to_u64() < order.count { std.num.min<f32>(bounds.lo, 0.0) } else { bounds.lo }
+    let after_y = if bounds.count.to_u64() < order.count { std.num.max<f32>(bounds.hi, 0.0) } else { bounds.hi }
+    let nominal_lo = window.y-y-guard
+    let nominal_hi = window.y+window.h-y+guard
+    let lo = ui.nonneg_f32(nominal_lo-after_y)
+    let hi = nominal_hi-before
+    let end = order.extent+(order.count-1).to_f32()*gap
+    if lo > end || hi <= 0.0 { return }
+    if !(order.extent > 0.0) || !std.f32.is_finite(order.extent) || proof.uncertain != 0 {
+        // An all-zero range can present overlapping descendants at one
+        // coordinate. There is no positive half-open interval to seek.
+        project_rows_fallback(mut p, r, l, first, after, parent, order.extent == 0.0)
+        return
+    }
+    if hi <= lo && proof.zero == 0 { return }
+    let safe_lo = if gap == 0.0 && lo >= order.extent { std.f32.from_bits(order.extent.to_bits()-1u32) } else { lo }
+    let .Some(start) = project_seek(mut p, r, order, gap, safe_lo) else {
+        project_rows_fallback(mut p, r, l, first, after, parent, false)
+        return
+    }
+    if !project_instance(r, start.instance) { return }
+    let rs = r.instances[start.instance.slot.to_u64()-1].roots
+    if rs.len() == 0 { return }
+    let child = rs[0]
+    if proof.zero != 0 && (gap != 0.0 || lo <= start.top) {
+        // A half-open height seek cannot return a zero-height row. At a
+        // shared prefix, its preceding zero siblings may overdraw the clip.
+        while child != first && project_live(r, child) {
+            let prev = r.nodes[child.slot.to_u64()-1].prev
+            if !project_live(r, prev) { break }
+            let flag = p.row_flags[prev.slot.to_u64()-1]
+            if (flag.flags & 1u8) == 0 || flag.range != order.range { break }
+            child = prev
+        }
+        if child != rs[0] {
+            p.row_lookups += 1
+            if r.rank(order.range, r.nodes[child.slot.to_u64()-1].instance) is .Some(pos) { start = pos }
+        }
+    }
+    let row = start.instance
+    let top = start.top+start.rank.to_f32()*gap
+    let next_top = start.top+start.height
+    let linear = gap == 0.0 && proof.fractional == 0 && order.extent <= 16777216.0
+    while child != after && project_live(r, child) {
+        let c = r.nodes[child.slot.to_u64()-1]
+        if c.instance != row {
+            if !project_instance(r, c.instance) || r.instances[c.instance.slot.to_u64()-1].range != .Some(order.range) {
+                return
+            }
+            row = c.instance
+            if linear {
+                // All heights are integral and the entire sum fits the
+                // exact f32 integer range. From one seek, advance in order.
+                top = next_top
+                next_top += l.boxes[child.slot.to_u64()-1].local.h
+            } else {
+                // Fractional additions can round differently from the index.
+                p.row_lookups += 1
+                let .Some(pos) = r.rank(order.range, row) else { return }
+                top = pos.top+pos.rank.to_f32()*gap
+            }
+        }
+        if top >= hi { break }
+        let k = child.slot.to_u64()-1
+        if (p.row_flags[k].flags & 1u8) != 0 { p.degenerate_rows += 1 }
+        if (before != 0.0 || after_y != 0.0) && (top >= nominal_hi || top+l.boxes[k].local.h < nominal_lo) {
+            p.overflow_rows += 1
+        }
+        project_walk(mut p, r, l, child, parent, top)
+        child = c.next
+    }
+}
+
+fn project_seek(mut p: Projection, r: Records, order: Order, gap: f32, y: f32) -> Option<RowAt> {
+    if gap == 0.0 {
+        p.row_lookups += 1
+        return r.seek(order.range, y)
+    }
+    // Lower bound in the underlying height coordinate. For gaps, return the
+    // preceding row (a conservative extra candidate). Positive finite f32
+    // bit patterns are ordered numerically, so this takes at most 31 seeks.
+    let lo: u32 = 0
+    let hi = order.extent.to_bits()-1u32
+    while lo < hi {
+        let mid = lo+(hi-lo)/2u32
+        p.row_lookups += 1
+        let .Some(row) = r.seek(order.range, std.f32.from_bits(mid)) else { return .None }
+        let bottom = row.top+row.rank.to_f32()*gap+row.height
+        if bottom <= y { lo = mid+1u32 } else { hi = mid }
+    }
+    p.row_lookups += 1
+    r.seek(order.range, std.f32.from_bits(lo))
+}
+
+fn project_before(a: ProjectEntry, b: ProjectEntry) -> bool {
+    a.tier < b.tier || (a.tier == b.tier && (a.z < b.z || (a.z == b.z && a.sequence < b.sequence)))
+}
+
+// Stable merge runs; the usual unlayered preorder never needs sorting.
+fn project_sort(mut p: Projection) {
+    let n = p.entries.len()
+    let ordered = true
+    for i in 1..n { if project_before(p.entries[i], p.entries[i-1]) { ordered = false; break } }
+    if ordered { return }
+    p.sort_tmp.clear()
+    for x in p.entries { p.sort_tmp.push(x) }
+    let run: u64 = 1
+    while run < n {
+        let lo: u64 = 0
+        while lo < n {
+            let mid = std.num.min<u64>(lo+run, n)
+            let end = std.num.min<u64>(mid+run, n)
+            let a = lo
+            let b = mid
+            for i in lo..end {
+                if b >= end || (a < mid && project_before(p.entries[a], p.entries[b])) {
+                    p.sort_tmp[i] = p.entries[a]; a += 1
+                } else {
+                    p.sort_tmp[i] = p.entries[b]; b += 1
+                }
+            }
+            lo = end
+        }
+        let old = move p.entries
+        p.entries = move p.sort_tmp
+        p.sort_tmp = move old
+        run *= 2
+    }
+}
+
+fn project_join_bounds(a: ProjectBounds, b: ProjectBounds) -> ProjectBounds {
+    if a.x1 <= a.x0 || a.y1 <= a.y0 { return b }
+    if b.x1 <= b.x0 || b.y1 <= b.y0 { return a }
+    ProjectBounds {
+        x0: std.num.min<f32>(a.x0, b.x0), y0: std.num.min<f32>(a.y0, b.y0),
+        x1: std.num.max<f32>(a.x1, b.x1), y1: std.num.max<f32>(a.y1, b.y1)
+    }
+}
+
+fn project_tree_depth(r: Records, id: Handle) -> u64 {
+    let cur = id
+    let depth: u64 = 0
+    while project_live(r, cur) {
+        depth += 1
+        cur = r.nodes[cur.slot.to_u64()-1].parent
+    }
+    depth
+}
+
+fn project_tree_before(r: Records, a: Handle, b: Handle) -> bool {
+    if a == b { return false }
+    let aa = a
+    let bb = b
+    let da = project_tree_depth(r, a)
+    let db = project_tree_depth(r, b)
+    while da > db && project_live(r, aa) { aa = r.nodes[aa.slot.to_u64()-1].parent; da -= 1 }
+    while db > da && project_live(r, bb) { bb = r.nodes[bb.slot.to_u64()-1].parent; db -= 1 }
+    if aa == bb { return aa == a }
+    while project_live(r, aa) && project_live(r, bb) {
+        let an = r.nodes[aa.slot.to_u64()-1]
+        let bn = r.nodes[bb.slot.to_u64()-1]
+        if an.parent == bn.parent {
+            if an.parent.slot == 0 && project_instance(r, r.root) {
+                for h in r.instances[r.root.slot.to_u64()-1].roots {
+                    if h == aa { return true }
+                    if h == bb { return false }
+                }
+            }
+            let next = an.next
+            while project_live(r, next) {
+                if next == bb { return true }
+                next = r.nodes[next.slot.to_u64()-1].next
+            }
+            return false
+        }
+        aa = an.parent
+        bb = bn.parent
+    }
+    false
+}
+
+fn project_covered(p: Projection, r: Records, frame: ProjectFrame, at: ui.Rect, sequence: u64, related: bool) -> bool {
+    for i in p.backdrop {
+        let b = p.hits[i.to_u64()]
+        let entry = p.entries[b.sequence]
+        if frame.pose.tier > entry.tier || (frame.pose.tier == entry.tier && frame.pose.z > entry.z) { continue }
+        if frame.pose.tier == entry.tier && frame.pose.z == entry.z {
+            if sequence == std.u64.MAX {
+                if !project_tree_before(r, frame.pose.id, b.blocker) { continue }
+            } else if sequence >= entry.sequence { continue }
+        }
+        if ui.engine.clip_to(b.at, at) == at {
+            if !related && (project_child_of(r, frame.pose.id, b.blocker) || project_child_of(r, b.blocker, frame.pose.id)) { continue }
+            return true
+        }
+    }
+    false
+}
+
+fn project_build_hits(mut p: Projection, r: Records) {
+    p.visible.clear()
+    p.tabs.clear()
+    p.tab_picks.clear()
+    p.hits.clear()
+    p.backdrop.clear()
+    // Capture tabs in authoritative sibling order before sorting paint.
+    for e in p.entries {
+        if e.span != 0 { continue }
+        let n = r.nodes[e.id.slot.to_u64()-1]
+        if !project_control(n) || !n.tab_stop { continue }
+        let .Some(frame) = project_saved_frame(p, e.id) else { continue }
+        if project_tab_visible(r, frame) {
+            p.tabs.push(e.id)
+        }
+    }
+    project_sort(mut p)
+    for i in 0..p.entries.len() {
+        let entry = p.entries[i]
+        if entry.span != 0 { continue }
+        let n = r.nodes[entry.id.slot.to_u64()-1]
+        let .Some(frame) = project_saved_frame(p, entry.id) else { continue }
+        p.visible.push(entry.id)
+        if !(frame.pose.alpha > 0.0) { continue }
+        let control = project_control(n)
+        let scroll = project_scroll_ix(p, n.id)
+        if !control && scroll == 0 && !frame.blocker { continue }
+        let at = project_visible_area(frame)
+        if !project_clip_has_area(at) { continue }
+        if frame.blocker {
+            p.backdrop.push(p.hits.len().to_u32())
+            p.hits.push(ProjectHit { at, clip: frame.clip, lane: .Control, pick: .None, sequence: i, blocker: n.id })
+        }
+        if !frame.disabled && (control || scroll > 0) {
+            p.hits.push(ProjectHit {
+                pick: .Some(project_pick(n)), at, clip: frame.clip, scroll,
+                lane: if scroll > 0 { .Scroll } else { .Control }, sequence: i
+            })
+        }
+    }
+    for e in p.entries {
+        if e.span != 0 { continue }
+        let k = e.id.slot.to_u64()-1
+        let .Some(frame) = project_saved_frame(p, e.id) else { continue }
+        let blocked = project_frame_covered_at(p, r, frame, e.sequence)
+        if blocked != p.poses[k].blocked {
+            p.poses[k].blocked = blocked
+            project_changed(mut p, e.id)
+        }
+    }
+    if p.backdrop.len() > 0 {
+        for i in 0..p.hits.len() {
+            let h = p.hits[i]
+            if h.lane != .Control { continue }
+            let .Some(target) = h.pick else { continue }
+            let .Some(frame) = project_saved_frame(p, target.id) else { continue }
+            if project_covered(p, r, frame, h.at, p.entries[h.sequence].sequence, true) {
+                p.hits[i].at = ui.Rect.zero()
+                p.cache[target.id.slot.to_u64()-1].tab_blocked = true
+            }
+        }
+        let count: u64 = 0
+        for j in 0..p.tabs.len() {
+            let id = p.tabs[j]
+            if !p.cache[id.slot.to_u64()-1].tab_blocked {
+                p.tabs[count] = id
+                count += 1
+            }
+        }
+        p.tabs.truncate(count)
+    }
+    for id in p.tabs { p.tab_picks.push(project_pick(r.nodes[id.slot.to_u64()-1])) }
+    let base: u64 = 1
+    while base < p.hits.len() { base *= 2 }
+    p.hit_base = base
+    p.bounds.clear()
+    for i in 0..base*2 { p.bounds.push(ProjectBounds {}) }
+    for i in 0..p.hits.len() {
+        let a = p.hits[i].at
+        p.bounds[base+i] = ProjectBounds { x0: a.x, y0: a.y, x1: a.x+a.w, y1: a.y+a.h }
+    }
+    let i = base
+    while i > 1 {
+        i -= 1
+        p.bounds[i] = project_join_bounds(p.bounds[i*2], p.bounds[i*2+1])
+    }
+}
+
+fn project_collect(mut p: Projection, r: Records, l: Layout) {
+    p.walk_pass = p.walk_pass.wrapping_add(1)
+    p.entries.clear()
+    p.spans.clear()
+    p.has_spans = false
+    if project_instance(r, r.root) {
+        let root = r.instances[r.root.slot.to_u64()-1]
+        for id in root.roots {
+            project_walk(mut p, r, l, id, ProjectContext {}, 0.0)
+        }
+    }
+    project_build_hits(mut p, r)
+}
+
+/// Editor.sync can need one offscreen field's exact pose. The published
+/// slot is also a destination of the visible-frame memo. If we overwrite
+/// it here, invalidate that memo's publication before it can hit again.
+pub fn Projection.keep_editor_pose(mut p: Projection, r: Records, l: Layout, id: Handle) -> Status {
+    if !project_live(r, id) { return .Invalid }
+    let k = id.slot.to_u64()-1
+    if k >= p.cache.len() || !(r.nodes[k].action is .Field) { return .Invalid }
+    if p.cache[k].pass == p.walk_pass && p.walk_pass != 0 { return .Ok }
+    let .Some((pose, clip)) = p.resolve_geometry(r, l, id) else { return .Rebuild }
+    p.poses[k] = pose
+    if pose.clip != 0 { p.clips[pose.clip.to_u64()-1] = clip }
+    p.cache[k].mark |= 1u8
+    p.nodes_projected += 1
+    project_changed(mut p, id)
+    .Ok
+}
+
+// Text/effect/AX deltas with unchanged local layout, style and routes need
+// neither window traversal nor repartitioning the point index. Record these
+// slot changes so paint/AX can refresh bytes even though geometry is reused.
+fn project_content_only(p: Projection, r: Records, l: Layout, d: Changes, i: Interaction) -> bool {
+    if d.full || d.theme_changed || d.retired.len() != 0 || l.moved.len() != 0 || l.heights.len() != 0
+        || i.pending_scroll.len() != 0 || i.dirty.len() != 0 || p.eph != project_input_state(i)
+        || p.poses.len() < r.nodes.len() { return false }
+    for dirty in d.dirty {
+        if (dirty.mask & (ORDER | ROUTES | SCROLL)) != 0 || !project_live(r, dirty.node) { return false }
+        let k = dirty.node.slot.to_u64()-1
+        let n = r.nodes[k]
+        if n.track != 0 || n.ghost != 0 || (p.cache[k].mark & 8u8) == 0 || p.style_tokens[k] != n.style_token { return false }
+        let scroll = project_scroll_ix(p, dirty.node)
+        if scroll > 0 && k < l.boxes.len() && p.scrolls[scroll.to_u64()-1].limit != ui.nonneg_f32(l.boxes[k].max_scroll) { return false }
+    }
+    true
+}
+
+fn project_restyle(mut p: Projection, r: Records, catalog: Catalog, full: bool) {
+    let old = move p.styles
+    p.styles = []
+    if r.dark { for s in catalog.dark { p.styles.push(s) } }
+    else { for s in catalog.light { p.styles.push(s) } }
+    p.paint_reach = project_reach(ui.Style {})
+    for s in p.styles { p.paint_reach = std.num.max<f32>(p.paint_reach, project_reach(s)) }
+    if full {
+        p.style_epoch += 1
+        return
+    }
+    // Compare the catalog once, not per node. Theme is usually just ink and
+    // fill, which affect neither pose/route caches nor semantic bounds.
+    p.theme_geometry.clear()
+    p.theme_geometry.push(false)
+    let any = false
+    for k in 0..std.num.max<u64>(old.len(), p.styles.len()) {
+        let token = (k+1).to_u32()
+        let changed = !project_same_style(project_style_at(old, token), project_style(p, token))
+        p.theme_geometry.push(changed)
+        if changed { any = true }
+    }
+    if !any { return }
+    p.style_epoch += 1
+    for n in r.nodes {
+        if n.id.slot == 0 || n.id.generation == 0 { continue }
+        let k = n.id.slot.to_u64()-1
+        let old_token = p.style_tokens[k].to_u64()
+        if old_token < p.theme_geometry.len() && p.theme_geometry[old_token] {
+            p.cache[k].mark |= 1u8
+            project_changed(mut p, n.id)
+        }
+    }
+}
+
+pub fn Projection.project(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
+    changes: Changes, mut input: Interaction) -> Status {
+    project_turn(mut p, r, catalog, layout, changes, mut input, false)
+}
+
+fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
+    changes: Changes, mut input: Interaction, indexed: bool) -> Status {
+    // Epochs avoid a dense reset on the next unrelated, sparse turn.
+    if p.turn_stamp == std.u64.MAX { return .Rebuild }
+    p.turn_stamp += 1
+    p.changed.clear()
+    p.ax_ranges.clear()
+    p.nodes_projected = 0
+    p.nodes_visited = 0
+    p.bounds_visited = 0
+    p.owner_visited = 0
+    p.scrolls_prepared = 0
+    p.row_lookups = 0
+    p.unclipped_rows = 0
+    p.degenerate_rows = 0
+    p.unindexed_rows = 0
+    p.overflow_rows = 0
+    p.clips_rebuilt = 0
+    p.hit_tests = input.hit_tests
+    input.hit_tests = 0
+    // A wheel accepted against the displayed revision is movement even
+    // when this tape explicitly restores its original offset. Resolve the
+    // final offset once, but make the same stationary-hover decision as stock.
+    p.scroll_moved = false
+    p.scroll_updates.clear()
+    p.pending_bounds.clear()
+    p.pending_scrolls.clear()
+    p.scroll_shape_changed = false
+    p.hover_lag = Handle {}
+    input.focus_rebound_from = Handle {}
+    let full = !p.ready || changes.full || p.span_mode != indexed
+    p.span_mode = indexed
+    let restyle = full || changes.theme_changed
+    let window = r.window.ranges.len() != 0
+    let window_update = window || p.window_active
+    if window_update { project_window_prepare(mut p, r, catalog) }
+    // Stock's List scroll is host-owned: a changed slice is not a new
+    // pointer sample. Only true Scroll routes repick a stationary pointer.
+    for id in input.pending_scroll {
+        if !project_host_list(p, r, catalog, id) {
+            p.scroll_moved = true
+            break
+        }
+    }
+    p.window_active = window
+    if !full && !window_update && project_content_only(p, r, layout, changes, input) {
+        for d in changes.dirty { if d.mask != PAINT { project_changed(mut p, d.node) } }
+        p.revision = changes.revision
+        return .Ok
+    }
+    if !restyle && !window_update && changes.dirty.len() == 0 && layout.moved.len() == 0 && layout.heights.len() == 0
+        && changes.retired.len() == 0 && input.pending_scroll.len() == 0
+        && input.dirty.len() == 0 && p.eph == project_input_state(input) && p.revision == changes.revision { return .Ok }
+    // Changes show at once, without animation. Nonzero track/ghost slots would require a
+    // motion/exit store rather than treating them as snapped live geometry.
+    if !full {
+        for d in changes.dirty {
+            if project_live(r, d.node) {
+                let n = r.nodes[d.node.slot.to_u64()-1]
+                if n.track != 0 || n.ghost != 0 { return .Invalid }
+            }
+        }
+    }
+
+    let count = r.nodes.len()
+    if full {
+        p.span_catalog = indexed && project_span_catalog(catalog)
+        p.span_rows.clear()
+        p.span_proofs.clear()
+        p.span_keys.clear()
+        p.span_templates.clear()
+        p.span_solid_styles.clear()
+        if p.span_catalog {
+            let any = false
+            for t in catalog.templates {
+                let admitted = project_span_template(catalog, t)
+                p.span_templates.push(admitted)
+                if admitted { any = true }
+            }
+            p.span_catalog = any
+            if any {
+                for k in 0..std.num.min(catalog.light.len(), catalog.dark.len()) {
+                    p.span_solid_styles.push(project_span_opaque(catalog.light[k]) && project_span_opaque(catalog.dark[k]))
+                }
+            }
+        }
+    }
+    if p.span_catalog {
+        while p.span_rows.len() < count { p.span_rows.push(ProjectSpanRow {}) }
+    }
+    if p.poses.len() < count {
+        p.poses.reserve(count)
+        p.clips.reserve(count)
+        p.cache.reserve(count)
+        p.scroll_index.reserve(count)
+        p.row_flags.reserve(count)
+        p.owners.reserve(count)
+        p.style_tokens.reserve(count)
+    }
+    while p.poses.len() < count {
+        p.poses.push(Pose { id: Handle {}, transform: Transform {}, presented: ui.Rect.zero(), clip: 0,
+            scroll_parent: Handle {}, tier: 0, z: 0, overlay: false, alpha: 1.0, state: 0, focus_visible: false, blocked: false })
+        p.clips.push(Clip { parent: 0, rect: ui.Rect.zero(), radii: ui.CornerRadii.zero() })
+        p.cache.push(ProjectCache {})
+        p.scroll_index.push(0)
+        p.row_flags.push(ProjectRowFlag {})
+        p.owners.push(ProjectOwners {})
+        p.style_tokens.push(0)
+    }
+    for dead in changes.retired {
+        if dead.slot == 0 || dead.slot.to_u64() > p.cache.len() { continue }
+        project_remove_scroll(mut p, dead)
+        let ix = dead.slot.to_u64()-1
+        if p.span_catalog && ix < p.span_rows.len() { project_span_forget(mut p, ix) }
+        let memo = p.cache[ix].memo
+        if memo != 0 { p.free_frames.push(memo) }
+        p.cache[ix] = ProjectCache {}
+        project_adjust_run(mut p, p.row_flags[ix], false)
+        if p.row_flags[ix].bounded { project_bound_set(mut p, p.row_flags[ix].range, dead.slot, ProjectBound {}) }
+        p.row_flags[ix] = ProjectRowFlag {}
+        p.owners[ix] = ProjectOwners {}
+        p.style_tokens[ix] = 0
+        p.poses[ix].id = Handle {}
+    }
+    if restyle { project_restyle(mut p, r, catalog, full) }
+    if full {
+        p.scroll_free_templates.clear()
+        p.contained_templates.clear()
+        for t in catalog.templates {
+            let free = true
+            for s in t.nodes {
+                if s.kind is .Scroll { free = false; break }
+            }
+            p.scroll_free_templates.push(free)
+            p.contained_templates.push(project_contained_template(catalog, t))
+        }
+        let si: u64 = 0
+        while si < p.scrolls.len() {
+            let id = p.scrolls[si].id
+            if !project_live(r, id) || !project_scroll(r.nodes[id.slot.to_u64()-1]) {
+                project_remove_scroll(mut p, id)
+            } else {
+                si += 1
+            }
+        }
+        if p.ready {
+            p.run_proofs = Map.new<u64, ProjectRunProof>()
+            p.run_bounds = Map.new<ProjectBoundKey, ProjectBound>()
+            for k in 0..p.row_flags.len() { p.row_flags[k] = ProjectRowFlag {} }
+        }
+        for n in r.nodes {
+            if n.id.slot == 0 || n.id.generation == 0 { continue }
+            if n.track != 0 || n.ghost != 0 { return .Invalid }
+            let k = n.id.slot.to_u64()-1
+            p.style_tokens[k] = n.style_token
+            p.cache[k].mark |= 9u8
+            project_span_note(mut p, r, layout, n)
+            if project_scroll(n) { project_queue_scroll(mut p, r, n.id, false) }
+        }
+        if r.orders.len() != 0 && project_instance(r, r.root) {
+            for root in r.instances[r.root.slot.to_u64()-1].roots {
+                if project_live(r, root) { let _ = project_envelope(mut p, r, layout, root, true) }
+            }
+        }
+    }
+    for id in input.pending_scroll { project_queue_scroll(mut p, r, id, false) }
+    for id in layout.moved {
+        if full { break }
+        if !project_live(r, id) { continue }
+        project_changed(mut p, id)
+        project_span_touch(mut p, r, layout, r.nodes[id.slot.to_u64()-1])
+        project_note_moved(mut p, r, layout, id)
+    }
+    for h in layout.heights {
+        if full { break }
+        if !project_instance(r, h.child) { continue }
+        for root in r.instances[h.child.slot.to_u64()-1].roots {
+            if project_live(r, root) {
+                let parent = r.nodes[root.slot.to_u64()-1].parent
+                project_ax_range(mut p, parent)
+                project_note_row(mut p, r, layout, r.nodes[root.slot.to_u64()-1], .Some(h.height))
+                project_span_note(mut p, r, layout, r.nodes[root.slot.to_u64()-1])
+                if !project_repair_contained(mut p, r, layout, r.nodes[root.slot.to_u64()-1], true) {
+                    project_queue_bounds(mut p, r, root)
+                    project_queue_scroll(mut p, r, parent, false)
+                }
+            }
+        }
+    }
+    for d in changes.dirty {
+        if full && (d.mask & SCROLL) == 0 { continue }
+        if !project_live(r, d.node) { continue }
+        let ix = d.node.slot.to_u64()-1
+        let n = r.nodes[ix]
+        project_span_touch(mut p, r, layout, n)
+        let prior = p.style_tokens[ix]
+        if d.mask == PAINT && (p.cache[ix].mark & 8u8) != 0 && (prior == n.style_token
+            || project_same_style(project_style(p, prior), project_style(p, n.style_token))) {
+            p.style_tokens[ix] = n.style_token
+            continue
+        }
+        p.style_tokens[ix] = n.style_token
+        if (d.mask & ORDER) != 0 {
+            if r.orders.len() != 0 && (project_order_root(r, n) || p.row_flags[ix].flags != 0 || p.row_flags[ix].bounded) {
+                project_note_row(mut p, r, layout, n)
+            }
+            if !project_repair_contained(mut p, r, layout, n, true) {
+                let owner = project_moved_owner(p, r, n)
+                project_queue_bounds(mut p, r, owner)
+            }
+        } else if (d.mask & ROUTES) != 0 && !project_repair_contained(mut p, r, layout, n, false) {
+            let owner = project_moved_owner(p, r, n)
+            project_queue_bounds(mut p, r, owner)
+        }
+        p.cache[ix].mark |= 9u8
+        project_changed(mut p, d.node)
+        if (d.mask & ORDER) != 0 && n.first.slot != 0 { project_ax_range(mut p, d.node) }
+        if project_scroll(n) { project_queue_scroll(mut p, r, d.node, (d.mask & SCROLL) != 0) }
+    }
+    for k in 0..p.pending_bounds.len() {
+        let id = p.pending_bounds[k]
+        let _ = project_envelope(mut p, r, layout, id, false)
+    }
+    for range in r.window.ranges {
+        if range.edges is .VList && (range.offset_units >= 0 || range.extent_units >= 0)
+            && r.resolve(catalog, range.hole) is .Some(parent) {
+            project_queue_scroll(mut p, r, parent, false)
+        }
+    }
+    for k in 0..p.pending_scrolls.len() {
+        let id = p.pending_scrolls[k]
+        let explicit = (p.owners[id.slot.to_u64()-1].queued & 2u8) != 0
+        project_prepare_scroll(mut p, r, layout, catalog, input, id, explicit)
+    }
+    if window_update {
+        p.window_y.clear()
+        for range in r.window.ranges {
+            while p.window_y.len() < r.nodes.len() { p.window_y.push(.None) }
+            let .Some(parent) = r.resolve(catalog, range.hole) else { return .Invalid }
+            let offset = project_offset(p, parent)
+            let slot = project_scroll_ix(p, parent)
+            let exact = if slot == 0 { -1i64 } else { p.scrolls[li(slot)].offset_units }
+            let resolved = WindowRange { offset_units: exact, ..range }
+            if !layout.window_fold(r, resolved, offset, mut p.window_y) { return .Invalid }
+        }
+    }
+    for id in input.dirty {
+        if project_live(r, id) { project_changed(mut p, id) }
+    }
+    input.pending_scroll.clear()
+    input.dirty.clear()
+    project_rebind_input(mut input, p, r, changes)
+    p.eph = project_input_state(input)
+    project_collect(mut p, r, layout)
+    project_repair(mut input, p, r, layout)
+    if p.scroll_moved {
+        let (hover, tested) = project_pick_layout_counted(p, r, layout, .Control, input.x, input.y)
+        p.hit_tests += tested
+        let id = if hover is .Some(h) { h.id } else { Handle {} }
+        if id != input.hover { project_owner_path(r, id, mut input.hover_path) }
+        input.hovered = hover
+        input.hover = id
+    } else if input.hover.slot != 0 {
+        let live = false
+        if project_live(r, input.hover) {
+            let key = r.nodes[input.hover.slot.to_u64()-1].key.bits
+            live = project_displayed_layout(p, r, layout, key) is .Some(target) && target.id == input.hover
+        }
+        if !live {
+            // Stock clears logical hover after presenting a live control
+            // that became transparent or fully clipped. Preserve the old
+            // paint bit for this displayed revision only.
+            if project_default_pick(r, input.hover) is .Some(_)
+                && project_exact(p, r, layout, input.hover) is .Some(frame)
+                && project_clip_has_area(frame.pose.presented)
+                && (frame.pose.alpha == 0.0 || (frame.pose.clip != 0 && frame.pose.alpha > 0.0
+                    && !project_clip_has_area(project_visible_area(frame)))) {
+                p.hover_lag = input.hover
+            }
+            input.hover = Handle {}
+            input.hovered = .None
+            input.hover_path.clear()
+        }
+    }
+    let next = project_input_state(input)
+    if p.hover_lag.slot != 0 { next.hover = p.hover_lag }
+    if next != p.eph {
+        p.eph = next
+        project_collect(mut p, r, layout)
+    }
+    if project_live(r, input.focus) && r.nodes[input.focus.slot.to_u64()-1].action is .Field {
+        let kept = p.keep_editor_pose(r, layout, input.focus)
+        if !(kept is .Ok) { return kept }
+    }
+    if p.scroll_shape_changed || input.scrolls.len() != p.scrolls.len() {
+        input.scrolls.clear()
+        for s in p.scrolls { input.scrolls.push(s) }
+    } else {
+        for id in p.scroll_updates { input.scrolls[id.to_u64()-1] = p.scrolls[id.to_u64()-1] }
+    }
+    p.revision = changes.revision
+    p.ready = true
+    .Ok
+}

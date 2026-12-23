@@ -1,0 +1,759 @@
+namespace clots_app
+
+// Single, compiler-proved persistent vertical range. Only the explicit host
+// policy opts in; the normal emit API never takes this path.
+struct MeasureInput { row: Row = Row {}, revision: u64 = 0 }
+@derive(Copy)
+struct EstimateSlot { bytes: u64 = 0, height: f32 = -1.0 }
+pub struct WindowState {
+    priv cursor: clots.WindowCursor = clots.WindowCursor {}
+    priv uniform: bool = false
+    priv cold_learned: Map<u64, f32> = Map.new<u64, f32>()
+    priv reference: bool = false
+    priv estimates: Vec<EstimateSlot> = []
+    priv inputs: Map<u64, MeasureInput> = Map.new<u64, MeasureInput>()
+    priv peak_rows: u64 = 0
+    priv batch: Vec<clots.WindowRow> = []
+    priv policy: clots.WindowPolicy
+    priv run: clots.WindowRun
+    priv pool: clots.WindowPool
+    priv heights: clots.WindowHeights
+    priv wanted: Vec<clots.WindowWant> = []
+    priv retired: Vec<clots.Inst> = []
+    priv width: f32 = 0.0, priv font: u64 = 0, priv dark: bool = false
+    priv host: u64 = 0
+    priv revision: u64 = 0
+}
+pub fn WindowState.new(policy: clots.WindowPolicy) -> WindowState {
+    WindowState { policy, run: clots.WindowRun.new(), pool: clots.WindowPool.new(2), heights: clots.WindowHeights.new() }
+}
+priv fn probe_text(mut probe: clots.WindowProbe, local: u32, value: str) {
+    let text = clots.Span { at: probe.bytes.len(), len: value.len }
+    probe.bytes.push_str(value)
+    probe.values.push(clots.WindowValue { local, text })
+}
+const ESTIMATE_DECLARED: bool = @DECLARED@
+pub fn window_estimated_policy() -> clots.WindowPolicy {
+    clots.WindowPolicy { realization: .Window, extent: .Estimated, accessibility: .Visible, edges: .VList, overscan: @OVER@ }
+}
+priv fn row_estimate(row: Row, width: f32) -> Option<f32> { @ESTIMATE@ }
+priv fn estimate_bytes(row: Row) -> u64 { @ESTIMATE_BYTES@ }
+const CONSTANT_ESTIMATE: bool = @CONSTANT_ESTIMATE@
+priv fn same_input(saved: Row, row: Row) -> bool { saved.key == row.key && @SIGNATURE@ }
+// A persistent occurrence token may be much larger than the live run.
+// Borrow its sparse snapshot; a hit never clones projected strings.
+priv fn input_revision(state: WindowState, row: Row) -> u64 {
+    let .Some(i) = state.inputs.index_of_opt(row.key.to_u64()) else { return 0 }
+    let saved = state.inputs.values_view()
+    if same_input(saved[i].row, row) { saved[i].revision } else { 0 }
+}
+priv fn sweep_heights(mut state: WindowState, n: u64) {
+    state.peak_rows = std.num.max(state.peak_rows, n)
+    if state.inputs.len() <= std.num.max(4096u64, 2 * state.peak_rows) { return }
+    // Evict only absent occurrences. Live learned advances must survive a
+    // later filter/reorder rebuild without becoming estimates again.
+    let keys = state.inputs.keys()
+    for key in keys {
+        if state.run.find(key) is .Some(_) { continue }
+        state.heights.forget(key)
+        let _ = state.inputs.remove(key)
+    }
+}
+priv fn learned_height(state: WindowState, limits: clots.Constraints, row: Row, dark: bool) -> Option<f32> {
+    let key = row.key.to_u64()
+    let revision = input_revision(state, row)
+    if revision == 0 { return .None }
+    let probe = clots.WindowProbe { template: 4, width: limits.width, dark, host: limits.host, font_revision: limits.font_revision }
+    state.heights.lookup(probe, key, revision, limits.font_revision)
+}
+priv fn window_measure(mut state: WindowState, c: clots.Catalog, limits: clots.Constraints,
+    row: Row, mut counts: clots.WindowCounts) -> Option<f32> needs { ui.WindowHost } {
+    let key = row.key.to_u64()
+    let revision = input_revision(state, row)
+    if revision == 0 {
+        revision = state.revision + 1
+        state.inputs.insert(key, MeasureInput { row: Row { key: row.key, @COPY@ }, revision })
+    }
+    let probe = clots.WindowProbe { template: 4, width: limits.width, dark: @DARK@, host: limits.host, font_revision: limits.font_revision }
+    @PROBES@
+    state.heights.measure(c, probe, key, revision, limits.font_revision, mut counts)
+}
+
+// Learn a snapshot in increasing rank order. Continue into newly exposed
+// prefixes/suffixes without rebuilding the physical plan after each resize.
+// An estimated site has no pin-only seats. Every changed batch consumes at
+// least one unknown, and no turn can introduce new estimates during learning.
+priv fn learn_slice(mut g: State, mut state: WindowState, c: clots.Catalog, limits: clots.Constraints,
+    pins: Vec<u64>, clip: f32, view: i64, start: i64, tail: bool,
+    mut counts: clots.WindowCounts) -> Option<i64> needs { ui.WindowHost } {
+    let offset = start
+    let cursor = state.cursor
+    let over = ui.engine.height_units(state.policy.overscan)
+    let span = ui.engine.height_units(clip)
+    counts.passes += 1
+    if !unit_want(state.run, offset, clip, state.policy.overscan, pins, mut state.wanted) { return .None }
+    let left = if state.wanted.is_empty() { 0u64 } else { state.wanted[0].point.rank }
+    let right = left + state.wanted.len()
+    let repair = false
+    while !state.wanted.is_empty() {
+        let before = state.run.unknown()
+        let changed = false
+        for i in 0..state.wanted.len() {
+            let point = state.wanted[i].point
+            if !point.row.estimated { continue }
+            window_realize(mut g, point.rank)
+            let row = g.page.rows[point.rank]
+            let .Some(h) = window_measure(mut state, c, limits, row, mut counts) else { return .None }
+            if ui.engine.height_units(h) != ui.engine.height_units(point.row.height) {
+                changed = true
+                counts.corrections += 1
+            }
+            let .Some(next) = state.run.learn_at(point.row.key, h, mut cursor, view) else { return .None }
+            offset = next
+        }
+        if !changed { break }
+        if state.run.unknown() >= before { return .None }
+        repair = true
+        if tail {
+            offset = std.num.max(0i64, state.run.units() - view)
+            cursor = state.run.cursor(offset)
+        }
+        state.wanted.clear()
+        if state.run.unknown() == 0 { break }
+        let first = state.run.cursor(std.num.max(0i64, offset - over)).rank
+        let end = fixed_add(fixed_add(offset, span), over)
+        // Usually the new slice overlaps the learned interval. A large
+        // anchor correction can skip it; never treat the gap as learned.
+        if first > right || state.run.top_units(left) > end { left = first; right = first }
+        if first < left {
+            for i in first..left {
+                let .Some(point) = state.run.at(i) else { return .None }
+                if point.row.estimated { state.wanted.push(clots.WindowWant { point }) }
+            }
+            left = first
+        }
+        while right < state.run.len() && state.run.top_units(right) <= end {
+            let .Some(point) = state.run.at(right) else { return .None }
+            if point.row.estimated { state.wanted.push(clots.WindowWant { point }) }
+            right += 1
+        }
+    }
+    if repair {
+        counts.passes += 1
+        if !unit_want(state.run, offset, clip, state.policy.overscan, pins, mut state.wanted) { return .None }
+    }
+    for i in 0..state.wanted.len() {
+        // Equal-height measurements still clear the estimated flag. Never
+        // reconcile an unknown seat, even on the no-correction fast path.
+        if state.wanted[i].point.row.estimated {
+            let .Some(current) = state.run.at(state.wanted[i].point.rank) else { return .None }
+            if current.row.estimated { return .None }
+            state.wanted[i].point = current
+        }
+    }
+    state.cursor = cursor
+    counts.unknown = state.run.unknown()
+    .Some(offset)
+}
+
+priv fn window_write(mut state: WindowState, c: clots.Catalog, limits: clots.Constraints,
+    row: Row, rank: u64, revision: u64, wrapping: bool, insert: bool,
+    mut counts: clots.WindowCounts, bulk: bool = false) -> bool needs { ui.WindowHost } {
+    if row.key <= 0 { return false }
+    let key = row.key.to_u64()
+    let height: f32 = @HEIGHT@
+    let estimated = false
+    if wrapping && state.policy.extent is .Estimated {
+        if state.cold_learned.get_cloned(key) is .Some(saved) { height = saved }
+        else if learned_height(state, limits, row, @DARK@) is .Some(known) { height = known }
+        else {
+            let .Some(guess) = row_estimate(row, limits.width) else { return false }
+            height = guess
+            estimated = true
+        }
+    } else if wrapping {
+        let .Some(h) = window_measure(mut state, c, limits, row, mut counts) else { return false }
+        height = h
+    }
+    // Use stock list units for the logical index only. Keep the original
+    // measurement in the probe cache; ordinary Scroll and ListAt use f32.
+    if state.policy.edges is .VList { height = ui.engine.points(ui.engine.height_units(height)) }
+    let entry = clots.WindowRow { estimated, key, data: key, owner: key + 1, revision, height }
+    if bulk { state.batch.push(entry); return true }
+    if insert { state.run.insert(rank, entry) } else { state.run.update(entry) }
+}
+// Estimated VList only. The sheet and template are immutable; width and
+// projected byte count completely determine a monospace estimate. Retain
+// bounded slots across filters/restores, never indexed by occurrence ID.
+priv fn estimate_batch(mut g: State, mut state: WindowState, limits: clots.Constraints) -> bool {
+    let n = g.page.rows.len()
+    if n == 0 { return true }
+    let base = 0.0f32
+    if CONSTANT_ESTIMATE {
+        let .Some(h) = row_estimate(g.page.rows[0], limits.width) else { return false }
+        base = ui.engine.points(ui.engine.height_units(h))
+    } else if state.estimates.is_empty() {
+        state.estimates = Vec.filled<EstimateSlot>(512, EstimateSlot {})
+    }
+    let revision = state.revision + 1
+    for row in g.page.rows {
+        if row.key <= 0 { return false }
+        let key = row.key.to_u64()
+        let height = base
+        if !CONSTANT_ESTIMATE {
+            let bytes = estimate_bytes(row)
+            // Reserve direct slots for short strings. Long strings may
+            // collide, but a miss always evaluates the exact sheet formula.
+            let i = if bytes < 256 { bytes } else { 256 + bytes % 256 }
+            let slot = state.estimates[i]
+            height = slot.height
+            if height < 0.0 || slot.bytes != bytes {
+                if row_estimate(row, limits.width) is .Some(h) {
+                    height = ui.engine.points(ui.engine.height_units(h))
+                    state.estimates[i] = EstimateSlot { bytes, height }
+                } else {
+                    // A learned exception may still replace this sentinel.
+                    // Otherwise WindowRun.replace rejects the invalid row.
+                    height = -1.0
+                }
+            }
+        }
+        state.batch.push(clots.WindowRow { estimated: true, key, data: key, owner: key + 1, revision, height })
+    }
+    // When most rows have been visited, one lookup per live row also
+    // avoids a binary search per saved row (and skips absent keys).
+    if state.inputs.len() * 8 > n {
+        for i in 0..n {
+            if g.page.rows[i].deferred {
+                if state.inputs.index_of_opt(g.page.rows[i].key.to_u64()) is .None { continue }
+                window_realize(mut g, i)
+            }
+            if learned_height(state, limits, g.page.rows[i], @DARK@) is .Some(h) {
+                state.batch[i].height = ui.engine.points(ui.engine.height_units(h))
+                state.batch[i].estimated = false
+            }
+        }
+        return true
+    }
+    // Lookup geometry before seeking: most entries miss after a width or
+    // font repair. A hit still needs the exact projected input comparison.
+    let probe = clots.WindowProbe { template: 4, width: limits.width, dark: @DARK@, host: limits.host, font_revision: limits.font_revision }
+    let saved = state.inputs.values_view()
+    for i in 0..state.inputs.len() {
+        let key = saved[i].row.key.to_u64()
+        let .Some(h) = state.heights.lookup(probe, key, saved[i].revision, limits.font_revision) else { continue }
+        let rank = fixed_rank(g, key)
+        if rank == n { continue }
+        window_realize(mut g, rank)
+        if !same_input(saved[i].row, g.page.rows[rank]) { continue }
+        state.batch[rank].height = ui.engine.points(ui.engine.height_units(h))
+        state.batch[rank].estimated = false
+    }
+    true
+}
+priv fn window_changes(mut g: State, mut state: WindowState, c: clots.Catalog, limits: clots.Constraints,
+    mut counts: clots.WindowCounts) -> bool needs { ui.WindowHost } {
+    let repair = g.out.wrapping && (limits.width != state.width || limits.host != state.host || limits.font_revision != state.font@THEME_REPAIR@)
+    if limits.width != state.width { state.estimates = [] }
+    state.width = limits.width
+    state.dark = g.page.head.dark
+    state.font = limits.font_revision
+    state.host = limits.host
+    let n = g.page.rows.len()
+    // Rebuild in linear work for dense deltas and global measurement repairs.
+    let edits = g.changes.len() + g.out.appended
+    let dense = edits > 8 && edits * 4 >= std.num.max(n, state.run.len())
+    // A second structural input before publication can invalidate suffix
+    // ranks. Rebuild the final logical order rather than replay stale ranks.
+    let mixed_append = g.out.appended != 0 && (!g.changes.is_empty() || state.run.len() + g.out.appended != n)
+    if state.revision == 0 || state.uniform || g.reordered || g.out.order_changed || mixed_append || dense || repair {
+        state.batch.clear()
+        // Keep a fresh build on the independent per-row path.
+        if state.policy.extent is .Estimated && !state.reference {
+            if !estimate_batch(mut g, mut state, limits) { return false }
+        } else {
+            for i in 0..n {
+                if g.out.wrapping { window_realize(mut g, i) }
+                if !window_write(mut state, c, limits, g.page.rows[i], i, state.revision + 1, g.out.wrapping, true, mut counts, true) { return false }
+            }
+        }
+        counts.rebuilds += 1
+        counts.rebuilt_rows += state.batch.len()
+        return state.run.replace(state.batch)
+    }
+    // Removals name previous keys; insertions and patches name final ranks.
+    // A pure append is one suffix, not one journal entry per new key.
+    if g.out.appended != 0 {
+        for rank in state.run.len()..n {
+            // A detached business key may return with a learned signature.
+            if g.page.rows[rank].deferred && state.inputs.index_of_opt(g.page.rows[rank].key.to_u64()) is .Some(_) {
+                window_realize(mut g, rank)
+            }
+            if !window_write(mut state, c, limits, g.page.rows[rank], rank, state.revision + 1, g.out.wrapping, true, mut counts) { return false }
+        }
+    }
+    for change in g.changes {
+        if change is .Remove(_, id) { if !state.run.remove(id.to_u64()) { return false } }
+    }
+    for change in g.changes {
+        match change {
+            .Reset => return false
+            .Swap(a, b) => {
+                if !state.run.move_to(g.page.rows[b].key.to_u64(), b) { return false }
+                if b > a + 1 && !state.run.move_to(g.page.rows[a].key.to_u64(), a) { return false }
+            }
+            .Front => { if !state.run.move_to(g.page.rows[0].key.to_u64(), 0) { return false } }
+            .Insert(i, _) => {
+                if !window_write(mut state, c, limits, g.page.rows[i], i, state.revision + 1, g.out.wrapping, true, mut counts) { return false }
+            }
+            .Patch(i, _) => {
+                if !window_write(mut state, c, limits, g.page.rows[i], i, state.revision + 1, g.out.wrapping, false, mut counts) { return false }
+            }
+            _ => {}
+        }
+    }
+    n == state.run.len()
+}
+
+// Uniform rows use the model's visible sequence as the only logical index.
+// Round each prefix once like the exact-sum run, not once per addition.
+priv fn fixed_top(i: u64, height: f32) -> f32 { (i.to_f64() * height.to_f64()).to_f32() }
+priv fn fixed_seek(n: u64, height: f32, y: f32) -> u64 {
+    let lo = 0u64
+    let hi = n
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if fixed_top(mid + 1, height) <= y { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+priv fn fixed_rank(g: State, key: u64) -> u64 {
+    let n = g.page.rows.len()
+    if key == 0 || key > 9223372036854775807u64 { return n }
+    let i = row_index(g.graph, g.page.rows, key.to_i64())
+    if i < n && g.page.rows[i].key == key.to_i64() { i } else { n }
+}
+priv fn fixed_units(i: u64, units: i64) -> i64 {
+    if units > 0 && i > (ui.engine.I64_MAX / units).to_u64() { ui.engine.I64_MAX } else { i.to_i64() * units }
+}
+priv fn fixed_point(g: State, i: u64, height: f32) -> clots.WindowPoint {
+    let key = g.page.rows[i].key.to_u64()
+    let row = clots.WindowRow { key, data: key, owner: key + 1, revision: g.out.revision + 1, height }
+    let units = ui.engine.height_units(height)
+    let top_units = fixed_units(i, units)
+    clots.WindowPoint { row, rank: i, top: fixed_top(i, height), top_units }
+}
+priv fn fixed_add(a: i64, b: i64) -> i64 {
+    if a > ui.engine.I64_MAX - b { ui.engine.I64_MAX } else { a + b }
+}
+// A uniform window has no retained order tree. Before accepting a second
+// mutation, carry the pending anchor into the intermediate order, so that
+// removing its fallback can choose a new neighbor. Keep the VList residual
+// in units even when the corresponding point value loses precision.
+priv fn window_chain_anchor(mut g: State) {
+    if g.out.explicit_scroll || g.out.anchor.key == 0 { return }
+    let old = g.out.anchor
+    let next = old
+    let n = g.page.rows.len()
+    next.rank = fixed_rank(g, old.key)
+    if next.rank == n {
+        next = if g.out.after.key != 0 { g.out.after } else { g.out.before }
+        next.rank = fixed_rank(g, next.key)
+        if next.rank == n { next = clots.WindowAnchor {} }
+    }
+    if g.out.vlist {
+        let units = ui.engine.height_units(@HEIGHT@)
+        let residual = if next.key == old.key { g.out.offset_units - fixed_units(old.rank, units) } else { 0i64 }
+        g.out.offset_units = fixed_add(fixed_units(next.rank, units), residual)
+    }
+    g.out.anchor = next
+    g.out.order_anchor = next
+    g.out.before = clots.WindowAnchor {}
+    g.out.after = clots.WindowAnchor {}
+    if !g.out.previous.is_empty() { g.out.previous = Map.new<i64, u64>() }
+}
+// For indexed windows the published tree still contains the full old
+// order. A coalesced journal is incomplete: compare candidate keys with
+// final membership, scanning only until the first surviving neighbor.
+priv fn chained_successor(g: State, run: clots.WindowRun, at: u64) -> u64 {
+    let n = g.page.rows.len()
+    if n == 0 || at >= run.len() { return 0 }
+    for i in (at+1)..run.len() {
+        if run.at(i) is .Some(p) && fixed_rank(g, p.row.key) < n { return p.row.key }
+    }
+    for i in 0..at {
+        if run.at(at-1-i) is .Some(p) && fixed_rank(g, p.row.key) < n { return p.row.key }
+    }
+    0
+}
+priv fn fixed_want(g: State, height: f32, y: f32, off: i64, clip: f32, policy: clots.WindowPolicy,
+    pins: Vec<u64>, mut wanted: Vec<clots.WindowWant>) {
+    let n = g.page.rows.len()
+    let start = fixed_seek(n, height, std.num.max(0.0, y - policy.overscan))
+    let bottom = std.num.min(fixed_top(n, height), y + clip + policy.overscan)
+    let stock = policy.edges is .VList
+    let last = 0u64
+    if stock {
+        // Stock VList rounds each input before adding and includes the seat
+        // starting exactly at its trailing edge. ListAt is half-open.
+        let units = ui.engine.height_units(height)
+        let over = ui.engine.height_units(policy.overscan)
+        let end = fixed_add(fixed_add(off, ui.engine.height_units(clip)), over)
+        start = (std.num.max(0i64, off - over) / units).to_u64()
+        if n != 0 && start == n && off - over == fixed_units(n, units) {
+            start -= 1
+        }
+        last = (end / units).to_u64()
+    }
+    let extra: Vec<u64> = []
+    for key in pins {
+        let i = fixed_rank(g, key)
+        if i < n && !extra.contains(i) { extra.push(i) }
+    }
+    if extra.len() > 1 { extra.sort_by(|a: u64, b: u64| -> std.Ordering { a.cmp(b) }) }
+    wanted.clear()
+    let pin = 0u64
+    let i = start
+    while i < n && (if stock { clip > 0.0 } else { y < y + clip }) && ((stock && i <= last) || (!stock && fixed_top(i, height) < bottom)) {
+        while pin < extra.len() && extra[pin] < i {
+            wanted.push(clots.WindowWant { point: fixed_point(g, extra[pin], height), pinned: true })
+            pin += 1
+        }
+        wanted.push(clots.WindowWant { point: fixed_point(g, i, height) })
+        if pin < extra.len() && extra[pin] == i { pin += 1 }
+        i += 1
+    }
+    while pin < extra.len() {
+        wanted.push(clots.WindowWant { point: fixed_point(g, extra[pin], height), pinned: true })
+        pin += 1
+    }
+}
+
+// The model's existing survivor pass reports old ranks while merging. This
+// preserves the next/previous fallback even if an entire viewport disappears.
+priv fn fixed_survivor(mut out: Output, key: i64, old: u64) {
+    if out.anchor.key == 0 { return }
+    let rank = out.previous.lookup(key) ?? old
+    if rank > out.anchor.rank {
+        if out.after.key == 0 || rank < out.after.rank { out.after = clots.WindowAnchor { key: key.to_u64(), rank } }
+    } else if rank < out.anchor.rank {
+        if out.before.key == 0 || rank > out.before.rank { out.before = clots.WindowAnchor { key: key.to_u64(), rank } }
+    }
+}
+priv fn fixed_rebase(g: State, height: f32) -> f32 {
+    let n = g.page.rows.len()
+    let anchor = g.out.anchor
+    if anchor.key == 0 || n == 0 { return 0.0 }
+    let i = fixed_rank(g, anchor.key)
+    if i < n { return fixed_top(i, height) + anchor.within }
+    let fallback = if g.out.after.key != 0 { g.out.after } else { g.out.before }
+    let next = fixed_rank(g, fallback.key)
+    if next < n { return fixed_top(next, height) }
+    0.0
+}
+
+// Keep the stock clamp in signed 1/64pt units. At a far endpoint neither
+// the total nor the resolved offset need be representable as f32 points.
+priv fn unit_clamp(request: i64, extent: i64, view: i64) -> i64 {
+    std.num.min(std.num.max(0i64, request), std.num.max(0i64, extent - view))
+}
+priv fn unit_want(run: clots.WindowRun, offset: i64, clip: f32, over: f32,
+    pins: Vec<u64>, mut wanted: Vec<clots.WindowWant>) -> bool {
+    // The explicit unit arguments own position. Keep only the raw clip's
+    // positivity in the floating interval, even when it rounds to zero.
+    clots.window_want(run, 0.0, clip, over, pins, mut wanted, .VList, offset, ui.engine.height_units(clip))
+}
+@derive(Copy)
+struct UnitAnchor { key: u64 = 0, within: i64 = 0, advance: i64 = -1 }
+priv fn unit_anchor(run: clots.WindowRun, cursor: clots.WindowCursor, removed: Vec<u64>) -> UnitAnchor {
+    let .Some(at) = run.at(cursor.rank) else { return UnitAnchor {} }
+    if !removed.contains(at.row.key) { return UnitAnchor { key: at.row.key, within: cursor.within, advance: ui.engine.height_units(at.row.height) } }
+    let gone = Map.new<u64, bool>()
+    for key in removed { gone.insert(key, true) }
+    for rank in (cursor.rank+1)..run.len() {
+        if run.at(rank) is .Some(next) && !(gone.get_cloned(next.row.key) ?? false) { return UnitAnchor { key: next.row.key } }
+    }
+    for i in 0..cursor.rank {
+        if run.at(cursor.rank-1-i) is .Some(prev) && !(gone.get_cloned(prev.row.key) ?? false) { return UnitAnchor { key: prev.row.key } }
+    }
+    UnitAnchor {}
+}
+
+pub fn window_emit(mut g: State, mut state: WindowState, c: clots.Catalog, limits: clots.Constraints,
+    pins: Vec<u64>, mut t: clots.Tape) -> bool needs { ui.WindowHost } {
+    window_publish(mut g, mut state, c, limits, pins, mut t, false)
+}
+priv fn window_publish(mut g: State, mut state: WindowState, c: clots.Catalog, limits: clots.Constraints,
+    pins: Vec<u64>, mut t: clots.Tape, exact_reference: bool) -> bool needs { ui.WindowHost } {
+    let p = state.policy
+    let estimated = p.extent is .Estimated
+    if estimated != (ESTIMATE_DECLARED && g.out.wrapping && !exact_reference) { return false }
+    if estimated && (!(p.edges is .VList) || p.overscan != @OVER@ || p.retain_input) { return false }
+    if !p.retain_input && !pins.is_empty() { return false }
+    if !(p.realization is .Window) || !(p.accessibility is .Visible) ||
+        !std.f32.is_finite(p.overscan) || p.overscan < 0.0 || !std.f32.is_finite(limits.width) ||
+        !std.f32.is_finite(limits.height) || limits.width < 0.0 || limits.height < 0.0 ||
+        state.revision != g.out.revision || state.revision == 18446744073709551615u64 { return false }
+    if has_request(g) { complete(mut g, .None) }
+    let first = state.revision == 0
+    let counts = clots.WindowCounts {}
+    let implicit = !first && !g.out.explicit_scroll
+    let viewport: f32 = @VIEW@
+    let clip = std.num.min(viewport, std.num.max(0.0, limits.height - @TOP@))
+    // VList scroll_to takes signed 1/64pt units. Quantize before clamping,
+    // anchor selection and publication; ListAt keeps the raw requested f32.
+    let stock = p.edges is .VList
+    let view_units = ui.engine.height_units(viewport)
+    let extent_units = -1i64
+    let offset_units = -1i64
+    if stock {
+        offset_units = if g.out.offset_units < 0 { ui.engine.units(g.out.offset) } else { g.out.offset_units }
+    }
+    let height: f32 = @HEIGHT@
+    let n = g.page.rows.len()
+    let y = g.out.offset
+    let extent = 0.0f32
+    if p.edges is .VList { height = ui.engine.points(ui.engine.height_units(height)) }
+    let eligible: Option<f32> = if !g.out.wrapping && height > 0.0 {
+        clots.window_uniform_extent(n, height)
+    } else { .None }
+    let anchor = clots.WindowAnchor {}
+    let prior = if first && estimated { g.out.scroll_anchor } else { UnitAnchor {} }
+    if implicit && stock && state.uniform {
+        let saved = g.out.anchor
+        if fixed_rank(g, saved.key) < n {
+            prior = UnitAnchor { key: saved.key, within: offset_units - fixed_units(saved.rank, ui.engine.height_units(height)) }
+        } else { prior.key = if g.out.after.key != 0 { g.out.after.key } else { g.out.before.key } }
+    }
+    if implicit && !state.uniform {
+        let removed: Vec<u64> = []
+        if !g.out.republish {
+            for change in g.changes { if change is .Remove(_, key) { removed.push(key.to_u64()) } }
+        }
+        if stock { prior = unit_anchor(state.run, state.cursor, removed) }
+        else { anchor = clots.window_anchor(state.run, g.out.sent, removed) }
+        // A membership rebuild has no removal journal. Its one ordered
+        // pass retained the same successor/predecessor as the old run.
+        if g.out.republish {
+            if stock {
+                if fixed_rank(g, prior.key) == n {
+                    prior = UnitAnchor { key: chained_successor(g, state.run, state.cursor.rank) }
+                }
+            } else {
+                if fixed_rank(g, anchor.key) == n {
+                    anchor = clots.WindowAnchor { key: chained_successor(g, state.run, anchor.rank) }
+                }
+            }
+        } else if g.out.order_changed {
+            let fallback = if g.out.after.key != 0 { g.out.after.key } else { g.out.before.key }
+            if stock {
+                if fixed_rank(g, prior.key) == n { prior = UnitAnchor { key: fallback } }
+            } else if fixed_rank(g, anchor.key) == n { anchor = clots.WindowAnchor { key: fallback } }
+        }
+    }
+    if eligible is .Some(total) {
+        counts.uniform_runs = 1
+        extent = total
+        if stock {
+            let advance = ui.engine.height_units(height)
+            extent_units = fixed_units(n, advance)
+            if implicit {
+                let rank = fixed_rank(g, prior.key)
+                offset_units = if rank < n { fixed_add(fixed_units(rank, advance), prior.within) } else { 0i64 }
+            }
+            offset_units = unit_clamp(offset_units, extent_units, view_units)
+            y = ui.engine.points(offset_units)
+        } else if implicit {
+            if state.uniform { y = fixed_rebase(g, height) }
+            else {
+                let at = fixed_rank(g, anchor.key)
+                y = if at < n { fixed_top(at, height) + anchor.within } else { 0.0 }
+            }
+        }
+        if !state.uniform && !first { state.batch = [] }
+        if !stock { y = std.num.min(y, std.num.max(0.0, extent - viewport)) }
+        fixed_want(g, height, y, offset_units, clip, p, pins, mut state.wanted)
+        if !state.run.reconcile_uniform(mut state.pool, state.wanted, n, height, mut state.retired, mut g.out.seats) { return false }
+        let rank = if stock && n > 0 { std.num.min(n-1, (offset_units / ui.engine.height_units(height)).to_u64()) }
+            else { fixed_seek(n, height, y) }
+        g.out.anchor = clots.WindowAnchor {}
+        if rank < n {
+            g.out.anchor = clots.WindowAnchor { key: g.page.rows[rank].key.to_u64(), rank, within: y - fixed_top(rank, height) }
+        }
+        g.out.after = clots.WindowAnchor {}
+        g.out.before = clots.WindowAnchor {}
+    } else {
+        counts.indexed_runs = 1
+        if implicit && state.uniform && !stock { y = fixed_rebase(g, height) }
+        if !window_changes(mut g, mut state, c, limits, mut counts) { return false }
+        if stock {
+            extent_units = state.run.units()
+            // A collapsed predecessor can share the anchor's physical top.
+            // Rebase by occurrence and residual, not a fresh offset seek.
+            // Stock re-seeks on explicit scroll, clamp or anchor shrink.
+            let keep = false
+            if implicit || (first && prior.key != 0 && !g.out.explicit_scroll) {
+                if state.run.find(prior.key) is .Some(point) {
+                    offset_units = fixed_add(point.top_units, prior.within)
+                    let advance = ui.engine.height_units(point.row.height)
+                    keep = prior.advance == advance || prior.within < advance
+                    state.cursor = clots.WindowCursor { rank: point.rank, within: prior.within }
+                } else { offset_units = 0 }
+            }
+            let clamped = unit_clamp(offset_units, extent_units, view_units)
+            if !keep || clamped != offset_units { state.cursor = state.run.cursor(clamped) }
+            offset_units = clamped
+            if estimated {
+                // Only an oversized f32 request means
+                // follow the tail. A far routed wheel target is absolute.
+                let tail = g.out.explicit_scroll && g.out.offset_units < 0 && g.out.offset >= 1.0e9
+                let .Some(resolved) = learn_slice(mut g, mut state, c, limits, pins, clip, view_units, offset_units, tail, mut counts) else { return false }
+                offset_units = resolved
+                extent_units = state.run.units()
+            } else if !unit_want(state.run, offset_units, clip, p.overscan, pins, mut state.wanted) { return false }
+            y = ui.engine.points(offset_units)
+            extent = ui.engine.points(extent_units)
+        } else {
+            extent = state.run.extent()
+            y = if implicit && !state.uniform { clots.window_rebase(state.run, anchor, viewport) }
+                else { std.num.min(y, std.num.max(0.0, extent - viewport)) }
+            if !clots.window_want(state.run, y, y + clip, p.overscan, pins, mut state.wanted, p.edges) { return false }
+        }
+        if !state.run.reconcile(mut state.pool, state.wanted, mut state.retired, mut g.out.seats) { return false }
+    }
+    if g.out.wrapping { sweep_heights(mut state, n) }
+    // Offscreen paint-only writes do not produce a rendered Row. Resolve
+    // newly leased keys from the graph, including previously pinned keys.
+    for seat in g.out.seats { window_realize(mut g, seat.point.rank, g.out.republish || (seat.fresh && g.out.unseen_paint)) }
+    state.uniform = eligible is .Some(_)
+    g.out.order_anchor = if state.uniform { g.out.anchor }
+        else if stock { clots.WindowAnchor { rank: state.cursor.rank } }
+        else { clots.window_anchor(state.run, y, []) }
+    g.out.order_changed = false
+    g.out.appended = 0
+    if !state.uniform { g.out.anchor = clots.WindowAnchor {} }
+    if !g.out.previous.is_empty() { g.out.previous = Map.new<i64, u64>() }
+    let range = hole(ROOT, RANGE)
+    state.revision += 1
+    g.out.revision = state.revision
+    g.out.windowed = true
+    g.out.vlist = stock
+    g.out.explicit_scroll = false
+    t.begin(state.revision)
+    if first {
+        t.mount(ROOT, if g.out.wrapping { 3 } else { 1 }, 1, ui.key("root"))
+        mount_head(mut t, ROOT, g.page.head, g.out.field_rev)
+    } else {
+        patch_head(mut t, ROOT, g.page.head, g.out.header, g.out.field_rev, g.out.field_sent != g.out.field_rev)
+    }
+    g.out.field_sent = g.out.field_rev
+    save_head(mut g.out.header, g.page.head)
+    if first || y != g.out.sent { t.scroll(range, y) }
+    g.out.offset_units = offset_units
+    g.out.offset = y
+    g.out.sent = y
+    for old in state.retired { t.remove(range, old) }
+    counts.logical = n
+    counts.resident = g.out.seats.len()
+    counts.left = state.retired.len()
+    let reorder = g.reordered
+    g.reordered = false
+    let patch: u64 = 0
+    for change in g.changes {
+        match change {
+            .Front | .Swap(_, _) => reorder = true
+            .Patch(i, id) => {
+                if g.out.republish { continue }
+                for seat in g.out.seats {
+                    if seat.point.rank == i && !seat.fresh {
+                        assert seat.point.row.key == id.to_u64() && g.prior[patch].key == id
+                        patch_row(mut t, seat.instance, g.page.rows[i], g.prior[patch], 0, false)
+                        break
+                    }
+                }
+                patch += 1
+            }
+            _ => {}
+        }
+    }
+    // Pool allocation follows wanted order; recycled slots can mount in any
+    // order, and newly allocated slots already form a contiguous suffix.
+    for seat in g.out.seats {
+        if !seat.fresh {
+            if g.out.republish { refresh_row(mut t, seat.instance, g.page.rows[seat.point.rank]) }
+            continue
+        }
+        counts.entered += 1
+        let row = seat.point.row
+        t.mount(seat.instance, if g.out.wrapping { 4 } else { 2 }, row.owner, row_key(g.graph, row.key))
+        mount_row(mut t, seat.instance, g.page.rows[seat.point.rank], 0)
+    }
+    let before = clots.Inst {}
+    for j in 0..counts.resident {
+        let seat = g.out.seats[counts.resident - j - 1]
+        if seat.fresh { t.insert(range, seat.instance, before) }
+        else if reorder { t.moveBefore(range, seat.instance, before) }
+        before = seat.instance
+    }
+    for seat in g.out.seats {
+        t.window.seats.push(seat)
+        if seat.pinned { counts.pinned += 1 }
+    }
+    let anchor_rank = 0u64
+    if p.edges is .ListAt {
+        for seat in g.out.seats { if !seat.pinned { anchor_rank = seat.point.rank; break } }
+    } else if state.uniform { anchor_rank = g.out.anchor.rank }
+    else {
+        anchor_rank = state.cursor.rank
+        g.out.scroll_anchor = unit_anchor(state.run, state.cursor, [])
+    }
+    t.window.ranges.push(clots.WindowRange { hole: range, edges: p.edges, anchor: anchor_rank, offset_units, extent_units,
+        top: 0.0, extent, content: extent, count: counts.logical, start: 0, end: counts.resident })
+    t.window.counts = counts
+    t.commit()
+    g.changes.clear()
+    g.prior.clear()
+    g.out.republish = false
+    true
+}
+
+// For checks: the same output built from nothing. Rerun both
+// predicates and all projectors from the graph, not from the retained page.
+// No previous measurement, Order, seat, delta or physical handle is reused.
+pub fn window_fresh(mut s: State, policy: clots.WindowPolicy, c: clots.Catalog,
+    limits: clots.Constraints, pins: Vec<u64>, mut t: clots.Tape) -> bool needs { ui.WindowHost } {
+    let fresh = fresh_model(mut s)
+    let state = WindowState.new(clots.WindowPolicy { extent: .Exact, ..policy })
+    window_publish(mut fresh, mut state, c, limits, pins, mut t, true)
+}
+pub fn window_fresh_estimated(mut s: State, previous: WindowState, c: clots.Catalog,
+    limits: clots.Constraints, pins: Vec<u64>, mut t: clots.Tape) -> bool needs { ui.WindowHost } {
+    let fresh = fresh_model(mut s)
+    let state = WindowState.new(previous.policy)
+    state.reference = true
+    state.dark = fresh.page.head.dark
+    for row in fresh.page.rows {
+        if learned_height(previous, limits, row, @DARK@) is .Some(h) {
+            state.cold_learned.insert(row.key.to_u64(), h)
+        }
+    }
+    window_emit(mut fresh, mut state, c, limits, pins, mut t)
+}
+priv fn fresh_model(mut s: State) -> State {
+    let list = ref_id(input_list(mut s.graph))
+    let len = number(s.graph.nodes[s.graph.heap.data[list].length].value).to_u64()
+    let count: i64 = 0
+    let values: Vec<Row> = []
+    for i in 0..len {
+        let record = record_at(s.graph, list, i)
+        if test_1(mut s.graph, .Ref(record)) { count += 1 }
+        if test_0(mut s.graph, .Ref(record)) { values.push(project_item(mut s.graph, .Ref(record))) }
+    }
+    let page = project_header(mut s.graph, values.len(), count)
+    page.rows = move values
+    let fresh = State { graph: init_graph(0, s.out.wrapping), page: move page,
+        out: Output { wrapping: s.out.wrapping, offset: s.out.offset, offset_units: s.out.offset_units, scroll_anchor: s.out.scroll_anchor, field_rev: s.out.field_rev } }
+    fresh.graph.keys.prefix = s.graph.keys.prefix
+    for raw in s.graph.keys.values { let _ = remember(mut fresh.graph.keys, raw) }
+    move fresh
+}

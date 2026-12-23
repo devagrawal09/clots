@@ -1,0 +1,292 @@
+namespace clots
+
+// Template-local scalar scratch: no handles, declarations or placed rectangles.
+@derive(Copy)
+struct WindowMeasureCell {
+    first: u32 = 0
+    next: u32 = 0
+    override_at: u64 = 0
+    width: ui.Sizing = .Hug
+    pad: ui.Insets = ui.Insets.unset()
+    font: ui.Font = ui.Font {}
+    trim: bool = false
+    line: f32 = 0.0
+    natural_w: f32 = 0.0
+    assigned_w: f32 = 0.0
+    h: f32 = 0.0
+}
+
+priv fn window_box(kind: ui.engine.Kind) -> bool { kind is .Row(_) | .Col(_) | .Stack }
+
+priv fn window_span(span: Span, len: u64) -> bool {
+    span.at <= len && span.len <= len - span.at && span.at <= 0xffff_ffff && span.len <= 0xffff_ffff
+}
+
+priv fn window_style(c: Catalog, token: u32, dark: bool) -> Option<ui.Style> {
+    if token == 0 { return .Some(ui.Style {}) }
+    let i = li(token)
+    if dark && i < c.dark.len() { return .Some(c.dark[i]) }
+    if i < c.light.len() { return .Some(c.light[i]) }
+    .None
+}
+
+priv fn window_ink(font: ui.Font, bytes: Vec<u8>, span: Span, width: Option<f32>, host: u64,
+    revision: u64) -> ui.engine.GlyphMetrics needs { ui.WindowHost } {
+    let at = span.at.to_u32()
+    let len = span.len.to_u32()
+    if host != 0 {
+        let native = ui.engine.HostText { handle: host, fontset_rev: revision }
+        if len == 0 { return native.empty(font) }
+        if width is .Some(w) { return native.wrap(font, bytes, at, len, w) }
+        return native.line(font, bytes, at, len)
+    }
+    let text = ui.OutlineText {}
+    if len == 0 { return ui.engine.TextSystem.empty(text, font) }
+    if width is .Some(w) { return ui.engine.TextSystem.wrap(text, font, bytes, at, len, w) }
+    ui.engine.TextSystem.line(text, font, bytes, at, len)
+}
+
+priv fn window_label(s: Spec, t: Template, probe: WindowProbe, cell: WindowMeasureCell,
+    wrap: Option<f32>, revision: u64) -> ui.engine.GlyphMetrics needs { ui.WindowHost } {
+    let span = if cell.override_at == 0 { s.label } else { probe.values[cell.override_at - 1].text }
+    let bytes = if cell.override_at == 0 { t.bytes } else { probe.bytes }
+    if wrap is .Some(_) { return window_ink(cell.font, bytes, span, wrap, probe.host, revision) }
+    if s.kind is .Text && !cell.trim {
+        for i in span.at..span.at + span.len {
+            if bytes[i] == '\n' { return window_ink(cell.font, bytes, span, .Some(1.0e9), probe.host, revision) }
+        }
+    }
+    window_ink(cell.font, bytes, span, .None, probe.host, revision)
+}
+
+priv fn window_child_w(cells: Vec<WindowMeasureCell>, first: u32, side: bool, gap: f32) -> f32 {
+    let value: f32 = 0.0
+    let n: u64 = 0
+    let s = first
+    while s != 0 {
+        let child = cells[li(s)]
+        value = if side { value + child.natural_w } else { more(value, child.natural_w) }
+        n += 1
+        s = child.next
+    }
+    if side { value + layout_gaps(gap, n) } else { value }
+}
+
+priv fn window_fit_w(t: Template, probe: WindowProbe, mut cells: Vec<WindowMeasureCell>, i: u64,
+    revision: u64) needs { ui.WindowHost } {
+    let s = t.nodes[i]
+    let v = cells[i]
+    let pad = v.pad
+    let content: f32 = 0.0
+    if s.kind is .Text | .Button {
+        // A fully fixed leaf contributes neither ink width nor ink height.
+        if !(v.width is .Fixed(_) && s.box.h is .Fixed(_)) {
+            let ink = window_label(s, t, probe, v, .None, revision)
+            let w = ui.nonneg_f32(ink.w)
+            let h = ui.nonneg_f32(ink.h)
+            if s.kind is .Button {
+                if !pad.specified {
+                    let scale = v.font.effective_scale()
+                    let cell = h > 0.0 && ((h <= 1.0 && ink.base == h) || (scale > 0.0 && h / scale <= 2.0))
+                    pad = if cell { ui.Insets.xy(1.0, 0.0) } else { ui.Insets.xy(8.0, 4.0) }
+                }
+                content = w + ui.nonneg_f32(pad.left) + ui.nonneg_f32(pad.right)
+                cells[i].h = bound(s.box, fixed_content(s.box.h, h + ui.nonneg_f32(pad.top) + ui.nonneg_f32(pad.bottom)), false)
+            } else {
+                content = w + pad_x(pad)
+                cells[i].h = bound(s.box, fixed_content(s.box.h, h + pad_y(pad)), false)
+                cells[i].line = w
+            }
+        } else { cells[i].h = bound(s.box, fixed_content(s.box.h, 0.0), false) }
+    } else if window_box(s.kind) {
+        if !(v.width is .Fixed(_)) {
+            content = window_child_w(cells, v.first, s.kind is .Row(_), ui.nonneg_f32(s.box.gap)) + pad_x(pad)
+        }
+    } else { cells[i].h = bound(s.box, fixed_content(s.box.h, 0.0), false) }
+    cells[i].natural_w = bound(s.box, fixed_content(v.width, content), true)
+}
+
+priv fn window_grow_w(t: Template, probe: WindowProbe, mut cells: Vec<WindowMeasureCell>, i: u64,
+    revision: u64) needs { ui.WindowHost } {
+    let s = t.nodes[i]
+    let v = cells[i]
+    let px = pad_x(v.pad)
+    let room = ui.nonneg_f32(v.assigned_w - px)
+    let (_, hi) = effective_bounds_axis(s.box, true)
+    let wide = !(v.width is .Fixed(_)) && v.natural_w < ui.MAX_LAYOUT_F32
+        && !(hi > 0.0 && v.natural_w >= hi) && v.assigned_w >= v.natural_w
+    if s.kind is .Text {
+        if !(s.box.h is .Fixed(_)) && !v.trim && !wide && room < v.line {
+            let ink = window_label(s, t, probe, v, .Some(room), revision)
+            cells[i].h = bound(s.box, ui.nonneg_f32(ink.h) + pad_y(v.pad), false)
+        }
+    } else if s.kind is .Row(_) {
+        window_row_width(t, mut cells, i, room, wide)
+    } else if s.kind is .Col(_) | .Stack {
+        if wide && px > 0.0 { room = more(room, window_child_w(cells, v.first, false, 0.0)) }
+        let child = v.first
+        while child != 0 {
+            let j = li(child)
+            let k = cells[j]
+            cells[j].assigned_w = bound(t.nodes[j].box, across_len(k.width, room, k.natural_w), true)
+            child = k.next
+        }
+    }
+}
+
+priv fn window_fit_h(t: Template, mut cells: Vec<WindowMeasureCell>, i: u64) {
+    let s = t.nodes[i]
+    if !window_box(s.kind) { return }
+    let h: f32 = 0.0
+    if !(s.box.h is .Fixed(_)) {
+        let col = s.kind is .Col(_)
+        let child = cells[i].first
+        let n: u64 = 0
+        while child != 0 {
+            let v = cells[li(child)]
+            h = if col { h + v.h } else { more(h, v.h) }
+            n += 1
+            child = v.next
+        }
+        if col { h += layout_gaps(ui.nonneg_f32(s.box.gap), n) }
+        h += pad_y(cells[i].pad)
+    }
+    cells[i].h = bound(s.box, fixed_content(s.box.h, h), false)
+}
+
+priv fn window_height_in(c: Catalog, probe: WindowProbe, mut cells: Vec<WindowMeasureCell>,
+    revision: u64) -> Option<f32> needs { ui.WindowHost } {
+    if !std.f32.is_finite(probe.width) || probe.width < 0.0
+        || probe.template == 0 || probe.template.to_u64() > c.templates.len() { return .None }
+    let t = c.templates[li(probe.template)]
+    let n = t.nodes.len()
+    if n == 0 || n > 0xffff_ffff || t.nodes[0].box.h is .Fill { return .None }
+    for h in t.holes {
+        if h.node == 0 || h.node.to_u64() > n || h.before_local != 0
+            || h.port is .Show | .Rows | .Scroll | .Field { return .None }
+    }
+    cells.clear()
+    if cells.cap() < n { cells.reserve(n) }
+    for _ in 0..n { cells.push(WindowMeasureCell {}) }
+    for i in 0..probe.values.len() {
+        let v = probe.values[i]
+        if v.local == 0 || v.local.to_u64() > n || !window_span(v.text, probe.bytes.len()) { return .None }
+        let j = li(v.local)
+        if cells[j].override_at != 0 { return .None }
+        cells[j].override_at = i + 1
+    }
+    // Reverse the parent links into first/next indices in declaration order.
+    for k in 0..n {
+        let i = n - 1 - k
+        let s = t.nodes[i]
+        let p = s.parent_local
+        if (i == 0 && p != 0) || (i > 0 && (p == 0 || p.to_u64() > i))
+            || s.action is .Field || !window_span(s.label, t.bytes.len()) { return .None }
+        if s.kind is .Row(align) && align == ui.Align.Baseline { return .None }
+        if !window_box(s.kind) && !(s.kind is .Text | .Button | .Spacer | .Icon | .Surface(_)) { return .None }
+        if p != 0 {
+            let j = li(p)
+            if !window_box(t.nodes[j].kind) { return .None }
+            cells[i].next = cells[j].first
+            cells[j].first = (i + 1).to_u32()
+        }
+        let token = s.style_token
+        let over = cells[i].override_at
+        if over > 0 && probe.values[over - 1].style != 0 { token = probe.values[over - 1].style }
+        let .Some(style) = window_style(c, token, probe.dark) else { return .None }
+        let b = s.box
+        let w = b.w
+        if s.viewport_width_minus is .Some(minus) {
+            if !std.f32.is_finite(minus) { return .None }
+            w = .Fixed(ui.nonneg_f32(probe.width - minus))
+        }
+        cells[i].width = w
+        cells[i].pad = if b.pad.specified { b.pad } else { style.pad }
+        cells[i].font = ui.Font { face: ui.engine.effective_face(style.font, style), ..style.font }
+        cells[i].trim = style.text_trim == ui.TextTrim.Cap
+    }
+    let root = t.nodes[0].box
+    if root.h is .Fixed(h) { return .Some(bound(root, h, false)) }
+    for k in 0..n { window_fit_w(t, probe, mut cells, n - 1 - k, revision) }
+    cells[0].assigned_w = bound(root, across_len(cells[0].width, probe.width, cells[0].natural_w), true)
+    for i in 0..n { window_grow_w(t, probe, mut cells, i, revision) }
+    for k in 0..n { window_fit_h(t, mut cells, n - 1 - k) }
+    .Some(cells[0].h)
+}
+
+/// Exact outer height for a one-root template in an independent scroll row.
+/// Width is both the incoming cross-axis room and the basis for any
+/// `viewport_width_minus` specs. No record, declaration or text copies.
+pub fn window_height(c: Catalog, probe: WindowProbe) -> Option<f32> needs { ui.WindowHost } {
+    let cells: Vec<WindowMeasureCell> = []
+    window_height_in(c, probe, mut cells, probe.font_revision)
+}
+
+@derive(Copy)
+priv struct WindowHeightEntry {
+    revision: u64
+    font_revision: u64
+    host: u64
+    template: u32
+    width: f32
+    dark: bool
+    height: Option<f32>
+}
+
+/// One current signature per key. Use a separate instance per run and reset
+/// it when replacing the catalog; revisions must describe the whole row.
+pub struct WindowHeights {
+    priv entries: Map<u64, WindowHeightEntry> = Map.new<u64, WindowHeightEntry>()
+    priv scratch: Vec<WindowMeasureCell> = []
+}
+
+pub fn WindowHeights.new() -> WindowHeights { WindowHeights {} }
+
+/// Count stored keys, including cached refusals. The host owns retention;
+/// retiring a physical seat does not implicitly discard its measurement.
+pub fn WindowHeights.len(cache: WindowHeights) -> u64 { cache.entries.len() }
+
+pub fn WindowHeights.forget(mut cache: WindowHeights, key: u64) {
+    let _ = cache.entries.remove(key)
+}
+
+// A color-only theme maps to the same probe.dark geometry variant at the
+// app. Keep the same signature for lookup, measurement and refusals.
+priv fn window_cached(cache: WindowHeights, probe: WindowProbe, key: u64, revision: u64,
+    font_revision: u64) -> Option<WindowHeightEntry> {
+    if cache.entries.get_cloned(key) is .Some(hit) && hit.revision == revision
+        && hit.host == probe.host && hit.font_revision == font_revision && hit.template == probe.template
+        && hit.width == probe.width && hit.dark == probe.dark { return .Some(hit) }
+    .None
+}
+
+pub fn WindowHeights.lookup(cache: WindowHeights, probe: WindowProbe, key: u64,
+    revision: u64, font_revision: u64) -> Option<f32> {
+    if window_cached(cache, probe, key, revision, font_revision) is .Some(hit) { hit.height } else { .None }
+}
+
+/// Monospace byte estimate, not a text probe or a measured row. Divide in
+/// f64 before flooring; form ceil(bytes/columns) without overflowing u64.
+pub fn window_estimate(bytes: u64, width: f32, advance: f32, line_height: f32, minimum: f32) -> Option<f32> {
+    if !std.f32.is_finite(width) || width < 0.0 || !std.f32.is_finite(advance) || advance <= 0.0
+        || !std.f32.is_finite(line_height) || line_height <= 0.0
+        || !std.f32.is_finite(minimum) || minimum < 0.0 { return .None }
+    let ratio = width.to_f64() / advance.to_f64()
+    let columns = if ratio < 1.0 { 1u64 } else if ratio >= 18446744073709551616.0 { 0xffff_ffff_ffff_ffffu64 }
+        else { ratio.to_u64() }
+    let lines = if bytes == 0 { 0u64 } else { 1 + (bytes - 1) / columns }
+    let height = lines.to_f32() * line_height
+    if !std.f32.is_finite(height) { return .None }
+    .Some(std.num.max(minimum, height))
+}
+
+pub fn WindowHeights.measure(mut cache: WindowHeights, c: Catalog, probe: WindowProbe, key: u64,
+    revision: u64, font_revision: u64, mut counts: WindowCounts) -> Option<f32> needs { ui.WindowHost } {
+    if window_cached(cache, probe, key, revision, font_revision) is .Some(hit) { return hit.height }
+    counts.probes += 1
+    let height = window_height_in(c, probe, mut cache.scratch, font_revision)
+    cache.entries.insert(key, WindowHeightEntry {
+        revision, font_revision, host: probe.host, template: probe.template, width: probe.width, dark: probe.dark, height
+    })
+    height
+}

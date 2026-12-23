@@ -1,0 +1,547 @@
+/// Logical rows only. Rotations and moves keep slot identity; residency owns
+/// the separate physical instances, nodes and lifetimes.
+namespace clots
+
+@derive(Copy)
+priv struct WindowIndexNode {
+    row: WindowRow = WindowRow { key: 0, data: 0, owner: 0, revision: 0, height: 0.0 }
+    birth: u64 = 0
+    sum: RowSum = RowSum {}
+    units: i64 = 0
+    unknown: u32 = 0
+    parent: u32 = 0
+    left: u32 = 0
+    right: u32 = 0
+    count: u32 = 0
+    level: u32 = 0
+}
+
+pub struct WindowRun {
+    priv root: u32 = 0
+    priv nodes: Vec<WindowIndexNode> = []
+    priv free: Vec<u32> = []
+    priv by_key: Map<u64, u32> = Map.new<u64, u32>()
+    // Compact keys take a direct slot. Outliers (including keys added by
+    // sparse edits) remain in by_key, never growing this table to max(key).
+    priv slots: Vec<u32> = []
+    priv birth_seq: u64 = 0
+    priv residents: Vec<WindowResident> = []
+    priv resident_index: Map<u64, u64> = Map.new<u64, u64>()
+    priv resident_uniform: bool = false
+}
+
+pub fn WindowRun.new() -> WindowRun { WindowRun {} }
+
+priv fn window_ix(slot: u32) -> u64 { slot.to_u64() - 1u64 }
+
+priv fn window_index_node(run: WindowRun, slot: u32) -> WindowIndexNode {
+    if slot == 0 { return WindowIndexNode {} }
+    run.nodes[window_ix(slot)]
+}
+
+priv fn window_index_count(run: WindowRun, slot: u32) -> u32 {
+    if slot == 0 { return 0u32 }
+    run.nodes[window_ix(slot)].count
+}
+
+priv fn window_index_sum(run: WindowRun, slot: u32) -> RowSum {
+    if slot == 0 { return RowSum {} }
+    run.nodes[window_ix(slot)].sum
+}
+
+priv fn window_index_level(run: WindowRun, slot: u32) -> u32 {
+    if slot == 0 { return 0u32 }
+    run.nodes[window_ix(slot)].level
+}
+
+priv fn window_index_slot(run: WindowRun, key: u64) -> u32 {
+    if key < run.slots.len() { return run.slots[key] }
+    run.by_key.get_cloned(key) ?? 0u32
+}
+
+/// Incidence distinguishes a surviving owner from a deleted or replaced row
+/// with the same key, including changes while its old seat is still resident.
+priv fn window_birth(run: WindowRun, key: u64) -> u64 {
+    let slot = window_index_slot(run, key)
+    if slot == 0 { return 0u64 }
+    run.nodes[window_ix(slot)].birth
+}
+
+priv fn window_index_parent(mut run: WindowRun, slot: u32, parent: u32) {
+    if slot != 0 { run.nodes[window_ix(slot)].parent = parent }
+}
+
+priv fn window_index_replace(mut run: WindowRun, parent: u32, old: u32, next: u32) {
+    if parent == 0 {
+        run.root = next
+    } else if run.nodes[window_ix(parent)].left == old {
+        run.nodes[window_ix(parent)].left = next
+    } else {
+        run.nodes[window_ix(parent)].right = next
+    }
+}
+
+priv fn window_index_refresh(mut run: WindowRun, slot: u32) -> (WindowIndexNode, WindowIndexNode, WindowIndexNode) {
+    let node = window_index_node(run, slot)
+    let left = window_index_node(run, node.left)
+    let right = window_index_node(run, node.right)
+    node.level = 1u32 + if left.level > right.level { left.level } else { right.level }
+    node.count = left.count + 1u32 + right.count
+    node.sum = row_sum_height(row_sum_add(left.sum, right.sum), node.row.height)
+    node.units = window_unit_sum(left.units, right.units, node.row.height)
+    node.unknown = left.unknown + right.unknown + window_unknown(node.row)
+    run.nodes[window_ix(slot)] = node
+    (node, left, right)
+}
+
+priv fn window_index_rotate(mut run: WindowRun, slot: u32, leftward: bool) {
+    let lower = window_index_node(run, slot)
+    let above = if leftward { lower.right } else { lower.left }
+    let upper = window_index_node(run, above)
+    let middle = if leftward { upper.left } else { upper.right }
+    window_index_replace(mut run, lower.parent, slot, above)
+    window_index_parent(mut run, middle, slot)
+    upper.parent = lower.parent
+    lower.parent = above
+    if leftward {
+        lower.right = middle
+        upper.left = slot
+    } else {
+        lower.left = middle
+        upper.right = slot
+    }
+    run.nodes[window_ix(slot)] = lower
+    run.nodes[window_ix(above)] = upper
+    let _ = window_index_refresh(mut run, slot)
+    let _ = window_index_refresh(mut run, above)
+}
+
+priv fn window_index_repair(mut run: WindowRun, start: u32) {
+    let slot = start
+    while slot != 0 {
+        let (node, left, right) = window_index_refresh(mut run, slot)
+        if left.level > right.level + 1u32 {
+            if window_index_level(run, left.left) < window_index_level(run, left.right) {
+                window_index_rotate(mut run, node.left, true)
+            }
+            window_index_rotate(mut run, slot, false)
+        } else if right.level > left.level + 1u32 {
+            if window_index_level(run, right.right) < window_index_level(run, right.left) {
+                window_index_rotate(mut run, node.right, false)
+            }
+            window_index_rotate(mut run, slot, true)
+        }
+        slot = node.parent
+    }
+}
+
+// Attach in the gap at `rank`. The slot is either a detached slot (move), a
+// recycled slot (insert), or one past the previous end of the storage.
+priv fn window_index_link(mut run: WindowRun, slot: u32, rank: u64, row: WindowRow, birth: u64) {
+    let at = rank
+    let child = run.root
+    let parent = 0u32
+    let on_left = false
+    while child != 0 {
+        let node = window_index_node(run, child)
+        parent = child
+        let count = window_index_count(run, node.left).to_u64()
+        on_left = at <= count
+        if on_left { child = node.left }
+        else {
+            at -= count + 1u64
+            child = node.right
+        }
+    }
+    let leaf = WindowIndexNode { row, birth, parent, count: 1u32, level: 1u32,
+        sum: row_sum_height(RowSum {}, row.height), units: ui.engine.height_units(row.height),
+        unknown: window_unknown(row) }
+    if window_ix(slot) == run.nodes.len() { run.nodes.push(leaf) }
+    else { run.nodes[window_ix(slot)] = leaf }
+    if parent == 0 { run.root = slot }
+    else if on_left { run.nodes[window_ix(parent)].left = slot }
+    else { run.nodes[window_ix(parent)].right = slot }
+    window_index_repair(mut run, parent)
+}
+
+priv fn window_index_unlink(mut run: WindowRun, slot: u32) {
+    let node = window_index_node(run, slot)
+    let fix = node.parent
+    if node.left == 0 || node.right == 0 {
+        let replacement = if node.left == 0 { node.right } else { node.left }
+        window_index_replace(mut run, node.parent, slot, replacement)
+        window_index_parent(mut run, replacement, node.parent)
+    } else {
+        // Transplant the actual successor so neither key changes slots.
+        let successor = node.right
+        let next = window_index_node(run, successor)
+        while next.left != 0 {
+            successor = next.left
+            next = window_index_node(run, successor)
+        }
+        fix = successor
+        if next.parent != slot {
+            fix = next.parent
+            window_index_replace(mut run, next.parent, successor, next.right)
+            window_index_parent(mut run, next.right, next.parent)
+            next.right = node.right
+            window_index_parent(mut run, node.right, successor)
+        }
+        next.left = node.left
+        window_index_parent(mut run, node.left, successor)
+        next.parent = node.parent
+        window_index_replace(mut run, node.parent, slot, successor)
+        run.nodes[window_ix(successor)] = next
+    }
+    window_index_repair(mut run, fix)
+}
+
+pub fn WindowRun.len(run: WindowRun) -> u64 { window_index_count(run, run.root).to_u64() }
+pub fn WindowRun.extent(run: WindowRun) -> f32 { row_sum_round(window_index_sum(run, run.root)) }
+pub fn WindowRun.units(run: WindowRun) -> i64 { window_index_node(run, run.root).units }
+pub fn WindowRun.unknown(run: WindowRun) -> u64 { window_index_node(run, run.root).unknown.to_u64() }
+
+priv fn window_unknown(row: WindowRow) -> u32 { if row.estimated { 1u32 } else { 0u32 } }
+
+/// A stock-quantized prefix, saturated at I64_MAX. The end rank names
+/// the total; an out-of-bounds rank has no prefix.
+pub fn WindowRun.top_units(run: WindowRun, rank: u64) -> i64 {
+    let n = run.len()
+    if rank >= n { return if rank == n { run.units() } else { -1i64 } }
+    let at = rank
+    let slot = run.root
+    let prefix = 0i64
+    while slot != 0 {
+        let node = window_index_node(run, slot)
+        let left = window_index_node(run, node.left)
+        let count = left.count.to_u64()
+        if at < count { slot = node.left }
+        else {
+            if at == count { return window_unit_add(prefix, left.units) }
+            at -= count + 1u64
+            prefix = window_unit_sum(prefix, left.units, node.row.height)
+            slot = node.right
+        }
+    }
+    -1i64
+}
+
+pub fn WindowRun.at(run: WindowRun, rank: u64) -> Option<WindowPoint> {
+    if rank >= run.len() { return .None }
+    let at = rank
+    let slot = run.root
+    let prefix = RowSum {}
+    let units = 0i64
+    while slot != 0 {
+        let node = window_index_node(run, slot)
+        let left = window_index_node(run, node.left)
+        let count = left.count.to_u64()
+        if at < count { slot = node.left }
+        else {
+            let top = row_sum_add(prefix, left.sum)
+            if at == count { return .Some(WindowPoint { row: node.row, rank, top: row_sum_round(top),
+                top_units: window_unit_add(units, left.units) }) }
+            at -= count + 1u64
+            prefix = row_sum_height(top, node.row.height)
+            units = window_unit_sum(units, left.units, node.row.height)
+            slot = node.right
+        }
+    }
+    .None
+}
+
+pub fn WindowRun.find(run: WindowRun, key: u64) -> Option<WindowPoint> {
+    let slot = window_index_slot(run, key)
+    if slot == 0 { return .None }
+    let node = window_index_node(run, slot)
+    let left = window_index_node(run, node.left)
+    let rank = left.count.to_u64()
+    let top = left.sum
+    let top_units = left.units
+    let parent = node.parent
+    while parent != 0 {
+        let ancestor = window_index_node(run, parent)
+        if ancestor.right == slot {
+            let before = window_index_node(run, ancestor.left)
+            rank += before.count.to_u64() + 1u64
+            top = row_sum_height(row_sum_add(top, before.sum), ancestor.row.height)
+            top_units = window_unit_sum(top_units, before.units, ancestor.row.height)
+        }
+        slot = parent
+        parent = ancestor.parent
+    }
+    .Some(WindowPoint { row: node.row, rank, top: row_sum_round(top), top_units })
+}
+
+pub fn WindowRun.seek(run: WindowRun, y: f32) -> Option<WindowPoint> {
+    if !std.f32.is_finite(y) || y < 0.0 || y >= run.extent() { return .None }
+    let slot = run.root
+    let rank = 0u64
+    let prefix = RowSum {}
+    let units = 0i64
+    while slot != 0 {
+        let node = window_index_node(run, slot)
+        let left = window_index_node(run, node.left)
+        let top = row_sum_add(prefix, left.sum)
+        let start = row_sum_round(top)
+        if y < start { slot = node.left }
+        else {
+            let end = row_sum_height(top, node.row.height)
+            rank += left.count.to_u64()
+            if y < row_sum_round(end) { return .Some(WindowPoint { row: node.row, rank, top: start,
+                top_units: window_unit_add(units, left.units) }) }
+            rank += 1u64
+            prefix = end
+            units = window_unit_sum(units, left.units, node.row.height)
+            slot = node.right
+        }
+    }
+    .None
+}
+
+priv fn window_index_valid(row: WindowRow) -> bool {
+    row.key != 0 && std.f32.is_finite(row.height) && row.height >= 0.0
+}
+
+pub fn WindowRun.insert(mut run: WindowRun, rank: u64, row: WindowRow) -> bool {
+    if !window_index_valid(row) || rank > run.len() || window_index_slot(run, row.key) != 0
+        || run.birth_seq == std.u64.MAX { return false }
+    if run.free.is_empty() && run.nodes.len() >= std.u32.MAX.to_u64() { return false }
+    let slot = run.free.try_pop() ?? (run.nodes.len() + 1u64).to_u32()
+    run.birth_seq += 1u64
+    let birth = run.birth_seq
+    window_index_link(mut run, slot, rank, row, birth)
+    if row.key < run.slots.len() { run.slots[row.key] = slot }
+    else { run.by_key.insert(row.key, slot) }
+    true
+}
+
+pub fn WindowRun.remove(mut run: WindowRun, key: u64) -> bool {
+    let slot = window_index_slot(run, key)
+    if slot == 0 { return false }
+    window_index_unlink(mut run, slot)
+    if key < run.slots.len() { run.slots[key] = 0 }
+    else { let _ = run.by_key.remove(key) }
+    run.free.push(slot)
+    true
+}
+
+pub fn WindowRun.move_to(mut run: WindowRun, key: u64, rank: u64) -> bool {
+    let slot = window_index_slot(run, key)
+    if slot == 0 || rank >= run.len() { return false }
+    let node = window_index_node(run, slot)
+    window_index_unlink(mut run, slot)
+    // Removal leaves exactly `len - 1` rows. No adjustment: `rank`
+    // already names the final insertion gap, including append.
+    window_index_link(mut run, slot, rank, node.row, node.birth)
+    true
+}
+
+pub fn WindowRun.update(mut run: WindowRun, row: WindowRow) -> bool {
+    if !window_index_valid(row) { return false }
+    let slot = window_index_slot(run, row.key)
+    if slot == 0 { return false }
+    let i = window_ix(slot)
+    let old = run.nodes[i].row
+    if old.owner != row.owner {
+        if run.birth_seq == std.u64.MAX { return false }
+        run.birth_seq += 1u64
+        run.nodes[i].birth = run.birth_seq
+    }
+    run.nodes[i].row = row
+    if old.height != row.height || old.estimated != row.estimated {
+        let at = slot
+        while at != 0 {
+            let node = window_index_node(run, at)
+            let a = window_index_node(run, node.left)
+            let b = window_index_node(run, node.right)
+            if old.height != row.height {
+                run.nodes[window_ix(at)].sum = row_sum_height(row_sum_add(a.sum, b.sum), node.row.height)
+                run.nodes[window_ix(at)].units = window_unit_sum(a.units, b.units, node.row.height)
+            }
+            run.nodes[window_ix(at)].unknown = a.unknown + b.unknown + window_unknown(node.row)
+            at = node.parent
+        }
+    }
+    true
+}
+
+/// A VList resize pass retains its anchor rank even if a row before it
+/// shrinks to zero and makes several ranks share the same prefix.
+@derive(Copy)
+pub struct WindowCursor { rank: u64 = 0, within: i64 = 0 }
+
+/// Interpret a clamped scroll offset using stock's leading-edge seek.
+pub fn WindowRun.cursor(run: WindowRun, offset: i64) -> WindowCursor {
+    if run.len() == 0 { return WindowCursor {} }
+    let y = std.num.max(0i64, offset)
+    let rank = std.num.min(window_unit_seek(run, y, false), run.len() - 1)
+    WindowCursor { rank, within: y - run.top_units(rank) }
+}
+
+/// Convenience for a single resize starting from a canonical offset.
+/// Keep a cursor across a pass when zero-height rows can share a prefix.
+pub fn WindowRun.learn(mut run: WindowRun, key: u64, height: f32, offset: i64, view: i64) -> Option<i64> {
+    if offset < 0 || view < 0 { return .None }
+    let y = std.num.min(offset, std.num.max(0i64, run.units() - view))
+    let cursor = run.cursor(y)
+    run.learn_at(key, height, mut cursor, view)
+}
+
+/// Match stock resize: hold the prior anchor, and re-seek only if its
+/// own advance shrinks past `within` or the resulting offset is clamped.
+/// Use the cursor only within one pass, with no structural edits.
+pub fn WindowRun.learn_at(mut run: WindowRun, key: u64, height: f32, mut cursor: WindowCursor, view: i64)
+    -> Option<i64> {
+    if !std.f32.is_finite(height) || height < 0.0 || view < 0 || cursor.within < 0 { return .None }
+    let slot = window_index_slot(run, key)
+    if slot == 0 { return .None }
+    let .Some(anchor) = run.at(cursor.rank) else { return .None }
+    let row = window_index_node(run, slot).row
+    let old_units = ui.engine.height_units(row.height)
+    let measured = ui.engine.height_units(height)
+    row.height = ui.engine.points(measured)
+    row.estimated = false
+    if !run.update(row) { return .None }
+    let top = if measured == old_units { anchor.top_units } else { run.top_units(cursor.rank) }
+    let next = window_unit_add(top, cursor.within)
+    if measured == old_units { return .Some(next) }
+    let clamped = std.num.min(next, std.num.max(0i64, run.units() - view))
+    if next != clamped || (key == anchor.row.key && cursor.within >= measured) {
+        cursor = run.cursor(clamped)
+    }
+    .Some(clamped)
+}
+
+pub fn WindowRun.clear(mut run: WindowRun) {
+    run.root = 0u32
+    run.nodes.clear()
+    run.free.clear()
+    run.by_key.clear()
+    run.slots.clear()
+    // Keep the birth counter and both resident columns. Reconciliation
+    // must still retire the old seats even if the same keys are reinserted.
+}
+
+priv fn window_index_build(mut nodes: Vec<WindowIndexNode>, at: u64, len: u64, parent: u32)
+    -> (u32, u32, RowSum) {
+    if len == 0 { return (0u32, 0u32, RowSum {}) }
+    let left_len = len / 2
+    let mid = at + left_len
+    let id = (mid + 1).to_u32()
+    let (left, left_level, left_sum) = window_index_build(mut nodes, at, left_len, id)
+    let (right, right_level, right_sum) = window_index_build(mut nodes, mid + 1, len - left_len - 1, id)
+    let node = nodes[mid]
+    node.parent = parent
+    node.left = left
+    node.right = right
+    node.count = len.to_u32()
+    node.level = 1 + std.num.max(left_level, right_level)
+    node.sum = row_sum_height(row_sum_add(left_sum, right_sum), node.row.height)
+    let a: i64 = if left == 0 { 0 } else { nodes[window_ix(left)].units }
+    let b: i64 = if right == 0 { 0 } else { nodes[window_ix(right)].units }
+    node.units = window_unit_sum(a, b, node.row.height)
+    let au: u32 = if left == 0 { 0 } else { nodes[window_ix(left)].unknown }
+    let bu: u32 = if right == 0 { 0 } else { nodes[window_ix(right)].unknown }
+    node.unknown = au + bu + window_unknown(node.row)
+    nodes[mid] = node
+    (id, node.level, node.sum)
+}
+
+// Produce the same balanced tree in postorder, writing each node just
+// once. A nonnegative advance in exact 1/64 pt units contributes bits
+// starting at 149 - 6 = 143 in RowSum. Validation bounds each advance
+// to 31 bits; even u32.MAX rows cannot overflow the signed sum.
+priv fn window_build_units(mut nodes: Vec<WindowIndexNode>, rows: Vec<WindowRow>,
+    births: Vec<u64>, mut slots: Vec<u32>, at: u64, len: u64, parent: u32) -> u32 {
+    let id = (nodes.len() + len).to_u32()
+    let mid = at + len / 2
+    let row = rows[mid]
+    let node = WindowIndexNode { row, birth: births[mid], parent, count: len.to_u32(), level: 1,
+        units: (row.height * 64.0).to_i64(), unknown: window_unknown(row) }
+    if len > 1 {
+        node.left = window_build_units(mut nodes, rows, births, mut slots, at, len / 2, id)
+        let left = window_ix(node.left)
+        node.level += nodes[left].level
+        node.units += nodes[left].units
+        node.unknown += nodes[left].unknown
+        if len > 2 {
+            node.right = window_build_units(mut nodes, rows, births, mut slots, mid + 1, len - len / 2 - 1, id)
+            let right = window_ix(node.right)
+            node.units += nodes[right].units
+            node.unknown += nodes[right].unknown
+        }
+    }
+    node.sum.words[2] = node.units.to_u64() << 15u64
+    node.sum.words[3] = node.units.to_u64() >> 49u64
+    slots[row.key] = id
+    nodes.push(node)
+    id
+}
+
+/// Replace the complete logical sequence on a cold mount or a dense edit.
+/// Builds a balanced index from final order in linear work (expected for
+/// the key lookups), with no per-row AVL insertion. A surviving key and
+/// owner keep their birth regardless of rank; the old resident set remains
+/// available to reconcile physical leases against the new logical set.
+/// Invalid input leaves both run and resident state unchanged.
+pub fn WindowRun.replace(mut run: WindowRun, rows: Vec<WindowRow>) -> bool {
+    let len = rows.len()
+    if len > std.u32.MAX.to_u64() { return false }
+    if len == 0 { run.clear(); return true }
+    // Validate before reusing node storage. Non-lattice ListAt heights,
+    // unbounded advances and sparse identities use the general builder.
+    let slots = Vec.filled(4 * len + 1, 0u32)
+    let births = Vec.with_capacity<u64>(len)
+    let next = run.birth_seq
+    for row in rows {
+        if !window_index_valid(row) { return false }
+        let scaled = row.height * 64.0
+        if row.key >= slots.len() || scaled >= 2147483648.0 || scaled.to_i64().to_f32() != scaled { break }
+        if slots[row.key] != 0 { return false }
+        slots[row.key] = 1
+        let old = window_index_slot(run, row.key)
+        if old != 0 && run.nodes[window_ix(old)].row.owner == row.owner {
+            births.push(run.nodes[window_ix(old)].birth)
+        } else {
+            if next == std.u64.MAX { return false }
+            next += 1
+            births.push(next)
+        }
+    }
+    if births.len() == len {
+        if run.nodes.len() == 0 { run.nodes = Vec.with_capacity<WindowIndexNode>(len) }
+        else { run.nodes.clear() }
+        let root = window_build_units(mut run.nodes, rows, births, mut slots, 0, len, 0)
+        run.root = root
+        run.slots = move slots
+        run.by_key.clear()
+        run.free.clear()
+        run.birth_seq = next
+        return true
+    }
+    let nodes = Vec.with_capacity<WindowIndexNode>(len)
+    let index = Map.with_capacity<u64, u32>(len)
+    let last_birth = run.birth_seq
+    for row in rows {
+        if !window_index_valid(row) || index.get_cloned(row.key) is .Some(_) { return false }
+        let slot = window_index_slot(run, row.key)
+        let prior = window_index_node(run, slot)
+        let birth = prior.birth
+        if slot == 0 || prior.row.owner != row.owner {
+            if last_birth == std.u64.MAX { return false }
+            last_birth += 1
+            birth = last_birth
+        }
+        nodes.push(WindowIndexNode { row, birth })
+        index.insert(row.key, nodes.len().to_u32())
+    }
+    let (root, _, _) = window_index_build(mut nodes, 0, len, 0)
+    run.root = root
+    run.nodes = move nodes
+    run.by_key = move index
+    run.slots = []
+    run.free.clear()
+    run.birth_seq = last_birth
+    true
+}

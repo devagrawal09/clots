@@ -1,0 +1,105 @@
+namespace clots
+
+// Per-turn plan for newly attached, fixed, flat rows. One measured row
+// provides the local boxes; each occurrence still needs its own handles,
+// public boxes and movement notification. Never cache across constraints.
+fn layout_sample_line(mut l: Layout, r: Records, i: u64) {
+    if !(l.cells[i].height is .Fixed(_)) || !(l.cells[i].width is .Fixed(_)) || r.nodes[i].order != 0 { return }
+    if !l.cells[i].fixed_line {
+        if r.nodes[i].first.slot != 0 || !(r.nodes[i].kind is .Col(_)) { return }
+        layout_fit_h(mut l, r, i)
+    }
+    let t = r.instances[li(r.nodes[i].instance.slot)].template
+    if t == 0 || t.to_u64() > l.samples.len() { return }
+    let s = r.nodes[i].first.slot
+    while s != 0 {
+        let j = li(s)
+        if !(l.cells[j].height is .Fixed(_)) || r.nodes[j].action is .Field { return }
+        s = r.nodes[j].next.slot
+    }
+    l.samples[li(t)] = r.nodes[i].id.slot
+}
+
+priv fn layout_same_box(r: Records, a: u64, b: u64) -> bool {
+    let x = r.nodes[a].box
+    let y = r.nodes[b].box
+    r.nodes[a].kind == r.nodes[b].kind && r.nodes[a].viewport_width_minus == r.nodes[b].viewport_width_minus
+        && x.w == y.w && x.h == y.h && x.pad == y.pad && x.gap == y.gap && x.justify == y.justify
+        && x.min_w == y.min_w && x.min_h == y.min_h && x.max_w == y.max_w && x.max_h == y.max_h
+}
+
+priv fn layout_same_label(l: Layout, r: Records, a: u64, b: u64) -> bool {
+    let x = r.nodes[a].text
+    let y = r.nodes[b].text
+    if x == y { return true }
+    if y.slot != 0 && (y.slot.to_u64() > r.strings.len() || r.strings[li(y.slot)].id != y) { return false }
+    if r.nodes[a].kind is .Text && l.cells[a].skip_ink {
+        // Even skipped ink remembers multiline input for assigned baselines.
+        if l.cells[a].trim { return true }
+        let multi_x = x.slot != 0 && r.strings[li(x.slot)].bytes.contains(10u8)
+        let multi_y = y.slot != 0 && r.strings[li(y.slot)].bytes.contains(10u8)
+        return multi_x == multi_y
+    }
+    x.slot != 0 && y.slot != 0 && std.bytes.eq(r.strings[li(x.slot)].bytes.view_of(), r.strings[li(y.slot)].bytes.view_of())
+}
+
+fn layout_share_line(mut l: Layout, r: Records, c: Catalog, i: u64) -> bool {
+    let t = r.instances[li(r.nodes[i].instance.slot)].template
+    if t == 0 || t.to_u64() > l.samples.len() { return false }
+    let slot = l.samples[li(t)]
+    if slot == 0 { return false }
+    let a = li(slot)
+    if r.nodes[i].parent != r.nodes[a].parent || r.nodes[i].order != 0
+        || r.instances[li(r.nodes[i].instance.slot)].range != r.instances[li(r.nodes[a].instance.slot)].range
+        || !layout_same_box(r, a, i)
+        || !prepare_cell(mut l, r, c, i) || l.cells[i].pad != l.cells[a].pad { return false }
+    let x = r.nodes[a].first.slot
+    let y = r.nodes[i].first.slot
+    while x != 0 && y != 0 {
+        let j = li(x)
+        let k = li(y)
+        if r.nodes[k].parent != r.nodes[i].id || r.nodes[k].first.slot != 0 || r.nodes[k].order != 0
+            || l.boxes[k].id == r.nodes[k].id || r.nodes[k].action is .Field
+            || r.nodes[j].style_token != r.nodes[k].style_token || !layout_same_box(r, j, k)
+            || !layout_same_label(l, r, j, k) { return false }
+        x = r.nodes[j].next.slot
+        y = r.nodes[k].next.slot
+    }
+    if x != y { return false }
+    l.cells[i].fresh = true
+    l.cells[i].fixed_line = true
+    l.cells[i].sample = slot
+    l.cells[a].copies += 1
+    l.boxes[i].natural = l.boxes[a].natural
+    l.boxes[i].baseline = l.boxes[a].baseline
+    true
+}
+
+fn layout_publish_line(mut l: Layout, r: Records, i: u64) -> bool {
+    let a = li(l.cells[i].sample)
+    // A simultaneous redistribution can change traversal order or origin.
+    // In that case reuse just the measurements; place this line normally.
+    let ready = !l.cells[a].fresh && l.cells[a].target == l.cells[i].target
+    let x = r.nodes[a].first.slot
+    let y = r.nodes[i].first.slot
+    while x != 0 {
+        let j = li(x)
+        let k = li(y)
+        l.cells[k] = l.cells[j]
+        l.boxes[k] = l.boxes[j]
+        if ready {
+            l.boxes[k].id = r.nodes[k].id
+            l.moved.push(r.nodes[k].id)
+            l.shared_boxes += 1
+        } else { l.cells[k].fresh = true }
+        x = r.nodes[j].next.slot
+        y = r.nodes[k].next.slot
+    }
+    if ready {
+        l.cells[i].within = l.cells[a].within
+        l.cells[i].assigned_base = l.cells[a].assigned_base
+        l.shared_rows += 1
+        l.shared_boxes += 1
+    }
+    ready
+}

@@ -1,0 +1,212 @@
+/// A WindowFrame reaches Records only with a finished, validated tape.
+/// Ordinary tapes have no frame.
+namespace clots
+
+priv fn window_nonnegative(value: f32) -> bool { std.f32.is_finite(value) && value >= 0.0 }
+
+// Prefix and extent are rounded once from exact sums, and the two rounded
+// numbers need not add up when a caller observes them. Validate against the
+// half-ulp bounds of their represented intervals instead of adding f32s.
+priv fn window_round_lower(value: f32) -> f64 {
+    if value == 0.0 { return 0.0 }
+    (std.f32.from_bits(value.to_bits() - 1).to_f64() + value.to_f64()) * 0.5
+}
+
+priv fn window_round_upper(value: f32) -> f64 {
+    if value == 0.0 { return std.f32.from_bits(1).to_f64() * 0.5 }
+    if value.to_bits() == 0x7f7f_ffffu32 {
+        let prior = std.f32.from_bits(value.to_bits() - 1).to_f64()
+        return value.to_f64() + (value.to_f64() - prior) * 0.5
+    }
+    (std.f32.from_bits(value.to_bits() + 1).to_f64() + value.to_f64()) * 0.5
+}
+
+priv fn window_preview_count(r: Records, p: RecordPreview, range: Hole) -> u64 {
+    let order = record_order(r, range)
+    let count = if order == 0 { 0u64 } else { r.orders[order.to_u64() - 1].count }
+    let i = p.row_work_index.get_cloned(preview_address(range)) ?? 0u64
+    if i != 0 && p.row_work[i - 1].range == range {
+        let edits = p.row_work[i - 1]
+        return count + edits.inserted - edits.removed
+    }
+    count
+}
+
+priv fn window_validate_lists(r: Records, p: RecordPreview, c: Catalog, frame: WindowFrame) -> bool {
+    if frame.lists.is_empty() { return true }
+    let seen = Map.new<u64, bool>()
+    for item in frame.lists {
+        let .Some(spec) = preview_lookup(p, r, c, item.hole) else { return false }
+        if !(spec.port is .Rows) { return false }
+        let addr = preview_address(item.hole)
+        if seen.get_cloned(addr) is .Some(_) { return false }
+        seen.insert(addr, true)
+        if item.sticky {
+            for range in frame.ranges { if range.hole == item.hole { return false } }
+        }
+    }
+    true
+}
+
+priv fn window_validate_frame(r: Records, p: RecordPreview, c: Catalog, tape: Tape) -> bool {
+    let frame = tape.window
+    if !window_validate_lists(r, p, c, frame) { return false }
+    let counts = frame.counts
+    if counts.unknown > counts.logical { return false }
+    // These columns are optional; when they are supplied, they must partition the declared ranges.
+    if counts.uniform_runs != 0 || counts.indexed_runs != 0 {
+        if counts.uniform_runs > frame.ranges.len()
+            || counts.indexed_runs != frame.ranges.len() - counts.uniform_runs { return false }
+    }
+    if frame.ranges.is_empty() && frame.seats.is_empty() && r.window.ranges.is_empty() {
+        return counts.logical == 0 && counts.resident == 0 && counts.pinned == 0
+            && counts.entered == 0 && counts.left == 0 && counts.probes == 0
+            && counts.corrections == 0 && counts.passes == 0
+    }
+    let ranges = Map.new<u64, bool>()
+    let parent_contents = Map.new<u64, f32>()
+    let parent_offsets = Map.new<u64, i64>()
+    let at = 0u64
+    let logical = 0u64
+    let pinned = 0u64
+    let entered = 0u64
+    for range in frame.ranges {
+        if range.start != at || range.end < range.start || range.end > frame.seats.len()
+            || range.end - range.start > range.count || range.count > 0xffff_ffffu64
+            || !window_nonnegative(range.top) || !window_nonnegative(range.extent)
+            || !window_nonnegative(range.content) || range.top > range.content || range.extent > range.content
+            || window_round_lower(range.top) + window_round_lower(range.extent) > window_round_upper(range.content)
+            || range.offset_units < -1 || range.extent_units < -1
+            || (range.count == 0 && (range.extent != 0.0 || range.extent_units > 0))
+            || (range.anchor != 0 && range.anchor >= range.count) { return false }
+        let .Some(spec) = preview_lookup(p, r, c, range.hole) else { return false }
+        if !(spec.port is .Rows) || !(preview_kind(p, r, c, range.hole.instance, spec.node) is .Scroll)
+            || window_preview_count(r, p, range.hole) != range.end - range.start { return false }
+        let addr = preview_address(range.hole)
+        if ranges.get_cloned(addr) is .Some(_) { return false }
+        ranges.insert(addr, true)
+        let parent = preview_address(Hole { instance: range.hole.instance, local: spec.node })
+        if parent_contents.get_cloned(parent) is .Some(content) && content != range.content { return false }
+        parent_contents.insert(parent, range.content)
+        let vlist = range.edges is .VList
+        if vlist && range.offset_units >= 0 {
+            // The offset belongs to the common parent, not the run: it may
+            // go beyond this run's extent if siblings follow it.
+            if ui.engine.points(range.offset_units) > range.content
+                || (parent_offsets.get_cloned(parent) is .Some(off) && off != range.offset_units) { return false }
+            parent_offsets.insert(parent, range.offset_units)
+        }
+
+        let keys = Map.new<u64, bool>()
+        let ids = Map.new<u32, bool>()
+        let rank = 0u64
+        let top = 0.0f32
+        let height = 0.0f32
+        let units = -1i64
+        let range_upper = window_round_upper(range.extent)
+        for i in range.start..range.end {
+            let seat = frame.seats[i]
+            let point = seat.point
+            if point.rank >= range.count || point.row.key == 0
+                || !window_nonnegative(point.top) || !window_nonnegative(point.row.height)
+                || (point.rank == 0 && point.top != 0.0)
+                || point.top_units < -1 || (point.rank == 0 && point.top_units > 0)
+                || point.top > range.extent || point.row.height > range.extent
+                || window_round_lower(point.top) + point.row.height.to_f64() > range_upper
+                || (i > range.start && (point.rank <= rank || point.top < top
+                    || window_round_lower(top) + height.to_f64() > window_round_upper(point.top)))
+                || (vlist && point.top_units >= 0
+                    && ((units >= 0 && window_unit_sum(units, 0, height) > point.top_units)
+                    || (range.extent_units >= 0
+                        && window_unit_sum(point.top_units, 0, point.row.height) > range.extent_units)))
+                || !preview_belongs(p, r, range.hole, seat.instance)
+                || preview_at(p, r, seat.instance.slot).owner != point.row.owner
+                || keys.get_cloned(point.row.key) is .Some(_) || ids.get_cloned(seat.instance.slot) is .Some(_) { return false }
+            keys.insert(point.row.key, true)
+            ids.insert(seat.instance.slot, true)
+            rank = point.rank
+            top = point.top
+            height = point.row.height
+            units = point.top_units
+            if seat.pinned { pinned += 1 }
+            if seat.fresh { entered += 1 }
+        }
+        at = range.end
+        logical += range.count
+    }
+    // Existing window policy cannot silently drop a live range. A truly
+    // removed owner can disappear, including its still-resident descendants.
+    for old in r.window.ranges {
+        if preview_live(p, r, old.hole.instance)
+            && !(ranges.get_cloned(preview_address(old.hole)) is .Some(_)) { return false }
+    }
+    at == frame.seats.len() && logical == frame.counts.logical
+        && frame.seats.len() == frame.counts.resident && pinned == frame.counts.pinned
+        && entered == frame.counts.entered && window_validate_physical(r, tape)
+}
+
+priv fn record_window_changed(r: Records, frame: WindowFrame, i: u64) -> (bool, bool) {
+    let next = frame.ranges[i]
+    if i >= r.window.ranges.len() { return (true, true) }
+    let old = r.window.ranges[i]
+    if old.hole != next.hole || old.top != next.top || old.extent != next.extent || old.content != next.content {
+        return (true, true)
+    }
+    if old.count != next.count || old.end - old.start != next.end - next.start
+        || old.edges != next.edges || old.anchor != next.anchor
+        || (next.edges is .VList
+            && (old.offset_units != next.offset_units || old.extent_units != next.extent_units)) { return (true, false) }
+    for j in 0..(next.end - next.start) {
+        let a = r.window.seats[old.start + j]
+        let b = frame.seats[next.start + j]
+        if a.instance != b.instance || a.pinned != b.pinned || a.point.rank != b.point.rank
+            || a.point.row.key != b.point.row.key || a.point.top != b.point.top || a.point.row.height != b.point.row.height
+            || (next.edges is .VList && a.point.top_units != b.point.top_units) {
+            return (true, false)
+        }
+    }
+    (false, false)
+}
+
+priv fn record_copy_window(mut r: Records, mut changes: Changes, frame: WindowFrame) {
+    if frame.ranges.is_empty() && r.window.ranges.is_empty()
+        && frame.lists.is_empty() && r.window.lists.is_empty() { return }
+    for i in 0..frame.ranges.len() {
+        let (dirty, size) = record_window_changed(r, frame, i)
+        if dirty { record_dirty_parent(mut r, mut changes, frame.ranges[i].hole, size) }
+    }
+    // This metadata changes semantics, not layout. Compare by hole since
+    // removing an earlier list can shift all the supplied columns.
+    for i in 0..frame.lists.len() {
+        let item = frame.lists[i]
+        let same = false
+        for old in r.window.lists {
+            if old.hole == item.hole {
+                same = old.first == item.first && old.count == item.count && old.sticky == item.sticky
+                break
+            }
+        }
+        if !same { record_window_list_dirty(mut r, mut changes, item.hole) }
+    }
+    for i in 0..r.window.lists.len() {
+        let h = r.window.lists[i].hole
+        let kept = false
+        for item in frame.lists { if item.hole == h { kept = true; break } }
+        if !kept { record_window_list_dirty(mut r, mut changes, h) }
+    }
+    r.window.ranges.clear()
+    r.window.seats.clear()
+    r.window.lists.clear()
+    r.window.ranges.reserve(frame.ranges.len())
+    r.window.seats.reserve(frame.seats.len())
+    for range in frame.ranges { r.window.ranges.push(range) }
+    for seat in frame.seats { r.window.seats.push(seat) }
+    for item in frame.lists { r.window.lists.push(item) }
+    r.window.counts = frame.counts
+}
+
+priv fn record_window_list_dirty(mut r: Records, mut changes: Changes, h: Hole) {
+    if record_order(r, h) == 0 { return }
+    let parent = r.links[ii(h.instance)].ports[hi(h)].parent
+    record_mark(mut r, mut changes, parent, SEMANTICS)
+}

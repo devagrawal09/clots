@@ -1,0 +1,67 @@
+// A new keyed store has no previous survivors or exits. Build membership,
+// count and first display rows in one ordered traversal, without a merge
+// journal. changed_cell already routes later writes by key; these untracked
+// reads never create per-field scheduler subscriptions.
+priv fn first_page(mut s: State) -> bool {
+    let list = ref_id(input_list(mut s.graph))
+    let n = number(s.graph.nodes[s.graph.heap.data[list].length].value).to_u64()
+    s.high_key = n.to_i64()
+    s.index.source = .Some(list)
+    s.index.items.reserve(n)
+    let rows: Vec<Row> = Vec.with_capacity(n)
+    for i in 0..n {
+        let record = record_at(s.graph, list, i)
+        let key = record_key(s.graph, record)
+        let item = Match { key, record }
+        let _ = test_item(mut s, mut item, true)
+        s.index.items.push(item)
+        if item.visible { rows.push(project_item(mut s.graph, .Ref(record))) }
+    }
+    s.projected = rows.len()
+    s.page = project_header(mut s.graph, rows.len(), s.index.count)
+    s.page.rows = move rows
+    true
+}
+
+// No source changes or dirty projections. The old membership bits tell
+// exactly where to consume survivors; no rank lookup or second merge.
+priv fn refilter(mut s: State) {
+    let old = std.mem.take(mut s.page.rows)
+    let n = s.index.items.len()
+    let rows: Vec<Row> = Vec.with_capacity(n)
+    let prev: u64 = 0
+    for i in 0..n {
+        let item = s.index.items[i]
+        let key = item.key
+        let record = item.record
+        let visible = test_0(mut s.graph, .Ref(record))
+        if visible != item.visible {
+            s.index.items[i].visible = visible
+            if visible {
+                s.changes.push(.Insert(rows.len(), key))
+                rows.push(project_item(mut s.graph, .Ref(record)))
+                s.projected += 1
+            } else {
+                s.changes.push(.Remove(rows.len(), key))
+            }
+        } else if visible {
+            rows.push(std.mem.replace(mut old[prev], Row {}))
+        }
+        if item.visible { prev += 1 }
+    }
+    assert prev == old.len()
+    s.tested = n
+    s.page.rows = move rows
+}
+
+// A validated append keeps the canonical prefix and has no overlays.
+// Only enter here when settlement leaves its dependencies untouched.
+priv fn extend_index(mut s: State, list: u64, n: u64) {
+    for i in s.index.items.len()..n {
+        let record = record_at(s.graph, list, i)
+        let item = Match { key: record_key(s.graph, record), record }
+        let _ = test_item(mut s, mut item, true)
+        s.index.items.push(item)
+        if item.visible { push_item(mut s, item) }
+    }
+}

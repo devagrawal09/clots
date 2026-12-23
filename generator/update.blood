@@ -1,0 +1,186 @@
+const ROOT: clots.Inst = clots.Inst { slot: 1, generation: 1 }
+fn hole(instance: clots.Inst, local: u32) -> clots.Hole { clots.Hole { instance, local } }
+struct Page { head: Head = Head {}, rows: Vec<Row> = [], show: bool = false }
+@derive(Copy) struct Options { block_size: u64 = 0, adaptive: bool = false, skip: bool = false }
+struct State {
+    reordered: bool = false
+    high_key: i64 = 0, narrow: bool = false
+    graph: Graph, index: Index = Index {}, page: Page = Page {}, options: Options = Options {}
+    // Only changed survivors need the old projected values until emission.
+    // First mounts and re-entries never clone labels into a second snapshot.
+    prior: Vec<Row> = []
+    patch_slots: Vec<u64> = []
+    changes: Vec<Change> = [], tested: u64 = 0, counted: u64 = 0, projected: u64 = 0
+    versions: Vec<u64> = [], serial: u64 = 0, bypass: bool = false
+    out: Output = Output {}
+}
+struct Watch { instance: clots.Inst = clots.Inst {}, active: bool = false }
+struct Output {
+    rows: Vec<Watch> = [Watch {}]
+    header: Head = Head {}
+    revision: u64 = 0, consumed: u64 = 0, field_rev: u64 = 0, field_sent: u64 = 0
+    offset: f32 = 0.0, sent: f32 = 0.0, allocated: u32 = 1, wrapping: bool = false
+    viewport: clots.Inst = ROOT, fallback: clots.Inst = clots.Inst {}, visible: bool = false
+    arm: clots.Inst = clots.Inst {}, displayed: bool = false
+}
+fn begin_update(mut s: State) {
+    s.changes.clear()
+    s.prior.clear()
+    s.tested = 0
+    s.counted = 0
+    s.projected = 0
+}
+fn row_index(rows: Vec<Row>, key: i64) -> u64 {
+    if key > 0 {
+        let candidate = (key - 1).to_u64()
+        if candidate < rows.len() && rows[candidate].key == key { return candidate }
+    }
+    let lo: u64 = 0
+    let hi = rows.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if rows[mid].key < key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+// Do not mutate a list beneath a live optimistic projection. The ordinary
+// filter/transaction path still handles that case.
+priv fn can_remove(s: State) -> bool {
+    let list = ref_id(s.graph.nodes[s.graph.actions.lanes[0].base].value)
+    s.graph.actions.flights.is_empty() && s.graph.actions.held.is_empty() &&
+        s.index.source == .Some(list) && s.graph.heap.data[list].base is .None &&
+        s.options.block_size == 0
+}
+priv fn remove_key(mut s: State, i: u64) {
+    let list = ref_id(s.graph.nodes[s.graph.actions.lanes[0].base].value)
+    let item = s.index.items[i]
+    let j = row_index(s.page.rows, item.key)
+    assert item.visible && s.page.rows[j].key == item.key
+    // The three ordered vectors still shift their suffix. No surviving
+    // record is read, retested, counted, reprojected or sent to the host.
+    let cell_id = s.graph.heap.data[list].cells[i]
+    let _ = (try s.graph.heap.data[list].cells.remove_copy(i)).ok()
+    let _ = (try s.index.items.remove_copy(i)).ok()
+    let _ = s.page.rows.try_remove(j)
+    dispose(mut s.graph, cell_id)
+    // Leave the detached record to the tracing collector, like filter.
+    s.graph.allocated += 1
+    let length = s.graph.heap.data[list].length
+    s.graph.nodes[length].value = .Num(s.index.items.len().to_i64())
+    if item.counted { s.index.count -= 1 }
+    s.changes.push(.Remove(j, item.key))
+}
+fn start(n: u64, wrapping: bool = WRAP) -> State {
+    let s = State { graph: init_graph(n, wrapping) }
+    s.out.wrapping = wrapping
+    let _ = refresh(mut s)
+    move s
+}
+fn attach(g: Graph, mut out: Output, mut t: clots.Tape, value: Row, before: clots.Inst) {
+    let key = value.key.to_u64()
+    while out.rows.len() <= key { out.rows.push(Watch {}) }
+    assert !out.rows[key].active
+    let old = out.rows[key].instance
+    if old.slot == 0 { out.allocated += 1 }
+    assert old.generation < 4294967295u32
+    let instance = clots.Inst { slot: if old.slot == 0 { out.allocated } else { old.slot }, generation: old.generation + 1 }
+    out.rows[key].instance = instance
+    out.rows[key].active = true
+    t.mount(instance, if out.wrapping { 4 } else { 2 }, instance.slot.to_u64(), row_key(g, key))
+    mount_row(mut t, instance, value, 0)
+    t.insert(hole(out.viewport, RANGE), instance, before)
+}
+fn emit(mut s: State, mut t: clots.Tape) {
+    let first = s.out.revision == 0
+    s.out.revision += 1
+    if first {
+        let n = s.page.rows.len()
+        s.out.rows.reserve(n)
+        t.calls.reserve(@HEAD_CALLS@ + @ROW_CALLS@ * n)
+        t.bytes.reserve(n * @ROW_TEXT@)
+    }
+    t.begin(s.out.revision)
+    if first {
+        t.mount(ROOT, if s.out.wrapping { 3 } else { 1 }, 1, ui.key("root"))
+        mount_head(mut t, ROOT, s.page.head, s.out.field_rev)
+    } else {
+        patch_head(mut t, ROOT, s.page.head, s.out.header, s.out.field_rev, s.out.field_sent != s.out.field_rev)
+    }
+    s.out.field_sent = s.out.field_rev
+    save_head(mut s.out.header, s.page.head)
+    // The sorted merge reports final Insert/Patch indices, pre-removal
+    // Remove indices. Remove by key. Bind right-to-left against live anchors.
+    let incoming: Vec<u64> = []
+    let patch: u64 = 0
+    for change in s.changes {
+        match change {
+            .Reset => { assert first }
+            .Theme => {}
+            .Remove(_, id) => {
+                let key = id.to_u64()
+                assert s.out.rows[key].active
+                t.remove(hole(s.out.viewport, RANGE), s.out.rows[key].instance)
+                s.out.rows[key].active = false
+            }
+            .Insert(i, id) => { assert s.page.rows[i].key == id; incoming.push(i) }
+            .Patch(i, id) => {
+                let key = id.to_u64()
+                assert s.out.rows[key].active && s.page.rows[i].key == id
+                let instance = s.out.rows[key].instance
+                assert s.prior[patch].key == id
+                patch_row(mut t, instance, s.page.rows[i], s.prior[patch], 0, false)
+                patch += 1
+            }
+        }
+    }
+    assert patch == s.prior.len()
+    @VIEWPORT@
+    if first {
+        for row in s.page.rows { attach(s.graph, mut s.out, mut t, row, clots.Inst {}) }
+    }
+    for j in 0..incoming.len() {
+        let i = incoming[incoming.len() - 1 - j]
+        let before = clots.Inst {}
+        if i + 1 < s.page.rows.len() {
+            let key = s.page.rows[i + 1].key.to_u64()
+            assert s.out.rows[key].active
+            before = s.out.rows[key].instance
+        }
+        attach(s.graph, mut s.out, mut t, s.page.rows[i], before)
+    }
+    if s.reordered {
+        let before = clots.Inst {}
+        for j in 0..s.page.rows.len() {
+            let instance = s.out.rows[s.page.rows[s.page.rows.len() - 1 - j].key.to_u64()].instance
+            t.moveBefore(hole(s.out.viewport, RANGE), instance, before)
+            before = instance
+        }
+        s.reordered = false
+    }
+    @SHOW@
+    t.commit()
+    s.changes.clear()
+    s.prior.clear()
+}
+// Debug rebuild: run the pure filters and projectors against the graph.
+// No use of State.changes, cached rows, membership or the previous tape.
+fn mount(mut s: State, mut t: clots.Tape) {
+    let list = ref_id(input_list(mut s.graph))
+    let len = number(s.graph.nodes[s.graph.heap.data[list].length].value).to_u64()
+    let count: i64 = 0
+    let values: Vec<Row> = []
+    for i in 0..len {
+        let record = record_at(s.graph, list, i)
+        if test_1(mut s.graph, .Ref(record)) { count += 1 }
+        if test_0(mut s.graph, .Ref(record)) { values.push(project_item(mut s.graph, .Ref(record))) }
+    }
+    let page = project_header(mut s.graph, values.len(), count)
+    let out = Output { wrapping: s.out.wrapping }
+    t.begin(s.out.revision)
+    t.mount(ROOT, if out.wrapping { 3 } else { 1 }, 1, ui.key("root"))
+    mount_head(mut t, ROOT, page.head, s.out.field_rev)
+    @FRESH_VIEWPORT@
+    for row in values { attach(s.graph, mut out, mut t, row, clots.Inst {}) }
+    @FRESH_SHOW@
+    t.commit()
+}

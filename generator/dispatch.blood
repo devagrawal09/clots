@@ -1,0 +1,63 @@
+fn route(mut s: State, records: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
+    let id = event.target.id
+    if records.revision != event.revision || id.slot == 0 || id.generation == 0 || id.slot.to_u64() > records.nodes.len() { return false }
+    let node = records.nodes[id.slot.to_u64() - 1]
+    let b = event.target.binding
+    if node.id != id || node.key.bits != event.target.key || node.binding.instance != b.instance ||
+        node.binding.owner != b.owner || node.binding.site != b.site || node.binding.occurrence != b.occurrence { return false }
+    if b.instance.slot == 0 || b.instance.generation == 0 || b.instance.slot.to_u64() > records.instances.len() { return false }
+    let inst = records.instances[b.instance.slot.to_u64() - 1]
+    if node.instance != b.instance || inst.id != b.instance || inst.owner != b.owner || node.local == 0 ||
+        node.local.to_u64() > inst.nodes.len() || inst.nodes[node.local.to_u64() - 1] != id || (node.flags & ui.DISABLED) != 0 { return false }
+    match event.kind {
+        .Activate => if event.target.action != 1 || !(node.action is .Press) { return false }
+        .Field => if event.target.action != 2 || !(node.action is .Field) || (node.flags & ui.READ_ONLY) != 0 { return false }
+        .Scroll => if event.target.action != 3 || !(node.kind is .Scroll) || !std.f32.is_finite(event.offset) || event.offset < 0.0 { return false }
+        _ => return false
+    }
+    dispatch(mut s, event, bytes)
+}
+priv fn dispatch(mut s: State, event: clots.Routed, bytes: Vec<u8>) -> bool {
+    if event.revision != s.out.revision || s.out.consumed == event.revision { return false }
+    if event.kind is .Scroll {
+        if event.target.key != feed_key().bits { return false }
+        begin_update(mut s)
+        if !ui_scroll(mut s, event.offset) { return false }
+        s.out.consumed = event.revision
+        return true
+    }
+    let b = event.target.binding
+    let key = b.occurrence
+    if b.owner != b.instance.slot.to_u64() { return false }
+    if b.site <= ROOT_SITES {
+        if b.instance != ROOT || key != 0 { return false }
+    } else if key == 0 || key >= s.out.rows.len() || !s.out.rows[key].active || s.out.rows[key].instance != b.instance {
+        return false
+    }
+    match b.site {
+        @SWITCH@
+        _ => return false
+    }
+    s.out.consumed = event.revision
+    finish_dispatch(mut s.graph)
+    assert s.graph.heap.error is .None
+    let _ = refresh(mut s)
+    true
+}
+fn reply(mut s: State, call: u64, value: Option<str>) -> bool {
+    let found = for f in s.graph.actions.flights { if f.call == call { break true } } else { false }
+    if !found { return false }
+    begin_update(mut s)
+    let result: Option<Value> = if value is .Some(owner) { .Some(.Text(owner.clone())) } else { .None }
+    answer(mut s.graph, 0, call, result)
+    assert s.graph.heap.error is .None
+    let _ = refresh(mut s)
+    true
+}
+
+pub fn ui_scroll(mut s: State, y: f32) -> bool {
+    if !std.f32.is_finite(y) || y < 0.0 { return false }
+    s.out.offset = y
+    true
+}
+pub fn ui_resize(mut s: State, narrow: bool) { s.narrow = narrow }

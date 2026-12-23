@@ -1,0 +1,1177 @@
+/// Records of everything on screen. Slots are addresses, not positions. Tables can
+/// grow, but splices never relocate live slots. Don't retain borrowed pointers.
+namespace clots
+
+pub struct StringSlot { id: StringId, bytes: Vec<u8> = [] }
+
+@derive(Copy)
+pub struct Order {
+    range: Hole
+    root: u32 = 0
+    count: u64 = 0
+    extent: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct RowAt { instance: Inst, rank: u64, top: f32, height: f32 }
+
+/// Logical retained-table accesses (including repeated visits), not measured
+/// CPU memory traffic. Bytes charge a whole touched record plus string bytes.
+/// `growth` is an upper bound on prefix-copy bytes when primary Vec capacity
+/// grows (the allocator may extend in place); separate from logical accesses.
+@derive(Copy)
+pub struct RecordTouches {
+    slots: u64 = 0
+    tree: u64 = 0
+    bytes: u64 = 0
+    growth: u64 = 0
+    key_reindexed: u64 = 0
+}
+
+priv struct RangeSlot {
+    parent: Handle = Handle {}
+    anchor: Handle = Handle {}
+    order: u32 = 0
+    first: Inst = Inst {}
+    last: Inst = Inst {}
+    arm: u32 = 0
+}
+
+priv struct InstanceLinks {
+    ports: Vec<RangeSlot> = []
+    child_head: Inst = Inst {}
+    child_prev: Inst = Inst {}
+    child_next: Inst = Inst {}
+}
+
+// Node.dirty is the last written mask. Changes is the current turn's
+// authoritative list; stamping avoids clearing an untouched cold table.
+@derive(Copy)
+priv struct DirtySlot {
+    revision: u64 = 0
+    at: u64 = 0
+    theme_prev: u32 = 0
+    theme_next: u32 = 0
+}
+
+pub struct Records {
+    window: WindowFrame = WindowFrame {}
+    root: Inst = Inst {}
+    revision: u64 = 0
+    dark: bool = false
+    nodes: Vec<Node> = []
+    instances: Vec<Instance> = []
+    strings: Vec<StringSlot> = []
+    orders: Vec<Order> = []
+    priv free_nodes: Vec<u32> = []
+    priv free_strings: Vec<u32> = []
+    priv free_orders: Vec<u32> = []
+    priv row_nodes: Vec<RowTreeNode> = []
+    priv free_rows: Vec<u32> = []
+    priv dense_ranges: Map<u64, u32> = Map.new<u64, u32>()
+    priv links: Vec<InstanceLinks> = []
+    priv storage: RecordStorage = RecordStorage {}
+    priv dirty_slots: Vec<DirtySlot> = []
+    priv theme_tokens: Vec<bool> = []
+    priv theme_first: u32 = 0
+    priv theme_ready: bool = false
+    priv keys: KeyPage = KeyPage {}
+    priv instance_keys: KeyPage = KeyPage {}
+    priv activity: RecordTouches = RecordTouches {}
+    priv turn: u64 = 0
+}
+
+pub fn Records.new() -> Records { Records {} }
+pub fn Records.touches(r: Records) -> RecordTouches { r.activity }
+
+priv fn record_slots(mut r: Records, n: u64, bytes: u64) {
+    r.activity.slots = r.activity.slots + n
+    r.activity.bytes = r.activity.bytes + bytes
+}
+priv fn record_tree_touch(mut r: Records, bytes: u64) {
+    r.activity.tree = r.activity.tree + 1
+    r.activity.bytes = r.activity.bytes + bytes
+}
+priv fn record_grow(mut r: Records, bytes: u64) { r.activity.growth = r.activity.growth + bytes }
+priv fn record_key_work(mut r: Records, entries: u64) {
+    r.activity.key_reindexed += entries
+    r.activity.bytes += entries * 2 * std.mem.size_of<u64>()
+}
+priv fn growth_bytes<T: ?Discard>(v: Vec<T>) -> u64 {
+    if v.len() == v.cap() { v.len() * std.mem.size_of<T>() } else { 0u64 }
+}
+priv fn node_touch(mut r: Records, n: u64 = 1) { record_slots(mut r, n, n * std.mem.size_of<Node>()) }
+priv fn inst_touch(mut r: Records, n: u64 = 1) { record_slots(mut r, n, n * std.mem.size_of<Instance>()) }
+priv fn ni(id: Handle) -> u64 { id.slot.to_u64() - 1 }
+priv fn ii(id: Inst) -> u64 { id.slot.to_u64() - 1 }
+priv fn hi(hole: Hole) -> u64 { hole.local.to_u64() - 1 }
+
+priv fn record_instance_live(r: Records, instance: Inst) -> bool {
+    instance.slot != 0 && instance.generation != 0 && ii(instance) < r.instances.len() && r.instances[ii(instance)].id == instance
+}
+priv fn record_node_live(r: Records, id: Handle) -> bool {
+    id.slot != 0 && id.generation != 0 && ni(id) < r.nodes.len() && r.nodes[ni(id)].id == id
+}
+priv fn record_string_live(r: Records, id: StringId) -> bool {
+    id.slot != 0 && id.generation != 0 && id.slot.to_u64() <= r.strings.len() && r.strings[id.slot.to_u64() - 1].id == id
+}
+priv fn record_range_live(r: Records, range: Hole) -> bool {
+    record_instance_live(r, range.instance) && ii(range.instance) < r.links.len()
+        && range.local != 0 && hi(range) < r.links[ii(range.instance)].ports.len()
+}
+priv fn record_order(r: Records, range: Hole) -> u32 {
+    if record_range_live(r, range) { r.links[ii(range.instance)].ports[hi(range)].order } else { 0 }
+}
+
+/// Published order and inclusive physical bounds of one nonempty Rows port.
+/// Static siblings outside the range are deliberately excluded.
+pub fn Records.row_run(r: Records, range: Hole) -> Option<(Order, Handle, Handle)> {
+    let order = record_order(r, range)
+    if order == 0 { return .None }
+    let port = r.links[ii(range.instance)].ports[hi(range)]
+    if port.first.slot == 0 { return .None }
+    .Some((r.orders[order.to_u64() - 1], record_first(r, port.first), record_last(r, port.last)))
+}
+
+priv fn record_bulk_order(r: Records, order: u32) -> bool {
+    if r.dense_ranges.len() == 0 { return false }
+    let range = r.orders[order.to_u64() - 1].range
+    (r.dense_ranges.get_cloned(preview_address(range)) ?? 0u32) == range.instance.generation
+}
+
+pub fn Records.put(mut r: Records, bytes: [u8]) -> StringId {
+    if bytes.len == 0 { return StringId {} }
+    record_slots(mut r, 1, std.mem.size_of<StringSlot>() + bytes.len)
+    let .Some(slot) = r.free_strings.try_pop() else {
+        let growth = growth_bytes(r.strings)
+        record_grow(mut r, growth)
+        let id = StringId { slot: (r.strings.len() + 1).to_u32(), generation: 1 }
+        let storage = Vec.with_capacity_u8(bytes.len)
+        storage.push_bytes(bytes)
+        r.strings.push(StringSlot { id, bytes: move storage })
+        return id
+    }
+    let i = slot.to_u64() - 1
+    let id = StringId { slot, generation: r.strings[i].id.generation + 1 }
+    r.strings[i].id = id
+    r.strings[i].bytes.push_bytes(bytes)
+    id
+}
+
+pub fn Records.release(mut r: Records, id: StringId) {
+    if !record_string_live(r, id) { return }
+    let i = id.slot.to_u64() - 1
+    record_slots(mut r, 1, std.mem.size_of<StringSlot>())
+    r.strings[i].bytes.clear()
+    r.strings[i].id.slot = 0
+    if id.generation != 0xffff_ffffu32 { r.free_strings.push(id.slot) }
+}
+
+priv fn record_same_bytes(r: Records, id: StringId, value: [u8]) -> bool {
+    if !record_string_live(r, id) { return value.len == 0 }
+    let s = r.strings[id.slot.to_u64() - 1].bytes.view_of()
+    if s.len != value.len { return false }
+    for i in 0..s.len { if s[i] != value[i] { return false } }
+    true
+}
+
+priv fn record_has_newline(bytes: [u8]) -> bool {
+    for b in bytes { if b == 10u8 { return true } }
+    false
+}
+
+priv fn record_span_valid(bytes: [u8], span: Span) -> bool {
+    span.at <= bytes.len && span.len <= bytes.len - span.at && std.bytes.is_valid_utf8_range(bytes, span.at, span.at + span.len)
+}
+
+pub fn Records.resolve(r: Records, catalog: Catalog, hole: Hole) -> Option<Handle> {
+    if !record_range_live(r, hole) { return .None }
+    let ins = r.instances[ii(hole.instance)]
+    if ins.template == 0 || ins.template.to_u64() > catalog.templates.len() { return .None }
+    let t = catalog.templates[ins.template.to_u64() - 1]
+    if hi(hole) >= t.holes.len() { return .None }
+    let local = t.holes[hi(hole)].node
+    if local == 0 || local.to_u64() > ins.nodes.len() { return .None }
+    let id = ins.nodes[local.to_u64() - 1]
+    if record_node_live(r, id) { .Some(id) } else { .None }
+}
+
+priv fn record_style(catalog: Catalog, dark: bool, token: u32) -> ui.Style {
+    if token == 0 { return ui.Style.plain() }
+    if dark { return catalog.dark[token.to_u64() - 1] }
+    catalog.light[token.to_u64() - 1]
+}
+
+priv fn record_text_measured(node: Node, style: ui.Style) -> bool {
+    let fixed_w = node.box.w is .Fixed(_) || node.viewport_width_minus is .Some(_)
+    node.kind is .Button || (node.kind is .Text && !(style.skip_text_measure && fixed_w && node.box.h is .Fixed(_)))
+}
+priv fn record_clips(kind: ui.engine.Kind, style: ui.Style) -> bool {
+    kind is .Scroll || kind is .List(_) || style.clip_children
+}
+
+@derive(Copy, Eq)
+priv struct MeasureStyle {
+    left: f32
+    top: f32
+    right: f32
+    bottom: f32
+    explicit_button_pad: bool
+    inset: f32
+    pt: f32
+    scale: f32
+    face: u8
+    trim_cap: bool
+    skip_probe: bool
+}
+
+priv fn record_measure_style(node: Node, style: ui.Style) -> MeasureStyle {
+    // Stock slab/layout.place_axes: fit_w/grow_w/fit_h/grow_h read
+    // Decl.pad_of, resolved text font, trim and the fixed-text probe test.
+    // button_pad/editor_pad additionally read the explicit-padding bit.
+    // Spacer/Icon/Surface take neither a padded natural size nor children.
+    // Only Scroll/List subtract border_w from layout's available viewport.
+    // Other containers may clip to an inward border during projection, but
+    // their fit/grow passes still place children in the un-inset layout box.
+    // Box sizing/min/max/gap/alignment/justify and Grid tracks are immutable
+    // here (only mount can replace them). Show and row splices invalidate
+    // structural visibility/order separately. Paint opacity is not layout
+    // visibility: stock still measures a transparent declared node.
+    let pad = match node.kind {
+        .Spacer | .Icon | .Surface { .. } => ui.Insets.unset(),
+        _ => if node.box.pad.specified { node.box.pad } else { style.pad },
+    }
+    let text = node.kind is .Text || node.kind is .Button
+    MeasureStyle {
+        left: ui.nonneg_f32(pad.left), top: ui.nonneg_f32(pad.top),
+        right: ui.nonneg_f32(pad.right), bottom: ui.nonneg_f32(pad.bottom),
+        explicit_button_pad: node.kind is .Button && pad.specified,
+        inset: if node.kind is .Scroll || node.kind is .List(_) { ui.nonneg_f32(style.border_w) } else { 0.0 },
+        pt: if text { style.font.effective_pt() } else { 0.0 },
+        scale: if text { style.font.effective_scale() } else { 0.0 },
+        face: if text { ui.engine.effective_face(style.font, style) } else { 0u8 },
+        trim_cap: text && style.text_trim == ui.TextTrim.Cap,
+        skip_probe: node.kind is .Text && !record_text_measured(node, style)
+    }
+}
+
+priv fn record_style_dirty(node: Node, old: ui.Style, fresh: ui.Style) -> u32 {
+    if old == fresh { return 0 }
+    let mask = PAINT
+    if record_measure_style(node, old) != record_measure_style(node, fresh) { mask = mask | SIZE }
+    if old.clip_children != fresh.clip_children || old.radius != fresh.radius || old.radii != fresh.radii
+        || old.corners != fresh.corners || old.border_w != fresh.border_w || old.overlay != fresh.overlay
+        || old.blocks_input != fresh.blocks_input || old.opacity != fresh.opacity
+        || old.hover_opacity != fresh.hover_opacity || old.pressed_opacity != fresh.pressed_opacity
+        || old.opacity_window != fresh.opacity_window || old.focus_for != fresh.focus_for {
+        mask = mask | ROUTES | SEMANTICS
+    }
+    if old.overlay != fresh.overlay { mask = mask | ORDER }
+    mask
+}
+
+priv fn record_mark(mut r: Records, mut changes: Changes, id: Handle, mask: u32) {
+    if id.slot == 0 || mask == 0 { return }
+    let i = ni(id)
+    if r.dirty_slots[i].revision == r.turn {
+        let at = r.dirty_slots[i].at
+        if (changes.dirty[at].mask & mask) == mask { return }
+        changes.dirty[at].mask = changes.dirty[at].mask | mask
+    } else {
+        r.dirty_slots[i].revision = r.turn
+        r.dirty_slots[i].at = changes.dirty.len()
+        changes.dirty.push(Dirty { node: id, mask })
+    }
+    node_touch(mut r)
+    r.nodes[i].dirty = changes.dirty[r.dirty_slots[i].at].mask
+}
+
+priv fn record_splice(mut r: Records, parent: Handle, first: Handle, last: Handle, before: Handle) {
+    let pi = ni(parent)
+    let prev = if before.slot == 0 { r.nodes[pi].last } else { r.nodes[ni(before)].prev }
+    node_touch(mut r, 3)
+    if prev.slot == 0 { r.nodes[pi].first = first } else { node_touch(mut r); r.nodes[ni(prev)].next = first }
+    if before.slot == 0 { r.nodes[pi].last = last } else { node_touch(mut r); r.nodes[ni(before)].prev = last }
+    r.nodes[ni(first)].prev = prev
+    r.nodes[ni(last)].next = before
+}
+
+priv fn record_unsplice(mut r: Records, parent: Handle, first: Handle, last: Handle) {
+    let pi = ni(parent)
+    let prev = r.nodes[ni(first)].prev
+    let next = r.nodes[ni(last)].next
+    node_touch(mut r, 3)
+    if prev.slot == 0 { r.nodes[pi].first = next } else { node_touch(mut r); r.nodes[ni(prev)].next = next }
+    if next.slot == 0 { r.nodes[pi].last = prev } else { node_touch(mut r); r.nodes[ni(next)].prev = prev }
+    r.nodes[ni(first)].prev = Handle {}
+    r.nodes[ni(last)].next = Handle {}
+}
+
+priv fn record_new_node(mut r: Records, move node: Node) -> Handle {
+    node_touch(mut r)
+    let .Some(slot) = r.free_nodes.try_pop() else {
+        let growth = growth_bytes(r.nodes) + growth_bytes(r.dirty_slots)
+        record_grow(mut r, growth)
+        let id = Handle { slot: (r.nodes.len() + 1).to_u32(), generation: 1 }
+        node.id = id
+        r.nodes.push(move node)
+        r.dirty_slots.push(DirtySlot {})
+        return id
+    }
+    let i = slot.to_u64() - 1
+    let id = Handle { slot, generation: r.nodes[i].id.generation + 1 }
+    node.id = id
+    r.nodes[i] = move node
+    r.dirty_slots[i] = DirtySlot {}
+    id
+}
+
+priv fn record_alloc_order(mut r: Records, range: Hole) -> u32 {
+    let order = Order { range }
+    let .Some(slot) = r.free_orders.try_pop() else {
+        let growth = growth_bytes(r.orders)
+        record_grow(mut r, growth)
+        r.orders.push(order)
+        return r.orders.len().to_u32()
+    }
+    r.orders[slot.to_u64() - 1] = order
+    slot
+}
+
+priv fn record_key(parent: ui.Id, mount: ui.Id, bytes: [u8], name: Span) -> ui.Id {
+    if name.len == 0 { mount } else { parent.child_bytes(bytes[name.at..(name.at + name.len)]) }
+}
+
+priv fn record_mount(mut r: Records, catalog: Catalog, mut changes: Changes, id: Inst, template: u32, owner: u64, key: ui.Id) {
+    let t = catalog.templates[template.to_u64() - 1]
+    let reuse = ii(id) < r.instances.len()
+    let nodes = if reuse { std.mem.replace(mut r.instances[ii(id)].nodes, []) } else { [] }
+    let roots = if reuse { std.mem.replace(mut r.instances[ii(id)].roots, []) } else { [] }
+    let ports = if reuse { std.mem.replace(mut r.links[ii(id)].ports, []) } else { [] }
+    if reuse && r.storage.kept != 0 {
+        r.storage.kept -= record_storage_bytes(nodes.cap(), roots.cap(), ports.cap())
+    }
+    let instance = Instance { id, template, owner, key, nodes: move nodes, roots: move roots }
+    instance.nodes.reserve(t.nodes.len())
+    for i in 0..t.nodes.len() {
+        let s = t.nodes[i]
+        let parent = if s.parent_local == 0 { Handle {} } else { instance.nodes[s.parent_local.to_u64() - 1] }
+        let clips = s.kind is .Scroll || s.kind is .List(_) || (s.style_token != 0
+            && (if r.dark { catalog.dark[s.style_token.to_u64() - 1].clip_children }
+                else { catalog.light[s.style_token.to_u64() - 1].clip_children }))
+        let label = r.put(t.bytes.view_of()[s.label.at..(s.label.at + s.label.len)])
+        let node_key = record_key(if parent.slot == 0 { key } else { r.nodes[ni(parent)].key }, key, t.bytes.view_of(), s.name)
+        let handle = record_new_node(mut r, Node {
+            id: Handle {}, key: node_key, instance: id, local: (i + 1).to_u32(), parent,
+            kind: s.kind, box: s.box, viewport_width_minus: s.viewport_width_minus, fixed_x: s.fixed_x, fixed_y: s.fixed_y,
+            style_token: s.style_token, style_revision: changes.revision, text: label, role: s.role, action: s.action, flags: s.flags,
+            binding: Binding { instance: id, owner }, tab_stop: s.tab_stop ?? (s.action is .Press || s.action is .Field),
+            inherit_hover: s.inherit_hover, blocks_input: s.blocks_input, tier: s.tier, z: s.z,
+            clip_children: clips, transition: s.transition, fade_exit: s.fade_exit, payload: s.payload
+        })
+        let indexed = key_insert(mut r.keys, node_key.bits)
+        record_key_work(mut r, indexed)
+        if record_theme_token(r, s.style_token) { record_theme_link(mut r, handle) }
+        instance.nodes.push(handle)
+        if parent.slot == 0 { instance.roots.push(handle) } else {
+            record_splice(mut r, parent, handle, handle, Handle {})
+        }
+        record_mark(mut r, mut changes, handle, SIZE | PAINT | SEMANTICS | ORDER | ROUTES)
+    }
+    let links = InstanceLinks { ports: move ports }
+    links.ports.reserve(t.holes.len())
+    for i in 0..t.holes.len() {
+        let spec = t.holes[i]
+        let order = if spec.port is .Rows { record_alloc_order(mut r, Hole { instance: id, local: (i + 1).to_u32() }) } else { 0u32 }
+        links.ports.push(RangeSlot {
+            order,
+            parent: instance.nodes[spec.node.to_u64() - 1],
+            anchor: if spec.before_local == 0 { Handle {} } else { instance.nodes[spec.before_local.to_u64() - 1] }
+        })
+        if order != 0 {
+            let idx = ni(instance.nodes[spec.node.to_u64() - 1])
+            if r.nodes[idx].order == 0 { r.nodes[idx].order = order }
+        }
+    }
+    inst_touch(mut r)
+    let indexed = key_insert(mut r.instance_keys, key.bits)
+    record_key_work(mut r, indexed)
+    r.storage.live += record_storage_bytes(instance.nodes.cap(), instance.roots.cap(), links.ports.cap())
+    if ii(id) == r.instances.len() {
+        let growth = growth_bytes(r.instances) + growth_bytes(r.links)
+        record_grow(mut r, growth)
+        r.instances.push(move instance)
+        r.links.push(move links)
+    } else {
+        r.instances[ii(id)] = move instance
+        r.links[ii(id)] = move links
+    }
+    if r.root.slot == 0 { r.root = id; changes.full = true }
+}
+
+priv fn record_first(r: Records, child: Inst) -> Handle { r.instances[ii(child)].roots[0] }
+priv fn record_last(r: Records, child: Inst) -> Handle {
+    let roots = r.instances[ii(child)].roots
+    roots[roots.len() - 1]
+}
+
+priv fn record_next_attach(mut r: Records, range: Hole, parent: Handle, before: Inst) -> Handle {
+    let pi = ii(range.instance)
+    let at = hi(range)
+    if before.slot != 0 { record_first(r, before) } else {
+        // Same-anchor ranges are ordered by template hole number, including
+        // empty arms. Append within this range, not after later ranges.
+        let anchor = r.links[pi].ports[at].anchor
+        let next = anchor
+        if r.links[pi].ports[at].last.slot != 0 {
+            next = r.nodes[ni(record_last(r, r.links[pi].ports[at].last))].next
+            node_touch(mut r)
+        } else {
+            for j in (at + 1)..r.links[pi].ports.len() {
+                let later = r.links[pi].ports[j]
+                if later.parent == parent && later.anchor == anchor && later.first.slot != 0 {
+                    next = record_first(r, later.first)
+                    break
+                }
+            }
+        }
+        next
+    }
+}
+
+priv fn record_attach(mut r: Records, range: Hole, child: Inst, before: Inst) {
+    let pi = ii(range.instance)
+    let ci = ii(child)
+    let at = hi(range)
+    let parent = r.links[pi].ports[at].parent
+    let first = record_first(r, child)
+    let last = record_last(r, child)
+    inst_touch(mut r, 2)
+    let next = record_next_attach(mut r, range, parent, before)
+    if r.links[pi].ports[at].first.slot == 0 || (before.slot != 0 && r.links[pi].ports[at].first == before) {
+        r.links[pi].ports[at].first = child
+    }
+    if before.slot == 0 { r.links[pi].ports[at].last = child }
+    record_splice(mut r, parent, first, last, next)
+    for j in 0..r.instances[ci].roots.len() {
+        node_touch(mut r)
+        let id = r.instances[ci].roots[j]
+        r.nodes[ni(id)].parent = parent
+        if j > 0 {
+            let prev = r.instances[ci].roots[j - 1]
+            r.nodes[ni(prev)].next = id
+            r.nodes[ni(id)].prev = prev
+        }
+    }
+    record_own(mut r, range, child)
+}
+
+priv fn record_own(mut r: Records, range: Hole, child: Inst) {
+    let pi = ii(range.instance)
+    let ci = ii(child)
+    let head = r.links[pi].child_head
+    r.links[ci].child_next = head
+    r.links[ci].child_prev = Inst {}
+    if head.slot != 0 { r.links[ii(head)].child_prev = child }
+    r.links[pi].child_head = child
+    r.instances[ci].range = .Some(range)
+}
+
+priv fn record_detach(mut r: Records, range: Hole, child: Inst) {
+    let pi = ii(range.instance)
+    let at = hi(range)
+    let first = record_first(r, child)
+    let last = record_last(r, child)
+    inst_touch(mut r, 2)
+    if r.links[pi].ports[at].first == child {
+        let nxt = r.nodes[ni(last)].next
+        node_touch(mut r)
+        r.links[pi].ports[at].first = if r.links[pi].ports[at].last == child { Inst {} } else { r.nodes[ni(nxt)].instance }
+    }
+    if r.links[pi].ports[at].last == child {
+        let prv = r.nodes[ni(first)].prev
+        node_touch(mut r)
+        r.links[pi].ports[at].last = if r.links[pi].ports[at].first.slot == 0 { Inst {} } else { r.nodes[ni(prv)].instance }
+    }
+    let parent = r.links[pi].ports[at].parent
+    record_unsplice(mut r, parent, first, last)
+    record_unown(mut r, range, child)
+}
+
+priv fn record_unown(mut r: Records, range: Hole, child: Inst) {
+    let pi = ii(range.instance)
+    let ci = ii(child)
+    for j in 0..r.instances[ci].roots.len() {
+        let id = r.instances[ci].roots[j]
+        node_touch(mut r)
+        r.nodes[ni(id)].parent = Handle {}
+        r.nodes[ni(id)].prev = Handle {}
+        r.nodes[ni(id)].next = Handle {}
+    }
+    let prev = r.links[ci].child_prev
+    let next = r.links[ci].child_next
+    if prev.slot == 0 { r.links[pi].child_head = next } else { r.links[ii(prev)].child_next = next }
+    if next.slot != 0 { r.links[ii(next)].child_prev = prev }
+    r.links[ci].child_prev = Inst {}
+    r.links[ci].child_next = Inst {}
+    r.instances[ci].range = .None
+}
+
+priv fn record_belongs(r: Records, range: Hole, child: Inst) -> bool {
+    record_instance_live(r, child) && (r.instances[ii(child)].range is .Some(x) && x == range)
+}
+
+priv fn record_zero_columns(kind: ui.engine.Kind) -> bool {
+    kind is .Grid { cols, .. } && cols == 0
+}
+
+priv fn record_valid_attach(r: Records, range: Hole, child: Inst) -> bool {
+    if !record_instance_live(r, child) || child == r.root || r.instances[ii(child)].range is .Some(_) { return false }
+    let parent = r.links[ii(range.instance)].ports[hi(range)].parent
+    if record_zero_columns(r.nodes[ni(parent)].kind) { return false }
+    let anc = range.instance
+    while anc.slot != 0 {
+        if anc == child { return false }
+        let .Some(p) = r.instances[ii(anc)].range else { break }
+        anc = p.instance
+    }
+    true
+}
+
+priv fn record_dirty_parent(mut r: Records, mut changes: Changes, range: Hole, resize: bool) {
+    let parent = r.links[ii(range.instance)].ports[hi(range)].parent
+    record_mark(mut r, mut changes, parent, ORDER | PAINT | SEMANTICS | ROUTES | (if resize { SIZE } else { 0u32 }))
+}
+
+priv fn record_splice_hint(mut r: Records, mut changes: Changes, child: Inst, kind: SpliceKind) {
+    if r.revision == 0 { return }
+    let root = record_first(r, child)
+    let parent = r.nodes[ni(root)].parent
+    let before = r.nodes[ni(record_last(r, child))].next
+    node_touch(mut r)
+    node_touch(mut r)
+    changes.splices.push(Splice { kind, parent, root, before })
+}
+
+priv fn record_order_measures(kind: ui.engine.Kind, first_changed: bool) -> bool {
+    // Stock fits a Grid by child-index modulo track count, and takes the
+    // tallest child per packed row. Row grow_w assigns capped Hug widths in
+    // sibling order; that can change a child's wrapping and baseline. Row
+    // fit_h also consumes those baselines (including Baseline rows).
+    // Column/scroll/list fit_h add f32 heights in display order, and resolve
+    // the first baseline. Stack's max size is insensitive to order, but its
+    // exported baseline reads the first child.
+    match kind {
+        .Grid { .. } | .Row { .. } | .Col { .. } | .Scroll | .List { .. } => true
+        .Stack => first_changed
+        _ => false
+    }
+}
+
+priv fn record_insert(mut r: Records, mut changes: Changes, range: Hole, child: Inst, before: Inst, height: f32) {
+    let order = record_order(r, range)
+    row_insert(mut r, order, child, before, height)
+    record_attach(mut r, range, child, before)
+    record_splice_hint(mut r, mut changes, child, .Insert)
+    record_dirty_parent(mut r, mut changes, range, true)
+    record_dirty_roots(mut r, mut changes, child)
+}
+
+priv struct PendingInsert {
+    hole: Hole = Hole { instance: Inst {}, local: 0 }
+    before: Inst = Inst {}
+    children: Vec<Inst> = []
+    reverse: bool = false
+}
+
+priv fn record_accept_insert(p: PendingInsert, hole: Hole, before: Inst) -> bool {
+    let n = p.children.len()
+    if n == 0 { return true }
+    if p.hole != hole { return false }
+    if n == 1 { return p.before == before || p.children[0] == before }
+    before == if p.reverse { p.children[n - 1] } else { p.before }
+}
+
+/// Scalar writes between mounts and insertions are independent of the
+/// external sibling list. Defer those dense inserts until their common
+/// attachment edge is known, without changing owner-chain order.
+priv fn record_flush_insert(mut r: Records, catalog: Catalog, mut changes: Changes, mut p: PendingInsert) {
+    let count = p.children.len()
+    if count == 0 { return }
+    let hole = p.hole
+    let before = p.before
+    if count == 1 {
+        record_insert(mut r, mut changes, hole, p.children[0], before, 0.0)
+    } else {
+        let pi = ii(hole.instance)
+        let at = hi(hole)
+        let port = r.links[pi].ports[at]
+        let head = p.children[if p.reverse { count - 1 } else { 0 }]
+        let tail = p.children[if p.reverse { 0 } else { count - 1 }]
+        let first = record_first(r, head)
+        let last = record_last(r, tail)
+        let next = record_next_attach(mut r, hole, port.parent, before)
+        if port.first.slot == 0 || port.first == before { r.links[pi].ports[at].first = head }
+        if before.slot == 0 { r.links[pi].ports[at].last = tail }
+        record_splice(mut r, port.parent, first, last, next)
+        let prev = Handle {}
+        for j in 0..count {
+            let id = p.children[if p.reverse { count - j - 1 } else { j }]
+            for root in r.instances[ii(id)].roots {
+                node_touch(mut r)
+                r.nodes[ni(root)].parent = port.parent
+                if prev.slot != 0 {
+                    r.nodes[ni(prev)].next = root
+                    r.nodes[ni(root)].prev = prev
+                }
+                prev = root
+            }
+        }
+        for id in p.children {
+            inst_touch(mut r)
+            record_own(mut r, hole, id)
+            record_dirty_roots(mut r, mut changes, id)
+        }
+        if r.revision != 0 {
+            changes.splices.push(Splice { kind: .Insert, parent: port.parent, root: first, before: next, rows: count })
+        }
+        record_dirty_parent(mut r, mut changes, hole, true)
+    }
+    record_extra(mut r, catalog, mut changes, hole)
+    p.children.clear()
+}
+
+priv fn record_move(mut r: Records, mut changes: Changes, range: Hole, child: Inst, before: Inst) {
+    if child == before { return }
+    let next = r.nodes[ni(record_last(r, child))].next
+    node_touch(mut r)
+    if (before.slot == 0 && r.links[ii(range.instance)].ports[hi(range)].last == child)
+        || (before.slot != 0 && record_first(r, before) == next) { return }
+    let parent = r.links[ii(range.instance)].ports[hi(range)].parent
+    let first = r.nodes[ni(parent)].first
+    let height = row_height(r, child)
+    let order = record_order(r, range)
+    row_remove(mut r, order, child)
+    record_detach(mut r, range, child)
+    row_insert(mut r, order, child, before, height)
+    record_attach(mut r, range, child, before)
+    record_splice_hint(mut r, mut changes, child, .Move)
+    let resize = record_order_measures(r.nodes[ni(parent)].kind, first != r.nodes[ni(parent)].first)
+    record_dirty_parent(mut r, mut changes, range, resize)
+}
+
+/// The removed subtree's order roots are retired in place. Children are
+/// visited through ownership links, never by searching the retained table.
+priv fn record_retire(mut r: Records, mut changes: Changes, child: Inst) {
+    let pending: Vec<Inst> = []
+    let id = child
+    while id.slot != 0 {
+        let i = ii(id)
+        inst_touch(mut r)
+        let next = r.links[i].child_head
+        while next.slot != 0 {
+            pending.push(next)
+            next = r.links[ii(next)].child_next
+        }
+        // Free all rows in dead ranges without touching unrelated ranges.
+        for j in 0..r.links[i].ports.len() {
+            let order = r.links[i].ports[j].order
+            if order != 0 {
+                row_clear(mut r, order)
+                r.orders[order.to_u64() - 1] = Order { range: Hole { instance: Inst {}, local: 0 } }
+                r.free_orders.push(order)
+            }
+        }
+        for j in 0..r.instances[i].nodes.len() {
+            let n = r.instances[i].nodes[j]
+            node_touch(mut r)
+            let idx = ni(n)
+            let key = r.nodes[idx].key.bits
+            let text = r.nodes[idx].text
+            let value = r.nodes[idx].value
+            if record_theme_token(r, r.nodes[idx].style_token) { record_theme_unlink(mut r, n) }
+            r.release(text)
+            r.release(value)
+            key_remove(mut r.keys, key)
+            changes.removed_keys.push(key)
+            changes.retired.push(n)
+            r.nodes[idx].id.slot = 0
+            r.nodes[idx].dirty = 0
+            if n.generation != 0xffff_ffffu32 { r.free_nodes.push(n.slot) }
+        }
+        let instance_key = r.instances[i].key.bits
+        key_remove(mut r.instance_keys, instance_key)
+        // Keep only private storage capacity. Clear every value and edge:
+        // any subsequent mount (including a different key/template) builds
+        // the same instance as a cold mount with a new generation.
+        r.instances[i].id = Inst { generation: id.generation }
+        r.instances[i].owner = 0
+        r.instances[i].template = 0
+        r.instances[i].key = ui.Id.none()
+        r.instances[i].nodes.clear()
+        r.instances[i].roots.clear()
+        r.instances[i].range = .None
+        r.instances[i].block = 0
+        r.instances[i].within = 0
+        r.links[i].ports.clear()
+        r.links[i].child_head = Inst {}
+        r.links[i].child_prev = Inst {}
+        r.links[i].child_next = Inst {}
+        record_storage_retired(mut r, id)
+        id = pending.try_pop() ?? Inst {}
+    }
+}
+
+priv fn record_remove(mut r: Records, mut changes: Changes, range: Hole, child: Inst) {
+    record_splice_hint(mut r, mut changes, child, .Remove)
+    let order = record_order(r, range)
+    row_remove(mut r, order, child)
+    record_detach(mut r, range, child)
+    record_retire(mut r, mut changes, child)
+    record_dirty_parent(mut r, mut changes, range, true)
+}
+
+/// Consecutive validated removes of a contiguous run can unlink their
+/// exterior once. The dense order plan will rebuild that port once after
+/// all calls. Retirement still visits every generation in tape order.
+priv fn record_remove_run(mut r: Records, mut changes: Changes, range: Hole, calls: Vec<Call>, start: u64,
+    stop: u64, first_child: Inst, last_child: Inst) {
+    let pi = ii(range.instance)
+    let at = hi(range)
+    let port = r.links[pi].ports[at]
+    let first = record_first(r, first_child)
+    let last = record_last(r, last_child)
+    let next = r.nodes[ni(last)].next
+    let prev = r.nodes[ni(first)].prev
+    node_touch(mut r, 2)
+    if first_child == port.first {
+        r.links[pi].ports[at].first = if last_child == port.last { Inst {} } else { r.nodes[ni(next)].instance }
+    }
+    if last_child == port.last {
+        r.links[pi].ports[at].last = if first_child == port.first { Inst {} } else { r.nodes[ni(prev)].instance }
+    }
+    if r.revision != 0 {
+        changes.splices.push(Splice { kind: .Remove, parent: port.parent, root: first, before: next, rows: stop - start })
+    }
+    record_unsplice(mut r, port.parent, first, last)
+    for i in start..stop {
+        let .Remove { child, .. } = calls[i] else { assert false; return }
+        inst_touch(mut r)
+        record_unown(mut r, range, child)
+        record_retire(mut r, mut changes, child)
+    }
+    record_dirty_parent(mut r, mut changes, range, true)
+}
+
+priv fn record_show(mut r: Records, mut changes: Changes, range: Hole, arm: u32, child: Inst) {
+    let pi = ii(range.instance)
+    let at = hi(range)
+    let old = r.links[pi].ports[at].first
+    r.links[pi].ports[at].arm = arm
+    if old == child { return }
+    if old.slot != 0 {
+        record_detach(mut r, range, old)
+        record_retire(mut r, mut changes, old)
+    }
+    if child.slot != 0 {
+        record_attach(mut r, range, child, Inst {})
+        record_dirty_roots(mut r, mut changes, child)
+    }
+    record_dirty_parent(mut r, mut changes, range, true)
+}
+
+priv fn record_dirty_roots(mut r: Records, mut changes: Changes, child: Inst) {
+    for i in 0..r.instances[ii(child)].roots.len() {
+        let id = r.instances[ii(child)].roots[i]
+        record_mark(mut r, mut changes, id, SIZE | ORDER | PAINT | SEMANTICS | ROUTES)
+    }
+}
+
+pub fn Records.insert(mut r: Records, range: Hole, child: Inst, before: Inst, height: f32) -> Status {
+    if record_order(r, range) == 0 || !record_valid_attach(r, range, child)
+        || !(before == Inst {} || record_belongs(r, range, before)) || !std.f32.is_finite(height) || height < 0.0 { return .Invalid }
+    r.turn = r.turn + 1
+    let changes = Changes {}
+    record_insert(mut r, mut changes, range, child, before, height)
+    .Ok
+}
+
+pub fn Records.remove(mut r: Records, range: Hole, child: Inst) -> Status {
+    if record_order(r, range) == 0 || !record_belongs(r, range, child) { return .Invalid }
+    let before = r.storage.live
+    r.turn = r.turn + 1
+    let changes = Changes {}
+    record_remove(mut r, mut changes, range, child)
+    record_storage_settle(mut r, before)
+    .Ok
+}
+
+pub fn Records.moveBefore(mut r: Records, range: Hole, child: Inst, before: Inst) -> Status {
+    if record_order(r, range) == 0 || !record_belongs(r, range, child)
+        || !(before == Inst {} || record_belongs(r, range, before)) { return .Invalid }
+    r.turn = r.turn + 1
+    let changes = Changes {}
+    record_move(mut r, mut changes, range, child, before)
+    .Ok
+}
+
+priv fn record_port(r: Records, catalog: Catalog, hole: Hole) -> HoleSpec {
+    catalog.templates[r.instances[ii(hole.instance)].template.to_u64() - 1].holes[hi(hole)]
+}
+
+priv fn record_fully_dirty(r: Records, i: u64) -> bool {
+    let full = ORDER | SIZE | PAINT | SEMANTICS | ROUTES
+    r.dirty_slots[i].revision == r.turn && (r.nodes[i].dirty & full) == full
+}
+
+priv fn record_write_text(mut r: Records, catalog: Catalog, mut changes: Changes, extra: u32,
+    id: Handle, value: [u8], field: bool, revision: u64) {
+    let i = ni(id)
+    let old = if field { r.nodes[i].value } else { r.nodes[i].text }
+    let mask = 0u32
+    if old.slot != 0 { record_slots(mut r, 1, std.mem.size_of<StringSlot>() + value.len) }
+    if !record_same_bytes(r, old, value) {
+        if !record_fully_dirty(r, i) {
+            let style = record_style(catalog, r.dark, r.nodes[i].style_token)
+            let measured = record_text_measured(r.nodes[i], style)
+            let line_break_changed = false
+            // Fixed multiline labels still need their line geometry.
+            if !measured && r.nodes[i].kind is .Text && style.text_trim != ui.TextTrim.Cap {
+                let has_old_break = false
+                if record_string_live(r, old) {
+                    let prev = r.strings[old.slot.to_u64() - 1].bytes.view_of()
+                    let len = prev.len
+                    has_old_break = record_has_newline(prev)
+                    record_slots(mut r, 1, std.mem.size_of<StringSlot>() + len)
+                }
+                record_slots(mut r, 0, value.len)
+                line_break_changed = has_old_break != record_has_newline(value)
+            }
+            mask = PAINT | SEMANTICS
+            if measured || line_break_changed { mask = mask | SIZE }
+        }
+        r.release(old)
+        let saved = r.put(value)
+        if field { r.nodes[i].value = saved } else { r.nodes[i].text = saved }
+    }
+    if field && r.nodes[i].field_revision != revision {
+        r.nodes[i].field_revision = revision
+        mask = mask | PAINT | SEMANTICS
+    }
+    mask |= extra
+    record_mark(mut r, mut changes, id, mask)
+}
+
+priv fn record_theme_shape(s: ui.Style) -> ui.Style {
+    // These are paint inputs only. Do not include opacity: zero alpha,
+    // clipping, and inherited interaction can change projected membership.
+    ui.Style {
+        bg: .None, hover_bg: .None, pressed_bg: .None,
+        color: .None, hover_color: .None, pressed_color: .None,
+        border: .None, hover_border: .None, pressed_border: .None, caret_ink: .None,
+        ..s
+    }
+}
+
+priv fn record_theme_prepare(mut r: Records, catalog: Catalog) {
+    if r.theme_ready { return }
+    r.theme_ready = true
+    // The three stock measurement families cover every possible difference:
+    // Button distinguishes explicit default padding, fixed Text reads the
+    // skip hint, and Scroll always reads the border inset. Box overrides can
+    // only suppress these dependencies. Projection consumes the global
+    // palette flip independently for other presentation-only fields.
+    let button = Node { id: Handle {}, key: ui.Id.none(), instance: Inst {}, local: 0, kind: .Button }
+    let text = Node { id: Handle {}, key: ui.Id.none(), instance: Inst {}, local: 0,
+        kind: .Text, box: ui.Box.fixed(1.0, 1.0) }
+    let scroll = Node { id: Handle {}, key: ui.Id.none(), instance: Inst {}, local: 0, kind: .Scroll }
+    for i in 0..std.num.min(catalog.light.len(), catalog.dark.len()) {
+        let a = record_theme_shape(catalog.light[i])
+        let b = record_theme_shape(catalog.dark[i])
+        if a == b { continue }
+        let need = (record_style_dirty(button, a, b) | record_style_dirty(text, a, b)
+            | record_style_dirty(scroll, a, b)) & ~PAINT
+        if need != 0 {
+            while r.theme_tokens.len() <= i { r.theme_tokens.push(false) }
+            r.theme_tokens[i] = true
+        }
+    }
+}
+
+priv fn record_theme_token(r: Records, token: u32) -> bool {
+    token != 0 && token.to_u64() <= r.theme_tokens.len() && r.theme_tokens[token.to_u64() - 1]
+}
+
+priv fn record_theme_link(mut r: Records, id: Handle) {
+    let i = ni(id)
+    let head = r.theme_first
+    r.dirty_slots[i].theme_prev = 0
+    r.dirty_slots[i].theme_next = head
+    if head != 0 { r.dirty_slots[head.to_u64() - 1].theme_prev = id.slot }
+    r.theme_first = id.slot
+}
+
+priv fn record_theme_unlink(mut r: Records, id: Handle) {
+    let i = ni(id)
+    let prev = r.dirty_slots[i].theme_prev
+    let next = r.dirty_slots[i].theme_next
+    if prev == 0 { r.theme_first = next } else { r.dirty_slots[prev.to_u64() - 1].theme_next = next }
+    if next != 0 { r.dirty_slots[next.to_u64() - 1].theme_prev = prev }
+}
+
+priv fn record_theme(mut r: Records, catalog: Catalog, mut changes: Changes, dark: bool) {
+    if r.dark == dark { return }
+    let was = r.dark
+    r.dark = dark
+    changes.theme_changed = true
+    // Pure paint themes stop here. Only live users of tokens that can
+    // affect measurement, clipping or routing are on this list.
+    let slot = r.theme_first
+    while slot != 0 {
+        let i = slot.to_u64() - 1
+        slot = r.dirty_slots[i].theme_next
+        node_touch(mut r)
+        let node = r.nodes[i]
+        let old = record_style(catalog, was, node.style_token)
+        let fresh = record_style(catalog, dark, node.style_token)
+        let mask = record_style_dirty(node, old, fresh) & ~PAINT
+        if mask == 0 { continue }
+        let id = node.id
+        let clips = record_clips(node.kind, fresh)
+        r.nodes[i].style_revision = changes.revision
+        r.nodes[i].clip_children = clips
+        record_mark(mut r, mut changes, id, mask | PAINT)
+    }
+}
+
+/// Replay access for a hole that the tape preview already checked.
+priv fn record_target(mut r: Records, catalog: Catalog, hole: Hole) -> (Handle, HoleSpec) {
+    inst_touch(mut r)
+    node_touch(mut r)
+    let spec = record_port(r, catalog, hole)
+    (r.instances[ii(hole.instance)].nodes[spec.node.to_u64() - 1], spec)
+}
+
+priv fn record_reserve_strings(mut r: Records, mounted_nodes: u64) {
+    if mounted_nodes == 0 { return }
+    // A node owns at most two strings. Budget both when that node can be
+    // mounted, even when its text/value is currently empty. Text-only tapes
+    // can use this capacity without moving the existing descriptor prefix.
+    // Runtime string payloads remain separate Vecs and reuse their slot.
+    let appended = mounted_nodes - std.num.min(mounted_nodes, r.free_nodes.len())
+    let want = 2 * (r.nodes.len() + appended)
+    let cap = r.strings.cap()
+    if want > cap {
+        let len = r.strings.len()
+        record_grow(mut r, len * std.mem.size_of<StringSlot>())
+        r.strings.reserve(std.num.max(want + 128, cap * 2) - len)
+    }
+}
+
+pub fn Records.apply(mut r: Records, catalog: Catalog, tape: Tape, mut changes: Changes) -> Status {
+    let .Some(plan) = record_validate(r, catalog, tape) else { return .Invalid }
+    record_apply_plan(mut r, catalog, tape, mut changes, plan)
+}
+
+@derive(Copy)
+pub enum LayoutRefusal { None, MultipleSceneRoots, MultipleRowRoots }
+
+/// Use on every tape of a Records stream destined for Layout.solve.
+/// Records alone can link several roots, but an indexed row has only one
+/// height and one prefix. Reject incompatible attachments atomically.
+pub fn Records.apply_layout(mut r: Records, catalog: Catalog, tape: Tape, mut changes: Changes,
+    mut refusal: LayoutRefusal) -> Status {
+    refusal = .None
+    let .Some(plan) = record_validate(r, catalog, tape) else { return .Invalid }
+    refusal = plan.layout_refusal
+    if !(refusal is .None) { return .Invalid }
+    record_apply_plan(mut r, catalog, tape, mut changes, plan)
+}
+
+priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut changes: Changes, plan: RecordPlan) -> Status {
+    let revision = plan.revision
+    r.activity = RecordTouches {}
+    let storage_before = r.storage.live
+    if plan.nodes != 0 { record_theme_prepare(mut r, catalog) }
+    record_reserve_strings(mut r, plan.nodes)
+    if r.root.slot == 0 && plan.instances != 0 {
+        // The vectors can grow geometrically, but do not force a
+        // prefix copy on the first small append/prepend after a cold mount.
+        let node_cap = plan.nodes + 256
+        let instance_cap = plan.instances + 64
+        r.nodes.reserve(node_cap)
+        r.dirty_slots.reserve(node_cap)
+        r.instances.reserve(instance_cap)
+        r.links.reserve(instance_cap)
+        r.row_nodes.reserve(plan.rows + 64)
+    }
+    for range in plan.dense { r.dense_ranges.insert(preview_address(range), range.instance.generation) }
+    r.turn = r.turn + 1
+    changes.revision = revision
+    changes.full = false
+    changes.theme_changed = false
+    changes.dirty.clear()
+    changes.retired.clear()
+    changes.removed_keys.clear()
+    changes.splices.clear()
+    let call_at = 0u64
+    let pending = PendingInsert {}
+    while call_at < tape.calls.len() {
+        let c = tape.calls[call_at]
+        call_at += 1
+        if !pending.children.is_empty()
+            && (c is .Remove { .. } || c is .MoveBefore { .. } || c is .Show { .. }
+                || c is .Theme { .. } || c is .Commit) {
+            record_flush_insert(mut r, catalog, mut changes, mut pending)
+        }
+        match c {
+            .Begin { .. } => {}
+            .Commit => {}
+            .Mount { instance, template, owner, key } => { record_mount(mut r, catalog, mut changes, instance, template, owner, key) }
+            .Text { hole, bytes } => {
+                let (id, spec) = record_target(mut r, catalog, hole)
+                record_write_text(mut r, catalog, mut changes, spec.extra_dirty, id, tape.bytes.view_of()[bytes.at..(bytes.at + bytes.len)], false, 0)
+            }
+            .Style { hole, token } => {
+                let (id, spec) = record_target(mut r, catalog, hole)
+                let i = ni(id)
+                let mask = spec.extra_dirty
+                let prior = r.nodes[i].style_token
+                if prior != token {
+                    let fresh = record_style(catalog, r.dark, token)
+                    if !record_fully_dirty(r, i) {
+                        let old = record_style(catalog, r.dark, prior)
+                        mask = mask | record_style_dirty(r.nodes[i], old, fresh)
+                    }
+                    let clips = record_clips(r.nodes[i].kind, fresh)
+                    let was_tracked = record_theme_token(r, prior)
+                    let tracked = record_theme_token(r, token)
+                    if was_tracked && !tracked { record_theme_unlink(mut r, id) }
+                    if !was_tracked && tracked { record_theme_link(mut r, id) }
+                    r.nodes[i].style_token = token
+                    r.nodes[i].style_revision = revision
+                    r.nodes[i].clip_children = clips
+                }
+                record_mark(mut r, mut changes, id, mask)
+            }
+            .Bind { hole, site, occurrence } => {
+                let (id, spec) = record_target(mut r, catalog, hole)
+                let i = ni(id)
+                let mask = spec.extra_dirty
+                let old = r.nodes[i].binding
+                if old.site != site || old.occurrence != occurrence {
+                    r.nodes[i].binding.site = site
+                    r.nodes[i].binding.occurrence = occurrence
+                    mask = mask | ROUTES
+                }
+                record_mark(mut r, mut changes, id, mask)
+            }
+            .Field { hole, revision: rev, bytes } => {
+                let (id, spec) = record_target(mut r, catalog, hole)
+                record_write_text(mut r, catalog, mut changes, spec.extra_dirty, id, tape.bytes.view_of()[bytes.at..(bytes.at + bytes.len)], true, rev)
+            }
+            .State { hole, value } => {
+                let (id, spec) = record_target(mut r, catalog, hole)
+                let i = ni(id)
+                let bit = if spec.port is .Disabled { ui.DISABLED }
+                    else if spec.port is .Checked { ui.CHECKED } else { ui.SELECTED }
+                let flags = r.nodes[i].flags
+                let next = if value { flags | bit } else { flags & ~bit }
+                let mask = spec.extra_dirty
+                if flags != next {
+                    r.nodes[i].flags = next
+                    mask = mask | PAINT | SEMANTICS | (if spec.port is .Disabled { ROUTES } else { 0u32 })
+                }
+                record_mark(mut r, mut changes, id, mask)
+            }
+            .Show { hole, arm, child } => {
+                record_show(mut r, mut changes, hole, arm, child)
+                record_extra(mut r, catalog, mut changes, hole)
+            }
+            .Insert { hole, child, before } => {
+                let dense = !r.dense_ranges.is_empty() && record_bulk_order(r, record_order(r, hole))
+                if !dense || !record_accept_insert(pending, hole, before) {
+                    record_flush_insert(mut r, catalog, mut changes, mut pending)
+                }
+                if dense {
+                    let len = pending.children.len()
+                    if len == 0 {
+                        pending.hole = hole
+                        pending.before = before
+                        pending.reverse = false
+                    } else if len == 1 { pending.reverse = before != pending.before }
+                    pending.children.push(child)
+                } else {
+                    record_insert(mut r, mut changes, hole, child, before, 0.0)
+                    record_extra(mut r, catalog, mut changes, hole)
+                }
+            }
+            .MoveBefore { hole, child, before } => {
+                record_move(mut r, mut changes, hole, child, before)
+                record_extra(mut r, catalog, mut changes, hole)
+            }
+            .Remove { hole, child } => {
+                let first = call_at - 1
+                let last = child
+                if !r.dense_ranges.is_empty() && record_bulk_order(r, record_order(r, hole)) {
+                    while call_at < tape.calls.len() {
+                        let .Remove { hole: h, child: next } = tape.calls[call_at] else { break }
+                        if h != hole || r.nodes[ni(record_last(r, last))].next != record_first(r, next) { break }
+                        last = next
+                        call_at += 1
+                    }
+                }
+                if last == child { record_remove(mut r, mut changes, hole, child) }
+                else { record_remove_run(mut r, mut changes, hole, tape.calls, first, call_at, child, last) }
+                record_extra(mut r, catalog, mut changes, hole)
+            }
+            .Theme { dark } => { record_theme(mut r, catalog, mut changes, dark) }
+            .Scroll { hole, y } => {
+                let (id, spec) = record_target(mut r, catalog, hole)
+                r.nodes[ni(id)].scroll_request = y
+                // Explicit scroll overrides pending input even if the value repeats.
+                let mask = SCROLL | spec.extra_dirty
+                record_mark(mut r, mut changes, id, mask)
+            }
+        }
+    }
+    for range in plan.dense {
+        let order = record_order(r, range)
+        if order != 0 { row_reconcile_dense(mut r, order) }
+        let _ = r.dense_ranges.remove(preview_address(range))
+    }
+    record_copy_window(mut r, mut changes, tape.window)
+    // A particular generation can have been dirtied and retired in one tape.
+    let at = 0u64
+    for j in 0..changes.dirty.len() {
+        let d = changes.dirty[j]
+        node_touch(mut r)
+        if record_node_live(r, d.node) { changes.dirty[at] = d; at = at + 1 }
+    }
+    changes.dirty.truncate(at)
+    // An already live key is unique, so a removal-only tape cannot
+    // reintroduce or double-retire it. Mixed tapes still fold churn.
+    if plan.nodes != 0 && !changes.removed_keys.is_empty() {
+        at = 0
+        let seen = Map.new<u64, bool>()
+        for j in 0..changes.removed_keys.len() {
+            let k = changes.removed_keys[j]
+            if !key_contains(r.keys, k) && !(seen.get_cloned(k) is .Some(_)) {
+                seen.insert(k, true)
+                changes.removed_keys[at] = k
+                at = at + 1
+            }
+        }
+        changes.removed_keys.truncate(at)
+    }
+    record_storage_settle(mut r, storage_before)
+    r.revision = revision
+    .Ok
+}
+
+priv fn record_extra(mut r: Records, catalog: Catalog, mut changes: Changes, hole: Hole) {
+    let mask = record_port(r, catalog, hole).extra_dirty
+    if mask == 0 { return }
+    let (id, _) = record_target(mut r, catalog, hole)
+    record_mark(mut r, mut changes, id, mask)
+}

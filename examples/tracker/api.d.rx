@@ -1,0 +1,4 @@
+export fn assignIssue(id: number): string
+export fn moveToTop(id: number): string
+export fn newIssue(): string
+export fn searchTitles(query: string): string

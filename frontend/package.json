@@ -1,0 +1,13 @@
+{
+  "name": "clots-frontend",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#rx/*": "./upstream/ref/*"
+  },
+  "dependencies": {
+    "@solidjs/compiler": "2.0.0-rc.21",
+    "entities": "8.1.0",
+    "oxc-parser": "0.155.0"
+  }
+}

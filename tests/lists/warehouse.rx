@@ -1,0 +1,22 @@
+export default component Warehouse() {
+  source depot := { bins: [
+    { sku: "a", name: "Pears", units: 2, held: false },
+    { sku: "b", name: "Plums", units: 7, held: true },
+    { sku: "c", name: "Figs", units: 4, held: false },
+  ] };
+  <section>
+    <b>Cold room</b>
+    {for bin in depot.bins {
+      <article>
+        <span>{bin.name}</span>
+        <button onClick={() => {
+          depot.bins[indexOf(depot.bins, entry => entry.sku == bin.sku)].held := !bin.held
+        }}>{bin.held ? "Release" : "Hold"}</button>
+        <button onClick={() => {
+          depot.bins[indexOf(depot.bins, entry => entry.sku == bin.sku)].units := bin.units == 12 ? 2 : 12
+        }}>Units {bin.units}</button>
+      </article>
+    }}
+    <em>Count before shipping</em>
+  </section>
+}

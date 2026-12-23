@@ -1,0 +1,23 @@
+// The list's two branches have disjoint keys and own slots. Detach the old
+// branch after its removals and before inserting children in the new range.
+fn switch_range(mut out: Output, mut t: clots.Tape, first: bool, visible: bool, offset: f32) {
+    let changed = first || visible != out.visible
+    if changed {
+        out.visible = visible
+        if visible {
+            if out.viewport == ROOT { out.allocated += 1; out.viewport = clots.Inst { slot: out.allocated } }
+            assert out.viewport.generation < 4294967295u32
+            out.viewport.generation += 1
+            t.mount(out.viewport, 5, out.viewport.slot.to_u64(), feed_key())
+            t.show(hole(ROOT, @GATE@), 1, out.viewport)
+        } else if @HAS_EMPTY@ {
+            if out.fallback.slot == 0 { out.allocated += 1; out.fallback.slot = out.allocated }
+            assert out.fallback.generation < 4294967295u32
+            out.fallback.generation += 1
+            t.mount(out.fallback, 6, out.fallback.slot.to_u64(), feed_key().child("empty"))
+            t.show(hole(ROOT, @GATE@), 2, out.fallback)
+        } else if !first { t.show(hole(ROOT, @GATE@), 0, clots.Inst {}) }
+    }
+    if visible && (changed || out.sent != offset) { t.scroll(hole(out.viewport, RANGE), offset) }
+    out.sent = offset
+}

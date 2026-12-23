@@ -1,0 +1,74 @@
+/// Output for the window. Native byte offsets are local to each packet, not arena handles.
+namespace clots
+
+pub struct AxPacket {
+    nodes: Vec<ui.engine.A11yNode> = []
+    removed: Vec<u64> = []
+    bytes: Vec<u8> = []
+    focus: ui.Id = ui.Id.none()
+    focus_changed: bool = false
+}
+
+/// Separate boundary so the cost of the stock native tree can be measured
+/// without cursor changes, packet construction, or waiting for Metal.
+pub fn deliver_access(host: u64, packet: AxPacket) -> bool needs { ui.WindowHost } {
+    if packet.focus_changed || packet.nodes.len() != 0 || packet.removed.len() != 0 {
+        let flag: u64 = if packet.focus_changed { 1 } else { 0 }
+        // Stock Window.stage_a11y zeroes the payload of an absent focus
+        // option. The retained packet may still carry the logical ID.
+        let focus = if packet.focus_changed { packet.focus.bits } else { 0u64 }
+        if ui.WindowHost.a11y_update(host, packet.nodes.view_of(), packet.removed.view_of(),
+            packet.bytes.view_of(), focus, flag) == 0 { return false }
+    }
+    true
+}
+
+pub fn deliver(host: u64, packet: AxPacket, cursor: ui.ImeCursor) -> bool needs { ui.WindowHost } {
+    if !deliver_access(host, packet) { return false }
+    let one: [ui.ImeCursor; 1] = [cursor]
+    ui.WindowHost.set_ime_cursor(host, one) == 1
+}
+
+pub fn submit(host: u64, fb: ui.engine.FrameBuffers, flags: u64) -> bool needs { ui.WindowHost } {
+    ui.WindowHost.present_frame(host, fb.quads.view_of(), fb.tris.view_of(), fb.icons.view_of(),
+        fb.runs.view_of(), fb.text.view_of(), fb.strokes.view_of(), fb.images.view_of(),
+        fb.clips.view_of(), flags, 0) != 0
+}
+
+fn output_live(r: Records, id: Handle) -> bool {
+    id.slot != 0 && id.slot.to_u64() <= r.nodes.len() && r.nodes[id.slot.to_u64() - 1].id == id
+}
+
+fn output_string(r: Records, s: StringId) -> bool {
+    s.slot == 0 || (s.slot.to_u64() <= r.strings.len() && r.strings[s.slot.to_u64() - 1].id == s)
+}
+
+fn output_len(r: Records, s: StringId) -> u64 {
+    if s.slot == 0 { 0 } else { r.strings[s.slot.to_u64() - 1].bytes.len() }
+}
+
+fn output_inset(at: ui.Rect, pad: ui.Insets) -> ui.Rect {
+    let l = ui.nonneg_f32(pad.left)
+    let t = ui.nonneg_f32(pad.top)
+    ui.Rect.new(at.x + l, at.y + t, ui.nonneg_f32(at.w - l - ui.nonneg_f32(pad.right)),
+        ui.nonneg_f32(at.h - t - ui.nonneg_f32(pad.bottom)))
+}
+
+fn output_style(r: Records, c: Catalog, i: u64) -> ui.Style {
+    let t = r.nodes[i].style_token.to_u64()
+    if t == 0 { return ui.Style {} }
+    if r.dark && t <= c.dark.len() { return c.dark[t - 1] }
+    if t <= c.light.len() { c.light[t - 1] } else { ui.Style {} }
+}
+
+/// Scene's Shown.style includes an explicit Box.pad. Production output
+/// consumes the resolved cell; isolated poses and Editor.sync
+/// (which has no Layout argument) use the same declaration fallback.
+fn output_pad(r: Records, i: u64, fallback: ui.Insets) -> ui.Insets {
+    if r.nodes[i].box.pad.specified { r.nodes[i].box.pad } else { fallback }
+}
+
+fn output_layout_pad(l: Layout, r: Records, i: u64, fallback: ui.Insets) -> ui.Insets {
+    if i < l.cells.len() && l.boxes[i].id == r.nodes[i].id { l.cells[i].pad }
+    else { output_pad(r, i, fallback) }
+}
