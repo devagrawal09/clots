@@ -2,6 +2,22 @@
 import type { Node, Span } from "oxc-parser/src-js/index";
 
 type Ast = { type: string; start: number; end: number; [key: string]: any };
+
+/** The only expression assertion this frontend erases: the type on a literal array store seed. */
+export function storeArrayAssertion(node?: Node) {
+  const unwrap = (n: Node | undefined): Node | undefined => {
+    while (n?.type === "ParenthesizedExpression") n = n.expression;
+    return n;
+  };
+  const outer = unwrap(node);
+  if (outer?.type !== "TSAsExpression") return undefined;
+  const seed = unwrap(outer.expression);
+  if (seed?.type === "ArrayExpression") return { seed, type: outer.typeAnnotation };
+}
+
+export const isStoreTypeDeclaration = (n: Node) =>
+  n.type === "TSInterfaceDeclaration" || n.type === "TSTypeAliasDeclaration";
+
 const ISSUE = "https://github.com/solidjs/reactivescript/issues/20";
 export const ASYNC_CALLBACK =
   "Ordinary async callbacks are refused for now (" +
@@ -144,6 +160,7 @@ export function verifySyntax(
       n.elements.every((e: Ast | null) => e && seed(e)));
   const setup = (fn: Ast) => {
     for (const n of fn.body.body.slice(0, -1)) {
+      if (isStoreTypeDeclaration(n as Node)) continue;
       if (n.type === "FunctionDeclaration") outside(n, "nested function");
       if (
         n.type !== "VariableDeclaration" ||
@@ -179,6 +196,13 @@ export function verifySyntax(
   };
   const walk = (n: Ast, parent?: Ast): void => {
     if (options.frames && isServerFunction(n, parent)) { serverFunction(n); return; }
+    // Store declarations have their own type grammar. Don't add these forms to the general syntax whitelist.
+    if (isStoreTypeDeclaration(n as Node) && (parent?.type === "Program" || parent?.type === "BlockStatement")) return;
+    if (n.type === "ArrayPattern" && parent?.type === "VariableDeclarator" &&
+        parent.id === n && primitive(parent.init) === "createStore") {
+      children(n, (child, p) => { if (child !== n.typeAnnotation) walk(child, p); });
+      return;
+    }
     // Plan v2.2 refuses component children (FRAMES_CHILDREN); the frames tier says so by code at the prop's contract.
     if (options.frames && n.type === "TSPropertySignature" && n.key?.type === "Identifier" && n.key.name === "children")
       outside(n, "component children (props.children)", "FRAMES_CHILDREN");
@@ -226,9 +250,12 @@ export function verifySyntax(
       outside(n.finalizer, "finally");
     if (n.type === "CallExpression") {
       const p = primitive(n);
+      const storeSeed = p === "createStore"
+        ? storeArrayAssertion(n.arguments[0])?.seed ?? n.arguments[0]
+        : undefined;
       if (
         ["createSignal", "createStore"].includes(p ?? "") &&
-        (!n.arguments[0] || !seed(n.arguments[0]))
+        (!n.arguments[0] || !seed(storeSeed ?? n.arguments[0]))
       )
         outside(n, "non-literal signal/store seed");
       if (
@@ -238,8 +265,8 @@ export function verifySyntax(
         outside(n, "memo options or previous value");
       if (
         p === "createStore" &&
-        n.arguments[0]?.type !== "ObjectExpression" &&
-        n.arguments[0]?.type !== "ArrayExpression"
+        storeSeed?.type !== "ObjectExpression" &&
+        storeSeed?.type !== "ArrayExpression"
       )
         outside(n, "derived store");
       if (
@@ -250,6 +277,12 @@ export function verifySyntax(
         !(options.frames && n.callee.object?.type === "Identifier" && !n.callee.computed)
       )
         outside(n, "method call");
+      if (p === "createStore") {
+        walk(n.callee, n);
+        if (storeSeed) walk(storeSeed, n);
+        for (const arg of n.arguments.slice(1)) walk(arg, n);
+        return;
+      }
     }
     children(n, walk);
   };

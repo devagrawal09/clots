@@ -15,6 +15,7 @@ import {
   type Stmt,
 } from "./rx/ast.ts";
 import { actionInference } from "./rx/infer.ts";
+import { withSource, withSpan } from "./rx/source.ts";
 import type { JsDecl } from "./rx/compiler.ts";
 import { decodeHTML } from "entities";
 
@@ -59,9 +60,15 @@ export type LowerOptions = {
 };
 
 /** A bounded TSX spelling of executable RX. Kinds below only guard supported value/call/render forms. */
-import { verifySyntax, isServerFunction, EVAL_MODULE } from "./subset.ts";
+import { verifySyntax, isServerFunction, isStoreTypeDeclaration, storeArrayAssertion, EVAL_MODULE } from "./subset.ts";
+import { collectStoreTypes, declaredStoreArray, printStoreType } from "./store-types.ts";
 import { parseType } from "../eval/interface.ts";
 import type { Type } from "../plan/types.ts";
+
+// Lowering erases the setter call, so keep its origin on the exact statements it produced.
+// The module loader keeps these AST nodes; neither RX parsing nor the checker needs this metadata.
+const draftWrites = new WeakSet<Stmt>();
+export const isTsxDraftWrite = (st: Stmt): boolean => draftWrites.has(st);
 
 export function lowerTsx(
   source: string,
@@ -400,6 +407,7 @@ export function lowerTsx(
     helpers: functions,
   };
   const result: Program = { decls: [], view: [] };
+  const moduleTypes = collectStoreTypes(parsed.program.body, fail);
 
   let declarationsStarted = false;
   /** Frames tier: the module's `"use server"` functions, in source order. */
@@ -540,6 +548,7 @@ export function lowerTsx(
       continue;
     }
     declarationsStarted = true;
+    if (isStoreTypeDeclaration(item)) continue;
     if (item.type === "ExportDefaultDeclaration") {
       const dd = item.declaration;
       if (
@@ -595,6 +604,11 @@ export function lowerTsx(
   });
 
   const value = (n: Node, scope: Scope, expected?: Shape): Value => {
+    const v = lowerValue(n, scope, expected);
+    withSpan(v.e, n);
+    return v;
+  };
+  const lowerValue = (n: Node, scope: Scope, expected?: Shape): Value => {
     if (n.type === "YieldExpression") {
       if (
         !scope.action ||
@@ -989,7 +1003,7 @@ export function lowerTsx(
     scope: Scope,
     drafts = new Map<string, string>(),
   ): Stmt[] =>
-    nodes.flatMap((n) => {
+    nodes.flatMap((n) => authoredStatements(n, () => {
       if (n.type === "ExpressionStatement")
         return actionExpr(n.expression, scope, drafts);
       if (n.type === "VariableDeclaration") {
@@ -1064,7 +1078,9 @@ export function lowerTsx(
         ];
       }
       return fail(n, "Unsupported imperative statement: " + n.type);
-    });
+    }));
+  const authoredStatements = (n: Span, lower: () => Stmt[]) =>
+    lower().map(s => withSpan(s, n));
   const actionExpr = (
     n: Node,
     scope: Scope,
@@ -1100,7 +1116,9 @@ export function lowerTsx(
               l: value(n.left, scope).e,
               r: rhs.e,
             };
-      return [{ k: "write", target: t, e }];
+      const write: Stmt = { k: "write", target: t, e };
+      draftWrites.add(write);
+      return [write];
     }
     if (n.type === "CallExpression" && !n.optional && !n.typeArguments) {
       const factory = n.callee;
@@ -1603,7 +1621,9 @@ export function lowerTsx(
     const e = { k: "call", f: { k: "id", name: "eval" }, args, evalAt: n.start } as Expr;
     return { e, type };
   };
-  const markup = (n: Node, scope: Scope, owner: Fn): Markup[] => {
+  const markup = (n: Node, scope: Scope, owner: Fn): Markup[] =>
+    lowerMarkup(n, scope, owner).map(m => withSpan(m, n));
+  const lowerMarkup = (n: Node, scope: Scope, owner: Fn): Markup[] => {
     if (n.type === "ParenthesizedExpression")
       return markup(n.expression, scope, owner);
     if (n.type === "JSXFragment")
@@ -1869,7 +1889,7 @@ export function lowerTsx(
       if (child && !expected)
         return fail(a.at, "Unknown component prop: " + key);
       if (handlerName(key))
-        out.push({ name: key, e: handler(a.node, scope, expected) });
+        out.push(withSpan({ name: key, e: withSpan(handler(a.node, scope, expected), a.node) }, a.at));
       else {
         const v = value(a.node, scope);
         if (expected && !matches(v.shape, expected))
@@ -1882,7 +1902,7 @@ export function lowerTsx(
             a.node,
             "Intrinsic attributes currently require primitive values",
           );
-        out.push({ name: key, e: v.e });
+        out.push(withSpan({ name: key, e: v.e }, a.at));
       }
     }
     if (child)
@@ -1904,8 +1924,9 @@ export function lowerTsx(
   };
   const setup = (nodes: Node[], scope: Scope): Decl[] => {
     const decls: Decl[] = [];
+    const storeTypes = collectStoreTypes(nodes, fail, moduleTypes);
     for (const node of nodes) {
-      if (node.type === "FunctionDeclaration") continue;
+      if (node.type === "FunctionDeclaration" || isStoreTypeDeclaration(node)) continue;
       if (
         node.type !== "VariableDeclaration" ||
         node.kind !== "const" ||
@@ -1918,6 +1939,7 @@ export function lowerTsx(
         );
       const d = node.declarations[0],
         call = d.init;
+      const add = (decl: Decl) => decls.push(withSpan(decl, node));
       if (
         call?.type === "CallExpression" &&
         call.callee.type === "Identifier" &&
@@ -1929,7 +1951,7 @@ export function lowerTsx(
           return fail(call, "a value createEval declares { type: \"number\" | \"string\" | \"boolean\" }");
         const name = bind(d.id, scope.names);
         scope.bindings.set(name, { kind: "accessor", shape: { kind: site.type as "number" } });
-        decls.push({ k: "eq", name, e: site.e, line: line(node) });
+        add({ k: "eq", name, e: site.e, line: line(node) });
         continue;
       }
       const primitive =
@@ -1951,7 +1973,7 @@ export function lowerTsx(
         call.type !== "CallExpression" ||
         call.optional ||
         call.arguments.length !== 1 ||
-        call.typeArguments ||
+        (call.typeArguments && primitive !== "createStore") ||
         d.definite
       )
         return fail(
@@ -1996,7 +2018,7 @@ export function lowerTsx(
           shape: { kind: "callback" },
           actionParams: params.map((param) => param.shape),
         });
-        decls.push({
+        add({
           k: "action",
           name,
           params: params.map((param) => param.name),
@@ -2041,7 +2063,7 @@ export function lowerTsx(
           const args = body.arguments.map((a) => value(a, scope).e);
           const name = bind(d.id, scope.names);
           scope.bindings.set(name, { kind: "accessor", shape: typeShape(ret), async: true });
-          decls.push({
+          add({
             k: "eq",
             name,
             e: { k: "await", e: { k: "call", f: { k: "id", name: host }, args } },
@@ -2057,18 +2079,33 @@ export function lowerTsx(
           return fail(body, "memo result annotation");
         const name = bind(d.id, scope.names);
         scope.bindings.set(name, { kind: "accessor", shape: v.shape });
-        decls.push({ k: "eq", name, e: v.e, line: line(node) });
+        add({ k: "eq", name, e: v.e, line: line(node) });
       } else {
         if (
           d.id.type !== "ArrayPattern" ||
           d.id.elements.length !== 2 ||
           !d.id.elements[0] ||
           !d.id.elements[1] ||
-          d.id.typeAnnotation ||
+          (d.id.typeAnnotation && primitive !== "createStore") ||
           d.id.optional
         )
           return fail(d.id, "signals/stores require [read, write] bindings");
-        const initializer = call.arguments[0];
+        const init = call.arguments[0];
+        const assertion = primitive === "createStore" ? storeArrayAssertion(init) : undefined;
+        const initializer = assertion?.seed ?? init;
+        let declared: Type | undefined;
+        if (primitive === "createStore") {
+          const args = call.typeArguments?.params;
+          if (args && args.length !== 1)
+            return fail(call, "createStore takes one explicit array type argument");
+          declared = declaredStoreArray({
+            argument: args?.[0],
+            assertion: assertion?.type,
+            tuple: d.id.typeAnnotation?.typeAnnotation,
+          }, storeTypes, fail);
+          if (declared && initializer.type !== "ArrayExpression")
+            return fail(initializer, "A declared store array requires a literal array seed");
+        }
         const question =
           primitive === "createOptimistic" &&
           initializer.type === "ArrowFunctionExpression";
@@ -2090,11 +2127,11 @@ export function lowerTsx(
           write = bind(d.id.elements[1], scope.names);
         scope.bindings.set(read, {
           kind: primitive === "createStore" ? "store" : "accessor",
-          shape: v.shape,
+          shape: declared ? typeShape(declared) : v.shape,
           optimistic: primitive === "createOptimistic",
         });
         scope.setters.set(write, read);
-        decls.push({
+        add({
           k: "source",
           name: read,
           init:
@@ -2102,6 +2139,7 @@ export function lowerTsx(
               ? { k: "peek", e: v.e }
               : v.e,
           ...(primitive === "createOptimistic" ? { question: true } : {}),
+          ...(declared ? { type: printStoreType(declared) } : {}),
           line: line(node),
         });
       }
@@ -2188,7 +2226,7 @@ export function lowerTsx(
       return fail(fn, "Functions must end with one value/JSX return");
     decls.push(...setup(nodes.slice(0, -1), scope));
     meta.decls = decls;
-    result.decls.push({
+    result.decls.push(withSpan({
       k: "component",
       name,
       props: meta.props,
@@ -2198,7 +2236,7 @@ export function lowerTsx(
       line: line(fn),
       ...(meta.exported ? { exported: true } : {}),
       ...(name === defaultComponent ? { isDefault: true } : {}),
-    });
+    }, fn));
   }
   const visiting = new Set<string>(),
     done = new Set<string>();
@@ -2279,5 +2317,5 @@ export function lowerTsx(
       return fail(parsed.program, "default export must be a component");
     result.view = entryView(defaultComponent, entry.line);
   }
-  return result;
+  return withSource(result, source);
 }

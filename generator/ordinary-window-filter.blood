@@ -1,0 +1,56 @@
+// The source slot survives filtering; the view occurrence does not.
+// Offscreen members keep their token (and can be pinned), but filter exit
+// revokes it before selecting seats. Even the same business key re-enters
+// with a new token, independently of physical seat reuse.
+priv fn window_key(app: App, slot: u32) -> u64 { app.rows[slot.to_u64()-1].view_key }
+priv fn occurrence_slot(app: App, key: u64) -> u32 { app.window_keys.lookup(key) ?? 0 }
+priv fn occurrence_rank(app: App, key: u64) -> u64 {
+    let slot = occurrence_slot(app, key)
+    if slot == 0 { app.window_order.len() } else { app.rows[slot.to_u64()-1].view_rank }
+}
+pub fn source_occurrence(app: App, key: RowKey) -> u64 {
+    let slot = app.by_key.lookup(key) ?? 0
+    if slot == 0 { 0 } else { window_key(app, slot) }
+}
+
+// Expressions over the same filter also work when every row is built.
+priv fn view_count(app: App) -> u64 {
+    if app.windowed { app.window_order.len() } else { app.visible.len() }
+}
+priv fn view_slot(app: App, rank: u64) -> u32 {
+    if app.windowed { app.window_order[rank] } else { view_source(app, app.visible[rank]) }
+}
+
+priv fn window_membership_changed(app: App, pending: Pending, structural: bool) -> bool {
+    if structural || pending is .Signals { return true }
+    if pending is .Input(input) && input is .Patch(row) {
+        let slot = app.by_key.lookup(row_key(row)) ?? 0
+        assert slot != 0
+        return row_visible(app, row) != (window_key(app, slot) != 0)
+    }
+    false
+}
+
+priv fn window_refresh(mut app: App, fresh: bool) {
+    app.window_order.clear()
+    app.window_keys.clear()
+    for slot in app.order {
+        let i = slot.to_u64()-1
+        if !row_visible(app, app.rows[i].value) {
+            if app.rows[i].view_key != 0 {
+                assert !fresh
+                app.rows[i].view_key = 0
+                app.rows[i].texts.clear()
+            }
+            continue
+        }
+        if app.rows[i].view_key == 0 {
+            assert !fresh && app.last_view_key < 18446744073709551615u64
+            app.last_view_key += 1
+            app.rows[i].view_key = app.last_view_key
+        }
+        app.rows[i].view_rank = app.window_order.len()
+        app.window_order.push(slot)
+        app.window_keys.insert(app.rows[i].view_key, slot)
+    }
+}

@@ -1,0 +1,311 @@
+namespace clots_app
+
+const WINDOW_VIEW: f32 = @VIEW@
+const WINDOW_ADVANCE: f32 = @ADVANCE@
+const WINDOW_OVER: f32 = @OVERSCAN@
+const WINDOW_TOP: f32 = @TOP@
+const WINDOW_NODE: u32 = @RANGE_NODE@
+
+// @OCCURRENCES@
+
+pub fn source_key(app: App, i: u64) -> RowKey { row_key(app.rows[app.order[i].to_u64()-1].value) }
+pub fn scroll_position(app: App) -> f32 { app.offset }
+pub fn ui_scroll(mut app: App, y: f32) -> bool {
+    if !app.windowed || !std.f32.is_finite(y) || y < 0.0 { return false }
+    app.offset = y
+    app.explicit_scroll = true
+    true
+}
+
+pub struct WindowState {
+    priv policy: clots.WindowPolicy
+    priv run: clots.WindowRun
+    priv pool: clots.WindowPool
+    priv wanted: Vec<clots.WindowWant> = []
+    priv retired: Vec<clots.Inst> = []
+    priv revision: u64 = 0
+    priv root: bool = false
+}
+pub fn WindowState.new(policy: clots.WindowPolicy) -> WindowState {
+    WindowState { policy, run: clots.WindowRun.new(), pool: clots.WindowPool.new(2) }
+}
+
+priv fn window_extent(n: u64) -> bool { clots.window_uniform_extent(n, WINDOW_ADVANCE) is .Some(_) }
+priv fn window_top(i: u64) -> f32 { i.to_f32() * WINDOW_ADVANCE }
+priv fn window_seek(n: u64, y: f32) -> u64 {
+    let lo = 0u64
+    let hi = n
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if window_top(mid + 1) <= y { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+priv fn window_allocate(mut app: App, move value: SourceRow) -> u32 {
+    let id = if app.free.try_pop() is .Some(slot) {
+        clots.Inst { slot, generation: row_at(app, slot).generation + 1 }
+    } else { clots.Inst { slot: (app.rows.len() + 1).to_u32(), generation: 1 } }
+    app.by_key.insert(row_key(value), id.slot)
+    let row = LiveRow { id, value: move value }
+    if id.slot.to_u64() > app.rows.len() { app.rows.push(move row) }
+    else { app.rows[id.slot.to_u64()-1] = move row }
+    id.slot
+}
+priv fn window_retire(mut app: App, slot: u32) {
+    let i = slot.to_u64()-1
+    let id = app.rows[i].id
+    let _ = app.by_key.remove(row_key(app.rows[i].value))
+    app.rows[i] = LiveRow { id, value: SourceRow {} }
+    if id.generation < 0xffff_ffffu32 { app.free.push(slot) }
+}
+priv fn window_replace(mut app: App, move rows: Vec<SourceRow>) {
+    let order = Vec.with_capacity<u32>(rows.len())
+    let keep = Map.with_capacity<u32, bool>(rows.len())
+    for row in move rows {
+        let key = row_key(row)
+        let slot = if app.by_key.lookup(key) is .Some(slot) {
+            app.rows[slot.to_u64()-1].value = move row
+            slot
+        } else { window_allocate(mut app, move row) }
+        keep.insert(slot, true)
+        order.push(slot)
+    }
+    let prior = std.mem.replace(mut app.order, move order)
+    for slot in prior { if !(keep.lookup(slot) is .Some(_)) { window_retire(mut app, slot) } }
+}
+
+// Keep the exact leading occurrence and its fractional residual. If it
+// disappears, choose the nearest old successor, then predecessor, not
+// whichever row now happens to occupy the old rank.
+priv fn window_edit(mut app: App) {
+    let pending = std.mem.replace(mut app.pending, Pending.Idle)
+    let structural = if pending is .Input(input) {
+        input is .Replace(_) || input is .Insert(_, _) || input is .Remove(_)
+    } else { false }
+    let view_changed = @VIEW_CHANGED@
+    let old = Vec.new<u64>()
+    if view_changed && !app.explicit_scroll {
+        for slot in @VIEW_ORDER@ { old.push(window_key(app, slot)) }
+    }
+    let anchor = window_seek(old.len(), app.offset)
+    match move pending {
+        .Idle | .Signals => {}
+        .Input(input) => match move input {
+            .Scroll(_) => assert false
+            .Replace(rows) => window_replace(mut app, move rows)
+            .Insert(at, row) => {
+                let slot = window_allocate(mut app, move row)
+                try { app.order.insert_copy(at, slot)? } catch { std.NotFound {} => assert false }
+            }
+            .Remove(key) => {
+                let slot = app.by_key.lookup(key) ?? 0
+                assert slot != 0
+                let at = app.rows[slot.to_u64()-1].rank
+                let _ = app.order.try_remove(at)
+                window_retire(mut app, slot)
+            }
+            .Patch(row) => {
+                let slot = app.by_key.lookup(row_key(row)) ?? 0
+                assert slot != 0
+                app.rows[slot.to_u64()-1].value = move row
+            }
+        }
+    }
+    if structural {
+        for i in 0..app.order.len() { app.rows[app.order[i].to_u64()-1].rank = i }
+    }
+    // @REFRESH@
+    if anchor >= old.len() { return }
+    let n = @VIEW_ORDER@.len()
+    let rank = occurrence_rank(app, old[anchor])
+    if rank < n {
+        app.offset = window_top(rank) + (app.offset - window_top(anchor))
+        return
+    }
+    for i in (anchor + 1)..old.len() {
+        let next = occurrence_rank(app, old[i])
+        if next < n { app.offset = window_top(next); return }
+    }
+    for i in 0..anchor {
+        let prev = occurrence_rank(app, old[anchor - 1 - i])
+        if prev < n { app.offset = window_top(prev); return }
+    }
+    app.offset = 0.0
+}
+
+priv fn window_point(app: App, rank: u64) -> clots.WindowPoint {
+    let key = window_key(app, @VIEW_ORDER@[rank])
+    let row = clots.WindowRow { key, owner: key, data: key, revision: app.revision + 1, height: WINDOW_ADVANCE }
+    clots.WindowPoint { row, rank, top: window_top(rank) }
+}
+priv fn window_select(app: App, mut state: WindowState, pins: Vec<u64>, y: f32, clip: f32) {
+    let n = @VIEW_ORDER@.len()
+    let has_clip = y < y + clip
+    let lo = if has_clip { window_seek(n, std.num.max(0.0, y - WINDOW_OVER)) } else { 0u64 }
+    let hi = std.num.min(window_top(n), y + clip + WINDOW_OVER)
+    let extra: Vec<u64> = []
+    for key in pins {
+        let rank = occurrence_rank(app, key)
+        if rank < n && !extra.contains(rank) { extra.push(rank) }
+    }
+    extra.sort_by(|a: u64, b: u64| -> std.Ordering { a.cmp(b) })
+    state.wanted.clear()
+    let at = 0u64
+    let rank = lo
+    while rank < n && has_clip && window_top(rank) < hi {
+        while at < extra.len() && extra[at] < rank {
+            state.wanted.push(clots.WindowWant { point: window_point(app, extra[at]), pinned: true })
+            at += 1
+        }
+        state.wanted.push(clots.WindowWant { point: window_point(app, rank) })
+        if at < extra.len() && extra[at] == rank { at += 1 }
+        rank += 1
+    }
+    while at < extra.len() {
+        state.wanted.push(clots.WindowWant { point: window_point(app, extra[at]), pinned: true })
+        at += 1
+    }
+}
+
+pub fn window_emit(mut app: App, mut state: WindowState, c: clots.Catalog, limits: clots.Constraints,
+    pins: Vec<u64>, mut t: clots.Tape) -> bool needs { ui.WindowHost } {
+    let p = state.policy
+    if !(p.realization is .Window) || !(p.extent is .Exact) || !(p.accessibility is .Visible)
+        || !(p.edges is .ListAt) || p.overscan != WINDOW_OVER
+        || (!p.retain_input && !pins.is_empty()) || app.wrapping
+        || !std.f32.is_finite(limits.width) || limits.width < 0.0
+        || !std.f32.is_finite(limits.height) || limits.height < 0.0
+        || (app.mounted && !app.windowed) || app.revision != state.revision
+        || app.revision == 18446744073709551615u64 { return false }
+    if !app.mounted {
+        let .Input(input) = app.pending else { return false }
+        let .Replace(rows) = input else { return false }
+        if !window_extent(rows.len()) { return false }
+        app.rows.push(LiveRow { id: ROOT, value: SourceRow {} })
+        app.mounted = true
+        app.windowed = true
+    }
+    window_edit(mut app)
+    let n = @VIEW_ORDER@.len()
+    let extent = window_top(n)
+    let y = std.num.min(app.offset, std.num.max(0.0, extent - WINDOW_VIEW))
+    let clip = std.num.min(WINDOW_VIEW, std.num.max(0.0, limits.height - WINDOW_TOP))
+    window_select(app, mut state, pins, y, clip)
+    let prior = std.mem.replace(mut app.seats, Vec.new<clots.WindowSeat>())
+    assert state.run.reconcile_uniform(mut state.pool, state.wanted, n, WINDOW_ADVANCE, mut state.retired, mut app.seats)
+    let range = app.row_range()
+    app.revision += 1
+    state.revision = app.revision
+    t.begin(app.revision)
+    if !state.root {
+        t.mount(ROOT, WINDOW_ROOT, 1, ui.key("root"))
+        bind_root(mut t, ROOT)
+        state.root = true
+    }
+    t.scroll(range, y)
+    app.offset = y
+    app.explicit_scroll = false
+    for id in state.retired { t.remove(range, id) }
+    let counts = clots.WindowCounts { logical: n, resident: app.seats.len(), left: state.retired.len(), uniform_runs: 1 }
+    let live = Map.with_capacity<u32, clots.Inst>(app.seats.len())
+    let next = Vec.with_capacity<clots.Inst>(app.seats.len())
+    let old = Vec.with_capacity<clots.Inst>(prior.len())
+    for seat in app.seats {
+        live.insert(seat.instance.slot, seat.instance)
+        next.push(seat.instance)
+    }
+    for seat in prior {
+        if (live.lookup(seat.instance.slot) ?? clots.Inst {}) == seat.instance {
+            old.push(seat.instance)
+        } else if occurrence_rank(app, seat.point.row.key) < n {
+            app.rows[occurrence_slot(app, seat.point.row.key).to_u64()-1].texts.clear()
+        }
+    }
+    let anchor = 0u64
+    let first_sized = true
+    for i in 0..app.seats.len() {
+        let seat = app.seats[i]
+        let key = seat.point.row.key
+        let slot = occurrence_slot(app, key)
+        if seat.fresh {
+            counts.entered += 1
+            let business = row_key(app.rows[slot.to_u64()-1].value)
+            t.mount(seat.instance, FIXED_ROW, key, row_id(business))
+            bind_window_row(mut t, seat.instance, key)
+        }
+        if seat.pinned { counts.pinned += 1 }
+        else if first_sized { anchor = seat.point.rank; first_sized = false }
+        draw_window_row(mut app, mut t, slot, seat.instance)
+        t.window.seats.push(seat)
+    }
+    reconcile(mut t, range, old, next)
+    draw_root(mut app, mut t)
+    t.window.ranges.push(clots.WindowRange { hole: range, anchor, extent, count: n,
+        top: 0.0, content: extent, start: 0, end: counts.resident })
+    t.window.counts = counts
+    t.commit()
+    true
+}
+
+// Rebuild physical state from source values and logical occurrences only.
+// Keep neither the pool nor any text cache, window points, prior ranks or
+// recorded tape. Revision and offset describe the published frame.
+pub fn window_fresh(mut app: App, policy: clots.WindowPolicy, c: clots.Catalog,
+    limits: clots.Constraints, pins: Vec<u64>, mut t: clots.Tape) -> bool needs { ui.WindowHost } {
+    if !app.windowed || !(app.pending is .Idle) || app.explicit_scroll { return false }
+    let rows = Vec.with_capacity<LiveRow>(app.rows.len())
+    for row in app.rows {
+        rows.push(LiveRow { id: row.id, value: row.value.clone()@FRESH_ROW@ })
+    }
+    for i in 0..app.order.len() { rows[app.order[i].to_u64()-1].rank = i }
+    let scratch = App { wrapping: app.wrapping, signals: app.signals.clone(), order: app.order.clone(),
+        rows: move rows, mounted: true, windowed: true, revision: app.revision - 1, offset: app.offset }
+    // @FRESH_VIEW@
+    let state = WindowState.new(policy)
+    state.revision = scratch.revision
+    // The reference has a published model but no published instances.
+    window_emit(mut scratch, mut state, c, limits, pins, mut t)
+}
+
+priv fn window_route(mut app: App, r: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
+    if !(app.pending is .Idle) || app.explicit_scroll || event.revision != app.revision
+        || event.revision != r.revision || event.revision == app.consumed { return false }
+    let id = event.target.id
+    if id.slot == 0 || id.slot.to_u64() > r.nodes.len() { return false }
+    let node = r.nodes[id.slot.to_u64()-1]
+    if node.id != id || node.key.bits != event.target.key || (node.flags & ui.DISABLED) != 0 { return false }
+    let b = event.target.binding
+    if event.kind is .Scroll {
+        if event.target.action != 3 || !(node.kind is .Scroll) || node.instance != ROOT
+            || node.local != WINDOW_NODE || node.key.bits != ui.key("root")@RANGE_PATH@.bits
+            || b.instance != ROOT || b.owner != 1 || b.site != 0 || b.occurrence != 0
+            || event.offset_units != -1 || !ui_scroll(mut app, event.offset) { return false }
+        app.consumed = event.revision
+        return true
+    }
+    if !(event.kind is .Activate) || event.target.action != 1 || !(node.action is .Press) { return false }
+    if b.instance.slot == 0 || b.instance.slot.to_u64() > r.instances.len() { return false }
+    let inst = r.instances[b.instance.slot.to_u64()-1]
+    if node.instance != b.instance || inst.id != b.instance || inst.owner != b.owner
+        || node.binding.site != b.site || node.binding.instance != b.instance
+        || node.binding.owner != b.owner || node.binding.occurrence != b.occurrence
+        || node.local == 0 || node.local.to_u64() > inst.nodes.len()
+        || inst.nodes[node.local.to_u64()-1] != id { return false }
+    let logical = b
+    if b.instance == ROOT {
+        if b.occurrence != 0 || b.owner != 1 { return false }
+    } else {
+        let key = b.occurrence
+        let n = @VIEW_ORDER@.len()
+        let rank = occurrence_rank(app, key)
+        if key != b.owner || rank >= n || !(for seat in app.seats {
+            if seat.point.row.key == key && seat.instance == b.instance { break true }
+        } else { false }) { return false }
+        logical.instance = row_at(app, @VIEW_ORDER@[rank])
+        logical.owner = logical.instance.slot.to_u64()
+        logical.occurrence = logical.owner
+    }
+    if !dispatch(mut app, logical, node.local) { return false }
+    app.consumed = event.revision
+    true
+}

@@ -78,6 +78,8 @@ export type NameType =
 export class TypeError_ extends Error {}
 
 export type Typed = {
+  /** Overloaded includes calls proven to use the string overload. */
+  stringSearches: Set<Expression>;
   /** Every source's, memo's and action's type (sources and memos: their value; actions: their parameters). */
   names: Map<string, NameType>;
   /** Type errors, in plan order. Empty: the plan is well typed. */
@@ -91,6 +93,7 @@ export type Typed = {
  */
 export function typePlan(plan: Plan & { bindings?: unknown[]; value?: Expression }, actionTypes: Map<string, (HostType | undefined)[]>, bindings: Map<string, NameType> = new Map()): Typed {
   const errors: string[] = [];
+  const stringSearches = new Set<Expression>();
   const names = new Map<string, NameType>(bindings);
   const hosts = new Map(plan.hosts.map(h => [h.name, h]));
   const memos = new Map(plan.memos.map(m => [m.name, m]));
@@ -116,6 +119,13 @@ export function typePlan(plan: Plan & { bindings?: unknown[]; value?: Expression
         if (h.params.length !== m!.await.args.length) fail(h.name + ' takes ' + h.params.length + ' arguments');
         m!.await.args.forEach((a, i) => want(expr(a, new Map()), scalarType(h.params[i]), 'argument ' + (i + 1) + ' of ' + h.name));
         t = parseType(h.returns);
+      } else if (m!.value.op === 'project') {
+        const { key, value } = m!.value;
+        if (value.op !== 'map' || value.body.op !== 'object') fail('project requires a map into a record');
+        t = expr(value, new Map());
+        const field = t.k === 'array' && t.item.k === 'record' && t.item.fields.find(([k]) => k === key);
+        if (!field) fail('projected record has no key ' + key);
+        else if (field[1].k !== 'number' && field[1].k !== 'string' && field[1].k !== 'boolean') fail('project key ' + key + ' must be a scalar');
       } else t = expr(m!.value, new Map());
       names.set(name, { kind: 'value', type: t });
       return t;
@@ -123,13 +133,29 @@ export function typePlan(plan: Plan & { bindings?: unknown[]; value?: Expression
   };
   const lambda = (param: string, item: Type, body: Expression, locals: Locals) => expr(body, new Map(locals).set(param, item));
   const arrayItem = (t: Type, what: string): Type => t.k === 'array' ? t.item : fail(what + ' of a ' + printType(t) + ', not an array');
+  const recordIndex = (t: Extract<Type, { k: 'record' }>, index: Expression) => {
+    if (index.op !== 'literal') return fail('a record index must be a known field');
+    return t.fields.find(([k]) => k === String(index.value))?.[1] ?? fail('no field ' + index.value + ' in ' + printType(t));
+  };
   const expr = (e: Expression, locals: Locals): Type => {
     switch (e.op) {
       case 'literal': return typeof e.value === 'number' ? NUMBER : typeof e.value === 'string' ? STRING : BOOLEAN;
       case 'array': {
         let item: Type = { k: 'never' };
-        for (const x of e.items) item = joinType(item, expr(x, locals)) ?? fail('array items of different types');
+        for (const x of e.items) {
+          const next = x.op === 'spread' ? arrayItem(expr(x.value, locals), 'spread') : expr(x, locals);
+          item = joinType(item, next) ?? fail('array items of different types');
+        }
         return { k: 'array', item };
+      }
+      case 'spread': return fail('spread is only an array item');
+      case 'trim': case 'toLowerCase': want(expr(e.value, locals), STRING, e.op); return STRING;
+      case 'includes': {
+        const receiver = expr(e.left, locals);
+        if (receiver.k === 'array') return fail('includes on an array is not supported; only string includes');
+        if (receiver.k !== 'string' || expr(e.right, locals).k !== 'string') return fail('includes requires two strings');
+        stringSearches.add(e);
+        return BOOLEAN;
       }
       case 'object': return { k: 'record', fields: e.fields.map(f => [f.key, expr(f.value, locals)] as [string, Type]) };
       case 'read': return valueOf(e.source);
@@ -139,10 +165,42 @@ export function typePlan(plan: Plan & { bindings?: unknown[]; value?: Expression
         if (o.k !== 'record') return fail('field ' + e.key + ' of a ' + printType(o) + ', not a record');
         return o.fields.find(([k]) => k === e.key)?.[1] ?? fail('no field ' + e.key + ' in ' + printType(o));
       }
-      case 'length': arrayItem(expr(e.array, locals), 'length'); return NUMBER;
+      case 'length': {
+        const a = expr(e.array, locals);
+        if (a.k === 'record') return recordIndex(a, { op: 'literal', value: 'length' });
+        if (a.k !== 'string') arrayItem(a, 'length');
+        return NUMBER;
+      }
+      case 'slice': {
+        const a = expr(e.array, locals);
+        if (a.k !== 'string') arrayItem(a, 'slice');
+        if (e.start) want(expr(e.start, locals), NUMBER, 'slice start');
+        if (e.end) want(expr(e.end, locals), NUMBER, 'slice end');
+        return a;
+      }
+      case 'index': {
+        // Like TypeScript's default indexed access: the item type, with no bounds check in the typer.
+        const a = expr(e.array, locals);
+        if (a.k === 'record') return recordIndex(a, e.index);
+        const item = a.k === 'string' ? STRING : arrayItem(a, 'index');
+        want(expr(e.index, locals), NUMBER, 'array index');
+        return item;
+      }
       case 'filter': { const a = expr(e.array, locals); lambda(e.param, arrayItem(a, 'filter'), e.body, locals); return a; }
       case 'map': { const a = expr(e.array, locals); return { k: 'array', item: lambda(e.param, arrayItem(a, 'map'), e.body, locals) }; }
+      case 'project': return fail('project is only allowed as the whole value of a memo');
       case 'findIndex': { const a = expr(e.array, locals); lambda(e.param, arrayItem(a, 'indexOf'), e.body, locals); return NUMBER; }
+      case 'toSorted': {
+        const a = expr(e.array, locals), item = arrayItem(a, 'toSorted');
+        const inner = new Map(locals).set(e.params[0], item).set(e.params[1], item);
+        want(expr(e.body, inner), NUMBER, 'toSorted comparator result');
+        return a;
+      }
+      case 'localeCompare': {
+        want(expr(e.left, locals), STRING, 'localeCompare receiver');
+        want(expr(e.right, locals), STRING, 'localeCompare argument');
+        return NUMBER;
+      }
       case 'add': {
         const l = expr(e.left, locals), r = expr(e.right, locals);
         if (l.k === 'number' && r.k === 'number') return NUMBER;
@@ -150,6 +208,12 @@ export function typePlan(plan: Plan & { bindings?: unknown[]; value?: Expression
         if ((l.k === 'string' || r.k === 'string') && text(l) && text(r)) return STRING;
         return fail('+ of ' + printType(l) + ' and ' + printType(r) + ' (integers add, strings concatenate strings and integers)');
       }
+      case 'sub': case 'mul': {
+        want(expr(e.left, locals), NUMBER, e.op + ' left operand');
+        want(expr(e.right, locals), NUMBER, e.op + ' right operand');
+        return NUMBER;
+      }
+      case 'neg': want(expr(e.value, locals), NUMBER, 'neg operand'); return NUMBER;
       case 'eq': case 'ne': {
         const l = expr(e.left, locals), r = expr(e.right, locals);
         if (!joinType(l, r)) fail((e.op === 'eq' ? '==' : '!=') + ' of ' + printType(l) + ' and ' + printType(r) + ' (never equal)');
@@ -183,7 +247,7 @@ export function typePlan(plan: Plan & { bindings?: unknown[]; value?: Expression
     }
   };
   const want = (t: Type, w: Type, what: string) => { if (!joinType(t, w)) fail(what + ': a ' + printType(t) + ' where a ' + printType(w) + ' is wanted'); };
-  const steps = (ss: Step[], locals: Locals): void => {
+  const steps = (ss: Step[], locals: Locals, event?: string): void => {
     for (const s of ss) {
       if (s.op === 'write') {
         const n = names.get(s.source);
@@ -191,9 +255,36 @@ export function typePlan(plan: Plan & { bindings?: unknown[]; value?: Expression
         let t = n.type;
         for (const seg of s.path ?? []) {
           if ('key' in seg) t = t.k === 'record' ? t.fields.find(([k]) => k === seg.key)?.[1] ?? fail('no field ' + seg.key + ' in ' + printType(t)) : fail('field ' + seg.key + ' of a ' + printType(t));
+          else if (t.k === 'record') t = recordIndex(t, seg.index);
           else { want(expr(seg.index, locals), NUMBER, 'store index'); t = arrayItem(t, 'index'); }
         }
         want(expr(s.value, locals), t, 'write of ' + s.source);
+      } else if (s.op === 'listInsert' || s.op === 'listRemove' || s.op === 'listMove' || s.op === 'listReplace' || s.op === 'listEdit') {
+        // The target is an array; a key is a scalar field of its rows.
+        const n = names.get(s.source);
+        if (!n || n.kind === 'action') return fail(s.op + ' of ' + s.source + ', not a source');
+        let t = n.type;
+        for (const seg of s.path ?? []) {
+          if ('key' in seg) t = t.k === 'record' ? t.fields.find(([k]) => k === seg.key)?.[1] ?? fail('no field ' + seg.key + ' in ' + printType(t)) : fail('field ' + seg.key + ' of a ' + printType(t));
+          else if (t.k === 'record') t = recordIndex(t, seg.index);
+          else { want(expr(seg.index, locals), NUMBER, 'store index'); t = arrayItem(t, 'index'); }
+        }
+        const item = arrayItem(t, s.op);
+        const field = (key: string) => item.k === 'record' ? item.fields.find(([k]) => k === key)?.[1] ?? fail('no field ' + key + ' in ' + printType(item)) : fail('field ' + key + ' of a ' + printType(item));
+        const ref = (r: { index: Expression } | { key: string; equals: Expression }) => {
+          if ('index' in r) return want(expr(r.index, locals), NUMBER, s.op + ' index');
+          const k = field(r.key);
+          if (k.k !== 'number' && k.k !== 'string' && k.k !== 'boolean') fail(s.op + ' key ' + r.key + ' must be a scalar');
+          want(expr(r.equals, locals), k, s.op + ' key ' + r.key);
+        };
+        const row = 'bind' in s && s.bind !== undefined ? new Map(locals).set(s.bind, item) : locals;
+        if (s.op === 'listInsert') { if (s.at) ref(s.at); s.rows.forEach(r => want(expr(r, locals), item, 'row of ' + s.source)); }
+        else {
+          ref(s.row);
+          if (s.op === 'listMove' && s.to) ref(s.to);
+          if (s.op === 'listReplace') want(expr(s.value, row), item, 'row of ' + s.source);
+          if (s.op === 'listEdit') for (const f of s.fields) want(expr(f.value, row), field(f.key), 'field ' + f.key + ' of ' + s.source);
+        }
       } else if (s.op === 'optimistic') {
         const n = names.get(s.source);
         if (!n || n.kind !== 'value') return fail('guess of ' + s.source);
@@ -204,8 +295,19 @@ export function typePlan(plan: Plan & { bindings?: unknown[]; value?: Expression
         if (h.params.length !== s.args.length) fail(s.host + ' takes ' + h.params.length + ' arguments');
         s.args.forEach((a, i) => want(expr(a, locals), scalarType(h.params[i]), 'argument ' + (i + 1) + ' of ' + s.host));
         locals.set(s.bind, parseType(h.returns));
-      } else if (s.op === 'try') { steps(s.body, new Map(locals)); steps(s.catch, new Map(locals)); }
-      else if (s.op === 'refresh' || s.op === 'affects') {
+      } else if (s.op === 'try') {
+        steps(s.body, new Map(locals), event);
+        steps(s.catch, new Map(locals), event);
+      } else if (s.op === 'if') {
+        expr(s.test, locals);
+        steps(s.then, new Map(locals), event);
+        steps(s.else, new Map(locals), event);
+      } else if (s.op === 'let') {
+        if (s.bind === event) fail('a local cannot replace the element handler event parameter');
+        locals.set(s.bind, expr(s.value, locals));
+      } else if (s.op === 'preventDefault') {
+        if (s.event.op !== 'local' || s.event.name !== event) fail('preventDefault() requires the element handler event parameter');
+      } else if (s.op === 'refresh' || s.op === 'affects') {
         // Plan v2.1: of an async memo only.
         const m = memos.get(s.source);
         if (!m || !('await' in m)) fail(s.op + ' of ' + s.source + ', not an async memo');
@@ -218,11 +320,13 @@ export function typePlan(plan: Plan & { bindings?: unknown[]; value?: Expression
       }
     }
   };
+  const handler = (h: { steps: Step[]; param?: string }, locals: Locals) =>
+    steps(h.steps, h.param ? new Map(locals).set(h.param, EVENT) : new Map(locals), h.param);
   const views = (vs: View[], locals: Locals) => {
     for (const v of vs) attempt('markup', () => {
       if (v.kind === 'element') {
-        for (const e of v.events) attempt(v.tag + ' ' + e.name, () => steps(e.steps, e.param ? new Map(locals).set(e.param, EVENT) : new Map(locals)));
-        for (const a of v.attrs ?? []) attempt(v.tag + ' ' + a.name, () => 'steps' in a ? steps(a.steps, a.param ? new Map(locals).set(a.param, EVENT) : new Map(locals)) : expr(a.value, locals));
+        for (const e of v.events) attempt(v.tag + ' ' + e.name, () => handler(e, locals));
+        for (const a of v.attrs ?? []) attempt(v.tag + ' ' + a.name, () => 'steps' in a ? handler(a, locals) : expr(a.value, locals));
         views(v.children, locals);
       }
       else if (v.kind === 'component') {
@@ -238,7 +342,7 @@ export function typePlan(plan: Plan & { bindings?: unknown[]; value?: Expression
   };
 
   for (const s of plan.sources) attempt('source ' + s.name, () => {
-    const t = expr(s.seed, new Map());
+    const t: Type = s.elementType ? { k: 'array', item: s.elementType } : expr(s.seed, new Map());
     names.set(s.name, { kind: s.kind === 'store' ? 'store' : 'value', type: t });
   });
   for (const a of plan.actions) {
@@ -257,5 +361,5 @@ export function typePlan(plan: Plan & { bindings?: unknown[]; value?: Expression
   }
   views(plan.markup, new Map());
   if (plan.value) attempt('value', () => names.set('$value', { kind: 'value', type: expr(plan.value!, new Map()) }));
-  return { names, errors };
+  return { names, errors, stringSearches };
 }

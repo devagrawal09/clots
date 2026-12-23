@@ -1,0 +1,147 @@
+// Records requires dense allocation of new instance slots. Hidden source
+// slots may have any rank, so occurrence addresses belong to a separate
+// allocator and the route's owner carries the source slot.
+priv struct ViewSlot {
+    source: u32 = 0
+    generation: u32 = 0
+}
+
+priv fn view_source(app: App, id: clots.Inst) -> u32 {
+    app.view_slots[id.slot.to_u64() - 1].source
+}
+
+priv fn enter_view(mut app: App, slot: u32, mut t: clots.Tape) -> clots.Inst {
+    let i = slot.to_u64() - 1
+    assert app.rows[i].id.slot == 0
+    let id = if app.free_view.try_pop() is .Some(address) {
+        let at = address.to_u64() - 1
+        let generation = app.view_slots[at].generation
+        assert generation < 0xffff_ffffu32
+        app.view_slots[at] = ViewSlot { source: slot, generation: generation + 1 }
+        clots.Inst { slot: address, generation: generation + 1 }
+    } else {
+        app.view_slots.push(ViewSlot { source: slot, generation: 1 })
+        clots.Inst { slot: app.view_slots.len().to_u32(), generation: 1 }
+    }
+    app.rows[i].id = id
+    t.mount(id, if app.wrapping { WRAPPED_ROW } else { FIXED_ROW }, slot.to_u64(), row_id(row_key(app.rows[i].value)))
+    bind_row(mut t, id)
+    id
+}
+
+priv fn leave_view(mut app: App, slot: u32) {
+    let i = slot.to_u64() - 1
+    let id = app.rows[i].id
+    app.view_slots[id.slot.to_u64() - 1].source = 0
+    app.rows[i].id = clots.Inst {}
+    app.rows[i].texts = []
+}
+
+priv fn remove_visible(mut app: App, slot: u32, mut t: clots.Tape) {
+    let id = row_at(app, slot)
+    let at = for i in 0..app.visible.len() { if app.visible[i] == id { break i } } else { app.visible.len() }
+    assert at < app.visible.len()
+    let _ = app.visible.try_remove(at)
+    t.remove(app.row_range(), id)
+    leave_view(mut app, slot)
+    app.free_view.push(id.slot)
+}
+
+priv fn update_membership(mut app: App, slot: u32, mut t: clots.Tape) -> bool {
+    let i = slot.to_u64() - 1
+    let show = row_visible(app, app.rows[i].value)
+    if show == (app.rows[i].id.slot != 0) { return show }
+    if !show {
+        remove_visible(mut app, slot, mut t)
+        return false
+    }
+    let at: u64 = 0
+    for current in app.order {
+        if current == slot { break }
+        if row_at(app, current).slot != 0 { at += 1 }
+    }
+    let before = if at == app.visible.len() { clots.Inst {} } else { app.visible[at] }
+    let id = enter_view(mut app, slot, mut t)
+    try { app.visible.insert_copy(at, id)? } catch { std.NotFound {} => assert false }
+    t.insert(app.row_range(), id, before)
+    true
+}
+
+// Replacements and signal changes can affect arbitrarily many predicates.
+// Do not emit per-row splices while deciding membership; reconcile once.
+priv fn refresh_view(mut app: App, mut t: clots.Tape) {
+    let next = Vec.with_capacity<clots.Inst>(app.order.len())
+    for rank in 0..app.order.len() {
+        let slot = app.order[rank]
+        let current = row_at(app, slot)
+        if row_visible(app, app.rows[slot.to_u64() - 1].value) {
+            let id = if current.slot != 0 { current } else { enter_view(mut app, slot, mut t) }
+            next.push(id)
+        } else if current.slot != 0 { leave_view(mut app, slot) }
+    }
+    let old = std.mem.replace(mut app.visible, move next)
+    reconcile(mut t, app.row_range(), old, app.visible)
+    // No reuse until the published old occurrence has been removed.
+    for id in old {
+        if view_source(app, id) == 0 { app.free_view.push(id.slot) }
+    }
+}
+
+priv fn replace_source(mut app: App, move rows: Vec<SourceRow>, mut t: clots.Tape) {
+    let order = Vec.with_capacity<u32>(rows.len())
+    let keep = Map.with_capacity<u32, bool>(rows.len())
+    for row in move rows {
+        let key = row_key(row)
+        let slot = if app.by_key.lookup(key) is .Some(slot) {
+            app.rows[slot.to_u64() - 1].value = move row
+            slot
+        } else { allocate(mut app, move row, mut t) }
+        keep.insert(slot, true)
+        order.push(slot)
+    }
+    let prior = std.mem.replace(mut app.order, move order)
+    for slot in prior {
+        if !(keep.lookup(slot) is .Some) {
+            if row_at(app, slot).slot != 0 { leave_view(mut app, slot) }
+            retire(mut app, slot)
+        }
+    }
+}
+
+priv fn publish_filter(mut app: App, mut t: clots.Tape) {
+    let changed: u32 = 0
+    let all = false
+    let pending = std.mem.replace(mut app.pending, Pending.Idle)
+    match move pending {
+        .Idle => assert false
+        .Signals => { refresh_view(mut app, mut t); all = true }
+        .Input(input) => match move input {
+            .Replace(rows) => { replace_source(mut app, move rows, mut t); refresh_view(mut app, mut t); all = true }
+            .Patch(row) => {
+                let slot = app.by_key.lookup(row_key(row)) ?? 0
+                assert slot != 0
+                app.rows[slot.to_u64() - 1].value = move row
+                if update_membership(mut app, slot, mut t) { changed = slot }
+            }
+            .Insert(at, row) => {
+                let slot = allocate(mut app, move row, mut t)
+                remember(mut app.order, at, slot)
+                if update_membership(mut app, slot, mut t) { changed = slot }
+            }
+            .Remove(key) => {
+                let slot = app.by_key.lookup(key) ?? 0
+                assert slot != 0
+                let at = for i in 0..app.order.len() { if app.order[i] == slot { break i } } else { app.order.len() }
+                let _ = app.order.try_remove(at)
+                if row_at(app, slot).slot != 0 { remove_visible(mut app, slot, mut t) }
+                retire(mut app, slot)
+            }
+        }
+    }
+    if all || ROWS_READ_LIST {
+        for i in 0..app.visible.len() {
+            let slot = view_source(app, app.visible[i])
+            draw_row(mut app, mut t, slot)
+        }
+    } else if changed != 0 { draw_row(mut app, mut t, changed) }
+}

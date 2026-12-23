@@ -1,0 +1,5192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Plan20"
+    },
+    {
+      "$ref": "#/$defs/Plan21"
+    },
+    {
+      "$ref": "#/$defs/Plan"
+    },
+    {
+      "$ref": "#/$defs/FramesPlan"
+    }
+  ],
+  "$defs": {
+    "Plan": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 2.3
+        },
+        "component": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Host"
+          }
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InnerBinding"
+          }
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "signal",
+                  "store",
+                  "optimistic"
+                ]
+              },
+              "seed": {
+                "$ref": "#/$defs/Expression"
+              },
+              "elementType": {
+                "$ref": "#/$defs/ElementType"
+              }
+            },
+            "required": [
+              "name",
+              "kind",
+              "seed"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "memos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Memo"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "params": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Step"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "params",
+              "steps"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "markup": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/View"
+          }
+        },
+        "value": {
+          "$ref": "#/$defs/Expression"
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Component"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "component",
+        "hosts",
+        "sources",
+        "memos",
+        "actions",
+        "markup"
+      ],
+      "additionalProperties": false
+    },
+    "Host": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HostType"
+          }
+        },
+        "returns": {
+          "type": "string"
+        },
+        "pure": {
+          "const": true
+        }
+      },
+      "required": [
+        "name",
+        "params",
+        "returns"
+      ],
+      "additionalProperties": false
+    },
+    "HostType": {
+      "enum": [
+        "number",
+        "string",
+        "boolean"
+      ]
+    },
+    "InnerBinding": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "read",
+                "store"
+              ]
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "action"
+            },
+            "params": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/HostType"
+              }
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "params"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Expression": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "literal"
+            },
+            "value": {
+              "$ref": "#/$defs/Scalar"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "array"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Expression"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "items"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "spread"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "trim",
+                "toLowerCase"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "includes"
+            },
+            "left": {
+              "$ref": "#/$defs/Expression"
+            },
+            "right": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "left",
+            "right"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "object"
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/Expression"
+                  }
+                },
+                "required": [
+                  "key",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "op",
+            "fields"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "read"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "source"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "local"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "get"
+            },
+            "object": {
+              "$ref": "#/$defs/Expression"
+            },
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "object",
+            "key"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "length"
+            },
+            "array": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "array"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "slice"
+            },
+            "array": {
+              "$ref": "#/$defs/Expression"
+            },
+            "start": {
+              "$ref": "#/$defs/Expression"
+            },
+            "end": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "array"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "index"
+            },
+            "array": {
+              "$ref": "#/$defs/Expression"
+            },
+            "index": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "array",
+            "index"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "filter",
+                "map",
+                "findIndex"
+              ]
+            },
+            "array": {
+              "$ref": "#/$defs/Expression"
+            },
+            "param": {
+              "type": "string"
+            },
+            "body": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "array",
+            "param",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "toSorted"
+            },
+            "array": {
+              "$ref": "#/$defs/Expression"
+            },
+            "params": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "body": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "array",
+            "params",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "project"
+            },
+            "key": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "key",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "add",
+                "eq",
+                "ne",
+                "lt",
+                "le",
+                "gt",
+                "ge",
+                "and",
+                "or"
+              ]
+            },
+            "left": {
+              "$ref": "#/$defs/Expression"
+            },
+            "right": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "left",
+            "right"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "localeCompare",
+                "sub",
+                "mul"
+              ]
+            },
+            "left": {
+              "$ref": "#/$defs/Expression"
+            },
+            "right": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "left",
+            "right"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "not"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "neg"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "cond"
+            },
+            "test": {
+              "$ref": "#/$defs/Expression"
+            },
+            "then": {
+              "$ref": "#/$defs/Expression"
+            },
+            "else": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "test",
+            "then",
+            "else"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "pending",
+                "latest"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "prop"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "eval"
+            },
+            "code": {
+              "$ref": "#/$defs/Expression"
+            },
+            "bindings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "target"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "interface": {
+              "type": "string"
+            },
+            "syntax": {
+              "enum": [
+                "rx",
+                "tsx"
+              ]
+            },
+            "check": {
+              "enum": [
+                "strict",
+                "lenient"
+              ]
+            },
+            "type": {
+              "$ref": "#/$defs/HostType"
+            }
+          },
+          "required": [
+            "op",
+            "code",
+            "bindings",
+            "interface",
+            "syntax",
+            "check",
+            "type"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Scalar": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    },
+    "Lambda": {
+      "type": "object",
+      "properties": {
+        "param": {
+          "type": "string"
+        },
+        "body": {
+          "$ref": "#/$defs/Expression"
+        }
+      },
+      "required": [
+        "param",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "EvalNode": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/Expression"
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "target"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "interface": {
+          "type": "string"
+        },
+        "syntax": {
+          "enum": [
+            "rx",
+            "tsx"
+          ]
+        },
+        "check": {
+          "enum": [
+            "strict",
+            "lenient"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "bindings",
+        "interface",
+        "syntax",
+        "check"
+      ],
+      "additionalProperties": false
+    },
+    "Type": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "number"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "string"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "boolean"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "array"
+            },
+            "item": {
+              "$ref": "#/$defs/Type"
+            }
+          },
+          "required": [
+            "k",
+            "item"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "record"
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/Type"
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "required": [
+            "k",
+            "fields"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "never"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Memo": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "await": {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Expression"
+                  }
+                }
+              },
+              "required": [
+                "host",
+                "args"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "name",
+            "await"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Step": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "write"
+            },
+            "source": {
+              "type": "string"
+            },
+            "path": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PathSegment"
+              }
+            },
+            "value": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "source",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "optimistic"
+            },
+            "source": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "source",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "optimistic"
+            },
+            "source": {
+              "type": "string"
+            },
+            "updater": {
+              "$ref": "#/$defs/Lambda"
+            }
+          },
+          "required": [
+            "op",
+            "source",
+            "updater"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "await"
+            },
+            "host": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Expression"
+              }
+            },
+            "bind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "host",
+            "args",
+            "bind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "try"
+            },
+            "body": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Step"
+              }
+            },
+            "catch": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Step"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "body",
+            "catch"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "if"
+            },
+            "test": {
+              "$ref": "#/$defs/Expression"
+            },
+            "then": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Step"
+              }
+            },
+            "else": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Step"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "test",
+            "then",
+            "else"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "let"
+            },
+            "bind": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "bind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "return"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "preventDefault"
+            },
+            "event": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "op",
+            "event"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "call"
+            },
+            "action": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Expression"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "action",
+            "args"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "call"
+            },
+            "prop": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Expression"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "prop",
+            "args"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "refresh",
+                "affects"
+              ]
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "source"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "PathSegment": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "index": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "index"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "View": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "element"
+            },
+            "tag": {
+              "type": "string"
+            },
+            "attrs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Attr"
+              }
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "steps": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/Step"
+                    }
+                  },
+                  "param": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "steps"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "tag",
+            "events",
+            "children"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "component"
+            },
+            "name": {
+              "type": "string"
+            },
+            "props": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PropArg"
+              }
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "props"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "children"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "text"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "show"
+            },
+            "when": {
+              "$ref": "#/$defs/Expression"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View"
+              }
+            },
+            "fallback": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "when",
+            "children",
+            "fallback"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "for"
+            },
+            "each": {
+              "$ref": "#/$defs/Expression"
+            },
+            "item": {
+              "type": "string"
+            },
+            "key": {
+              "const": "identity"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "each",
+            "item",
+            "key",
+            "children"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "eval"
+            },
+            "code": {
+              "$ref": "#/$defs/Expression"
+            },
+            "bindings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "target"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "interface": {
+              "type": "string"
+            },
+            "syntax": {
+              "enum": [
+                "rx",
+                "tsx"
+              ]
+            },
+            "check": {
+              "enum": [
+                "strict",
+                "lenient"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "code",
+            "bindings",
+            "interface",
+            "syntax",
+            "check"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "loading",
+                "errored"
+              ]
+            },
+            "fallback": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View"
+              }
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "fallback",
+            "children"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Attr": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Step"
+              }
+            },
+            "param": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "steps"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "PropArg": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression"
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "handler": {
+              "type": "object",
+              "properties": {
+                "params": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Step"
+                  }
+                }
+              },
+              "required": [
+                "params",
+                "steps"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "name",
+            "handler"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "forward": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "forward"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Component": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "props": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "value",
+                  "function",
+                  "children"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "signal",
+                  "store",
+                  "optimistic"
+                ]
+              },
+              "seed": {
+                "$ref": "#/$defs/Expression"
+              },
+              "elementType": {
+                "$ref": "#/$defs/ElementType"
+              }
+            },
+            "required": [
+              "name",
+              "kind",
+              "seed"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "memos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Memo"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "params": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Step"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "params",
+              "steps"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "markup": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/View"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "props",
+        "sources",
+        "memos",
+        "actions",
+        "markup"
+      ],
+      "additionalProperties": false
+    },
+    "FramesPlan": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 2.2
+        },
+        "component": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "serverHosts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ServerHost"
+          }
+        },
+        "serverFns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ServerFn"
+          }
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FComponent"
+          }
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FSource"
+          }
+        },
+        "memos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FMemo"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FAction"
+          }
+        },
+        "markup": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FView"
+          }
+        },
+        "serverComponents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ServerComponent"
+          }
+        },
+        "placement": {
+          "$ref": "#/$defs/Placement"
+        }
+      },
+      "required": [
+        "version",
+        "component",
+        "hosts",
+        "serverHosts",
+        "serverFns",
+        "components",
+        "sources",
+        "memos",
+        "actions",
+        "markup",
+        "serverComponents",
+        "placement"
+      ],
+      "additionalProperties": false
+    },
+    "ServerHost": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "returns": {
+          "type": "string"
+        },
+        "pure": {
+          "const": true
+        }
+      },
+      "required": [
+        "name",
+        "params",
+        "returns"
+      ],
+      "additionalProperties": false
+    },
+    "ServerFn": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "io": {
+          "const": true
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "returns": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ServerStep"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "id",
+        "params",
+        "returns",
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "ServerStep": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "await"
+            },
+            "serverHost": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FExpr"
+              }
+            },
+            "bind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "serverHost",
+            "args",
+            "bind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "await"
+            },
+            "serverFn": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FExpr"
+              }
+            },
+            "bind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "serverFn",
+            "args",
+            "bind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "return"
+            },
+            "value": {
+              "$ref": "#/$defs/FExpr"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "FExpr": {
+      "$ref": "#/$defs/Expression"
+    },
+    "FComponent": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "props": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FSource"
+          }
+        },
+        "memos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FMemo"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FAction"
+          }
+        },
+        "markup": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FView"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "props",
+        "sources",
+        "memos",
+        "actions",
+        "markup"
+      ],
+      "additionalProperties": false
+    },
+    "FSource": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "signal",
+            "store",
+            "optimistic"
+          ]
+        },
+        "seed": {
+          "$ref": "#/$defs/FExpr"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "seed"
+      ],
+      "additionalProperties": false
+    },
+    "FMemo": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/FExpr"
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "await": {
+              "type": "object",
+              "properties": {
+                "serverFn": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/FExpr"
+                  }
+                }
+              },
+              "required": [
+                "serverFn",
+                "args"
+              ],
+              "additionalProperties": false
+            },
+            "sunk": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "await"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "FAction": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FStep"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "params",
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "FStep": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "write"
+            },
+            "source": {
+              "type": "string"
+            },
+            "path": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PathSegment"
+              }
+            },
+            "value": {
+              "$ref": "#/$defs/FExpr"
+            }
+          },
+          "required": [
+            "op",
+            "source",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "optimistic"
+            },
+            "source": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/FExpr"
+            }
+          },
+          "required": [
+            "op",
+            "source",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "optimistic"
+            },
+            "source": {
+              "type": "string"
+            },
+            "updater": {
+              "$ref": "#/$defs/FLambda"
+            }
+          },
+          "required": [
+            "op",
+            "source",
+            "updater"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "await"
+            },
+            "serverFn": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FExpr"
+              }
+            },
+            "bind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "serverFn",
+            "args",
+            "bind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "try"
+            },
+            "body": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FStep"
+              }
+            },
+            "catch": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FStep"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "body",
+            "catch"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "call"
+            },
+            "action": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FExpr"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "action",
+            "args"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "call"
+            },
+            "prop": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FExpr"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "prop",
+            "args"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "refresh",
+                "affects"
+              ]
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "source"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "FLambda": {
+      "type": "object",
+      "properties": {
+        "param": {
+          "type": "string"
+        },
+        "body": {
+          "$ref": "#/$defs/FExpr"
+        }
+      },
+      "required": [
+        "param",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "FView": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "element"
+            },
+            "tag": {
+              "type": "string"
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "steps": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/FStep"
+                    }
+                  }
+                },
+                "required": [
+                  "name",
+                  "steps"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FView"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "tag",
+            "events",
+            "children"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "text"
+            },
+            "value": {
+              "$ref": "#/$defs/FExpr"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "show"
+            },
+            "when": {
+              "$ref": "#/$defs/FExpr"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FView"
+              }
+            },
+            "fallback": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FView"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "when",
+            "children",
+            "fallback"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "for"
+            },
+            "each": {
+              "$ref": "#/$defs/FExpr"
+            },
+            "item": {
+              "type": "string"
+            },
+            "key": {
+              "const": "identity"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FView"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "each",
+            "item",
+            "key",
+            "children"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "loading",
+                "errored"
+              ]
+            },
+            "fallback": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FView"
+              }
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FView"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "fallback",
+            "children"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "component"
+            },
+            "name": {
+              "type": "string"
+            },
+            "props": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FPropArg"
+              }
+            },
+            "place": {
+              "const": "server"
+            },
+            "server": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "props"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "FPropArg": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/FExpr"
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "action": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "forward": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "forward"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ServerComponent": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "component": {
+          "type": "string"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "question": {
+          "type": "object",
+          "properties": {
+            "memo": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "sunk",
+                "owned"
+              ]
+            }
+          },
+          "required": [
+            "memo",
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "component": {
+                "type": "string"
+              },
+              "views": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "through": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "from": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "component",
+              "views",
+              "args",
+              "through",
+              "from"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "inline": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "id",
+        "component",
+        "params",
+        "question",
+        "slots",
+        "inline"
+      ],
+      "additionalProperties": false
+    },
+    "Placement": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "client": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "component": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "site": {
+                "$ref": "#/$defs/SitePath"
+              }
+            },
+            "required": [
+              "component",
+              "reason",
+              "site"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "server": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "component": {
+                "type": "string"
+              },
+              "fn": {
+                "type": "string"
+              },
+              "site": {
+                "$ref": "#/$defs/SitePath"
+              },
+              "question": {
+                "type": "object",
+                "properties": {
+                  "args": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/FExpr"
+                    }
+                  },
+                  "kind": {
+                    "enum": [
+                      "sunk",
+                      "owned"
+                    ]
+                  },
+                  "memo": {
+                    "type": "string"
+                  },
+                  "serverFn": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "args",
+                  "kind",
+                  "memo",
+                  "serverFn"
+                ],
+                "additionalProperties": false
+              },
+              "props": {
+                "type": "object",
+                "additionalProperties": {
+                  "enum": [
+                    "question",
+                    "wire",
+                    "through"
+                  ]
+                }
+              },
+              "inline": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "slots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "args": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "component": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "through": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "args",
+                    "component",
+                    "name",
+                    "through"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "component",
+              "fn",
+              "site",
+              "question",
+              "props",
+              "inline",
+              "slots"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "serverFns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "serverHosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "client",
+        "server",
+        "serverFns",
+        "serverHosts"
+      ],
+      "additionalProperties": false
+    },
+    "SitePath": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          }
+        ]
+      }
+    },
+    "ScalarElement": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "number"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "string"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "boolean"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ElementType": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "number"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "string"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "boolean"
+            }
+          },
+          "required": [
+            "k"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "k": {
+              "const": "record"
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/ScalarElement"
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "required": [
+            "k",
+            "fields"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Plan20": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 2
+        },
+        "component": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Host20"
+          }
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InnerBinding"
+          }
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "signal",
+                  "store",
+                  "optimistic"
+                ]
+              },
+              "seed": {
+                "$ref": "#/$defs/Expression20"
+              },
+              "elementType": {
+                "$ref": "#/$defs/ElementType"
+              }
+            },
+            "required": [
+              "name",
+              "kind",
+              "seed"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "memos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Memo20"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "params": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Step20"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "params",
+              "steps"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "markup": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/View20"
+          }
+        },
+        "value": {
+          "$ref": "#/$defs/Expression20"
+        }
+      },
+      "required": [
+        "version",
+        "component",
+        "hosts",
+        "sources",
+        "memos",
+        "actions",
+        "markup"
+      ],
+      "additionalProperties": false
+    },
+    "Expression20": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "literal"
+            },
+            "value": {
+              "$ref": "#/$defs/Scalar"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "array"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Expression20"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "items"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "spread"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "trim",
+                "toLowerCase"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "includes"
+            },
+            "left": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "right": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "left",
+            "right"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "object"
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/Expression20"
+                  }
+                },
+                "required": [
+                  "key",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "op",
+            "fields"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "read"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "source"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "local"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "get"
+            },
+            "object": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "object",
+            "key"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "length"
+            },
+            "array": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "array"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "slice"
+            },
+            "array": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "start": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "end": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "array"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "index"
+            },
+            "array": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "index": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "array",
+            "index"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "filter",
+                "map",
+                "findIndex"
+              ]
+            },
+            "array": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "param": {
+              "type": "string"
+            },
+            "body": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "array",
+            "param",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "toSorted"
+            },
+            "array": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "params": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "body": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "array",
+            "params",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "project"
+            },
+            "key": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "key",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "add",
+                "eq",
+                "ne",
+                "lt",
+                "le",
+                "gt",
+                "ge",
+                "and",
+                "or"
+              ]
+            },
+            "left": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "right": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "left",
+            "right"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "localeCompare",
+                "sub",
+                "mul"
+              ]
+            },
+            "left": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "right": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "left",
+            "right"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "not"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "neg"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "cond"
+            },
+            "test": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "then": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "else": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "test",
+            "then",
+            "else"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "eval"
+            },
+            "code": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "bindings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "target"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "interface": {
+              "type": "string"
+            },
+            "syntax": {
+              "enum": [
+                "rx",
+                "tsx"
+              ]
+            },
+            "check": {
+              "enum": [
+                "strict",
+                "lenient"
+              ]
+            },
+            "type": {
+              "$ref": "#/$defs/HostType"
+            }
+          },
+          "required": [
+            "op",
+            "code",
+            "bindings",
+            "interface",
+            "syntax",
+            "check",
+            "type"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Lambda20": {
+      "type": "object",
+      "properties": {
+        "param": {
+          "type": "string"
+        },
+        "body": {
+          "$ref": "#/$defs/Expression20"
+        }
+      },
+      "required": [
+        "param",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "PathSegment20": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "index": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "index"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Step20": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "write"
+            },
+            "source": {
+              "type": "string"
+            },
+            "path": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PathSegment20"
+              }
+            },
+            "value": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "source",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "optimistic"
+            },
+            "source": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "source",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "optimistic"
+            },
+            "source": {
+              "type": "string"
+            },
+            "updater": {
+              "$ref": "#/$defs/Lambda20"
+            }
+          },
+          "required": [
+            "op",
+            "source",
+            "updater"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "await"
+            },
+            "host": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Expression20"
+              }
+            },
+            "bind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "host",
+            "args",
+            "bind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "try"
+            },
+            "body": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Step20"
+              }
+            },
+            "catch": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Step20"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "body",
+            "catch"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "if"
+            },
+            "test": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "then": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Step20"
+              }
+            },
+            "else": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Step20"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "test",
+            "then",
+            "else"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "let"
+            },
+            "bind": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "op",
+            "bind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "return"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "call"
+            },
+            "action": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Expression20"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "action",
+            "args"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "View20": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "element"
+            },
+            "tag": {
+              "type": "string"
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "steps": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/Step20"
+                    }
+                  }
+                },
+                "required": [
+                  "name",
+                  "steps"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View20"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "tag",
+            "events",
+            "children"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "text"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression20"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "show"
+            },
+            "when": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View20"
+              }
+            },
+            "fallback": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View20"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "when",
+            "children",
+            "fallback"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "for"
+            },
+            "each": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "item": {
+              "type": "string"
+            },
+            "key": {
+              "const": "identity"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View20"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "each",
+            "item",
+            "key",
+            "children"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "eval"
+            },
+            "code": {
+              "$ref": "#/$defs/Expression20"
+            },
+            "bindings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "target"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "interface": {
+              "type": "string"
+            },
+            "syntax": {
+              "enum": [
+                "rx",
+                "tsx"
+              ]
+            },
+            "check": {
+              "enum": [
+                "strict",
+                "lenient"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "code",
+            "bindings",
+            "interface",
+            "syntax",
+            "check"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Memo20": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/Expression20"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "Host20": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HostType"
+          }
+        },
+        "returns": {
+          "$ref": "#/$defs/HostType"
+        }
+      },
+      "required": [
+        "name",
+        "params",
+        "returns"
+      ],
+      "additionalProperties": false
+    },
+    "Plan21": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 2.1
+        },
+        "component": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Host"
+          }
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InnerBinding"
+          }
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "signal",
+                  "store",
+                  "optimistic"
+                ]
+              },
+              "seed": {
+                "$ref": "#/$defs/Expression21"
+              },
+              "elementType": {
+                "$ref": "#/$defs/ElementType"
+              }
+            },
+            "required": [
+              "name",
+              "kind",
+              "seed"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "memos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Memo21"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "params": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Step21"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "params",
+              "steps"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "markup": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/View21"
+          }
+        },
+        "value": {
+          "$ref": "#/$defs/Expression21"
+        }
+      },
+      "required": [
+        "version",
+        "component",
+        "hosts",
+        "sources",
+        "memos",
+        "actions",
+        "markup"
+      ],
+      "additionalProperties": false
+    },
+    "Expression21": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "literal"
+            },
+            "value": {
+              "$ref": "#/$defs/Scalar"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "array"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Expression21"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "items"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "spread"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "trim",
+                "toLowerCase"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "includes"
+            },
+            "left": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "right": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "left",
+            "right"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "object"
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/Expression21"
+                  }
+                },
+                "required": [
+                  "key",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "op",
+            "fields"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "read"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "source"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "local"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "get"
+            },
+            "object": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "object",
+            "key"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "length"
+            },
+            "array": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "array"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "slice"
+            },
+            "array": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "start": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "end": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "array"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "index"
+            },
+            "array": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "index": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "array",
+            "index"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "filter",
+                "map",
+                "findIndex"
+              ]
+            },
+            "array": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "param": {
+              "type": "string"
+            },
+            "body": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "array",
+            "param",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "toSorted"
+            },
+            "array": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "params": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "body": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "array",
+            "params",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "project"
+            },
+            "key": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "key",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "add",
+                "eq",
+                "ne",
+                "lt",
+                "le",
+                "gt",
+                "ge",
+                "and",
+                "or"
+              ]
+            },
+            "left": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "right": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "left",
+            "right"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "localeCompare",
+                "sub",
+                "mul"
+              ]
+            },
+            "left": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "right": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "left",
+            "right"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "not"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "neg"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "cond"
+            },
+            "test": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "then": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "else": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "test",
+            "then",
+            "else"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "pending",
+                "latest"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "eval"
+            },
+            "code": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "bindings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "target"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "interface": {
+              "type": "string"
+            },
+            "syntax": {
+              "enum": [
+                "rx",
+                "tsx"
+              ]
+            },
+            "check": {
+              "enum": [
+                "strict",
+                "lenient"
+              ]
+            },
+            "type": {
+              "$ref": "#/$defs/HostType"
+            }
+          },
+          "required": [
+            "op",
+            "code",
+            "bindings",
+            "interface",
+            "syntax",
+            "check",
+            "type"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Lambda21": {
+      "type": "object",
+      "properties": {
+        "param": {
+          "type": "string"
+        },
+        "body": {
+          "$ref": "#/$defs/Expression21"
+        }
+      },
+      "required": [
+        "param",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "PathSegment21": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "index": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "index"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Step21": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "write"
+            },
+            "source": {
+              "type": "string"
+            },
+            "path": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PathSegment21"
+              }
+            },
+            "value": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "source",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "optimistic"
+            },
+            "source": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "source",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "optimistic"
+            },
+            "source": {
+              "type": "string"
+            },
+            "updater": {
+              "$ref": "#/$defs/Lambda21"
+            }
+          },
+          "required": [
+            "op",
+            "source",
+            "updater"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "await"
+            },
+            "host": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Expression21"
+              }
+            },
+            "bind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "host",
+            "args",
+            "bind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "try"
+            },
+            "body": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Step21"
+              }
+            },
+            "catch": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Step21"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "body",
+            "catch"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "if"
+            },
+            "test": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "then": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Step21"
+              }
+            },
+            "else": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Step21"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "test",
+            "then",
+            "else"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "let"
+            },
+            "bind": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "op",
+            "bind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "return"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "call"
+            },
+            "action": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Expression21"
+              }
+            }
+          },
+          "required": [
+            "op",
+            "action",
+            "args"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "refresh",
+                "affects"
+              ]
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "source"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "View21": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "element"
+            },
+            "tag": {
+              "type": "string"
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "steps": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/Step21"
+                    }
+                  }
+                },
+                "required": [
+                  "name",
+                  "steps"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View21"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "tag",
+            "events",
+            "children"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "text"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "show"
+            },
+            "when": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View21"
+              }
+            },
+            "fallback": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View21"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "when",
+            "children",
+            "fallback"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "for"
+            },
+            "each": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "item": {
+              "type": "string"
+            },
+            "key": {
+              "const": "identity"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View21"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "each",
+            "item",
+            "key",
+            "children"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "eval"
+            },
+            "code": {
+              "$ref": "#/$defs/Expression21"
+            },
+            "bindings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "target"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "interface": {
+              "type": "string"
+            },
+            "syntax": {
+              "enum": [
+                "rx",
+                "tsx"
+              ]
+            },
+            "check": {
+              "enum": [
+                "strict",
+                "lenient"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "code",
+            "bindings",
+            "interface",
+            "syntax",
+            "check"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "loading",
+                "errored"
+              ]
+            },
+            "fallback": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View21"
+              }
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/View21"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "fallback",
+            "children"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Memo21": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Expression21"
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "await": {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Expression21"
+                  }
+                }
+              },
+              "required": [
+                "host",
+                "args"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "name",
+            "await"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

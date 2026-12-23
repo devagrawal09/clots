@@ -13,7 +13,7 @@ function readsField(tree, param, field, parent) {
 
 // The transport is structural. Rows are flat records of the same checked
 // scalar types as the store. The sheet may alias a field to a public role.
-export function external(code, template, items, ir, ctx, mask, keyed, need, geometry) {
+export function external(code, template, items, ir, ctx, mask, keyed, need, geometry, facts) {
   const types={string:['str','Text','text'],boolean:['bool','Flag','truth'],number:['i64','Num','number']};
   const fields=items[0]?.fields??[];
   need(fields.length && fields.every(({key,value})=>value.op==='literal' && types[typeof value.value] &&
@@ -34,6 +34,9 @@ export function external(code, template, items, ir, ctx, mask, keyed, need, geom
     }
     if(readsField(ir.rowPorts.filter(p=>p.port!=='Bind'),ir.loop.item,key)) domains|=4;
     if(geometry && readsField(geometry,ir.loop.item,key)) domains|=16;
+    // Only cached leaves can invalidate facts. Other visibility fields
+    // (including text used by the count) still keep their ordinary domains.
+    if(facts?.has(key)) domains|=32;
     return {name:ctx.identifier(name),tag,type,read,key,id:ctx.intern(key),domains,i};
   });
   const dirty=[];

@@ -1,0 +1,118 @@
+// Records ids, separate from both source occurrences and WindowPool leases.
+// Branch state belongs to the physical parent, never to an offscreen row.
+priv struct WindowInstance {
+    generation: u32 = 0
+    texts: Vec<str> = []
+    branches: [RowBranch; @BRANCH_SLOTS@] = [@EMPTY_BRANCHES@]
+}
+
+priv fn window_take_instance(mut app: App) -> clots.Inst {
+    let slot = app.window_free.try_pop() ?? (app.window_instances.len() + 2).to_u32()
+    let at = slot.to_u64() - 2
+    if at == app.window_instances.len() { app.window_instances.push(WindowInstance {}) }
+    let generation = app.window_instances[at].generation + 1
+    app.window_instances[at].generation = generation
+    clots.Inst { slot, generation }
+}
+
+priv fn window_drop_instance(mut app: App, id: clots.Inst) {
+    app.window_instances[id.slot.to_u64() - 2] = WindowInstance { generation: id.generation }
+    if id.generation != 0xffff_ffffu32 { app.window_free.push(id.slot) }
+}
+
+priv fn window_drop_row(mut app: App, id: clots.Inst) {
+    // The preceding Rows removal has already retired the attached Show
+    // children in Tape order, including pin-only children.
+    let i = id.slot.to_u64() - 2
+    for at in 0..app.window_instances[i].branches.len() {
+        let branch = app.window_instances[i].branches[at]
+        if branch.id.slot != 0 { window_drop_instance(mut app, branch.id) }
+    }
+    window_drop_instance(mut app, id)
+}
+
+priv fn window_clear_arm(mut app: App, mut t: clots.Tape, parent: clots.Inst, at: u64, local: u32) {
+    let i = parent.slot.to_u64() - 2
+    let branch = app.window_instances[i].branches[at]
+    if branch.id.slot != 0 {
+        t.show(hole(parent, local), 0, clots.Inst {})
+        app.window_instances[i].branches[at] = RowBranch {}
+        window_drop_instance(mut app, branch.id)
+    }
+}
+
+priv fn window_show_arm(mut app: App, mut t: clots.Tape, parent: clots.Inst,
+    at: u64, local: u32, tag: u32, template: u32, key: ui.Id, occurrence: u64) -> (clots.Inst, bool) {
+    let i = parent.slot.to_u64() - 2
+    let branch = app.window_instances[i].branches[at]
+    if branch.arm == tag { return (branch.id, false) }
+    window_clear_arm(mut app, mut t, parent, at, local)
+    let id = window_take_instance(mut app)
+    t.mount(id, template, occurrence, key)
+    t.show(hole(parent, local), tag, id)
+    app.window_instances[i].branches[at] = RowBranch { id, arm: tag }
+    (id, true)
+}
+
+// @INDEX@
+// A model edit may change an offscreen arm or a shared scalar used by all
+// arms. Rebuild the logical index from source values, not measured seats.
+// Scrolls (even explicit ones) use the already published exact index.
+priv fn window_index(app: App, mut run: clots.WindowRun) {
+    let rows = Vec.with_capacity<clots.WindowRow>(app.order.len())
+    for slot in app.order {
+        let key = window_key(app, slot)
+        rows.push(clots.WindowRow { key, owner: key, data: key, revision: app.revision + 1,
+            height: window_height(app, app.rows[slot.to_u64() - 1].value) })
+    }
+    assert run.replace(rows)
+}
+
+priv fn window_rebase(mut app: App, run: clots.WindowRun, old: Vec<u64>, anchor: clots.WindowPoint) {
+    if run.find(anchor.row.key) is .Some(point) {
+        app.offset = point.top + (app.offset - anchor.top)
+        return
+    }
+    for i in (anchor.rank + 1)..old.len() {
+        if run.find(old[i]) is .Some(point) { app.offset = point.top; return }
+    }
+    for i in 0..anchor.rank {
+        if run.find(old[anchor.rank - 1 - i]) is .Some(point) { app.offset = point.top; return }
+    }
+    app.offset = 0.0
+}
+
+priv fn window_select(app: App, mut state: WindowState, pins: Vec<u64>, y: f32, clip: f32) {
+    let n = state.run.len()
+    let has_clip = y < y + clip
+    let lo = if has_clip {
+        if state.run.seek(std.num.max(0.0, y - WINDOW_OVER)) is .Some(point) { point.rank } else { n }
+    } else { n }
+    let hi = std.num.min(state.run.extent(), y + clip + WINDOW_OVER)
+    let extra: Vec<u64> = []
+    for key in pins {
+        let rank = occurrence_rank(app, key)
+        if rank < n && !extra.contains(rank) { extra.push(rank) }
+    }
+    extra.sort_by(|a: u64, b: u64| -> std.Ordering { a.cmp(b) })
+    state.wanted.clear()
+    let at = 0u64
+    let rank = lo
+    while rank < n {
+        let .Some(point) = state.run.at(rank) else { assert false; return }
+        if point.top >= hi { break }
+        while at < extra.len() && extra[at] < rank {
+            let .Some(pin) = state.run.at(extra[at]) else { assert false; return }
+            state.wanted.push(clots.WindowWant { point: pin, pinned: true })
+            at += 1
+        }
+        state.wanted.push(clots.WindowWant { point })
+        if at < extra.len() && extra[at] == rank { at += 1 }
+        rank += 1
+    }
+    while at < extra.len() {
+        let .Some(pin) = state.run.at(extra[at]) else { assert false; return }
+        state.wanted.push(clots.WindowWant { point: pin, pinned: true })
+        at += 1
+    }
+}

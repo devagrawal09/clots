@@ -7,17 +7,23 @@ export function applyRuntime(code, need) {
   const edits=[];
   const sub=(...edit)=>edits.push(edit);
   const touchedLine='    touched: Vec<i64> = [], all_visible: bool = false, all_count: bool = false, all_row: bool = false,';
-  sub(touchedLine,`    touch_pages: Map<u64,u64> = Map.new<u64,u64>(), touch_words: Vec<u64> = [], touch_active: Vec<u64> = [],\n${touchedLine}`);
+  sub(touchedLine,`    touch_prefix: u64 = 0, touch_peak: u64 = 0, touch_pages: Map<u64,u64> = Map.new<u64,u64>(), touch_words: Vec<u64> = [], touch_active: Vec<u64> = [],\n${touchedLine}`);
   sub(`priv fn touch(mut g: Graph, key: i64) {
     if key > 0 && !g.touched.contains(key) { g.touched.push(key) }
 }`,`priv fn mark_dirty(mut g: Graph, key: i64, mask: u8) {
     if key <= 0 || mask == 0 { return }
     let token = (key - 1).to_u64()
     let page = token / 16
-    let slot = if g.touch_pages.lookup(page) is .Some(found) { found } else {
+    // Prefix pages are their own slots. Once a gap sends a page to the
+    // sparse directory, later pages must not displace its allocated slot.
+    let known: Option<u64> = if page < g.touch_prefix { .Some(page) }
+        else if page == g.touch_prefix && page == g.touch_words.len() { .None }
+        else { g.touch_pages.lookup(page) }
+    let slot = if known is .Some(found) { found } else {
         let append = g.touch_words.len()
         g.touch_words.push(0)
-        g.touch_pages.insert(page, append)
+        if page == g.touch_prefix && append == g.touch_prefix { g.touch_prefix += 1 }
+        else { g.touch_pages.insert(page, append) }
         append
     }
     let shift = (token % 16) * 4
@@ -32,7 +38,11 @@ priv fn touch(mut g: Graph, key: i64) { mark_dirty(mut g, key, 15) }
 priv fn touched(g: Graph, key: i64) -> u8 {
     if g.touched.is_empty() { return 0 }
     let token = (key - 1).to_u64()
-    let .Some(slot) = g.touch_pages.lookup(token / 16) else { return 0 }
+    let page = token / 16
+    let slot = if page < g.touch_prefix { page } else {
+        let .Some(found) = g.touch_pages.lookup(page) else { return 0 }
+        found
+    }
     ((g.touch_words[slot] >> ((token % 16) * 4)) & 15).to_u8()
 }
 priv fn clear_dirty(mut g: Graph) {
@@ -41,9 +51,24 @@ priv fn clear_dirty(mut g: Graph) {
     for slot in g.touch_active { g.touch_words[slot] = 0 }
     g.touch_active.clear()
     g.touched.clear()
+}
+priv fn trim_dirty_history(mut g: Graph, live: u64) {
+    g.touch_peak = std.num.max(live, g.touch_peak)
+    if live != 0 && g.touch_words.len() <= std.num.max(4096, 2 * g.touch_peak) { return }
+    // Only between batches: a slot must survive until every mask is read.
+    // Rebuild the zero-based prefix only if the new touch history allows it.
+    assert g.touch_active.is_empty() && g.touched.is_empty()
+    g.touch_prefix = 0
+    g.touch_peak = live
+    g.touch_pages = Map.new<u64,u64>()
+    g.touch_words = []
+    g.touch_active = []
 }`);
   sub('    if key != 0 { touch(mut g, key) }','    if key != 0 { mark_dirty(mut g, key, g.nodes[id].row_mask); return }');
-  sub('    s.graph.touched.clear()','    clear_dirty(mut s.graph)');
+  sub('    s.graph.touched.clear()',`    clear_dirty(mut s.graph)
+    trim_dirty_history(mut s.graph, s.index.items.len())`);
+  sub('    s.index.items.reserve(n)',`    s.graph.touch_peak = std.num.max(n, s.graph.touch_peak)
+    s.index.items.reserve(n)`);
   sub('priv fn test_item(mut s: State, mut m: Match, dirty: bool) -> bool {',
       'priv fn test_item(mut s: State, mut m: Match, dirty: u8, rebound: bool) -> bool {');
   sub('    if dirty || s.graph.all_row { m.dirty = s.serial }','    if (dirty & 4) != 0 || s.graph.all_row { m.dirty = s.serial }');

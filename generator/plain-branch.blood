@@ -1,0 +1,42 @@
+@derive(Copy)
+priv struct RowBranch {
+    id: clots.Inst = clots.Inst {}
+    arm: u32 = 0
+}
+
+priv fn retire_row_branches(mut app: App, index: u64) {
+    // A Rows removal retires its attached branches in Records. Mirror that
+    // retirement here, preserving each slot's generation for future mounts.
+    let count = app.rows[index].branches.len()
+    for at in 0..count {
+        let id = app.rows[index].branches[at].id
+        if id.slot != 0 { release_branch(mut app, id) }
+    }
+}
+
+priv fn release_branch(mut app: App, id: clots.Inst) {
+    app.rows[id.slot.to_u64() - 1] = LiveRow { id, value: SourceRow {} }
+    app.free.push(id.slot)
+}
+
+priv fn clear_branch(mut app: App, mut t: clots.Tape, index: u64, at: u64, local: u32) {
+    let old = app.rows[index].branches[at].id
+    if old.slot == 0 { return }
+    t.show(hole(app.rows[index].id, local), 0, clots.Inst {})
+    app.rows[index].branches[at] = RowBranch {}
+    release_branch(mut app, old)
+}
+
+priv fn mount_branch(mut app: App, mut t: clots.Tape, index: u64, at: u64, local: u32,
+    arm: u32, template: u32, key: ui.Id) -> clots.Inst {
+    clear_branch(mut app, mut t, index, at, local)
+    let slot = next_slot(mut app)
+    let id = next_instance(app, slot)
+    let live = LiveRow { id, value: SourceRow {} }
+    if id.slot.to_u64() > app.rows.len() { app.rows.push(move live) }
+    else { app.rows[id.slot.to_u64() - 1] = move live }
+    t.mount(id, template, id.slot.to_u64(), key)
+    t.show(hole(app.rows[index].id, local), arm, id)
+    app.rows[index].branches[at] = RowBranch { id, arm }
+    id
+}

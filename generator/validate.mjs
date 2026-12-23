@@ -2,10 +2,8 @@ import {same,visit} from './markup.mjs';
 import {hostedList} from './sheet.mjs';
 export function validate(plan,need,sheet) {
   visit(plan,e=>{
-    if(['contains','includes','substring'].includes(e.op)) need(false,'substring search is not supported');
-    if(['sort','move','reorder','concat','reverse'].includes(e.op)) need(false,'reorder is not supported');
     if(e.name==='style' && e.value) need(false,'style and dynamic geometry are not supported');
-    if(e.op==='eval'||e.kind==='eval') need(false,'eval is not supported');
+    if(e.kind==='eval') need(false,'eval is not supported');
     if(e.kind==='component') need(false,'component expansion is not supported');
   });
   need(plan.markup.length===1 && plan.markup[0].tag==='section','expected one section root element');

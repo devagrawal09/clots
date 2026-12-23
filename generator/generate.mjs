@@ -1,5 +1,6 @@
 import {keyPlan,keyRuntime} from './keys.mjs';
 import {geometryPorts,windowTarget} from './window.mjs';
+import {proveWindowFacts,windowFacts} from './window-facts.mjs';
 import {windowFilter,firstPage,deltas,denseProjectors} from './first.mjs';
 import {external} from './external.mjs';
 import {lower,Unsupported} from './core/lower.mjs';
@@ -17,6 +18,8 @@ import {validate} from './validate.mjs';
 import {enumerate,outputs} from './ports.mjs';
 import {handlers} from './handlers.mjs';
 import {plainFor, generatePlainList} from './plain-list.mjs';
+import {projectedFor} from './plain-project.mjs';
+import {checkPlanOps} from './plan-ops.mjs';
 import {applyRuntime} from './apply.mjs';
 const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
 
@@ -38,12 +41,13 @@ function showCode(p,output,value) {
 export function generate(plan,options={}) {
   const need=(test,msg)=>{if(!test) throw new Unsupported(`clots: ${msg}`);};
   for(const f of options.features??[]) need(false,`unsupported requested feature ${f}`);
-  need([2,2.3].includes(plan?.version),`plan version ${plan?.version}`);
+  checkPlanOps(plan);
   const wrapping=options.wrapping??false;
   need(typeof wrapping==='boolean','wrapping must be a boolean');
   need(options.window===undefined || typeof options.window==='boolean','window target must be selected explicitly');
   if(options.window) need(plan.sources.some(s=>s.kind==='store'),'window site requires a keyed store');
   const ordinary=plainFor(plan,need);
+  projectedFor(plan,ordinary,options,need);
   let {sheet}=options;
   if(sheet!==undefined) validateSheet(sheet,plan,need);
   if(sheet?.window) need(options.window===true,'window sheet requires the window target');
@@ -168,14 +172,19 @@ ${routing.fns}
 ${typed(read('dispatch.blood')).replace('@SWITCH@',routing.arms).replace('    match b.site {','    let previous = latest_call(s)\n    match b.site {').replace('    let _ = refresh(mut s)','    serve(mut s, previous)')}
 ${typed(read('app.blood'))}
 ${read('order.blood').replace('namespace clots_app','')}`;
-    code=external(code,read('external.blood').replace('@REPLY@',assignment.returns==='number'?'i64':'str'),items,ir,ctx,mask,keyed,need,options.window?geometryPorts(ir,need):undefined);
+    const facts=options.window?proveWindowFacts(keyed,items,ctx):null;
+    code=external(code,read('external.blood').replace('@REPLY@',assignment.returns==='number'?'i64':'str'),items,ir,ctx,mask,keyed,need,
+      options.window?geometryPorts(ir,need):undefined,facts&&new Set(facts.facts.map(f=>f.key)));
     code=code.replaceAll('Node { kind: .Signal, ', 'Node { ').replaceAll('Node { kind: .Signal }','Node {}');
     code=ordered(code,need)+'\n'+read('host-order.blood');
     code=keyRuntime(code,keySpec,ctx,need);
     code=applyRuntime(code,need);
     code=denseProjectors(code,ir,keyed,items,ctx,need);
     const window=options.window?windowTarget(code,ir,read('window_emit.blood'),need):null;
-    if(window) code=window.code+'\n'+windowFilter(read('window_filter.blood'),ir,keyed,items,ctx);
+    if(window) {
+      code=window.code+'\n'+windowFilter(read('window_filter.blood'),ir,keyed,items,ctx);
+      code=windowFacts(code,ir,facts,need);
+    }
     const a=code.indexOf('priv fn first_page('), b=code.indexOf(ports.update), c=code.indexOf('// Debug rebuild:',b);
     return {code:finish(code),window:window?.emitter,tier,proofs:cat.proofs,ir,catalog:finish(cat.code),
       mount:finish(code.slice(a,b)).trimEnd(),update:finish(code.slice(b,c)).trimEnd()};

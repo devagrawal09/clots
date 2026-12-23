@@ -7,7 +7,9 @@ export const same = (a,b) => a===b || !!(a && b && typeof a==='object' && typeof
   Object.keys(a).length===Object.keys(b).length && Object.keys(a).every(k=>Object.hasOwn(b,k)&&same(a[k],b[k])));
 const safe=Number.MAX_SAFE_INTEGER;
 export const scalar = (type, code, span) => ({type,code,span:type==='number'?span??[-safe,safe]:undefined});
-export const owned = v => v.type==='string'?`(${v.code}).clone()`:v.code;
+// Locals may alias the current row or a signal. Only Copy scalars may
+// cross an owning boundary unchanged; records and strings need snapshots.
+export const owned = v => v.type==='number'||v.type==='boolean'?v.code:`(${v.code}).clone()`;
 
 export function fieldsOf(e, need) {
   need(e?.op==='object' && Array.isArray(e.fields) &&
@@ -53,17 +55,19 @@ export function expressions(need) {
         return scalar(field.type,`(${object.code}).${field.name}`);
       }
       case 'length': {
-        const source=scope.array?.(e.array);
+        const source=scope.array?.(e.array,'length');
         need(source,'length requires the ordinary For source list');
-        return scalar('number','app.order.len().to_i64()',[0,0xffff_ffff]);
+        return scalar('number',source.length??'app.order.len().to_i64()',[0,0xffff_ffff]);
       }
       case 'findIndex': {
-        const source=scope.array?.(e.array), i=temp(), row=temp();
+        const source=scope.array?.(e.array,'findIndex'), i=temp(), row=temp();
         need(source,'findIndex requires the ordinary For source list');
         const pred=expr(e.body,{...scope,locals:new Map(scope.locals).set(e.param,scalar(source.fields??scope.fields,row))});
         need(pred.type==='boolean','findIndex predicate must be boolean');
-        return scalar('number',`(for ${i} in 0..app.order.len() {
-          let ${row} = ${source.mapped?'project(' : ''}app.rows[app.order[${i}].to_u64() - 1].value${source.mapped?')':''}
+        const order=source.visible?'app.visible':'app.order';
+        const slot=source.slot?.(i)??(source.visible?`view_source(app, ${order}[${i}])`:`${order}[${i}]`);
+        return scalar('number',`(for ${i} in 0..${source.count??`${order}.len()`} {
+          let ${row} = ${source.mapped?'project(' : ''}app.rows[${slot}.to_u64() - 1].value${source.mapped?')':''}
           if ${pred.code} { break ${i}.to_i64() }
         } else { -1i64 })`,[-1,0xffff_ffff]);
       }
@@ -77,7 +81,7 @@ export function expressions(need) {
         need(test.type==='boolean' && yes.type===no.type && typeof yes.type==='string',
           'conditional requires a boolean test and equal scalar arm types');
         const span=yes.type==='number'?[Math.min(yes.span[0],no.span[0]),Math.max(yes.span[1],no.span[1])]:undefined;
-        return scalar(yes.type,`(if ${test.code} { ${yes.code} } else { ${no.code} })`,span);
+        return scalar(yes.type,`(if ${test.code} { ${owned(yes)} } else { ${owned(no)} })`,span);
       }
       case 'add': {
         const l=sub(e.left), r=sub(e.right);
@@ -92,7 +96,8 @@ export function expressions(need) {
         const l=sub(e.left),r=sub(e.right), op={eq:'==',ne:'!=',lt:'<',le:'<=',gt:'>',ge:'>=',and:'&&',or:'||'}[e.op];
         const type=['eq','ne'].includes(e.op)?l.type:['and','or'].includes(e.op)?'boolean':'number';
         need(typeof type==='string' && l.type===type && r.type===type,`unsupported operands for ${e.op}`);
-        return scalar('boolean',`(${l.code} ${op} ${r.code})`);
+        return scalar('boolean', (e.op==='and'||e.op==='or') && scope.logical
+          ?scope.logical(l.code,op,r.code):`(${l.code} ${op} ${r.code})`);
       }
       default: need(false,`unsupported ordinary For expression ${e?.op}`);
     }

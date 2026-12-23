@@ -3,6 +3,7 @@ namespace clots_app
 const WRAP: bool = false
 const RANGE: u32 = 1
 const ROWS_READ_LIST: bool = false
+const FILTERED: bool = false
 const FIXED_ROOT: u32 = 1
 const FIXED_ROW: u32 = 2
 const WRAPPED_ROOT: u32 = 3
@@ -123,7 +124,7 @@ priv fn draw_row(mut app: App, mut t: clots.Tape, slot: u32) {
           t.text(hole(id, 1), label)
           app.rows[index].texts[0] = move label
       }
-    let label = ((if (item).r#done { "Undo" } else { "Done" })).clone()
+    let label = ((if (item).r#done { ("Undo").clone() } else { ("Done").clone() })).clone()
     if app.rows[index].texts.len() == 1 {
           t.text(hole(id, 2), label)
           app.rows[index].texts.push(move label)
@@ -136,7 +137,8 @@ priv fn draw_row(mut app: App, mut t: clots.Tape, slot: u32) {
 priv fn dispatch(mut app: App, b: clots.Binding, local: u32) -> bool {
     match b.site {
     1 => {
-        if local != 3 || b.instance == ROOT { return false }
+        if local != 3 { return false }
+        if b.instance == ROOT || b.occurrence != b.instance.slot.to_u64() { return false }
         let source = app.rows[b.instance.slot.to_u64() - 1].value
         let item = source
         let v1 = (app.by_key.lookup((item).r#id) ?? 0u32)
@@ -146,7 +148,8 @@ priv fn dispatch(mut app: App, b: clots.Binding, local: u32) -> bool {
         app.input(.Patch(move value))
     }
     2 => {
-        if local != 4 || b.instance == ROOT { return false }
+        if local != 4 { return false }
+        if b.instance == ROOT || b.occurrence != b.instance.slot.to_u64() { return false }
         let source = app.rows[b.instance.slot.to_u64() - 1].value
         let item = source
         if app.by_key.lookup((item).r#id) is .Some { app.input(.Remove((item).r#id)) } else { app.pending = .Signals; true }
@@ -172,6 +175,7 @@ priv struct LiveRow {
     id: clots.Inst
     value: SourceRow
     texts: Vec<str> = []
+    
 }
 
 pub struct App {
@@ -183,6 +187,7 @@ pub struct App {
     // Source order is independent of slot order. Only engine instances are
     // guaranteed sublinear splicing; changing an RX array can shift this Vec.
     priv order: Vec<u32> = []
+    
     priv rows: Vec<LiveRow> = []
     priv by_key: Map<i64, u32> = Map.new<i64, u32>()
     priv free: Vec<u32> = []
@@ -234,23 +239,33 @@ pub fn App.input(mut app: App, move input: HostInput) -> bool {
     true
 }
 
-priv fn allocate(mut app: App, move row: SourceRow, mut t: clots.Tape) -> u32 {
-    let id = if app.free.try_pop() is .Some(slot) {
+priv fn next_slot(mut app: App) -> u32 {
+    app.free.try_pop() ?? (app.rows.len() + 1).to_u32()
+}
+
+priv fn next_instance(app: App, slot: u32) -> clots.Inst {
+    if slot.to_u64() <= app.rows.len() {
         let generation = row_at(app, slot).generation
         assert generation < 0xffff_ffffu32
         clots.Inst { slot, generation: generation + 1 }
     } else {
-        let slot = (app.rows.len() + 1).to_u32()
         clots.Inst { slot, generation: 1 }
     }
+}
+
+priv fn allocate(mut app: App, move row: SourceRow, mut t: clots.Tape) -> u32 {
+    let slot = next_slot(mut app)
+    let id = if FILTERED { clots.Inst {} } else { next_instance(app, slot) }
     let key = row_key(row)
-    app.by_key.insert(key, id.slot)
+    app.by_key.insert(key, slot)
     let live = LiveRow { id, value: move row }
-    if id.slot.to_u64() > app.rows.len() { app.rows.push(move live) }
-    else { app.rows[id.slot.to_u64() - 1] = move live }
-    t.mount(id, if app.wrapping { WRAPPED_ROW } else { FIXED_ROW }, id.slot.to_u64(), row_id(key))
-    bind_row(mut t, id)
-    id.slot
+    if slot.to_u64() > app.rows.len() { app.rows.push(move live) }
+    else { app.rows[slot.to_u64() - 1] = move live }
+    if !FILTERED {
+        t.mount(id, if app.wrapping { WRAPPED_ROW } else { FIXED_ROW }, id.slot.to_u64(), row_id(key))
+        bind_row(mut t, id)
+    }
+    slot
 }
 
 priv fn retire(mut app: App, slot: u32) {
@@ -258,6 +273,7 @@ priv fn retire(mut app: App, slot: u32) {
     let key = row_key(app.rows[i].value)
     let id = app.rows[i].id
     let _ = app.by_key.remove(key)
+    
     // Keep the generation only; never keep removed source values/labels alive.
     app.rows[i] = LiveRow { id, value: SourceRow {} }
     app.free.push(slot)
@@ -298,10 +314,12 @@ pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     if !app.mounted {
         let root = LiveRow { id: ROOT, value: SourceRow {} }
         app.rows.push(move root)
+        
         t.mount(ROOT, if app.wrapping { WRAPPED_ROOT } else { FIXED_ROOT }, 1, ui.key("root"))
         bind_root(mut t, ROOT)
         app.mounted = true
     }
+    
     let changed: u32 = 0
     let all = false
     let pending = std.mem.replace(mut app.pending, Pending.Idle)
@@ -357,27 +375,30 @@ pub fn App.route(mut app: App, r: clots.Records, event: clots.Routed, bytes: Vec
     let id = event.target.id
     let b = event.target.binding
     if id.slot == 0 || id.slot.to_u64() > r.nodes.len() || b.instance.slot == 0
-        || b.instance.slot.to_u64() > r.instances.len() || b.instance.slot.to_u64() > app.rows.len() { return false }
+        || b.instance.slot.to_u64() > r.instances.len() || b.owner == 0 || b.owner > app.rows.len() { return false }
     let node = r.nodes[id.slot.to_u64() - 1]
     let inst = r.instances[b.instance.slot.to_u64() - 1]
     if node.id != id || node.key.bits != event.target.key || !(node.action is .Press)
         || (node.flags & ui.DISABLED) != 0 || node.instance != b.instance || inst.id != b.instance
         || node.binding.site != b.site || node.binding.instance != b.instance
         || node.binding.owner != b.owner || node.binding.occurrence != b.occurrence
-        || inst.owner != b.owner || b.owner != b.instance.slot.to_u64()
+        || inst.owner != b.owner || (!FILTERED && b.owner != b.instance.slot.to_u64())
         || node.local == 0 || node.local.to_u64() > inst.nodes.len()
-        || inst.nodes[node.local.to_u64() - 1] != id || row_at(app, b.instance.slot) != b.instance { return false }
+        || inst.nodes[node.local.to_u64() - 1] != id || row_at(app, b.owner.to_u32()) != b.instance { return false }
     if b.instance == ROOT {
         if b.occurrence != 0 { return false }
     } else {
+        if b.occurrence != b.instance.slot.to_u64() { return false }
         let slot = b.instance.slot
-        if b.occurrence != slot.to_u64() || (app.by_key.lookup(row_key(app.rows[slot.to_u64() - 1].value)) ?? 0) != slot {
+        if (app.by_key.lookup(row_key(app.rows[slot.to_u64() - 1].value)) ?? 0) != slot {
             return false
         }
     }
     dispatch(mut app, b, node.local)
 }
 
+
+priv fn row_visible(app: App, entry: SourceRow) -> bool { true }
 
 
 

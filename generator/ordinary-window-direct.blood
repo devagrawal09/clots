@@ -1,0 +1,15 @@
+// An unfiltered occurrence is its source slot plus generation, never a
+// business key cast to an integer and never a physical seat.
+priv fn window_key(app: App, slot: u32) -> u64 { order_key(row_at(app, slot)) }
+priv fn occurrence_slot(app: App, key: u64) -> u32 { (key >> 32).to_u32() }
+priv fn occurrence_rank(app: App, key: u64) -> u64 {
+    let slot = occurrence_slot(app, key)
+    if slot <= ROOT.slot || slot.to_u64() > app.rows.len() { return app.order.len() }
+    let row = app.rows[slot.to_u64()-1]
+    if order_key(row.id) != key || row.rank >= app.order.len() || app.order[row.rank] != slot { return app.order.len() }
+    row.rank
+}
+pub fn source_occurrence(app: App, key: RowKey) -> u64 {
+    let slot = app.by_key.lookup(key) ?? 0
+    if slot == 0 { 0 } else { window_key(app, slot) }
+}
