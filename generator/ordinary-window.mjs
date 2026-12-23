@@ -80,12 +80,15 @@ ${viewApp}    priv seats: Vec<clots.WindowSeat> = []
     ['    if app.mounted && !(app.pending is .Idle)',`    if input is .Scroll(y) { return ui_scroll(mut app, y) }
     if app.mounted && !(app.pending is .Idle)`],
     ['.Replace(rows) => { if !valid_list(rows)',`.Scroll(_) => return false
-        .Replace(rows) => { if (app.windowed && !window_extent(rows.len())) || !valid_list(rows)`],
+        .Replace(rows) => { if app.windowed && !window_extent(rows.len()) { return false }
+            if !valid_list(rows)`],
     ['if !app.mounted || !valid_row(row) || at > app.order.len()','if !app.mounted || (app.windowed && !window_extent(app.order.len() + 1)) || !valid_row(row) || at > app.order.len()'],
     ['pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {','pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {\n    if app.windowed { return false }'],
     ['pub fn App.fresh(app: App, mut t: clots.Tape) {','pub fn App.fresh(app: App, mut t: clots.Tape) {\n    assert !app.windowed'],
-    ['pub fn App.route(mut app: App, r: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {',`pub fn App.route(mut app: App, r: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
-    if app.windowed { return window_route(mut app, r, event, bytes) }`],
+    ['pub fn App.route(mut app: App, r: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {\n    app.stopped = ""\n',`pub fn App.route(mut app: App, r: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
+    app.stopped = ""
+    if app.windowed { return window_route(mut app, r, event, bytes) }
+`],
   ];
   if(show) edits.push(['    priv seats: Vec<clots.WindowSeat> = []',`    priv seats: Vec<clots.WindowSeat> = []
     priv window_instances: Vec<WindowInstance> = []

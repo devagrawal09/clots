@@ -192,6 +192,7 @@ pub struct App {
     priv by_key: Map<i64, u32> = Map.new<i64, u32>()
     priv free: Vec<u32> = []
     priv root_texts: Vec<str> = []
+    priv stopped: str = ""
 }
 
 const ROOT: clots.Inst = clots.Inst { slot: 1, generation: 1 }
@@ -222,13 +223,30 @@ priv fn valid_list(rows: Vec<SourceRow>) -> bool {
     true
 }
 
+priv fn list_stop(rows: Vec<SourceRow>) -> str {
+    for row in rows { if !valid_row(row) { return "clots: a number is outside the safe integer range" } }
+    "clots: two rows would have the same key"
+}
+
+// Why the last App.input or App.route refused a list: a repeated key, or a
+// number out of range in a whole new list. Other refusals return false with no
+// name, so .None alone does not mean the call was taken. The next call of
+// either clears it.
+pub fn App.stop_reason(app: App) -> Option<str> {
+    if app.stopped == "" { .None } else { .Some(app.stopped.clone()) }
+}
+
 pub fn App.input(mut app: App, move input: HostInput) -> bool {
+    app.stopped = ""
     if app.mounted && !(app.pending is .Idle) { return false }
     match input {
-        .Replace(rows) => { if !valid_list(rows) { return false } }
+        .Replace(rows) => { if !valid_list(rows) { app.stopped = list_stop(rows); return false } }
         .Insert(at, row) => {
-            if !app.mounted || !valid_row(row) || at > app.order.len()
-                || app.by_key.lookup(row_key(row)) is .Some { return false }
+            if !app.mounted || !valid_row(row) || at > app.order.len() { return false }
+            if app.by_key.lookup(row_key(row)) is .Some {
+                app.stopped = "clots: two rows would have the same key"
+                return false
+            }
         }
         .Remove(key) => { if !(app.by_key.lookup(key) is .Some) { return false } }
         .Patch(row) => {
@@ -370,6 +388,7 @@ pub fn App.fresh(app: App, mut t: clots.Tape) {
 }
 
 pub fn App.route(mut app: App, r: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
+    app.stopped = ""
     if !(app.pending is .Idle) || !(event.kind is .Activate) || event.revision != app.revision
         || event.revision != r.revision || event.target.action != 1 { return false }
     let id = event.target.id
