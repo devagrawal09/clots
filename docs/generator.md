@@ -8,12 +8,17 @@ const {code} = generate(plan, {sheet});
 `plan` comes from the frontend. `scripts/blood.mjs` shows how to make one from an `.rx` file. `sheet`
 is the style sheet described below. `code` is one Blood file in the namespace `clots_app`.
 Anything the generator cannot do throws an `Unsupported` error that names the problem.
+One gap is known: in an action that nothing uses, a write to a source that does not exist is
+accepted. A plan made from an `.rx` file never contains one, because the frontend refuses the name
+first.
 
 Other options:
 
-- `wrapping: true` makes rows as tall as their content by default.
-- `window: true` builds only the visible rows. It works for apps shaped like the issue tracker and
-  returns a second file in `window`.
+- `wrapping: true` makes rows as tall as their content by default. It works for apps shaped like the
+  issue tracker. An ordinary list refuses it.
+- `window: true` builds only the visible rows and returns a second file in `window`. It works for
+  apps shaped like the issue tracker, and for an ordinary list whose style sheet has a `window`
+  entry. `scripts/build-app.mjs` does not use it.
 
 There are three kinds of app, chosen from the plan:
 
@@ -23,8 +28,8 @@ There are three kinds of app, chosen from the plan:
 - **The issue tracker's shape.** `generate.mjs` with `core/`: a filtered list with an optimistic
   value, a text field, and requests to the program around it.
 
-Before it emits a list, the generator proves that every write keeps the rows' keys unique and
-stable. If it can't prove that, it refuses the app.
+The rows in the starting data must have unique keys, or the generator refuses the app. It does not
+prove that later writes keep them unique: see known defect 3 in the README.
 
 ## What the generated code offers
 
@@ -66,6 +71,15 @@ and which field is the key. An unknown or unused entry is an error.
 - `list.leafWidth` is `hug` (as wide as the text) or `fill` (the default).
 
 An app without a list leaves out `list`.
+
+To build only the visible rows of an ordinary list, add a `window` entry. `site` is the key field
+again, `h` is the height of the list on screen, and `overscan` is how far beyond it rows are built.
+The other values are the only ones an ordinary list accepts:
+
+```json
+"window": { "site": "id", "profile": "fixed", "realization": "window", "extent": "exact",
+  "accessibility": "visible", "edges": "ListAt", "h": 240, "overscan": 40 }
+```
 
 The issue tracker uses a longer form, with `"profile": "composed-list"`. It names every element and
 gives it a kind, an accessibility role, a size and a style, and it has separate light and dark

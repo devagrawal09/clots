@@ -61,7 +61,7 @@ export default component Todo() {
 clots turns that into this Blood. It is the generator's real output, with cuts marked:
 
 ```blood
-// … 10 lines omitted …
+// … 11 lines omitted …
 pub struct SourceRow { r#id: i64 = 0, r#title: str = "", r#done: bool = false }
 priv struct Signals {  }
 priv fn signals() -> Signals { Signals {  } }
@@ -79,7 +79,7 @@ priv fn draw_row(mut app: App, mut t: clots.Tape, slot: u32) {
           t.text(hole(id, 1), label)
           app.rows[index].texts[0] = move label
       }
-    let label = ((if (item).r#done { "Undo" } else { "Done" })).clone()
+    let label = ((if (item).r#done { ("Undo").clone() } else { ("Done").clone() })).clone()
     if app.rows[index].texts.len() == 1 {
           t.text(hole(id, 2), label)
           app.rows[index].texts.push(move label)
@@ -92,7 +92,8 @@ priv fn draw_row(mut app: App, mut t: clots.Tape, slot: u32) {
 priv fn dispatch(mut app: App, b: clots.Binding, local: u32) -> bool {
     match b.site {
     1 => {
-        if local != 3 || b.instance == ROOT { return false }
+        if local != 3 { return false }
+        if b.instance == ROOT || b.occurrence != b.instance.slot.to_u64() { return false }
         let source = app.rows[b.instance.slot.to_u64() - 1].value
         let item = source
         let v1 = (app.by_key.lookup((item).r#id) ?? 0u32)
@@ -101,28 +102,24 @@ priv fn dispatch(mut app: App, b: clots.Binding, local: u32) -> bool {
         value.r#done = !((item).r#done)
         app.input(.Patch(move value))
     }
-// … 89 lines omitted …
+// … 106 lines omitted …
 priv fn allocate(mut app: App, move row: SourceRow, mut t: clots.Tape) -> u32 {
-    let id = if app.free.try_pop() is .Some(slot) {
-        let generation = row_at(app, slot).generation
-        assert generation < 0xffff_ffffu32
-        clots.Inst { slot, generation: generation + 1 }
-    } else {
-        let slot = (app.rows.len() + 1).to_u32()
-        clots.Inst { slot, generation: 1 }
-    }
+    let slot = next_slot(mut app)
+    let id = if FILTERED { clots.Inst {} } else { next_instance(app, slot) }
     let key = row_key(row)
-    app.by_key.insert(key, id.slot)
+    app.by_key.insert(key, slot)
     let live = LiveRow { id, value: move row }
-    if id.slot.to_u64() > app.rows.len() { app.rows.push(move live) }
-    else { app.rows[id.slot.to_u64() - 1] = move live }
-    t.mount(id, if app.wrapping { WRAPPED_ROW } else { FIXED_ROW }, id.slot.to_u64(), row_id(key))
-    bind_row(mut t, id)
-    id.slot
+    if slot.to_u64() > app.rows.len() { app.rows.push(move live) }
+    else { app.rows[slot.to_u64() - 1] = move live }
+    if !FILTERED {
+        t.mount(id, if app.wrapping { WRAPPED_ROW } else { FIXED_ROW }, id.slot.to_u64(), row_id(key))
+        bind_row(mut t, id)
+    }
+    slot
 }
-// … 39 lines omitted …
+// … 40 lines omitted …
 pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
-// … 10 lines omitted …
+// … 12 lines omitted …
     let changed: u32 = 0
     let all = false
     let pending = std.mem.replace(mut app.pending, Pending.Idle)
@@ -144,7 +141,7 @@ pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     t.commit()
     true
 }
-// … 137 lines omitted …
+// … 140 lines omitted …
 ```
 
 `source state` became `SourceRow` and `seed()`, each `<p>` is created by `allocate`, and `draw_row`
@@ -153,7 +150,7 @@ it changes one row, then `App.emit` calls `draw_row` for that row and sends only
 changed. What is not there is a re-render of the whole list on a toggle: the loop over every row
 in `App.emit` is skipped.
 
-The [full file](examples/todo/generated.blood) is 480 lines. A small style sheet next to `todo.rx`,
+The [full file](examples/todo/generated.blood) is 501 lines. A small style sheet next to `todo.rx`,
 [`todo.json`](examples/todo/todo.json), gives the font size, the row heights and the key field
 (`id`).
 
@@ -255,20 +252,18 @@ no scrolling, and no new layout when you resize.
 ## What works
 
 clots handles one list per component and a limited set of shapes. We wrote 25 small list apps to
-see how far it goes. The build in this repository generates 6 of them, and 4 of those compile and
-match. A newer generator, not in this repository yet, generates 10. [GAPS.md](GAPS.md) lists the 25
-apps and what is missing.
+see how far it goes. The build in this repository generates 10 of them, and 10 of those compile and
+match. [GAPS.md](GAPS.md) lists the 25 apps, what "match" means, and what is missing.
 
 When clots cannot handle something, it stops and names it. It does not guess. We think of that as
 a feature. The build here refuses, among others:
 
 - two live lists in one component, or a list inside a list
 - rows, or a component, with more than one root element
-- a filter on an ordinary list, or a conditional part inside a row
-- virtualizing an ordinary list
-- a list that starts empty, because its field types are unknown
-- lists that are the whole store, not a field of it (use `state.todos`, as above)
-- text search, sorting, paging, spread, and mapping a list into new records
+- a filter together with a conditional part inside a row
+- an ordinary list whose rows grow to fit their text
+- a list that starts empty, unless the source declares the type of its rows
+- text search, sorting, paging and spread
 - `if` inside an action
 - some arithmetic it cannot prove stays within safe whole numbers
 
@@ -281,18 +276,20 @@ a feature. The build here refuses, among others:
    leaves a little bookkeeping behind that is never released. It affects apps whose rows come from
    the host, and the per-row bookkeeping when every row is built. With text keys, or number keys
    that skip values, the key of every deleted row is kept too. A fix is in progress.
-3. **Removing a row whose key is text generates Blood that does not compile.** Use number keys,
-   as above. The fix is reviewed but is not in this build.
-4. **Bad input can slip through.** A malformed or unknown step in an action that is never used
-   may be accepted without an error.
-5. **One frame can differ.** When a dialog opens over a button, the button can lose its hover
+3. **A second row with the same key is ignored.** If a click adds a row whose key is already in
+   the list, or changes a key to one that is taken, nothing happens and there is no message. Solid
+   shows both rows.
+4. **One frame can differ.** When a dialog opens over a button, the button can lose its hover
    color one frame earlier than in Blood's stock UI.
-6. **Virtualized lists can hold on to memory** for pages you have visited, even after the list
+5. **Virtualized lists can hold on to memory** for pages you have visited, even after the list
    is cleared.
-7. **Virtualized lists can drop focus.** If a visible row is removed and put back in the same
+6. **Virtualized lists can drop focus.** If a visible row is removed and put back in the same
    update, it can lose focus, hover and half-typed text where the stock UI keeps them.
-8. **An optional accessibility mode gets the order wrong** when rows move and hide in the same
+7. **An optional accessibility mode gets the order wrong** when rows move and hide in the same
    update. It is off by default.
+8. **A tracker that adds rows itself can crash.** If the New action writes the row in the
+   component instead of asking the program around it, the second press stops the app. The tracker
+   example here asks the program around it and is not affected. A fix is in progress.
 
 ## Status
 

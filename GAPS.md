@@ -6,9 +6,15 @@ names the reason. It does not generate something close.
 To see how far the generator goes, we wrote 25 small list apps, each for its own subject: a todo
 list, a bus board, a chat, and so on. They are not in this repository.
 
-- **6 generate.** 4 of those compile and match.
-- **2 of the 6 do not compile.** The generator accepts them, but Blood rejects the result.
-- **19 are refused.** 2 of those will stay refused.
+- **10 generate.** 10 of those compile and match.
+- **15 are refused.** 2 of those will stay refused.
+
+"Matches" means this. We ran the same component with Solid 2.0.6, in a test renderer and not a
+browser, and triggered the same clicks in both. After every click the generated app had the rows and
+text that Solid had. Its drawing commands, accessibility tree and hit-test results were also the same
+as those of a copy of that screen that our test script writes in Blood's stock UI from what Solid
+showed. There is one difference: clots reports `<h1>` and `<h2>` to screen readers as headings, and
+the copy, made of plain text boxes, reports plain text.
 
 ## The 25 apps
 
@@ -20,23 +26,23 @@ list, a bus board, a chat, and so on. They are not in this repository.
 | reading-queue | books, one switch changes every row's button | generates, matches | |
 | team-roster | people, on call or not | generates, matches | |
 | workshop | classes, sign up or cancel | generates, matches | |
-| count-badges | bookings with three counts | generates, does not compile | removing a row whose key is text |
-| groceries | add rice, remove items | generates, does not compile | removing a row whose key is text |
-| playlist | tracks with an optional note in the row | refused | conditional content in a row |
-| tagged-feed | posts drawn two ways, by kind | refused | conditional content in a row |
-| tickets-counter | tickets with a filter and a count | refused | a filter on an ordinary list |
-| mapped-addresses | labels made from address records | refused | mapping a list into new records |
+| count-badges | bookings with three counts | generates, matches | |
+| groceries | add rice, remove items | generates, matches | |
+| playlist | tracks with an optional note in the row | generates, matches | |
+| tagged-feed | posts drawn two ways, by kind | generates, matches | |
+| tickets-counter | tickets with a filter and a count | generates, matches | |
+| mapped-addresses | labels made from address records | generates, matches | |
 | inline-notes | a text field in every row | refused | form controls |
 | inventory-alerts | stock counts that add up | refused | more operators |
-| todo | add, tick, remove, hide done | refused | several steps in one click, more operators, form controls, append by spread, a filter on an ordinary list |
+| todo | add, tick, remove, hide done | refused | several steps in one click, more operators, form controls, append by spread |
 | two-stores | two sources joined into one list | refused | several steps in one click, concat |
 | task-pages | a list in pages | refused | several steps in one click, more operators, lists that aren't a keyed store array, slice, element attributes |
 | sortable-table | a table sorted by column | refused | several steps in one click, more operators, lists that aren't a keyed store array, sort, element attributes |
 | search-list | search as you type | refused | more operators, form controls, lists that aren't a keyed store array |
 | shared-workbench | repairs waiting for one bench | refused | several steps in one click, element attributes, pending and optimistic values |
-| empty-shelf | two lists, with a message when one is empty | refused | more than one list, conditional content beside the list, a filter on an ordinary list |
-| grouped-groceries | one store shown as two lists | refused | more than one list, a filter on an ordinary list |
-| master-detail | albums and the tracks of one album | refused | more than one list, a filter on an ordinary list |
+| empty-shelf | two lists, with a message when one is empty | refused | more than one list, conditional content beside the list |
+| grouped-groceries | one store shown as two lists | refused | more than one list |
+| master-detail | albums and the tracks of one album | refused | more than one list |
 | card-siblings | a card and a loose note for each row | refused | conditional content beside the list |
 | nested-comments | comments with replies | refused | more than one list (nested) |
 | chat | messages and a send box | refused on purpose | see below |
@@ -63,14 +69,22 @@ drag-queue, which stay refused anyway.
    element for each row.
 10. **Pending and optimistic values in ordinary apps** (1 app).
 
-The build here also lacks four smaller things that these apps use:
+Some smaller limits, each refused by name:
 
-- conditional content inside a row
-- a filter on an ordinary list
-- mapping a list into new records
-- writing to a list that is the whole store. Keep the list in a field, as in `state.todos`
+- A filtered list can't also have a conditional part inside its rows.
+- A list mapped into new records needs a key that is copied from the source row:
+  `labels key id = map(book.entries, entry => { id: entry.id, ... })`.
+- A list that starts empty needs its row type written down:
+  `source books: { code: string; title: string }[] := []`.
+- Rows of an ordinary list have a fixed height. The `wrapping` option, which lets rows grow to fit
+  their text, is refused for these apps. It is checked for the issue tracker only. The generated
+  `App.new` still takes a `wrapping` argument. Leave it out: passing `true` turns on a mode that has
+  never been checked for an ordinary list.
 
-It cannot build only the visible rows of an ordinary list either.
+`scripts/build-app.mjs` always builds every row. The generator can also build only the visible rows
+of an ordinary list, see [docs/generator.md](docs/generator.md). That works for 9 of the 10 apps, all
+but mapped-addresses. If the rows have a conditional part, every change to the list works out the
+height of every row again.
 
 The [issue tracker example](examples/tracker) does use a text field, a filter and an optimistic
 value. The generator supports those for that one shape of app, with a longer style sheet and
