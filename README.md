@@ -290,6 +290,9 @@ a feature. The build here refuses, among others:
 8. **A tracker that adds rows itself can crash.** If the New action writes the row in the
    component instead of asking the program around it, the second press stops the app. The tracker
    example here asks the program around it and is not affected. A fix is in progress.
+9. **A third theme is drawn as the light one.** An app shaped like the issue tracker has a light
+   and a dark style. If the component can set its theme to any other value, the generator accepts
+   it and draws the light style, with no message. A fix is in progress.
 
 ## Status
 
