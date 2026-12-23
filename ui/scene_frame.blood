@@ -1,5 +1,6 @@
-/// Optional. A caller-owned output frame: a snapshot of what a Loop retained, with the
-/// caller's own scene drawn after it.
+/// Optional. A caller-owned output frame: a prefix kept from frame to frame, with the
+/// caller's own scene drawn after it. The prefix is a snapshot of what a Loop retained
+/// (`capture`) or records the caller built itself (`mark_prefix`). There is only one.
 ///
 ///     if !f.rewind() {                                 // unchanged: trim the old scene
 ///         if !(f.capture(loop) is .Ok) { return }     // copy the retained output once
@@ -7,22 +8,36 @@
 ///     draw_scene(mut f.fb)                             // append only
 ///     submit(host, f.fb, flags)
 ///
-/// The snapshot is a value. It keeps no link to the Loop and never follows it, so
+/// Either prefix is a value. It keeps no link to a Loop and never follows one, so
 /// `rewind` cannot tell that it is out of date. Call `invalidate` or `capture` after
 /// every turn or retry that publishes, and when changing to another Loop, a `clone()`
 /// included.
 ///
-/// After `capture` or `rewind` the caller may only push to the arrays of `fb`, append to
-/// `text`, and set more layer bits. Text offsets start at `fb.text.len()` and clip slots
-/// at `fb.clips.len()`, both read before appending. The captured records at the front
-/// must not be edited, removed or replaced, `clear` and `encode_gpu` included: `rewind`
-/// checks only that no array got shorter. To draw altered chrome (an animation, say),
-/// call `invalidate` and fill `fb` by hand. `rewind` then refuses until the next `capture`.
+/// After `capture`, `mark_prefix` or `rewind` the caller may only push to the arrays of
+/// `fb`, append to `text`, and set more layer bits. Text offsets start at
+/// `fb.text.len()` and clip slots at `fb.clips.len()`, both read before appending. The
+/// prefix records at the front must not be edited, removed or replaced, `clear` and
+/// `encode_gpu` included: `rewind` checks only that no array got shorter.
+///
+/// To draw altered chrome, call `invalidate` and fill `fb` by hand. `rewind` then refuses
+/// until the next `capture` or `mark_prefix`. Chrome that differs every frame (a fade)
+/// stays unmarked. Chrome that will repeat unchanged can be marked before the scene:
+///
+///     if !f.rewind() {
+///         f.invalidate()                           // start from an empty frame
+///         build_chrome(mut f.fb)
+///         f.mark_prefix()                          // no copy: keeps what is there
+///     }
+///     draw_scene(mut f.fb)                         // append only
+///
+/// `rewind` cannot tell which kind of prefix it returned to. A caller that switches
+/// between kinds must remember which one it made, and call `invalidate` to change.
 namespace clots
 
 pub struct SceneFrame {
     fb: ui.engine.FrameBuffers
-    /// Times the retained records were copied. For tests and profiling.
+    /// Times `capture` copied retained records. `mark_prefix` never counts here.
+    /// For tests and profiling.
     copies: u64 = 0
     priv held: bool = false
     priv quads: u64 = 0
@@ -40,16 +55,17 @@ pub struct SceneFrame {
 
 pub fn SceneFrame.new() -> SceneFrame { SceneFrame { fb: ui.engine.FrameBuffers.new() } }
 
-/// Drop the snapshot and empty the frame, keeping its capacity.
+/// Drop the prefix, captured or marked, and empty the frame, keeping its capacity.
 @budget(max_heap_allocs: 0)
 pub fn SceneFrame.invalidate(mut f: SceneFrame) {
     f.held = false
     f.fb.clear()
 }
 
-/// Replace the whole frame with a copy of the retained output of `w`. Always copies.
+/// Replace the whole frame, a marked prefix included, with a copy of the retained output
+/// of `w`, and keep that copy as the prefix. Always copies.
 /// `.Invalid` means `w` is not ready (nothing published, or a turn or delivery still
-/// unfinished): the frame is then empty and holds no snapshot.
+/// unfinished): the frame is then empty and holds no prefix.
 pub fn SceneFrame.capture(mut f: SceneFrame, w: Loop) -> Status {
     f.invalidate()
     if !w.ready() { return .Invalid }
@@ -65,6 +81,25 @@ pub fn SceneFrame.capture(mut f: SceneFrame, w: Loop) -> Status {
     f.fb.text.append_copy(w.fb.text)
     f.fb.glass_layers = w.fb.glass_layers
     f.fb.glyph_layers = w.fb.glyph_layers
+    f.mark_prefix()
+    f.copies += 1
+    .Ok
+}
+
+/// Keep everything now in `fb` as the prefix that `rewind` returns to, in place of any
+/// earlier prefix. Records nine lengths and both layer masks, and nothing else: no copy,
+/// no allocation, no change to `fb` or `copies`. An empty frame is a valid prefix.
+///
+/// This checks nothing and cannot fail. It does not mean that a Loop is ready, that the
+/// records are up to date, or that their text offsets and clip slots are valid. Those stay
+/// with the caller, who also decides when the prefix is out of date and calls `invalidate`.
+/// In particular:
+/// - Mark before drawing the scene. Records already appended become part of the prefix.
+/// - After `rewind` returned false or `capture` returned `.Invalid`, rebuild first. Marking
+///   at once would accept the damaged or empty frame.
+/// - `rewind` retires live box bindings, so do not mark a frame that needs `apply_live`.
+@budget(max_heap_allocs: 0)
+pub fn SceneFrame.mark_prefix(mut f: SceneFrame) {
     f.quads = f.fb.quads.len()
     f.tris = f.fb.tris.len()
     f.icons = f.fb.icons.len()
@@ -77,13 +112,12 @@ pub fn SceneFrame.capture(mut f: SceneFrame, w: Loop) -> Status {
     f.glass_layers = f.fb.glass_layers
     f.glyph_layers = f.fb.glyph_layers
     f.held = true
-    f.copies += 1
-    .Ok
 }
 
-/// Drop everything appended since the last `capture`: nine truncations, no copy and no
-/// allocation. False when there is no snapshot, or when an array is shorter than it was
-/// captured. The snapshot is then gone, and `fb` must not be submitted before a `capture`.
+/// Drop everything appended since the last `capture` or `mark_prefix`: nine
+/// truncations, no copy and no allocation. False when there is no prefix, or when an array
+/// is shorter than the prefix. The prefix is then gone, and `fb` must not be submitted
+/// before a `capture`, or before `invalidate` and a rebuild by hand.
 @budget(max_heap_allocs: 0)
 pub fn SceneFrame.rewind(mut f: SceneFrame) -> bool {
     if !f.held { return false }
