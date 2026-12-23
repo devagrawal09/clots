@@ -83,5 +83,4 @@ after each send. clots has no CSS and no element handles, so it refuses the app 
 drawing a list that scrolls differently from the web.
 
 **drag-queue.** This app is driven by browser drag-and-drop events and their data-transfer object.
-A native host has no equivalent of those, so clots refuses the app by name. The same reorder written
-as buttons generates.
+A native host has no equivalent of those, so clots refuses the app by name.
