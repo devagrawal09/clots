@@ -135,7 +135,7 @@ export function confident(e: Expr): Confident {
   }
 }
 
-/** `bindings`: the plan is evaluated code (eval/compile.ts). The frontend declared each binding at the top
+/** `bindings`: the plan is evaluated code. The frontend declared each binding at the top
  *  of the component (a placeholder source, or an action with an empty body); they become the plan's `bindings`, and any
  *  write to one is refused. */
 /** `async`: also accept plan v2.1's forms; a plan that uses none of them is the v2
