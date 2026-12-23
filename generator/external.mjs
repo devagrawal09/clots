@@ -1,6 +1,7 @@
 import {visit} from './markup.mjs';
 import {dense} from './dense.mjs';
 import {identifier} from './identifiers.mjs';
+import {applyHooks} from './apply-hooks.mjs';
 
 function readsField(tree, param, field, parent) {
   if(!tree || typeof tree!=='object') return false;
@@ -45,6 +46,11 @@ export function external(code, template, items, ir, ctx, mask, keyed, need, geom
     visit(tree,e=>{if(e.op==='get' && e.key===mask) reads=true;});
     if(reads) dirty.push(`s.graph.all_${domain} = true`);
   }
+  const key=attrs.find(f=>f.key==='id');
+  const allocator=ir.composed && !ir.hosted?`let xs = setter_list(s.graph)
+    let last: i64 = 0
+    for i in 0..setter_len(s.graph, xs) { last = std.num.max(last, setter_key(s.graph, setter_row(s.graph, xs, i))) }
+    s.graph.actions.writes.push(Write { cell: ${ctx.slot(ir.host.bindings.allocator)}, value: .Num(last + 1) })`:'';
   const values={
     MASK_DIRTY:dirty.join('\n            '),
     SHAPE:attrs.map(f=>`${f.name}: ${f.type}`).join(', '),
@@ -58,7 +64,32 @@ export function external(code, template, items, ir, ctx, mask, keyed, need, geom
     WIDTH:attrs.length+1,
     CLEAR:ir.composed?`stage(mut s.graph, SELECTION, ${ir.keySpec.string?'.Text("")':'.Num(0)'})`:'',
     ALLOCATOR:ir.composed && !ir.hosted?`stage(mut s.graph, ${ctx.slot(ir.host.bindings.allocator)}, .Num(last + 1))`:'',
+    KEY_NAME:key.name, KEY_TYPE:key.type, KEY_COPY:ir.keySpec.string?'key.clone()':'key', ID_COPY:ir.keySpec.string?'id.clone()':'id',
+    DRAFT_KEY:`${key.read}(draft(g, field(g, row, ${key.id}), 0))`,
+    COMMITTED_KEY:`${key.read}(s.graph.nodes[field(s.graph, item, ${key.id})].value)`,
+    KEY_SLOTS:attrs.map(f=>f.id).join(', '),
+    OWNED_FIELDS:attrs.map(f=>`.${f.tag}(${f.type==='str'?`row.${f.name}.clone()`:`row.${f.name}`})`).join(', '),
+    HIGH_KEY:ir.keySpec.string?'':'last = std.num.max(last, id)',
+    DRAFT_ALLOCATOR:allocator,
+    APPEND_HIGH:ir.keySpec.string?'':`for row in items {
+        s.high_key = std.num.max(s.high_key, row.${key.name})
+        s.graph.host_high = std.num.max(s.graph.host_high, row.${key.name})
+    }`,
+    LOAD_HIGH:ir.keySpec.string?'':`for row in items { s.graph.host_high = std.num.max(s.graph.host_high, row.${key.name}) }`,
+    // An RX delete filters the published list, so it can bring rows back that
+    // a waiting Replace had dropped. No number may be at or below them.
+    RAISE_HIGH:ir.keySpec.string||!ir.hosted?'':`if s.graph.host_reset_keys {
+        let waiting = setter_list(s.graph)
+        for i in 0..setter_len(s.graph, waiting) { s.graph.host_high = std.num.max(s.graph.host_high, setter_key(s.graph, setter_row(s.graph, waiting, i))) }
+    }`,
+    LATEST_FIELDS:attrs.map(f=>`${f.name}: ${f.read}(draft(s.graph, field(s.graph, item, ${f.id}), 0))`).join(',\n        '),
+    DRAFT_CLEAR:ir.composed?`s.graph.actions.writes.push(Write { cell: SELECTION, value: ${ir.keySpec.string?'.Text("")':'.Num(0)'} })`:'',
+    DRAFT_PATCH:attrs.filter(f=>f.key!=='id').map(f=>
+      `s.graph.actions.writes.push(Write { cell: field(s.graph, item, ${f.id}), value: .${f.tag}(${f.type==='str'?'move ':''}row.${f.name}) })`).join('\n                '),
   };
   const body=template.replace(/@HOSTED@([^]*?)@END@/g,(_,s)=>ir.hosted?s:'').replace(/@(\w+)@/g,(_,k)=>values[k]);
-  return dense(code,attrs.map(f=>f.id),need)+'\n'+body;
+  return applyHooks(dense(code,attrs.map(f=>f.id),need), [
+    ['priv struct Graph {', 'priv struct Graph {\n    host_order: bool = false, host_clear: bool = false, host_reset_keys: bool = false, host_high: i64 = 0'],
+    ['priv fn refresh(mut s: State) -> bool {','priv fn refresh(mut s: State) -> bool {\n    land_host_order(mut s)'],
+  ],need)+'\n'+body;
 }

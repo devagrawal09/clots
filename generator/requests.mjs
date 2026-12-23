@@ -89,6 +89,11 @@ export function requests(abi,ctx,sheet) {
   const arms=(lines,otherwise)=>ctx.block([...lines,`_ => { assert false; ${otherwise} }`]).replaceAll('\n','\n    ');
   const substitutions={VARIANTS:variants.join(', '),ASSIGN:ctx.identifier(assignment.tag),KEY_TYPE:types.get(keyType),
     KEY_VALUE:'business(s.graph.keys, occurrence)',
+    NEXT_PENDING:keyType==='string'?'':`if s.graph.host_order {
+        if s.graph.host_reset_keys { last = s.graph.host_high }
+        let list = setter_list(s.graph)
+        for i in 0..setter_len(s.graph, list) { last = std.num.max(last, setter_key(s.graph, setter_row(s.graph, list, i))) }
+    }`,
     FILTER:hosted?ctx.slot(sheet.bindings.filter):0,HOSTS:arms(names,'""'),CONTINUATIONS:arms(continuations,''),
     DISPATCH:arms(dispatch,'return')};
   return template.replace(/@HOSTED@([^]*?)@END@/g,(_,s)=>hosted?s:'').replace(/@(\w+)@/g,(_,k)=>substitutions[k]);

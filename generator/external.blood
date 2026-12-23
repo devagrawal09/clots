@@ -11,6 +11,13 @@ pub fn source_row(t: State, i: u64) -> SourceRow {
     let first = t.graph.heap.data[record].start
     SourceRow { @FIELDS@ }
 }
+// The list as the next edit will find it: with everything that still waits
+// for a save. Without a pending save this is the same as source_row.
+pub fn latest_length(s: State) -> u64 { setter_len(s.graph, setter_list(s.graph)) }
+pub fn latest_row(s: State, i: u64) -> SourceRow {
+    let item = setter_row(s.graph, setter_list(s.graph), i)
+    SourceRow { @LATEST_FIELDS@ }
+}
 pub fn visible_count(g: State) -> u64 { g.page.rows.len() }
 pub fn key_at(g: State, i: u64) -> u64 { g.page.rows[i].key.to_u64() }
 pub fn is_wrapping(g: State) -> bool { g.out.wrapping }
@@ -117,7 +124,15 @@ pub fn host_input(mut s: State, move input: HostInput) -> bool {
         .Resize(narrow) => { ui_resize(mut s, narrow); return true }
         _ => {}
     }
-    if !s.graph.actions.flights.is_empty() { return false }
+    if !s.graph.actions.flights.is_empty() {
+        if !draft_host_input(mut s, move input) { return false }
+        @HOSTED@
+        if has_request(s) { complete(mut s, .Some("")); return true }
+        @END@
+        finish_dispatch(mut s.graph)
+        if !setup { let _ = refresh(mut s) }
+        return true
+    }
     match move input {
         .Replace(rows) => { if !new_list(mut s, move rows, true) { return false } }
         .Append(rows) => { if !new_list(mut s, move rows, false) { return false } }
@@ -197,3 +212,4 @@ pub fn App.input(mut app: App, move input: HostInput) -> bool {
     app.ready = true
     true
 }
+@PENDING_HOST@

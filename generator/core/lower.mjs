@@ -84,9 +84,11 @@ export function lower(plan, {store: storeTarget, scalar: scalarTarget}) {
   }
   // Lower in evaluation order: don't lend `mut g` to two arguments. Branches
   // own their read statements so that untaken arms never acquire edges.
-  function expr(e, out, by, local) {
+  function expr(e, out, by, local, draftTx) {
+    const dataRead = cell => draftTx === undefined
+      ? `read(mut g, ${cell}, ${by})` : `draft(g, ${cell}, ${draftTx})`;
     const emit = code => bind(out, code);
-    const sub = value => expr(value, out, by, local);
+    const sub = value => expr(value, out, by, local, draftTx);
     const check = (...fields) => shape(e, ['op', ...fields], 'expression');
     switch (e?.op) {
       case 'object': case 'array': {
@@ -108,7 +110,7 @@ export function lower(plan, {store: storeTarget, scalar: scalarTarget}) {
       case 'get': {
         check('object','key');
         const cell = emit(`field(g, ${sub(e.object)}, ${intern(e.key)})`);
-        return emit(`read(mut g, ${cell}, ${by})`);
+        return emit(dataRead(cell));
       }
       case 'length': {
         check('array');
@@ -134,8 +136,8 @@ export function lower(plan, {store: storeTarget, scalar: scalarTarget}) {
         const xs = sub(e.array), n = emit(`size(mut g, ${xs}, ${by})`);
         const index = temp(), result = temp(), loop = [], find = e.op === 'findIndex';
         const cell = bind(loop, `at(g, ${xs}, ${index})`);
-        const item = bind(loop, `read(mut g, ${cell}, ${by})`);
-        const value = expr(e.body, loop, by, new Map(local).set(e.param, item));
+        const item = bind(loop, dataRead(cell));
+        const value = expr(e.body, loop, by, new Map(local).set(e.param, item), draftTx);
         if (e === storeTarget?.pointMap) {
           // Preserve list identity but share all unaffected cells. This is
           // only proven for a pure keyed replacement with an identity else.
@@ -167,7 +169,7 @@ export function lower(plan, {store: storeTarget, scalar: scalarTarget}) {
         const t = sub(cond ? e.test : e.left);
         const arm = value => {
           const body = [];
-          const result = value === undefined ? `${t}.clone()` : expr(value, body, by, local);
+          const result = value === undefined ? `${t}.clone()` : expr(value, body, by, local, draftTx);
           return block([...body, result]);
         };
         return emit(`if truth(${t}) ${arm(cond ? e.then : e.op === 'and' ? e.right : undefined)} else ${arm(cond ? e.else : e.op === 'or' ? e.right : undefined)}`);
@@ -224,23 +226,24 @@ export function lower(plan, {store: storeTarget, scalar: scalarTarget}) {
     if (storeTarget) register(m.name, 'alloc(mut g, 0, Node { kind: .Signal })');
     else register(m.name, `create(mut g, 0, Node { kind: .Memo, code: ${computation(m.value)} })`);
   }
-  function write(s, body, local, hold) {
+  function write(s, body, local, hold, replyPath=false) {
     need(s.op === 'write', `unsupported continuation ${s.op}`);
     shape(s, s.path ? ['op','source','path','value'] : ['op','source','value'], 'write');
     let id = slot(s.source);
     const source = plan.sources[id - 1];
+    const tx = hold ? 'f.tx' : '0';
     if (s.path) {
       need(source?.kind === 'store' && list(s.path,'path').length, 'expected nonempty store path');
       for (const part of s.path) {
-        const v = bind(body, `draft(g, ${id}, ${hold ? "f.tx" : "0"})`);
+        const v = bind(body, `draft(g, ${id}, ${tx})`);
         if ('key' in part) {
           shape(part,['key'],'path');
           id = bind(body, `field(g, ${v}, ${intern(part.key)})`);
         } else {
           shape(part,['index'],'path');
-          const j = expr(part.index, body, '0', local);
+          const j = expr(part.index, body, '0', local, hold ? undefined : tx);
           const k = bind(body, `number(${j})`);
-          body.push(`if ${k} < 0 || ${k} >= g.heap.data[ref_id(${v})].cells.len().to_i64() { g.heap.error = .Some("store path index $${k}"); return }`);
+          body.push(`if ${k} < 0 || ${k} >= g.heap.data[ref_id(${v})].cells.len().to_i64() { ${replyPath && s.path.length === 3 && s.path[2].key ? "return false" : `g.heap.error = .Some("store path index $${k}"); return${replyPath ? " false" : ""}`} }`);
           id = bind(body, `at(g, ${v}, ${k}.to_u64())`);
         }
       }
@@ -267,13 +270,17 @@ export function lower(plan, {store: storeTarget, scalar: scalarTarget}) {
     const value = scalar ? expr(guess.value,start,'0',locals) : expr(guess.updater.body, start, '0', new Map(locals).set(guess.updater.param,'previous'));
     start.push(`issue(mut g, 0, ${shown}, move ${value}, 1, 0, ${str(wait.host)}, .Some(${storeTarget.keyArgument}))`);
     const yes = [], no = [];
-    for (const s of success) write(s, yes, new Map(locals).set(wait.bind, 'result'), true);
+    for (const s of success) write(s, yes, new Map(locals).set(wait.bind, 'result'), true, true);
     for (const s of attempt.catch) write(s, no, locals, true);
     actions.set(a.name, 1);
     claimSource = `priv fn claim(mut g: Graph, arg: Value) ${block(start)}
+priv fn assignment_success(mut g: Graph, f: Flight, arg: Value, result: Value) -> bool ${block([...yes,'true'])}
+priv fn assignment_failure(mut g: Graph, f: Flight, arg: Value) ${block(no)}
 priv fn resume_action(mut g: Graph, f: Flight, reply: Option<Value>) {
     let arg = ${storeTarget.resumeArgument}
-    if reply is .Some(result) ${indent(block(yes)).trim()} else ${indent(block(no)).trim()}
+    let rejected = true
+    if reply is .Some(result) { rejected = !assignment_success(mut g, f, arg, result) }
+    if rejected && g.heap.error is .None { assignment_failure(mut g, f, arg) }
     settle(mut g, f.tx, ${str(a.name)})
 }`;
   }

@@ -7,8 +7,9 @@
 // step the drawing commands, the accessibility tree and the hit-test results must be the same,
 // byte for byte. It does this with every row built and with only the visible rows built, for rows
 // of one height and for rows whose titles wrap. ISSUES is the length of the list: 120 if not given.
+// Before that it runs examples/tracker/pending.blood: actions while a save is pending.
 // Needs scripts/setup.sh, BLOOD_SRC and BLOOD_BIN. OUT is a new directory for the builds.
-import {spawn} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {existsSync, mkdirSync, readdirSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
@@ -82,6 +83,23 @@ async function compare(left, right, steps) {
   return {count};
 }
 
+/** What examples/tracker/pending.blood must print: the action, "ok" or the reason it was ignored, the rows on screen. */
+const PENDING = `take 1: ok, issue 1:me, task 2:alex, issue 3:, task 4:alex
+delete 2: ok, issue 1:me, task 2:alex, issue 3:, task 4:alex
+search task: clots: hosted search requires a settled list order, issue 1:me, task 2:alex, issue 3:, task 4:alex
+new: ok, issue 1:me, task 2:alex, issue 3:, task 4:alex
+new: ok, issue 1:me, task 2:alex, issue 3:, task 4:alex
+saved: ok, issue 1:sam, issue 3:, task 4:alex, issue 5:, task 6:alex
+new: ok, issue 1:sam, issue 3:, task 4:alex, issue 5:, task 6:alex, issue 7:
+search task: ok, task 2:alex, task 4:alex
+take 2: ok, task 2:me, task 4:alex
+take 4: ok, task 2:me, task 4:me
+not saved: ok, task 2:me, task 4:me
+search issue: ok, task 2:me, task 4:me
+new: ok, task 2:me, task 4:me
+saved: ok, issue 1:, issue 3:, issue 5:
+`;
+
 try {
   checkSetup();
   if (existsSync(out) && readdirSync(out).length) throw Error(`${out} is not empty`);
@@ -98,6 +116,12 @@ try {
     {sheet: {...sheet, window: JSON.parse(read(join(here, 'virtual.json')))}, window: true});
   app('clots_app', 'clots-virtual', {'generated.blood': virtual.code, 'window.blood': virtual.window,
     'host.blood': host, 'main.blood': read(join(here, 'virtual.blood'))});
+
+  app('clots_app', 'clots-pending', {'generated.blood': full.code, 'host.blood': host, 'main.blood': read(join(here, 'pending.blood'))});
+
+  const pending = spawnSync(join(out, 'clots-pending'), {encoding: 'utf8'});
+  if (pending.status !== 0 || pending.stdout !== PENDING) throw Error(`actions while a save is pending: exit ${pending.status}\n${pending.stderr}${pending.stdout}`);
+  console.log(`as expected: ${PENDING.trim().split('\n').length} actions, most of them while a save is pending`);
 
   // The check has to be able to fail: one wrong title must show up in the first drawing.
   const control = await compare(['stock-full', ['fixed', '120', 'wrong'], 'stock with a mistake'],

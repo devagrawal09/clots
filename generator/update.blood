@@ -18,7 +18,7 @@ struct Watch { instance: clots.Inst = clots.Inst {}, active: bool = false }
 struct Output {
     rows: Vec<Watch> = [Watch {}]
     header: Head = Head {}
-    revision: u64 = 0, consumed: u64 = 0, field_rev: u64 = 0, field_sent: u64 = 0
+    revision: u64 = 0, consumed: u64 = 0, field_rev: u64 = 0, field_sent: u64 = 0@BOX_STATE@
     offset: f32 = 0.0, sent: f32 = 0.0, allocated: u32 = 1, wrapping: bool = false
     viewport: clots.Inst = ROOT, fallback: clots.Inst = clots.Inst {}, visible: bool = false
     arm: clots.Inst = clots.Inst {}, displayed: bool = false
@@ -100,14 +100,14 @@ fn emit(mut s: State, mut t: clots.Tape) {
         t.bytes.reserve(n * @ROW_TEXT@)
     }
     t.begin(s.out.revision)
-    if first {
+@BOX_OPEN@    if first {
         t.mount(ROOT, if s.out.wrapping { 3 } else { 1 }, 1, ui.key("root"))
         mount_head(mut t, ROOT, s.page.head, s.out.field_rev)
     } else {
         patch_head(mut t, ROOT, s.page.head, s.out.header, s.out.field_rev, s.out.field_sent != s.out.field_rev)
     }
     s.out.field_sent = s.out.field_rev
-    save_head(mut s.out.header, s.page.head)
+    save_head(mut s.out.header, s.page.head)@BOX_CLOSE@
     // The sorted merge reports final Insert/Patch indices, pre-removal
     // Remove indices. Remove by key. Bind right-to-left against live anchors.
     let incoming: Vec<u64> = []
@@ -178,7 +178,7 @@ fn mount(mut s: State, mut t: clots.Tape) {
     let out = Output { wrapping: s.out.wrapping }
     t.begin(s.out.revision)
     t.mount(ROOT, if out.wrapping { 3 } else { 1 }, 1, ui.key("root"))
-    mount_head(mut t, ROOT, page.head, s.out.field_rev)
+@BOX_FRESH@    mount_head(mut t, ROOT, page.head, s.out.field_rev)
     @FRESH_VIEWPORT@
     for row in values { attach(s.graph, mut out, mut t, row, clots.Inst {}) }
     @FRESH_SHOW@

@@ -17,6 +17,8 @@ import {listIR} from './list-ir.mjs';
 import {validate} from './validate.mjs';
 import {enumerate,outputs} from './ports.mjs';
 import {handlers} from './handlers.mjs';
+import {heldField} from './field.mjs';
+import {heldText} from './held-text.mjs';
 import {plainFor, generatePlainList} from './plain-list.mjs';
 import {projectedFor} from './plain-project.mjs';
 import {checkPlanOps} from './plan-ops.mjs';
@@ -104,7 +106,11 @@ export function generate(plan,options={}) {
     // The only user identifiers used as Blood identifiers are ABI tags
     // and SourceRow field names. Treat them like literals until assembly.
     ctx.identifier=literalSlot;
-    const {init,claimSource,expr,slot,block,str,intern}=ctx;
+    const {init,claimSource,expr,slot,block,str,intern,computes}=ctx;
+    need(computes.length===0,'compact keyed target requires signal-only slots');
+    const box=heldField(plan,ir,ctx), text=heldText(plan,ir,ctx);
+    const runtime=text.runtime(`${read('core/list-graph.blood')}
+${claimSource}`);
     const cat=catalog(ir,str,need), ports=outputs(ir,ctx,need,options.window);
     const pre=[`g.nodes[${slot('__nonempty')}].value = .Flag(n != 0)`,`g.nodes[${slot('__visibleCount')}].value = .Num(n.to_i64())`];
     for(const m of extra) {
@@ -121,6 +127,7 @@ export function generate(plan,options={}) {
     s.graph.all_count = true
     s.graph.all_row = true`:'    s.serial += 1').replace('    s.serial += 1','    s.serial += 1\n    if s.serial == 1 { return first_page(mut s) }');
     need(projection.includes('s.prior.push('),'missing keyed patch value hook');
+    need(projection.split('    s.page = move next\n').length===2,'missing displayed header hook');
     const routing=handlers(plan,ir,ctx,need,abi);
     const effects=requests(abi,ctx,sheet);
     const range=ir.gate?.arm[0].ports[0]??ir.rootPorts.find(p=>p.port==='Rows');
@@ -134,7 +141,8 @@ export function generate(plan,options={}) {
     const rootSites=ir.rootPorts.filter(p=>p.port==='Bind').length;
 
     init.push('g.allocated = 0');
-    const update=ports.update+'\n'+branch+read('update.blood')
+    const update=ports.update+'\n'+branch+box.fns+text.fns+text.fresh(read('update.blood'))
+      .replace('@BOX_STATE@',box.state+text.state).replace('@BOX_OPEN@',box.open('s')).replace('@BOX_CLOSE@',box.close('s')).replace('@BOX_FRESH@',box.fresh)
       .replace('@ROW_CALLS@',ir.rowPorts.length+2)
       .replace('@HEAD_CALLS@',ir.rootPorts.length+4)
       .replace('@ROW_TEXT@',ir.rowPorts.filter(p=>p.port==='Text').length*12)
@@ -144,7 +152,7 @@ export function generate(plan,options={}) {
         'if first || s.out.sent != s.out.offset { t.scroll(hole(ROOT, RANGE), s.out.offset) }\n    s.out.sent = s.out.offset')
       .replace('@FRESH_VIEWPORT@',ir.gate?'switch_range(mut out, mut t, true, page.show, s.out.offset)':'t.scroll(hole(ROOT, RANGE), s.out.offset)')
       .replace('@SHOW@',showCode(notice,'s.out','s.page.head')).replace('@FRESH_SHOW@',showCode(notice,'out','page.head'));
-    const mount=deltas(projection,need)+'\n'+ports.mount;
+    const mount=deltas(projection.replace('    s.page = move next\n',line=>box.settle+line),need)+'\n'+ports.mount;
     let code=`namespace clots_app
 const WRAP: bool = ${wrapping}
 const SELECTION: u64 = ${ir.composed?slot(sheet.bindings.selected):0}
@@ -158,9 +166,7 @@ fn row_key(g: Graph, token: u64) -> ui.Id {
     let parent = feed_key().child(${str(ir.host?.row.key??'row')})
     ${keySpec.string?'parent.child(id)':'if id < 0 { parent.child("$id") } else { parent.index(id.to_u64()) }'}
 }
-${read('core/list-graph.blood')}
-${claimSource}
-priv fn compute(mut g: Graph, id: u64, code: u64, input: u64) -> Value { assert false; .Empty }
+${runtime}
 priv fn init_graph(n: u64, wrapping: bool) -> Graph ${block(['let g = Graph {}',...init,'move g'])}
 ${cat.code}
 ${ports.types}
@@ -169,18 +175,20 @@ ${mount}
 ${update}
 ${effects}
 ${routing.fns}
-${typed(read('dispatch.blood')).replace('@SWITCH@',routing.arms).replace('    match b.site {','    let previous = latest_call(s)\n    match b.site {').replace('    let _ = refresh(mut s)','    serve(mut s, previous)')}
+${typed(read('dispatch.blood')).replace('@BOX_ROUTE@',box.route).replace('@SWITCH@',routing.arms).replace('    match b.site {','    let previous = latest_call(s)\n    match b.site {').replace('    let _ = refresh(mut s)','    serve(mut s, previous)')}
 ${typed(read('app.blood'))}
 ${read('order.blood').replace('namespace clots_app','')}`;
     const facts=options.window?proveWindowFacts(keyed,items,ctx):null;
-    code=external(code,read('external.blood').replace('@REPLY@',assignment.returns==='number'?'i64':'str'),items,ir,ctx,mask,keyed,need,
+    code=external(code,read('external.blood').replace('@REPLY@',assignment.returns==='number'?'i64':'str')
+      .replace('@PENDING_HOST@',()=>read('pending-host.blood')),items,ir,ctx,mask,keyed,need,
       options.window?geometryPorts(ir,need):undefined,facts&&new Set(facts.facts.map(f=>f.key)));
     code=code.replaceAll('Node { kind: .Signal, ', 'Node { ').replaceAll('Node { kind: .Signal }','Node {}');
     code=ordered(code,need)+'\n'+read('host-order.blood');
     code=keyRuntime(code,keySpec,ctx,need);
     code=applyRuntime(code,need);
-    code=denseProjectors(code,ir,keyed,items,ctx,need);
-    const window=options.window?windowTarget(code,ir,read('window_emit.blood'),need):null;
+    code=text.refresh(denseProjectors(code,ir,keyed,items,ctx,need));
+    const window=options.window?windowTarget(code,ir,text.fresh(read('window_emit.blood'))
+      .replace('@BOX_OPEN@',box.open('g')).replace('@BOX_CLOSE@',box.close('g')).replace('@BOX_COPY@',box.copy),need):null;
     if(window) {
       code=window.code+'\n'+windowFilter(read('window_filter.blood'),ir,keyed,items,ctx);
       code=windowFacts(code,ir,facts,need);

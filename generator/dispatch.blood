@@ -37,7 +37,7 @@ priv fn dispatch(mut s: State, event: clots.Routed, bytes: Vec<u8>) -> bool {
     match b.site {
         @SWITCH@
         _ => return false
-    }
+    }@BOX_ROUTE@
     s.out.consumed = event.revision
     finish_dispatch(mut s.graph)
     assert s.graph.heap.error is .None

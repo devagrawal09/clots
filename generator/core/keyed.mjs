@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {proveWrites,pureValue} from './keyed-proof.mjs';
+import {appendHeldProbes} from './held-probes.mjs';
 const runtime=readFileSync(new URL('keyed.blood',import.meta.url),'utf8');
 // Admit only stateless sorted keyed rows, pure filters with the same input,
 // and a key-preserving point map. Unknown expressions use ordinary lowering.
@@ -70,6 +71,8 @@ export function keyedSource(k,context,rows,header,other) {
     const value=expr(f.body,lines,'0',new Map([[f.param,'item']]));
     parts.push(`priv fn test_${i}(mut g: Graph, item: Value) -> bool ${block([...lines,`truth(${value})`])}`);
   }
+  // Reads that matter only while a pending save holds the list back.
+  appendHeldProbes(k,context,parts);
   const deps=[];
   for(const [name,d] of k.deps) {
     // Strict tagged equality with a positive numeric key can only flip at

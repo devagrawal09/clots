@@ -21,6 +21,7 @@ export function windowTarget(code,ir,template,need) {
   const at=`window site ${feed.name}`;
   need(feed.kind==='Scroll' && feed.h>0 && !feed.wrap && !feed.hug,`${at}: unbounded scroll`);
   need(!ir.rootPorts.some(p=>p.port==='Show'),`${at}: extra conditional sibling requires scoped window ownership`);
+  need(ir.hosted,`${at}: building only the visible rows needs a tracker that asks the program around it for new rows`);
   need(ir.row[0].kind==='Row' && ir.row[0].h>=0 && !ir.row[0].hug,`${at}: unproved row advance`);
   need(!ir.row.some(n=>n.kind==='Scroll'),`${at}: nested windowed list`);
   let top=0;

@@ -79,9 +79,6 @@ export function keyRuntime(code,key,ctx,need) {
     .replace('            let last: i64 = 0\n            let selected',`            let last: Option<${type}> = .None\n            let selected`)
     .replace('if id <= last || i == source_length(s) { return false }','if last is .Some(prev) { if id <= prev { return false } }\n                if i == source_length(s) { return false }')
     .replace('                last = id\n','                last = .Some('+tokens.COPY+')\n');
-  if(!string) code=code.replace('        g.heap.data[list].cells.push(entry)', `        let raw = number(g.nodes[field(g, g.nodes[entry].value, ${id})].value)
-        let _ = remember(mut g.keys, raw)
-        g.heap.data[list].cells.push(entry)`);
   if(key.direct) {
     const start=code.indexOf('        .Membership(query, ids) => {');
     const end=code.indexOf('        _ => return false',start);

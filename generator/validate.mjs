@@ -47,6 +47,8 @@ export function validate(plan,need,sheet) {
   need(next?.seed.value===issues.length+1 && append.steps.length===3 && !append.params.length && first.source===store.name && first.path?.length===2 && first.path[0].key==='list' &&
     same(first.path[1].index,{op:'length',array:{op:'get',object:read(store.name),key:'list'}}) && same(first.value.fields?.find(f=>f.key==='id')?.value,read(allocator)) &&
     append.steps[1].source===allocator && same(append.steps[1].value,{op:'add',left:read(allocator),right:literal(1)}) && append.steps[2].source===alternating,'append must allocate the next unique id');
+  // The first New must not meet a starting row, and neither may a later one.
+  need(issues.every(row=>row.fields.find(f=>f.key==='id')?.value.value<next?.seed.value),'the starting keys must all be smaller than the next id, or New issue would add a taken key');
   visit(plan,e=>{ if(e.op==='write' && e.source===allocator) need(e===append.steps[1],'unexpected nextId write: duplicate keys possible'); });
 }
 

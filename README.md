@@ -216,6 +216,11 @@ four [small lists](tests/lists), each also written by hand with the stock toolki
 the drawing commands, hit-test results and accessibility tree must be the same in both versions.
 [docs/layout.md](docs/layout.md#checks) has the commands.
 
+The tracker example can give an issue to the wrong row. Press Take on issue 1, then Move to top on
+issue 3 before the reply arrives: the reply then sets the owner of issue 3, not issue 1. The same RX
+does this on Solid 2.0.6 too, if the program answers Move to top by building a new list. If it moves
+the row inside the list, Solid gives it to issue 1. clots always acts like the new list.
+
 ## Try it
 
 You need:
@@ -266,16 +271,24 @@ a feature. The build here refuses, among others:
 
 ## Known defects in this build
 
-1. **A second action can be ignored while a save is pending.** If one row is waiting for a reply
-   from the host and you change another row before the reply arrives, the second change is
-   dropped. Solid would apply it. A fix is in progress.
+1. **Two actions can still be ignored while a save is pending.** This is about apps shaped like
+   the [issue tracker](examples/tracker), after you press Take and before the reply arrives. In
+   these two cases the list stays as it was and there is no message on screen:
+   - **Search**, if a row was deleted or moved to the top during the save. Solid does not drop
+     the search.
+   - **New issue**, in a tracker whose own code adds the row, if a row was deleted during the save
+     or the new row's key is already waiting further down the list. Solid adds the row. The example
+     here asks the program around it for the new row and does not have this problem.
 2. **Memory grows slowly as rows are added and removed.** Each row that is added and later removed
    leaves a little bookkeeping behind that is never released. It affects apps whose rows come from
    the host, and the per-row bookkeeping when every row is built. With text keys, or number keys
    that skip values, the key of every deleted row is kept too. A fix is in progress.
 3. **A second row with the same key is ignored.** If a click adds a row whose key is already in
-   the list, or changes a key to one that is taken, nothing happens and there is no message. Solid
-   shows both rows.
+   the list, or changes a key to one that is taken, nothing happens and there is no message. The
+   same goes for a row that the program around the issue tracker adds. Solid shows both rows.
+   In a tracker that adds rows itself, appending a row from the host when no save is open can
+   reset the next issue number to one already in use. New then does nothing. The
+   [tracker example](examples/tracker) gets its numbers from the host instead.
 4. **One frame can differ.** When a dialog opens over a button, the button can lose its hover
    color one frame earlier than in Blood's stock UI.
 5. **Virtualized lists can hold on to memory** for pages you have visited, even after the list
@@ -284,12 +297,13 @@ a feature. The build here refuses, among others:
    update, it can lose focus, hover and half-typed text where the stock UI keeps them.
 7. **An optional accessibility mode gets the order wrong** when rows move and hide in the same
    update. It is off by default.
-8. **A tracker that adds rows itself can crash.** If the New action writes the row in the
-   component instead of asking the program around it, the second press stops the app. The tracker
-   example here asks the program around it and is not affected. A fix is in progress.
-9. **A third theme is drawn as the light one.** An app shaped like the issue tracker has a light
+8. **A third theme is drawn as the light one.** An app shaped like the issue tracker has a light
    and a dark style. If the component can set its theme to any other value, the generator accepts
    it and draws the light style, with no message. A fix is in progress.
+9. **Some host moves are refused.** When a filter or search hides any row, the tracker refuses
+   all swaps and won't move a hidden row to the top. During a save it also refuses swaps past
+   the end of the old list, even if the new list is longer.
+   See [host commands](docs/generator.md#tracker-host-commands).
 
 ## Status
 

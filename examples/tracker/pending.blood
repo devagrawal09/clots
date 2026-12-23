@@ -1,0 +1,102 @@
+// Presses buttons and searches while a save is pending, the way a program around the tracker does:
+// only through App functions. It prints what each action did and the rows then on screen.
+namespace clots_app
+
+struct Shown { records: clots.Records = clots.Records.new(), field: u64 = 0 }
+fn show(mut app: App, mut w: Shown) {
+    let tape = clots.Tape.new()
+    let _ = app.emit(mut tape)
+    let changes = clots.Changes {}
+    assert w.records.apply(app_catalog(), tape, mut changes) is .Ok
+}
+// The button or field with this site, in the row with this position on screen.
+fn target(app: App, w: Shown, site: u32, row: Option<u64>) -> clots.Pick {
+    let key = if row is .Some(i) { key_at(app.graph, i) } else { 0u64 }
+    for n in w.records.nodes {
+        if n.id.slot != 0 && n.binding.site == site && n.binding.occurrence == key {
+            return clots.Pick { id: n.id, key: n.key.bits, action: 1, binding: n.binding }
+        }
+    }
+    assert false // no such button on screen
+    target(app, w, site, row)
+}
+fn say(app: App, w: Shown, what: str, at: clots.Pick, ok: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let why = if ok { "ok" } else { app.stop_reason(at.binding.site) ?? "no reason" }
+    let rows = ""
+    for i in 0..visible_count(app.graph) {
+        for j in 0..source_length(app.graph) {
+            let row = source_row(app.graph, j)
+            if source_occurrence(app.graph, row.id) == key_at(app.graph, i) { rows = "$rows, ${row.title}:${row.owner}" }
+        }
+    }
+    std.sys.Stdio.write_out("$what: $why$rows\n")?
+}
+fn press(mut app: App, mut w: Shown, what: str, site: u32, row: Option<u64> = .None) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let at = target(app, w, site, row)
+    let ok = app.route(w.records, clots.Routed { revision: w.records.revision, target: at, kind: .Activate }, [])
+    let why = app.stop_reason(at.binding.site)
+    if ok { show(mut app, mut w) }
+    assert ok || why is .Some(_)
+    say(app, w, what, at, ok)?
+}
+
+fn search(mut app: App, mut w: Shown, words: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let at = target(app, w, 4, .None)
+    at.action = 2
+    w.field += 1
+    let bytes: Vec<u8> = []
+    bytes.push_str(words)
+    let value = clots.Span { len: bytes.len() }
+    let ok = app.route(w.records, clots.Routed { revision: w.records.revision, target: at, kind: .Field, value, field_revision: w.field }, bytes)
+    if ok { show(mut app, mut w) }
+    say(app, w, "search $words", at, ok)?
+}
+
+fn settle_claim(mut app: App, mut w: Shown, call: u64, owner: Option<str>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let ok = app.reply(call, owner)
+    show(mut app, mut w)
+    say(app, w, if owner is .Some(_) { "saved" } else { "not saved" }, target(app, w, 3, .None), ok)?
+}
+fn opened(mut w: Shown) -> App {
+    let app = App.new(0)
+    app.bind_host(tracker_host_request)
+    assert app.input(.Replace(tracker_seed(4, false)))
+    show(mut app, mut w)
+    move app
+}
+// A row deleted, searched for and added while one save is pending.
+fn edits() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let w = Shown {}
+    let app = opened(mut w)
+    press(mut app, mut w, "take 1", 7, .Some(0))?
+    let first = app.latest_call()
+    press(mut app, mut w, "delete 2", 8, .Some(1))?
+    search(mut app, mut w, "task")?
+    press(mut app, mut w, "new", 2)?
+    press(mut app, mut w, "new", 2)?
+    settle_claim(mut app, mut w, first, .Some("sam"))?
+    press(mut app, mut w, "new", 2)?
+}
+
+// The second search waits for the save, and the new row answers to it.
+fn searches() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let w = Shown {}
+    let app = opened(mut w)
+    search(mut app, mut w, "task")?
+    press(mut app, mut w, "take 2", 7, .Some(0))?
+    let first = app.latest_call()
+    press(mut app, mut w, "take 4", 7, .Some(1))?
+    let second = app.latest_call()
+    settle_claim(mut app, mut w, first, .None)?
+    search(mut app, mut w, "issue")?
+    press(mut app, mut w, "new", 2)?
+    settle_claim(mut app, mut w, second, .Some("sam"))?
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemStdio, ui.WindowHost } {
+        edits()?
+        searches()?
+    }
+    0
+}

@@ -31,8 +31,8 @@ fn tracker_host_request(t: State, request: HostRequest) -> Option<HostInput> {
         .MoveToTop(id) => .Some(.Front(id)),
         .SearchTitles(q) => {
             let ids: Vec<i64> = []
-            for i in 0..source_length(t) {
-                let row = source_row(t, i)
+            for i in 0..latest_length(t) {
+                let row = latest_row(t, i)
                 if q.is_empty() || row.title.contains(q) { ids.push(row.id) }
             }
             ids.sort()
@@ -53,9 +53,9 @@ fn tracker_step(mut t: State, step: str, mut driver: Driver) -> bool {
         "delete-middle" => app_action(mut t, "delete", source_row(t, source_length(t) / 2).id, ""),
         "bulk" => {
             let rows: Vec<SourceRow> = []
-            for i in 0..source_length(t) {
+            for i in 0..latest_length(t) {
                 if i % 10 == 0 {
-                    let row = source_row(t, i)
+                    let row = latest_row(t, i)
                     row.owner = "lee"
                     rows.push(move row)
                 }
@@ -83,8 +83,8 @@ fn tracker_step(mut t: State, step: str, mut driver: Driver) -> bool {
         "unread" => { driver.unread += 1; true }
         "title-grow" => {
             let id = app_visible(t, 0)
-            for i in 0..source_length(t) {
-                let row = source_row(t, i)
+            for i in 0..latest_length(t) {
+                let row = latest_row(t, i)
                 if row.id == id {
                     row.title.push(" wrap sample ticket wrap sample ticket wrap sample ticket")
                     let q = app_query(t)

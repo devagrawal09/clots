@@ -26,6 +26,10 @@ compares drawing commands, accessibility tree and hit-test results after every s
 of one height and rows with wrapped titles, with every row built and with only the visible rows
 built. The list is 120 issues long unless you add other sizes at the end of the command.
 
+Before that it runs `examples/tracker/pending.blood`, which presses buttons and searches while a save
+is pending, and checks what is on screen after each action. The expected text is written in the
+check. There is no hand-written version to compare with.
+
 The list check does the same for four small lists. It also counts the work done for one change in a
 list of 100 rows and of 10,000 rows, and fails if the counts grow with the list.
 

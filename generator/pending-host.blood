@@ -1,0 +1,255 @@
+// An external setter can run while the displayed optimistic frame is
+// still active. Build the same writes as an authored setter: every edit is
+// made on the draft, so it adds to what is already waiting. Never edit the
+// live key/rank tables in place.
+priv fn host_base(g: Graph) -> u64 { g.actions.lanes[0].base }
+priv fn committed_list(g: Graph) -> Value { g.nodes[host_base(g)].value.clone() }
+priv fn setter_list(g: Graph) -> Value { draft(g, host_base(g), 0) }
+priv fn setter_len(g: Graph, list: Value) -> u64 {
+    number(draft(g, g.heap.data[ref_id(list)].length, 0)).to_u64()
+}
+// A setter that walks the list reads which list it is and how long it is.
+// Either may wait for a save (a New can leave only the length waiting), and
+// then everything that setter writes waits with it.
+priv fn join_list(mut g: Graph) {
+    let base = host_base(g)
+    join_slot(mut g, base)
+    let length = g.heap.data[ref_id(setter_list(g))].length
+    join_slot(mut g, length)
+}
+priv fn setter_row(g: Graph, list: Value, i: u64) -> Value { draft(g, at(g, list, i), 0) }
+priv fn setter_key(g: Graph, row: Value) -> @KEY_TYPE@ { @DRAFT_KEY@ }
+priv fn setter_find(g: Graph, list: Value, id: @KEY_TYPE@) -> u64 {
+    let n = setter_len(g, list)
+    for i in 0..n { if setter_key(g, setter_row(g, list, i)) == id { return i } }
+    n
+}
+priv fn parked_append_stop(g: Graph, id: @KEY_TYPE@, signals: Vec<u64>) -> Option<str> {
+    let published = committed_list(g)
+    let store = ref_id(published)
+    let length = g.heap.data[store].length
+    let at = number(g.nodes[length].value).to_u64()
+    if held_slot(g, host_base(g)) is .None {
+        // With a free base this append publishes the canonical length now.
+        // Unrelated parked cells (a settled reply's owner or status, a host
+        // patch) stay parked. A parked length or signal would pull the
+        // append into that transaction after its cell is already in place.
+        if g.heap.data[store].cells.len() != at { return .Some("clots: New issue requires a dense published list") }
+        for edit in g.actions.held {
+            if edit.cell == length || signals.contains(edit.cell) { return .Some("clots: New issue would write a held allocator or length") }
+        }
+    }
+    let list = setter_list(g)
+    let n = setter_len(g, list)
+    if n < at { return .Some("clots: New issue would create a sparse list") }
+    // Existing draft slots are replaced, not appended a second time.
+    if held_slot(g, host_base(g)) is .Some(_) {
+        if ref_id(list) == store || g.heap.data[ref_id(list)].cells.len() != n {
+            return .Some("clots: New issue requires a separate dense draft")
+        }
+    }
+    let found = setter_find(g, list, id)
+    if found != n && found != at { return .Some("clots: New issue would duplicate a pending key") }
+    .None
+}
+priv fn setter_rows(g: Graph, list: Value, extra: u64 = 0) -> Vec<Value> {
+    let n = setter_len(g, list)
+    let rows: Vec<Value> = Vec.with_capacity(n + extra)
+    for i in 0..n { rows.push(setter_row(g, list, i)) }
+    move rows
+}
+priv fn pending_pack(mut g: Graph, row: SourceRow) -> Value {
+    pack(mut g, [@KEY_SLOTS@], [@OWNED_FIELDS@], false)
+}
+priv fn hold_host_list(mut g: Graph, move rows: Vec<Value>) {
+    let base = host_base(g)
+    let value = pack(mut g, [], move rows, true)
+    g.actions.writes.push(Write { cell: base, value: move value })
+    g.host_order = true
+}
+// Replace and Clear start the numbers for New again, from the moment they are
+// accepted. The published list keeps its own number until the edit lands.
+// Only a later Replace or Clear starts it again; a move or a copy does not.
+priv fn restart_keys(mut g: Graph) {
+    g.host_reset_keys = true
+    g.host_high = 0
+}
+priv fn valid_pending_rows(g: Graph, rows: Vec<SourceRow>, append: bool) -> bool {
+    let seen = Map.new<@KEY_TYPE@, bool>()
+    if append {
+        let list = setter_list(g)
+        for i in 0..setter_len(g, list) { seen.insert(setter_key(g, setter_row(g, list, i)), true) }
+    }
+    for row in rows {
+        let key = row.@KEY_NAME@
+        if seen.lookup(key) is .Some(_) { return false }
+        seen.insert(@KEY_COPY@, true)
+    }
+    true
+}
+priv fn hold_host_load(mut s: State, move items: Vec<SourceRow>) -> bool {
+    if !valid_pending_rows(s.graph, items, false) { return false }
+    begin_update(mut s)
+    restart_keys(mut s.graph)
+    @LOAD_HIGH@
+    let rows: Vec<Value> = Vec.with_capacity(items.len())
+    for row in move items { rows.push(pending_pack(mut s.graph, row)) }
+    hold_host_list(mut s.graph, move rows)
+    @DRAFT_ALLOCATOR@
+    true
+}
+// A host appends as `list.push(row)` in a setter does: after everything
+// that already waits, and without replacing the list. With a free base the
+// published list grows now, so a later filter of it keeps the new row, and
+// the optimistic overlay keeps its own length until the claim settles. If
+// the same event writes a held signal, only the new length waits with it.
+priv fn hold_host_append(mut s: State, move items: Vec<SourceRow>) -> bool {
+    if !valid_pending_rows(s.graph, items, true) { return false }
+    begin_update(mut s)
+    if items.is_empty() { return true }
+    @APPEND_HIGH@
+    for row in items { let _ = remember(mut s.graph.keys, row.@KEY_NAME@) }
+    let base = host_base(s.graph)
+    let list = setter_list(s.graph)
+    let n = setter_len(s.graph, list)
+    let id = ref_id(list)
+    let held = held_slot(s.graph, base) is .Some(_)
+    // Only a dense array owns cells to push to. A held edit of a list that
+    // is still the published one gets its own copy.
+    let push = s.graph.heap.data[id].base is .None && s.graph.heap.data[id].cells.len() == n &&
+        (!held || id != ref_id(committed_list(s.graph)))
+    if push {
+        join_list(mut s.graph)
+        for row in move items {
+            let value = pending_pack(mut s.graph, row)
+            let entry = cell(mut s.graph, move value)
+            s.graph.heap.data[id].cells.push(entry)
+        }
+        let length = s.graph.heap.data[id].length
+        let count = s.graph.heap.data[id].cells.len().to_i64()
+        s.graph.actions.writes.push(Write { cell: length, value: .Num(count) })
+        s.graph.host_order = true
+    } else {
+        join_list(mut s.graph)
+        let rows = setter_rows(s.graph, list, items.len())
+        for row in move items { rows.push(pending_pack(mut s.graph, row)) }
+        hold_host_list(mut s.graph, move rows)
+    }
+    @DRAFT_ALLOCATOR@
+    true
+}
+priv fn draft_host_input(mut s: State, move input: HostInput) -> bool {
+    match move input {
+        .Replace(rows) => hold_host_load(mut s, move rows)
+        .Append(rows) => hold_host_append(mut s, move rows)
+        .Patch(edits) => {
+            let list = setter_list(s.graph)
+            let n = setter_len(s.graph, list)
+            let records: Vec<u64> = Vec.with_capacity(edits.len())
+            for row in edits {
+                let i = setter_find(s.graph, list, row.@KEY_NAME@)
+                if i == n { return false }
+                records.push(ref_id(setter_row(s.graph, list, i)))
+            }
+            begin_update(mut s)
+            // Key resolution is a draft read of the list slot; equality
+            // comparison with the proposed field value is not a read.
+            if !records.is_empty() { join_list(mut s.graph) }
+            let i: u64 = 0
+            for row in move edits {
+                let item = Value.Ref(records[i])
+                @DRAFT_PATCH@
+                i += 1
+            }
+            true
+        }
+        .Front(id) => {
+            let list = setter_list(s.graph)
+            let at = setter_find(s.graph, list, id)
+            // A published row can be moved while it is on screen, also one whose
+            // number a waiting row has too. A row that only waits has no place on
+            // screen yet, and maybe no occurrence: the waiting list decides.
+            let i = row_offset(s, occurrence(s.graph.keys, id))
+            if i < source_length(s) {
+                if !s.index.items[i].visible { return false }
+            } else if at >= setter_len(s.graph, list) { return false }
+            begin_update(mut s)
+            join_list(mut s.graph)
+            // Still on screen, but its delete already waits: nothing to move.
+            if at >= setter_len(s.graph, list) { return true }
+            let rows = setter_rows(s.graph, list)
+            for j in 0..at { rows.swap(at - j - 1, at - j) }
+            hold_host_list(mut s.graph, move rows)
+            true
+        }
+        .Swap(a,b) => {
+            if a >= b || b >= source_length(s) || visible_count(s) != source_length(s) || !s.changes.is_empty() { return false }
+            let list = setter_list(s.graph)
+            if b >= setter_len(s.graph, list) { return false }
+            begin_update(mut s)
+            join_list(mut s.graph)
+            let rows = setter_rows(s.graph, list)
+            rows.swap(a, b)
+            hold_host_list(mut s.graph, move rows)
+            true
+        }
+        .Clear => {
+            begin_update(mut s)
+            @DRAFT_CLEAR@
+            restart_keys(mut s.graph)
+            hold_host_list(mut s.graph, [])
+            s.graph.host_clear = true
+            @DRAFT_ALLOCATOR@
+            true
+        }
+        @HOSTED@
+        .Membership(_, ids) => {
+            if !has_request(s) || MATCH_FIELD == 0 { return false }
+            let list = setter_list(s.graph)
+            let n = setter_len(s.graph, list)
+            let selected = Vec.filled<bool>(n, false)
+            let last: Option<@KEY_TYPE@> = .None
+            for id in ids {
+                if last is .Some(prev) { if id <= prev { return false } }
+                let i = setter_find(s.graph, list, id)
+                if i == n { return false }
+                selected[i] = true
+                last = .Some(@ID_COPY@)
+            }
+            begin_update(mut s)
+            join_list(mut s.graph)
+            for i in 0..n {
+                let dest = field(s.graph, setter_row(s.graph, list, i), MATCH_FIELD)
+                s.graph.actions.writes.push(Write { cell: dest, value: .Flag(selected[i]) })
+            }
+            true
+        }
+        @END@
+        _ => false
+    }
+}
+// Align the retained index once the canonical base actually becomes live.
+// Draft rows deliberately carry no occurrence token until this point.
+priv fn land_host_order(mut s: State) {
+    if !s.graph.host_order { return }
+    @RAISE_HIGH@
+    if held_slot(s.graph, host_base(s.graph)) is .Some(_) { return }
+    if s.graph.nodes[s.graph.actions.lanes[0].shown].value != committed_list(s.graph) { return }
+    s.graph.host_order = false
+    let list = ref_id(committed_list(s.graph))
+    let n = number(s.graph.nodes[s.graph.heap.data[list].length].value).to_u64()
+    let last: i64 = if s.graph.host_reset_keys { s.graph.host_high } else { s.high_key }
+    s.graph.host_reset_keys = false
+    for i in 0..n {
+        let item = s.graph.nodes[element_cell(s.graph, list, i)].value.clone()
+        let id = @COMMITTED_KEY@
+        let _ = remember(mut s.graph.keys, id)
+        @HIGH_KEY@
+    }
+    s.high_key = last
+    if s.graph.host_clear {
+        s.graph.host_clear = false
+        s.out.offset = 0.0
+    }
+    rank_input(mut s, list, true)
+}

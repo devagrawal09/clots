@@ -640,14 +640,14 @@ priv fn window_publish(mut g: State, mut state: WindowState, c: clots.Catalog, l
     g.out.vlist = stock
     g.out.explicit_scroll = false
     t.begin(state.revision)
-    if first {
+@BOX_OPEN@    if first {
         t.mount(ROOT, if g.out.wrapping { 3 } else { 1 }, 1, ui.key("root"))
         mount_head(mut t, ROOT, g.page.head, g.out.field_rev)
     } else {
         patch_head(mut t, ROOT, g.page.head, g.out.header, g.out.field_rev, g.out.field_sent != g.out.field_rev)
     }
     g.out.field_sent = g.out.field_rev
-    save_head(mut g.out.header, g.page.head)
+    save_head(mut g.out.header, g.page.head)@BOX_CLOSE@
     if first || y != g.out.sent { t.scroll(range, y) }
     g.out.offset_units = offset_units
     g.out.offset = y
@@ -752,7 +752,7 @@ priv fn fresh_model(mut s: State) -> State {
     let page = project_header(mut s.graph, values.len(), count)
     page.rows = move values
     let fresh = State { graph: init_graph(0, s.out.wrapping), page: move page,
-        out: Output { wrapping: s.out.wrapping, offset: s.out.offset, offset_units: s.out.offset_units, scroll_anchor: s.out.scroll_anchor, field_rev: s.out.field_rev } }
+        out: Output { wrapping: s.out.wrapping, offset: s.out.offset, offset_units: s.out.offset_units, scroll_anchor: s.out.scroll_anchor, field_rev: s.out.field_rev@BOX_COPY@ } }
     fresh.graph.keys.prefix = s.graph.keys.prefix
     for raw in s.graph.keys.values { let _ = remember(mut fresh.graph.keys, raw) }
     move fresh

@@ -76,7 +76,12 @@ priv fn serve(mut s: State, previous: u64) {
     let _ = refresh(mut s)
 }
 @HOSTED@
-pub fn field_value(s: State) -> str { text(s.graph.nodes[QUERY_FIELD].value) }
+// The last search text the app accepted, also while a save holds it back.
+pub fn field_value(s: State) -> str { text(draft(s.graph, QUERY_FIELD, 0)) }
 pub fn filter_value(s: State) -> str { text(s.graph.nodes[@FILTER@].value) }
-pub fn next_key(s: State) -> u64 { (s.high_key + 1).to_u64() }
+pub fn next_key(s: State) -> u64 {
+    let last = s.high_key
+    @NEXT_PENDING@
+    (last + 1).to_u64()
+}
 @END@
