@@ -1,0 +1,115 @@
+/// Optional. A caller-owned output frame: a snapshot of what a Loop retained, with the
+/// caller's own scene drawn after it.
+///
+///     if !f.rewind() {                                 // unchanged: trim the old scene
+///         if !(f.capture(loop) is .Ok) { return }     // copy the retained output once
+///     }
+///     draw_scene(mut f.fb)                             // append only
+///     submit(host, f.fb, flags)
+///
+/// The snapshot is a value. It keeps no link to the Loop and never follows it, so
+/// `rewind` cannot tell that it is out of date. Call `invalidate` or `capture` after
+/// every turn or retry that publishes, and when changing to another Loop, a `clone()`
+/// included.
+///
+/// After `capture` or `rewind` the caller may only push to the arrays of `fb`, append to
+/// `text`, and set more layer bits. Text offsets start at `fb.text.len()` and clip slots
+/// at `fb.clips.len()`, both read before appending. The captured records at the front
+/// must not be edited, removed or replaced, `clear` and `encode_gpu` included: `rewind`
+/// checks only that no array got shorter. To draw altered chrome (an animation, say),
+/// call `invalidate` and fill `fb` by hand. `rewind` then refuses until the next `capture`.
+namespace clots
+
+pub struct SceneFrame {
+    fb: ui.engine.FrameBuffers
+    /// Times the retained records were copied. For tests and profiling.
+    copies: u64 = 0
+    priv held: bool = false
+    priv quads: u64 = 0
+    priv tris: u64 = 0
+    priv icons: u64 = 0
+    priv runs: u64 = 0
+    priv glyphs: u64 = 0
+    priv strokes: u64 = 0
+    priv images: u64 = 0
+    priv clips: u64 = 0
+    priv text: u64 = 0
+    priv glass_layers: u8 = 0
+    priv glyph_layers: u8 = 0
+}
+
+pub fn SceneFrame.new() -> SceneFrame { SceneFrame { fb: ui.engine.FrameBuffers.new() } }
+
+/// Drop the snapshot and empty the frame, keeping its capacity.
+@budget(max_heap_allocs: 0)
+pub fn SceneFrame.invalidate(mut f: SceneFrame) {
+    f.held = false
+    f.fb.clear()
+}
+
+/// Replace the whole frame with a copy of the retained output of `w`. Always copies.
+/// `.Invalid` means `w` is not ready (nothing published, or a turn or delivery still
+/// unfinished): the frame is then empty and holds no snapshot.
+pub fn SceneFrame.capture(mut f: SceneFrame, w: Loop) -> Status {
+    f.invalidate()
+    if !w.ready() { return .Invalid }
+    // Records come first, so their text offsets and clip slots stay valid unchanged.
+    f.fb.quads.append_copy(w.fb.quads)
+    f.fb.tris.append_copy(w.fb.tris)
+    f.fb.icons.append_copy(w.fb.icons)
+    f.fb.runs.append_copy(w.fb.runs)
+    f.fb.glyphs.append_copy(w.fb.glyphs)
+    f.fb.strokes.append_copy(w.fb.strokes)
+    f.fb.images.append_copy(w.fb.images)
+    f.fb.clips.append_copy(w.fb.clips)
+    f.fb.text.append_copy(w.fb.text)
+    f.fb.glass_layers = w.fb.glass_layers
+    f.fb.glyph_layers = w.fb.glyph_layers
+    f.quads = f.fb.quads.len()
+    f.tris = f.fb.tris.len()
+    f.icons = f.fb.icons.len()
+    f.runs = f.fb.runs.len()
+    f.glyphs = f.fb.glyphs.len()
+    f.strokes = f.fb.strokes.len()
+    f.images = f.fb.images.len()
+    f.clips = f.fb.clips.len()
+    f.text = f.fb.text.len()
+    f.glass_layers = f.fb.glass_layers
+    f.glyph_layers = f.fb.glyph_layers
+    f.held = true
+    f.copies += 1
+    .Ok
+}
+
+/// Drop everything appended since the last `capture`: nine truncations, no copy and no
+/// allocation. False when there is no snapshot, or when an array is shorter than it was
+/// captured. The snapshot is then gone, and `fb` must not be submitted before a `capture`.
+@budget(max_heap_allocs: 0)
+pub fn SceneFrame.rewind(mut f: SceneFrame) -> bool {
+    if !f.held { return false }
+    if f.fb.quads.len() < f.quads
+        || f.fb.tris.len() < f.tris
+        || f.fb.icons.len() < f.icons
+        || f.fb.runs.len() < f.runs
+        || f.fb.glyphs.len() < f.glyphs
+        || f.fb.strokes.len() < f.strokes
+        || f.fb.images.len() < f.images
+        || f.fb.clips.len() < f.clips
+        || f.fb.text.len() < f.text {
+        f.held = false
+        return false
+    }
+    f.fb.retire_live()
+    f.fb.quads.truncate(f.quads)
+    f.fb.tris.truncate(f.tris)
+    f.fb.icons.truncate(f.icons)
+    f.fb.runs.truncate(f.runs)
+    f.fb.glyphs.truncate(f.glyphs)
+    f.fb.strokes.truncate(f.strokes)
+    f.fb.images.truncate(f.images)
+    f.fb.clips.truncate(f.clips)
+    f.fb.text.truncate(f.text)
+    f.fb.glass_layers = f.glass_layers
+    f.fb.glyph_layers = f.glyph_layers
+    true
+}
