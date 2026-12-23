@@ -8,7 +8,41 @@ clots itself is MIT licensed, see [LICENSE](LICENSE). This page lists the work o
 |---|---|---|
 | Blood v0.0.19, flex layout math, adapted | `ui/layout_flex.blood`, `ui/window_layout_probe_flex.blood` | MIT, © 2026 Anomaly. Full text in both files |
 
-Nothing else is vendored. No ReactiveScript or Solid source is copied.
+Nothing else is vendored. No ReactiveScript source is copied.
+
+## Ported from Solid
+
+| What | Where | Licence |
+|---|---|---|
+| The reactive graph and its scheduler: signals, memos, pending values and the order updates run in. Written in Blood by way of our own Rust port of [Solid](https://github.com/solidjs/solid)'s scheduler and signals code | `generator/core/scalar-graph.blood`, `generator/core/list-graph.blood` | MIT, © 2016-2025 Ryan Carniato. Full text below |
+
+No Solid file is copied as it is, but these two files follow Solid's code closely. The generator
+writes them into apps without a list and into apps shaped like the issue tracker, so those built
+apps contain this code too. Keep the notice below with them.
+
+```
+MIT License
+
+Copyright (c) 2016-2025 Ryan Carniato
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Fetched by `scripts/setup.sh`, not committed
 
