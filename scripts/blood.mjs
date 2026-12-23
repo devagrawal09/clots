@@ -1,7 +1,6 @@
 // Shared by the scripts here: read a component, generate its Blood, and build a Blood program.
 import {execFileSync, spawnSync} from 'node:child_process';
 import {cpSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join, resolve} from 'node:path';
 
 export const root = resolve(import.meta.dirname, '..');
@@ -48,10 +47,10 @@ export const packageFile = name => `Package {
 
 /** Build the app in apps/NAME to `binary`. */
 export function build(out, name, binary) {
-  // Optional: if this file exists, builds go through it, so that they can take turns.
-  const lock = join(homedir(), '.local/share/blood/locked');
+  // Optional: CLOTS_BUILD_LOCK is a command to run the build through, for example to take turns.
+  const lock = process.env.CLOTS_BUILD_LOCK;
   const command = [resolve(process.env.BLOOD_BIN), '--db', join(out, 'db'), 'build', `${name}.main`, '--release', '-o', binary];
-  if (existsSync(lock)) command.unshift(lock);
+  if (lock) command.unshift(lock);
   const {status} = spawnSync(command[0], command.slice(1), {cwd: out, stdio: 'inherit', env: {BLOOD_JOBS: '1', ...process.env}});
   if (status !== 0) throw Error(`Blood build of ${name} failed`);
 }
