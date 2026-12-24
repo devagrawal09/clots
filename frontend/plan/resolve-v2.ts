@@ -312,6 +312,12 @@ export function resolvePlanV2(set: ModuleSet, opts: { bindings?: BindingDecl[]; 
 
   // ------------------------------------------------------------- hosts, the module's imports
   const hosts: Host[] = [];
+  // The first memo that is `await host(…)` itself, its call resolved by CP-6 to this import.
+  const waitingMemo = (sym: Sym) => {
+    for (const c of program.decls) if (c.k === 'component') for (const d of c.decls)
+      if (d.k === 'eq' && d.e.k === 'await' && d.e.e.k === 'call' && d.e.e.f.k === 'id' && d.e.e.f.name === sym.name && model.computations.some(x =>
+        x.name === d.name && x.calls.includes(sym.id) && model.regions.some(r => r.id === x.region && r.kind === 'component' && r.name === c.name))) return d.name;
+  };
   for (const sym of imports) {
     const imp = program.decls.find(d => d.k === 'import' && d.names.some(n => n.alias === sym.name));
     if (!imp || imp.k !== 'import' || !imp.declared) return refuse('host ' + sym.name + ' needs a declaration file', imp ?? entry);
@@ -319,8 +325,15 @@ export function resolvePlanV2(set: ModuleSet, opts: { bindings?: BindingDecl[]; 
     const decl = set.declarations?.get(imp.declared)?.find(d => d.name === name);
     // v2.1: a host may be pure (a query: RX calls only pure hosts in reactive scope, IO-2) and return a structured type.
     const returns = decl?.kind === 'fn' && decl.ret && opts.async ? hostResult(decl.ret) : decl?.kind === 'fn' && decl.ret && TYPES.has(decl.ret) ? decl.ret : undefined;
-    if (!decl || decl.kind !== 'fn' || (decl.pure && !opts.async) || decl.rejects || decl.side || !returns || decl.ptypes?.length !== decl.params.length || !decl.ptypes.every(t => t && TYPES.has(t)))
+    if (!decl || decl.kind !== 'fn' || (decl.pure && !opts.async) || decl.rejects || decl.side || !returns || decl.ptypes?.length !== decl.params.length || !decl.ptypes.every(t => t && TYPES.has(t))) {
+      // `pure` alone is in the way: the declaration is right, and what it is for is not supported. Say that instead.
+      if (decl?.kind === 'fn' && decl.pure && !decl.rejects && !decl.side && returns && decl.ptypes?.length === decl.params.length && decl.ptypes.every(t => t && TYPES.has(t))) {
+        const memo = waitingMemo(sym);
+        return refuse(memo ? 'memo ' + memo + ' waits on host ' + sym.name + ': async memos are outside plan v2'
+          : 'host ' + sym.name + ' is declared pure: pure hosts are outside plan v2', imp);
+      }
       return refuse('host ' + sym.name + ' must be declared fn ' + name + '(scalar…): ' + (opts.async ? 'type (pure allowed)' : 'scalar'), imp);
+    }
     if (name !== sym.name) return refuse('aliased host imports are outside plan v2', imp);
     if (decl.pure || !TYPES.has(returns)) v21 = true;
     hosts.push({ name, params: decl.ptypes as HostType[], returns, ...(decl.pure ? { pure: true as const } : {}) });
