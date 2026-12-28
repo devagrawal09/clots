@@ -29,7 +29,7 @@ export function domPropPlan(plan) {
       const checked = node.attrs.find(a => a.name === 'checked');
       const value = node.attrs.find(a => a.name === 'value');
       if ((node.tag === 'textarea' || node.tag === 'input') &&
-        (checked && checked.e.k !== 'lit' || value && value.e.k !== 'lit' && !node.attrs.some(a => a.name === 'onInput'))) needed = true;
+        (checked && checked.e.k !== 'lit' || value && value.e.k !== 'lit')) needed = true;
     }
     return out;
   }

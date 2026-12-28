@@ -18,6 +18,10 @@ const scenarios = {
   submit: [click(0), enter(0), enter(1), enter(2), click(3), enter(0), click(1), click(3),
     click(4), click(0), enter(0), click(4), click(5), click(0)],
   'submit-effect': [click(0), click(0)],
+  'controlled-drafts': [
+    input(0,'Rejected title'), input(1,'Rejected notes'), click(0), click(1),
+    click(2), input(0,'Accepted title'), input(1,'Accepted notes'), click(0),
+  ],
   templates: [
     input(0, 'Local draft'), input(5, 'Local first row'), input(7, 'Local second row'),
     input(9, 'Local static text'), change(3, true), click(0), click(1), click(2), click(3),
@@ -68,6 +72,7 @@ async function record(browser, entry, events) {
           window.notesTest.flush();
           if (window.notesTest.error()) throw Error(window.notesTest.error());
           const text = el => el.textContent.replace(/\s+/g, ' ').trim();
+          const active = document.activeElement;
           return {
             nativeLeaves: [...document.querySelectorAll('main p, main button')].map(text),
             buttons: [...document.querySelectorAll('main button')].map(el => ({text:text(el), disabled:el.matches(':disabled')})),
@@ -75,6 +80,7 @@ async function record(browser, entry, events) {
               type:el.type, disabled:el.matches(':disabled'),
               ...(el.type === 'checkbox' ? {checked:el.checked} : {value:el.value}),
             })),
+            ...(active.selectionStart != null ? {selection:[active.selectionStart,active.selectionEnd]} : {}),
             pending: [],
           };
         }));
@@ -110,7 +116,13 @@ if (mode !== 'browser') {
   for (const suite of suites) {
     const entry = join(import.meta.dirname, suite.milestone, 'app.rx');
     try {
-      compareNative(await generate(entry), suite, entry);
+      const actual = compareNative(await generate(entry), suite, entry);
+      // These ASCII insertions use the same byte/character offsets on both
+      // targets. Echoing an accepted edit must not disturb the editor caret.
+      if (suite.milestone === 'controlled-drafts') {
+        for (const [i, event] of suite.events.entries()) if (event.kind === 'input')
+          assert.deepEqual(actual[i].selection, suite.frames[i].selection, `edit ${i}: caret`);
+      }
       console.log(`${suite.milestone}: ${suite.frames.length} native frames match Chromium`);
     } catch (error) {
       console.error(suite.milestone, error);

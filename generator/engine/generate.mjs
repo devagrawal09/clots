@@ -224,13 +224,14 @@ function emitRegion(r, emit) {
 
       const last = `${path}.last${p.local}`;
       update.push(`let value = ${block(body)}`);
-      if (p.localEdit) {
+      if (p.type === 'Field') {
+        // An edit is live even when onInput leaves the authored value alone.
+        // Keep it as the editor's last acknowledged text so a later DOM
+        // binding run can replace it through the ordinary field write path.
         update.push(`let edited = std.mem.replace(mut ${path}.edit${p.node}, .None)`,
           `if fresh || ${propUpdate} || value != ${last} { t.field(${hole}, ${path}.seen${p.node}, value); ${last} = move value }
           else if edited is .Some(draft) { t.field(${hole}, ${path}.seen${p.node}, draft) }`);
-      } else update.push(p.type === 'Field'
-        ? `if fresh || ${path}.ack${p.node} || value != ${last} { t.field(${hole}, ${path}.seen${p.node}, value); ${path}.ack${p.node} = false; ${last} = move value }`
-        : `text(mut t, ${hole}, mut ${last}, move value, fresh)`);
+      } else update.push(`text(mut t, ${hole}, mut ${last}, move value, fresh)`);
     }
     if (p.type === 'Show') {
       release.push(`if ${c.path}.id.slot != 0 { ${drop(c)} }`);
@@ -276,7 +277,7 @@ function emitRegion(r, emit) {
       `app.slots.retired.push(${path}.id.slot)`, `${path} = Region${id} {}`])}`].join('\n');
 }
 
-function handler({r, env, event, node, eventKind, controlled, localEdit}, index, emit) {
+function handler({r, env, event, node, eventKind}, index, emit) {
   const lines = [`if n.local != ${node} || !(event.kind is .${eventKind}) { return false }`];
   for (let a = r; a.parent; a = a.parent) {
     lines.push('let .Some(h) = records.instances[owner.slot.to_u64() - 1].range else { return false }');
@@ -284,11 +285,10 @@ function handler({r, env, event, node, eventKind, controlled, localEdit}, index,
     lines.push('owner = h.instance');
   }
   lines.push(`if ${r.path}.id != n.instance { return false }`);
-  if (eventKind === 'Field' && (controlled || localEdit)) {
+  if (eventKind === 'Field') {
     lines.push(`if event.field_revision <= ${r.path}.seen${node} { return false }`,
-      `${r.path}.seen${node} = event.field_revision`, localEdit
-        ? `${r.path}.edit${node} = .Some(std.text.from_utf8_lossy(bytes.view_of()[event.value.at..event.value.at+event.value.len]))`
-        : `${r.path}.ack${node} = true`);
+      `${r.path}.seen${node} = event.field_revision`,
+      `${r.path}.edit${node} = .Some(std.text.from_utf8_lossy(bytes.view_of()[event.value.at..event.value.at+event.value.len]))`);
   }
   if (eventKind === 'Checked') lines.push(`${r.path}.edit${node} = .Some(event.checked)`);
   if (eventKind === 'Submit') lines.push(`submit_site_${index+1}(mut app, event${args(r)})`);

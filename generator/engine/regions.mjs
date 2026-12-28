@@ -63,8 +63,7 @@ export function regions(plan) {
       if (type === 'Text' && r.nodes[node-1].kind !== 'Pressable') r.access.push({text:local});
       if (['Disabled','Selected','Checked'].includes(type)) r.fields.push(`last${local}: bool = false`);
       if (type === 'Presentation') r.fields.push(`last${local}: NativeStyle = NativeStyle {}`);
-      if (type === 'Field') r.fields.push(`seen${node}: u64 = 0`, ...(data.localEdit
-        ? [`edit${node}: Option<str> = .None`] : [`ack${node}: bool = false`]));
+      if (type === 'Field') r.fields.push(`seen${node}: u64 = 0`, `edit${node}: Option<str> = .None`);
       if (type === 'Checked') r.fields.push(`edit${node}: Option<bool> = .None`);
       if (type === 'Text' || type === 'Field') r.fields.push(`last${local}: str = ""`);
     };
@@ -200,9 +199,9 @@ export function regions(plan) {
         const value = v.attrs.find(a=>a.name === 'value')?.e;
         const eventKind = form ? 'Submit' : checkbox ? 'Checked' : field ? 'Field' : 'Activate';
         const event = attrs[eventName];
-        const localEdit = field && !checkbox && !event;
-        if (field && !checkbox && (value || localEdit))
-          port('Field',node,{parts:value ? [{e:value}] : [],localEdit,domProps:localEdit ? observe('value') : undefined});
+        const textField = field && !checkbox;
+        if (textField)
+          port('Field',node,{parts:value ? [{e:value}] : [],domProps:observe('value')});
         if (checkbox) port('Checked',node,{e:attrs.checked ?? {k:'lit',v:false},domProps:observe('checked')});
         const ref = v.attrs.find(a=>a.name === 'ref')?.e;
         if (ref) {
@@ -214,11 +213,11 @@ export function regions(plan) {
           else if (name === 'disabled' || name === 'ref') continue;
           else if (name === 'checked' && checkbox) continue;
           else if (name === 'aria-pressed') port('Selected',node,{e});
-          else if (name === eventName) port('Bind',node,{ref,site:sites.push({r,env,event:e,node,eventKind,controlled:!!value})});
+          else if (name === eventName) port('Bind',node,{ref,site:sites.push({r,env,event:e,node,eventKind})});
           else need(['class','type','for','id','role','placeholder','value'].includes(name)
             || name.startsWith('aria-') || name.startsWith('data-'), `attribute ${name}`);
         }
-        if (localEdit || checkbox && !event) port('Bind',node,{ref,site:sites.push({r,env,node,eventKind,localEdit})});
+        if (field && !event) port('Bind',node,{ref,site:sites.push({r,env,node,eventKind})});
         else if ((button || field) && !event) port('Bind',node,{ref});
         r.access.push({node,hidden,block,site,open:false});
       }
