@@ -104,3 +104,21 @@ test "clots does not finish a cleared preedit on Tab without a host choice" {
         }
     }
 }
+
+test "clots puts the caret at the end of a new value on a remounted row" {
+    provide { ui.WindowHost } {
+        let c = ime_catalog()
+        for seen in 0..2u64 {
+            let w = ime_open(c)
+            let t = Tape.new()
+            t.begin(2)
+            t.remove(IME_ROWS, IME_A)
+            ime_mount(mut t, IME_NEW, ui.key("a"), 4)
+            t.field(ime_hole(IME_NEW, 3), seen, "replacement")
+            t.commit()
+            assert w.turn(c, t, IME_VIEW, false) is .Ok
+            assert w.editor.field.value == "replacement"
+            assert w.editor.field.selection.anchor == 11 && w.editor.field.selection.caret == 11
+        }
+    }
+}

@@ -431,9 +431,7 @@ fn editor_chrome(mut e: Editor, host: u64) needs { ui.WindowHost } {
     let marked = e.area.mark is .Some(_)
     let outline = !e.multiline && host == 0 && !marked
     let text = e.area.display_text()
-    let selection = e.area.display_selection()
-    let saved = e.unclamped_selection ?? e.field.selection
-    let displayed_selection = if outline { ui.doc.Selection { anchor: saved.anchor, caret: saved.caret } } else { selection }
+    let displayed_selection = e.area.display_selection()
     e.area.rows = editor_lines(text, tr.w, e.text_font, host, !e.multiline, marked)
     e.area.size = size
     let row = editor_row(e.area.rows, displayed_selection.caret,
