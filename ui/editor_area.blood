@@ -111,7 +111,6 @@ fn EditorArea.defer_mark(mut a: EditorArea) {
 
 fn EditorArea.select(mut a: EditorArea, anchor: u64, caret: u64) {
     a.dismiss()
-    a.clicks = 0
     a.place(anchor, caret)
 }
 
@@ -140,6 +139,8 @@ fn EditorArea.edit(mut a: EditorArea, selection: ui.doc.Selection, text: str,
     let .Some(delta) = a.doc.apply(base, .Replace { selection, text: text.clone() }) else { return .Handled }
     let byte = ui.doc.boundary(a.doc.text(), delta.at+delta.inserted_len, .After)
     a.select(byte, byte)
+    a.clicks = 0
+    a.dragging = false
     if !merge { a.undo.push(move old, before) }
     a.redo = UndoStack {}
     a.last_group = kind
@@ -149,6 +150,8 @@ fn EditorArea.edit(mut a: EditorArea, selection: ui.doc.Selection, text: str,
 
 fn EditorArea.travel(mut a: EditorArea, redo: bool) -> ui.FieldAction {
     a.last_group = .Separate
+    a.clicks = 0
+    a.dragging = false
     let saved = if redo { a.redo.take() } else { a.undo.take() }
     let .Some(frame) = move saved else { return .Handled }
     let current = a.doc.to_str()
@@ -249,14 +252,14 @@ fn EditorArea.point(a: EditorArea, viewport: ui.Rect, x: f32, y: f32) -> (u64, u
     (j, editor_hit_line(a.rows.rows[j], x-viewport.x))
 }
 
-fn EditorArea.pointer(mut a: EditorArea, viewport: ui.Rect, ev: ui.engine.HostEvent) -> bool {
+fn EditorArea.pointer(mut a: EditorArea, viewport: ui.Rect, ev: ui.engine.HostEvent, multiline: bool) -> bool {
     if a.rows.rows.is_empty() { return false }
     let x = ev.a.to_f32()/16.0
     let y = ev.b.to_f32()/16.0
     if ev.kind == ui.engine.EV_DOWN {
         let extend = ui.engine.mac_mods(ev.mods).shift
         let again = !extend && a.clicks != 0 && ev.t_ns > a.click_ns && ev.t_ns-a.click_ns <= 450_000_000
-            && std.f32.abs(x-a.click_x) <= 4.0 && std.f32.abs(y-a.click_y) <= 4.0
+            && std.f32.abs(x-a.click_x) <= 4.0 && (!multiline || std.f32.abs(y-a.click_y) <= 4.0)
         a.clicks = if again { a.clicks % 3 + 1 } else { 1 }
         a.click_x = x
         a.click_y = y

@@ -364,6 +364,12 @@ fn rtl_double_click() needs { ui.WindowHost } {
             let up = ui.engine.HostEvent { kind: ui.engine.EV_UP, ..down }
             let _ = stock.pointer_event(viewport, up)
             assert w.event(c, host, up, mut out) is .Ok
+            if click == 1 {
+                let home = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: ui.engine.HOST_KEY_HOME,
+                    b: 0, mods: 0, t_ns: 150_000_000 }
+                let _ = stock.key(home)
+                assert w.event(c, host, home, mut out) is .Ok
+            }
         }
         assert w.editor.field.selection.anchor == stock.selection.anchor
         assert w.editor.field.selection.caret == stock.selection.caret
