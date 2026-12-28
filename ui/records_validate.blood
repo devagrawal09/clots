@@ -312,6 +312,20 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
                 if !(h.port is .AccessName)
                     || (bytes is .Some(span) && !record_span_valid(tape.bytes.view_of(), span)) { return .None }
             }
+            .LabelFor { hole, target } => {
+                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                if !(h.port is .LabelFor) { return .None }
+                let from_template = preview_at(p, r, hole.instance.slot).template.to_u64()-1
+                let label = catalog.templates[from_template].nodes[h.node.to_u64()-1]
+                if !(label.action is .Scope) || label.kind is .Button | .Scroll || label.form { return .None }
+                if target is .Some(link) {
+                    let .Some(bind) = preview_lookup(p, r, catalog, link) else { return .None }
+                    if !(bind.port is .Bind) { return .None }
+                    let to_template = preview_at(p, r, link.instance.slot).template.to_u64()-1
+                    let control = catalog.templates[to_template].nodes[bind.node.to_u64()-1]
+                    if control.kind is .Scroll || !(control.kind is .Button || control.action is .Field | .Press) { return .None }
+                }
+            }
             .Style { hole, token } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
                 if !(h.port is .Style) || !preview_token(catalog, token) { return .None }

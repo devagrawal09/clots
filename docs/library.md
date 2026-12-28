@@ -47,6 +47,12 @@ form's binding. An unbound inner form does not submit an outer form.
 `Tape.state` with `Port.Disabled` (or the initial `ui.DISABLED` flag) dims the element and its
 descendants and removes them from focus and input routing while preserving their accessibility nodes.
 
+A label can forward a click without becoming a tab stop. Give the label a `Port.LabelFor`
+hole and call `Tape.label_for(label, .Some(control_bind))` after both instances are mounted.
+The target is the control's `Port.Bind` hole, even if the app has not bound a handler.
+`.None` unlinks it. A label focuses a text field or activates a button or checkbox;
+clicking an enclosed control still acts once. A disabled target ignores the label click.
+
 Bind a root node to receive `.Shortcut` events for command/control/option chords, Escape,
 function keys and Blood hotkey events. The first enabled, bound root receives `event.key`
 and `event.mods`. Focused editors first handle their own commands, such as Cmd+A and Cmd+Z.
@@ -130,7 +136,9 @@ with `Tape.access_name(hole, .Some(name))`.
 `.None` clears the override and uses the visible label again; `.Some("")` is an explicitly empty
 name. Blood v0.0.25 exposes only an accessibility label and value. With an explicit name the
 placeholder isn't announced separately. Without one the placeholder remains the accessibility
-label, never the value. The value is still the field's text.
+label, never the value. The value is still the field's text. Empty fields use the theme's
+muted text color for the placeholder in both themes; the stock tracker comparison explicitly
+uses that color because Blood's `View.text_field` uses its configured text color for both.
 
 Input-method marked text is only displayed until it commits. Its choice goes to the field
 where the composition started, even if focus has already moved elsewhere. If the field

@@ -1072,6 +1072,18 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
                 let (id, _) = record_target(mut r, catalog, hole)
                 record_write_access_name(mut r, mut changes, id, tape.bytes.view_of(), bytes)
             }
+            .LabelFor { hole, target } => {
+                let (id, spec) = record_target(mut r, catalog, hole)
+                let next = Handle {}
+                if target is .Some(link) { let (control, _) = record_target(mut r, catalog, link); next = control }
+                let i = ni(id)
+                let mask = spec.extra_dirty
+                if r.nodes[i].label_for != next {
+                    r.nodes[i].label_for = next
+                    mask = mask | ROUTES
+                }
+                record_mark(mut r, mut changes, id, mask)
+            }
             .Style { hole, token } => {
                 let (id, spec) = record_target(mut r, catalog, hole)
                 let i = ni(id)
