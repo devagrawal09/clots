@@ -6,6 +6,12 @@ up to date. It uses Blood's `ui` package for the window, the drawing backend and
 
 It is written for generated code. It has no stable interface yet.
 
+**Accepted accessibility differences, not Solid matches:**
+
+- Until the native role ABI supports `alert` and `status`, their visible text remains accessible under its ordinary element role but has no live-region announcement.
+- Landmark elements and containers with landmark roles (such as `nav`, `main` and `role="region"`) retain native `Group` semantics, without a web landmark announcement. Explicit accessible names are preserved.
+- Boolean `aria-pressed` on a button sets the native selected state, without a pressed announcement.
+
 ## One update
 
 ```
@@ -29,7 +35,7 @@ number of the hole:
 | `access_name` | set or clear the accessibility label override, without changing what is drawn |
 | `bind` | say which handler an element reports to |
 | `insert`, `moveBefore`, `remove` | change the rows of a list |
-| `show` | switch a conditional part |
+| `show` | switch a conditional part, or park it outside the visible tree while retaining its instance and bindings |
 | `scroll`, `theme` | scroll a container, or switch between light and dark |
 
 An instance is a slot number and a generation. When a slot is used again its generation goes up, so

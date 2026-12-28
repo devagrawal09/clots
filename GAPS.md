@@ -49,3 +49,11 @@ Add `--native` with `BLOOD_BIN` and `BLOOD_SRC` set to compare the native output
   buttons or fields. The native `details` disclosure widget is not implemented.
 - A whole native style must be a record or `undefined`, not a CSS string,
   number, function or list. Native styles are removed from the web projection.
+- Buttons support checked dynamic submit behavior, but not reset. A type that
+  might be reset is refused by name. Textarea defaults can be text or
+  interpolation; use a text expression instead of child markup/control flow.
+- Synchronous imported host calls are refused by name. The native host ABI
+  currently supports typed requests and asynchronous replies only.
+- See [accessibility roles](docs/engine.md#accessibility-roles) for the native
+  vocabulary, named refusals, and the accepted announcement differences for
+  alerts/status text, landmark containers and pressed buttons.

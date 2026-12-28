@@ -38,7 +38,9 @@ region constructor instead of expanding it. Store its child by handle, so state 
 2. Publish final writes together. One rule for lists: store the new value, then match occurrences
    by RX identity. Test equivalent writes with different spellings. Keep record handles across moves;
    spread builds a new record. Scalars match by value and occurrence. Only a declared projection key
-   reconciles new records by field. Removal destroys state; re-entry starts fresh.
+   reconciles new records by field, including successful awaited lists. Removal destroys state; re-entry starts fresh.
+   A held branch or row initializes its local sources when the change creates it, not on the reply that reveals it.
+   An untracked initializer sees the turn's signal writes but not memo updates still queued behind its creator.
 3. Track changed sources. Recompute a memo only if an input it **actually read last time** changed;
    record taken branches and field reads, replacing them at the next evaluation. Checking a superset
    is fine; rerunning a record-producing memo unnecessarily is observable. Settle in dependency order.
@@ -57,6 +59,10 @@ Adjacent text and expressions form one label. Plain inline markup inside prose, 
 font cascade. Explicitly styled inline boxes, controls and component boundaries keep their own
 layout. String indices and slices count UTF-16 units. At the UTF-8 display boundary an unpaired
 surrogate becomes the replacement character.
+
+## Admitted with no native effect
+
+`class` and `data-*` are web metadata. They do not select CSS, change layout, name a control or route native events. Write native styling explicitly in `style`.
 
 ## Controls, style and host
 
@@ -79,10 +85,17 @@ light/dark theme, name unknown fields in errors. No CSS, JSON sheet or invented 
 <div style={{ scroll: true, h: "fill" }}> ... </div>
 ```
 
+A disabled fieldset exempts the first direct legend actually reached, even through a component, slot, branch or row.
 A button inside a form submits by default. Clicking it, or pressing Enter to activate the default button, publishes the click handler’s writes before the submit handler reads them. Canceling the click or removing or disabling the submitter prevents submission. Without a submit button, Enter in a single-line input submits only if it is the sole blocking field; Enter in a textarea inserts a line break.
+
+The current button type controls activation, including changes made by the click itself. Constants behave like literals.
+Reset is refused by name, as is a dynamic type whose checked domain does not rule out reset.
+A textarea's plain or interpolated children supply its default while pristine; an explicit value takes priority.
+Use a text expression rather than nested markup or control flow as a textarea child.
 
 A checkbox toggles even with no handler, and a handler that leaves the model unchanged does not by itself undo the toggle. A text field without an input handler can keep a local edit until the app writes its value again.
 
+An `onInput` handler does not exclude a field from its template's binding group. After an edit the local draft and the app's accepted value can differ.
 When any dynamic non-event prop in a JSX template reruns, every dynamic `value` and `checked` in that template is put back to the app's value.
 The pinned Solid compiler determines the groups. The generator reads its DOM
 binding effects and source maps, not the rendered screen; unplaceable field
@@ -90,11 +103,42 @@ props are refused by name. This grouping can change with the compiler. The
 `form-rules/templates` check compares adjacent fields, separately expanded
 components, conditional boundaries and row lifetimes against Chromium.
 
+### Accessibility roles
+
+A statically known role uses the same mapping as a literal. A genuinely dynamic role is refused as `dynamic role`.
+
+| Authored ARIA role | Native role |
+|---|---|
+| `group`, `grid`, `list`, `listitem` | `Group`, `Grid`, `List`, `ListItem` |
+| `heading`, `img` | `Heading`, `Image` |
+| `button`, `textbox`, `switch`, `radio` | `Button`, `TextField`, `Switch`, `RadioButton` |
+| `dialog` | `Dialog` |
+
+Native `ScrollView`, `Label` and `Embed` have no equivalent authored role token here.
+`none` and `presentation` omit the element's own accessible role, not its children. Interactive or globally ARIA-named elements retain their ordinary role. Collections that need inherited presentation on owned children are refused by name.
+Landmark roles on containers are `banner`, `complementary`, `contentinfo`, `form`, `main`, `navigation`, `region` and `search`.
+Unsupported roles are refused by token, including `link`, `tab`, `tablist`, `tabpanel`, `menu`, `menuitem`, `checkbox`, `combobox`, `option`, `progressbar`, `separator`, `table`, `row`, `cell`, `tooltip` and `alertdialog`.
+The role of a native checkbox control is `Switch`; this is distinct from asking for a `checkbox` override on another element.
+
+`aria-label` supplies an accessible name. `aria-hidden` excludes the subtree from accessibility without hiding its pixels or preventing input. Chromium can reject hiding a focused subtree for the rest of the ancestor’s lifetime. Boolean `aria-pressed` is admitted on buttons. Mixed and non-button uses are refused by name.
+Other `aria-*` attributes, including `aria-labelledby`, `aria-describedby`, `aria-expanded`, `aria-disabled`, `aria-current` and `aria-live`, are refused by name because their states or relationships are not implemented natively.
+
+### Accepted accessibility differences
+
+These mappings are recorded separately by the gate, not counted as Solid matches.
+
+- Until the native role ABI supports `alert` and `status`, their visible text remains accessible under its ordinary element role but has no live-region announcement.
+- Structural containers such as `nav`, `main` and `role="region"` keep native `Group` semantics with their explicit names but no web landmark announcement (landmark elements and landmark roles on containers only).
+- Boolean `aria-pressed` on buttons updates native selected state, not a pressed announcement.
+
+### Handlers and effects
+
 A field handler can copy `e.target.value` or `e.target.checked`, just like `currentTarget`.
 A container's target can be a different element. Clots refuses that read by name.
 
 `effect (a, b)` runs after the first settled screen and when a listed value changes; `$0` and `$1` are its inputs.
 Its writes start a new change. Cleanup runs before the next apply or when the owning component or row leaves.
+Disposals commit in the same creator queue order as mounts, unwinding the creator’s parked children and each owner’s registrations in stack order before live effects run.
 At creation effects enter the queue when their owner is created; on updates a changed input notifies its subscribers in registration order, and the queue runs FIFO within increasing dependency and creator heights.
 A source contributes no height. A memo contributes its own height plus one,
 as does the computation that creates an owner. Solid 2.0.6 creates rows in a
@@ -224,7 +268,8 @@ Keep committed state, held truth and visible guesses separate. Functional guesse
 and reveal truth with catch writes at settlement. Rejection does not undo plain writes.
 `latest` reads held values and `pending?` tests for a dependency refresh of a standing question.
 More general pending propagation and `affects` are planned. Loading catches first suspension,
-then keeps content on refresh.
+then keeps content on refresh. With `loading on(key)` a new run of the key expression reopens the fallback while waiting (even if its result repeats),
+unless an ordinary outside reader holds the change. The child keeps its state while out of view.
 Errors reach the nearest boundary with their frame and remain through retry until recovery.
 
 ### Host turns and action settlement
