@@ -510,12 +510,17 @@ fn random_stock(mut r: Report, seeds: u64, host: u64) needs { std.sys.Stdio, ui.
             if e.field.value != f.value { problem = "holds [${e.field.value}], Blood holds [${f.value}]" }
             else if e.field.selection.anchor != f.selection.anchor || e.field.selection.caret != f.selection.caret {
                 problem = "selects ${e.field.selection.anchor}-${e.field.selection.caret}, Blood ${f.selection.anchor}-${f.selection.caret} in [${f.value}]"
-            } else if host != 0 && std.f32.abs(e.cursor.x-f.ime_cursor(e.viewport).x) > 0.05 && f.line.width < 800.0 {
-                problem = "caret at ${e.cursor.x}, Blood ${f.ime_cursor(e.viewport).x} in [${f.value}]"
+            } else {
+                // The one intended difference: where Blood's caret leaves the field, ours is at the nearest
+                // point inside it. Everywhere else they are equal.
+                let blood = f.ime_cursor(e.viewport).x
+                let box = s.box(0)
+                let want = std.num.max(box.x, std.num.min(box.x+box.w-e.cursor.w, blood))
+                if e.cursor.x != want { problem = "caret at ${e.cursor.x}, Blood $blood, wanted $want in [${f.value}]" }
             }
             if problem.len == 0 { continue }
             bad += 1
-            if shown < 4 {
+            if shown < 12 {
                 shown += 1
                 let from = if log.len > 500 { log.floor_char_boundary(log.len-500) } else { 0u64 }
                 std.sys.Stdio.write_out("  seed $seed step $step: $problem\n   ...${log[from..]}\n")?
