@@ -500,6 +500,13 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
                 input.focus_visible = true
                 project_dirty(mut input, input.focus)
             }
+            if key is .Hotkey { .. } || (event.kind == ui.engine.EV_KEY
+                && (mods.cmd || mods.ctrl || mods.opt || (key is .Escape | .F { .. }))) {
+                if project_shortcut_target(r) is .Some(target) {
+                    out.items.push(Routed { revision: p.revision, target, kind: .Shortcut, key: .Some(key), mods })
+                }
+                return .Ok
+            }
             if mods.cmd || mods.ctrl || mods.opt { return .Ok }
             if key is .Tab {
                 project_tab_route(p, r, l, mut input, mut out, mods.shift)
@@ -515,7 +522,7 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
                 }
             } else if key is .Up | .Down | .PageUp | .PageDown | .Home | .End {
                 project_keyboard_scroll(p, r, mut input, mut out, key)
-            } else if key is .Hotkey { id: _ } { return .Invalid }
+            }
         }
         .Activate { id } => {
             if project_displayed_layout(p, r, l, id.bits) is .Some(shown) { project_activate(p, r, mut out, shown) }

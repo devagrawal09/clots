@@ -50,9 +50,11 @@ pub fn Editor.new() -> Editor { Editor {} }
 priv fn Editor.switch_field(mut e: Editor, r: Records, pick: Pick, multiline: bool) -> bool {
     let j: u64 = 0
     let restored = false
+    let was_composing = e.area.mark is .Some(_) || e.area.cleared is .Some(_)
     if e.pick is .Some(old) && editor_live(r, old.id) && old.id != pick.id {
         e.field.blur()
         e.area.dragging = false
+        e.area.dismiss()
         let field = std.mem.replace(mut e.field, ui.TextField {})
         let area = std.mem.replace(mut e.area, EditorArea {})
         let value = std.mem.replace(mut e.model_value, "")
@@ -73,6 +75,7 @@ priv fn Editor.switch_field(mut e: Editor, r: Records, pick: Pick, multiline: bo
             }
         } else { j += 1 }
     }
+    if multiline && was_composing { e.area.reject_composed = true }
     restored
 }
 
@@ -257,8 +260,11 @@ pub fn Editor.ime(mut e: Editor, host: u64, target: Option<Pick>, event: ui.engi
     if target is .Some(hit) && !editor_target(hit, current) { return true }
     if e.multiline {
         if commit {
-            let action = e.area.replace(text)
+            let action = e.area.commit_text(text, (event.mods & ui.engine.COMMIT_COMPOSED) != 0)
             editor_area_result(mut e, current, action, mut out)
+        } else {
+            e.area.mark_text(text, std.num.max(0, event.a).to_u64(),
+                std.num.max(0, event.b).to_u64(), event.mods == 0)
         }
         editor_chrome(mut e, host)
         return true
@@ -296,6 +302,7 @@ pub fn Editor.handle(mut e: Editor, host: u64, target: Option<Pick>, event: ui.e
         e.pending_down = .None
         e.active = false
         e.area.dragging = false
+        e.area.dismiss()
         e.field.blur()
         editor_chrome(mut e, host)
         return false
@@ -334,6 +341,11 @@ pub fn Editor.handle(mut e: Editor, host: u64, target: Option<Pick>, event: ui.e
                 return true
             }
             return false
+        }
+        if event.kind == ui.engine.EV_KEY && e.area.mark is .Some(_) {
+            e.area.dismiss()
+            editor_chrome(mut e, host)
+            if event.a == ui.engine.HOST_KEY_ESCAPE { return true }
         }
         let action = e.area.key(host, event, e.viewport)
         editor_area_result(mut e, current, action, mut out)
@@ -496,7 +508,7 @@ pub fn Editor.sync(mut e: Editor, host: u64, r: Records, catalog: Catalog, p: Pr
     // doesn't itself clear the logical field focus.
     e.focused = focused && !e.field.read_only
     let active = e.focused && !e.window_blurred
-    if !active && e.active { e.field.blur(); e.area.dragging = false }
+    if !active && e.active { e.field.blur(); e.area.dragging = false; e.area.dismiss() }
     e.active = active
     let style = editor_style(r, catalog, node.style_token)
     e.outer = pose.presented

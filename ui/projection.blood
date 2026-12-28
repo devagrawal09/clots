@@ -132,7 +132,7 @@ struct ProjectOwner { key: u64, role: u32 }
 pub struct Pick { id: Handle, key: u64, action: u32, binding: Binding }
 
 @derive(Copy)
-pub enum EventKind { Activate, Field, Scroll, Focus, Blur, Checked, Submit }
+pub enum EventKind { Activate, Field, Scroll, Focus, Blur, Checked, Submit, Shortcut }
 
 pub struct Routed {
     revision: u64
@@ -144,6 +144,8 @@ pub struct Routed {
     offset_units: i64 = -1
     /// Proposed next value for Checked. The Records value changes only on a tape.
     checked: bool = false
+    key: Option<ui.KeyIn> = .None
+    mods: ui.Mods = ui.Mods {}
 }
 
 pub struct Events { items: Vec<Routed> = [], bytes: Vec<u8> = [] }
@@ -298,11 +300,11 @@ fn project_pick(n: Node) -> Pick {
     Pick { id: n.id, key: n.key.bits, action: project_action(n), binding: n.binding }
 }
 
-fn project_pick_live(r: Records, target: Pick) -> bool {
+fn project_binding_live(r: Records, target: Pick) -> bool {
     if !project_live(r, target.id) { return false }
     let n = r.nodes[target.id.slot.to_u64()-1]
     if n.key.bits != target.key || project_action(n) != target.action
-        || !(n.form || project_scroll(n) || project_control(n)) || !project_bound(r, n.binding, target.binding) { return false }
+        || !project_bound(r, n.binding, target.binding) { return false }
     if n.instance.slot != 0 && !project_instance(r, n.instance) { return false }
     let cur = target.id
     while project_live(r, cur) {
@@ -313,11 +315,32 @@ fn project_pick_live(r: Records, target: Pick) -> bool {
     true
 }
 
+fn project_pick_live(r: Records, target: Pick) -> bool {
+    if !project_binding_live(r, target) { return false }
+    let n = r.nodes[target.id.slot.to_u64()-1]
+    n.form || project_scroll(n) || project_control(n)
+}
+
+fn project_shortcut_target(r: Records) -> Option<Pick> {
+    if !project_instance(r, r.root) { return .None }
+    for id in r.instances[r.root.slot.to_u64()-1].roots {
+        if !project_live(r, id) { continue }
+        let target = project_pick(r.nodes[id.slot.to_u64()-1])
+        if target.binding.site != 0 && project_binding_live(r, target) { return .Some(target) }
+    }
+    .None
+}
+
 /// Generated dispatch should call this again if applying a tape can retire a
 /// target between event admission and dispatch. Do not retarget by stable key.
 pub fn Projection.admits(p: Projection, r: Records, event: Routed) -> bool {
-    if event.revision != p.revision || !project_pick_live(r, event.target) { return false }
     let t = event.target
+    if event.revision != p.revision { return false }
+    if event.kind is .Shortcut {
+        return event.key is .Some(_) && project_shortcut_target(r) is .Some(root)
+            && root.id == t.id && project_binding_live(r, t)
+    }
+    if !project_pick_live(r, t) { return false }
     match event.kind {
         .Activate => t.action == 1 && t.binding.site != 0
         .Field => t.action == 2 && t.binding.site != 0
@@ -326,6 +349,7 @@ pub fn Projection.admits(p: Projection, r: Records, event: Routed) -> bool {
         .Checked => t.action == CHECKBOX_ACTION && t.binding.site != 0
             && event.checked == ((r.nodes[t.id.slot.to_u64()-1].flags & ui.CHECKED) == 0)
         .Submit => t.action == FORM_ACTION && t.binding.site != 0
+        .Shortcut => false
     }
 }
 

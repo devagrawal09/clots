@@ -2,8 +2,8 @@ namespace clots_app
 
 const STOCK_ROOT: ui.Id = ui.key("root")
 
-enum Msg { Edit { change: ui.FieldChange } }
-struct Stock { field: ui.TextField = ui.TextField {} }
+enum Msg { Edit { change: ui.FieldChange }, Press }
+struct Stock { field: ui.TextField = ui.TextField {}, button_rows: bool = false }
 
 fn stock_draw(s: Stock, mut v: ui.View<Msg>) {
     let styles = fixture_styles(ui.Theme.light())
@@ -23,7 +23,9 @@ fn stock_draw(s: Stock, mut v: ui.View<Msg>) {
                                 for j in 0..12 { v.text_box("nested-${j}", "Nested ${j+1}", .Fill, .Fixed(24.0), ink) }
                             }
                         }
-                        v.text_box("${name}-${i}", "${name} ${i+1}", .Fill, .Fixed(28.0), ink)
+                        if s.button_rows && name == "right" {
+                            v.button_box("${name}-${i}", "${name} ${i+1}", .Fill, .Fixed(28.0), ink, .Press)
+                        } else { v.text_box("${name}-${i}", "${name} ${i+1}", .Fill, .Fixed(28.0), ink) }
                     }
                 }
             }
@@ -32,7 +34,10 @@ fn stock_draw(s: Stock, mut v: ui.View<Msg>) {
 }
 
 fn stock_edit(mut s: Stock, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    match move msg { .Edit { change } => { let _ = s.field.apply_change(change) } }
+    match move msg {
+        .Edit { change } => { let _ = s.field.apply_change(change) }
+        .Press => {}
+    }
     move cmds
 }
 
@@ -101,6 +106,7 @@ fn controlled_field() needs { ui.WindowHost } {
     assert w.editor.field.selection.caret == 3
     // An echo after caret movement still must not disturb selection or undo.
     controlled_value(mut w, c, limits, 9, "é👩‍💻")
+    assert w.recover(c, limits) is .Ok
     assert w.editor.field.selection.caret == 3
     assert w.event(c, 0, ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 122, b: 0, mods: 1, t_ns: 0 }, mut events) is .Ok
     assert w.editor.field.value.is_empty()
@@ -156,11 +162,72 @@ fn textarea_trace() needs { ui.WindowHost } {
     assert w.editor.field.value == "remote\nreplacement"
     controlled_commit(mut w, "!", mut events)
     assert w.editor.field.value == "remote\nreplacement!"
+    assert w.editor.select(0, 0, 6)
+    let compose = ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, a: 3, b: 3, mods: 3, t_ns: 0 }
+    let commit = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: ui.engine.COMMIT_COMPOSED, t_ns: 0 }
+    let clear = fixture_event(ui.engine.EV_PREEDIT, 0, 0)
+    let count = events.items.len()
+    assert w.editor.ime(0, .None, compose, "に", w.revision, mut events)
+    assert events.items.len() == count && w.editor.field.value == "remote\nreplacement!"
+    assert std.text.from_utf8_lossy(w.editor.display.view_of()) == "に\nreplacement!"
+    assert w.editor.cursor.sel_start == 0 && w.editor.cursor.sel_end == 6
+    controlled_value(mut w, c, limits, 14, "remote\nreplacement")
+    assert w.recover(c, limits) is .Ok
+    assert std.text.from_utf8_lossy(w.editor.display.view_of()) == "に\nreplacement!"
+    assert w.editor.ime(0, .None, clear, "", w.revision, mut events)
+    assert w.editor.ime(0, .None, commit, "日本", w.revision, mut events)
+    assert events.items.len() == count+1 && w.editor.field.value == "日本\nreplacement!"
+    assert w.event(c, 0, ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 122, b: 0, mods: 1, t_ns: 0 }, mut events) is .Ok
+    assert w.editor.field.value == "remote\nreplacement!"
+    assert w.editor.ime(0, .None, compose, "に", w.revision, mut events)
+    controlled_value(mut w, c, limits, 15, "external change")
+    assert w.editor.ime(0, .None, commit, "日", w.revision, mut events)
+    assert w.editor.field.value == "external change" && w.editor.display.is_empty()
+}
+
+fn stationary_hover() needs { ui.WindowHost } {
+    let c = app_catalog()
+    let t = std.mem.replace(mut c.templates[0], clots.Template {})
+    for i in 0..t.nodes.len() {
+        let name = t.nodes[i].name
+        if std.text.from_utf8_lossy(t.bytes.view_of()[name.at..(name.at+name.len)]).starts_with("right-") {
+            t.nodes[i].kind = .Button
+            t.nodes[i].action = .Press
+        }
+    }
+    c.templates[0] = move t
+    let limits = clots.Constraints { width: 600.0, height: 400.0 }
+    let app = App.new(0)
+    let tape = clots.Tape.new()
+    let w = clots.Loop.new()
+    assert app.emit(mut tape) && w.turn(c, tape, limits, false) is .Ok
+    let scene = ui.Scene.open<Msg>(128, limits.width, limits.height)
+    scene.prefer(.Instant)
+    let stock = Stock { button_rows: true }
+    let shell = ui.Window.headless(.Light)
+    let _ = scene.step_with(stock, mut shell, ui.OutlineText {}, stock_draw)
+    let right = STOCK_ROOT.child("deck").child("right")
+    let events = clots.Events {}
+    let move_pointer = fixture_event(ui.engine.EV_MOVE, 360*16, 43*16)
+    assert w.event(c, 0, move_pointer, mut events) is .Ok
+    assert w.refresh(c, limits) is .Ok
+    stock_offsets(mut scene, mut stock, mut shell, move_pointer)
+    assert scene.hovered() == right.child("right-0")
+    assert w.r.nodes[w.input.hover.slot.to_u64()-1].key == scene.hovered()
+    let wheel = fixture_event(ui.engine.EV_SCROLL, 0, -28*16)
+    assert w.event(c, 0, wheel, mut events) is .Ok
+    assert w.refresh(c, limits) is .Ok
+    stock_offsets(mut scene, mut stock, mut shell, wheel)
+    assert scene.hovered() == right.child("right-1")
+    assert w.r.nodes[w.input.hover.slot.to_u64()-1].key == scene.hovered()
+    assert (w.p.poses[w.input.hover.slot.to_u64()-1].state & ui.engine.HOVER) != 0
+    assert w.input.x == 360.0 && w.input.y == 43.0
 }
 
 fn parity() -> u8 needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     controlled_field()
     textarea_trace()
+    stationary_hover()
     let c = app_catalog()
     let app = App.new(0)
     let tape = clots.Tape.new()

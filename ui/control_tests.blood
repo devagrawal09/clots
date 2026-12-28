@@ -197,3 +197,28 @@ test "clots submit routes exactly once to the nearest enabled form" {
         assert no_bubble.items.is_empty()
     }
 }
+
+test "clots routes window shortcuts to the displayed root binding" {
+    provide { ui.WindowHost } {
+        let c = control_catalog()
+        let t = Tape.new()
+        control_tape(mut t)
+        let w = Loop.new()
+        assert w.turn(c, t, CONTROL_LIMITS, false) is .Ok
+        let _ = control_click(mut w, c, 70)
+        let command = control_event(mut w, c, ui.engine.EV_KEY, 115, 0, 1)
+        assert command.items.len() == 1
+        let save = command.items[0]
+        assert save.kind is .Shortcut && save.key == .Some(ui.KeyIn.Char { ch: 115 })
+        assert save.mods.cmd && save.target.binding.site == 101 && w.p.admits(w.r, save)
+        assert control_event(mut w, c, ui.engine.EV_KEY, 97, 0, 1).items.is_empty()
+        let hotkey = control_event(mut w, c, ui.engine.EV_HOTKEY, 7)
+        assert hotkey.items.len() == 1 && hotkey.items[0].key == .Some(ui.KeyIn.Hotkey { id: 7 })
+        t.begin(2)
+        t.bind(control_hole(1), 0, 0)
+        t.commit()
+        assert w.turn(c, t, CONTROL_LIMITS, false) is .Ok
+        assert !w.p.admits(w.r, save)
+        assert control_event(mut w, c, ui.engine.EV_KEY, 115, 0, 1).items.is_empty()
+    }
+}

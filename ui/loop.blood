@@ -113,7 +113,8 @@ pub fn Loop.recover(mut w: Loop, catalog: Catalog, limits: Constraints) -> Statu
     if w.r.revision == 0 || w.needs_delivery() { return .Invalid }
     w.layout = Layout.new()
     w.p = Projection {}
-    w.editor = Editor.new()
+    // The editor owns input history, not derived frame state. Rebind its
+    // geometry below; Editor.sync rejects retired or replaced field values.
     w.paint = Paint { window_chrome: w.paint.window_chrome }
     w.fb.clear()
     w.ax = Semantics { receiver: w.ax.receiver }

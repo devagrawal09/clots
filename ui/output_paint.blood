@@ -361,7 +361,8 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
         let flags = (if layer { 128u8 } else { 0u8 }) | (if luminance(ink) < base { ui.engine.RUN_ON_LIGHT } else { ui.engine.RUN_ON_DARK })
         let area_clip = ui.engine.clip_to(rc, tr)
         if active {
-            a.area_lines(e.field.value, e.area.rows, e.area.scroll, pose, tr, area_clip, rr, font, ink, flags, mut band, mut fb)
+            let shown = if composed { std.text.from_utf8_lossy(e.display.view_of()) } else { e.field.value.clone() }
+            a.area_lines(shown, e.area.rows, e.area.scroll, pose, tr, area_clip, rr, font, ink, flags, mut band, mut fb)
         } else {
             let sid = if output_len(r, value) == 0 { text } else { value }
             let shown = if sid.slot == 0 { "" } else { std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1].bytes.view_of()) }
