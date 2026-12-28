@@ -11,6 +11,12 @@ pub struct Hole { instance: Inst, local: u32 }
 pub struct Span { at: u64 = 0, len: u64 = 0 }
 
 @derive(Copy)
+pub enum RefAction { Focus, Blur, Select }
+
+@derive(Copy)
+struct RefRequest { hole: Hole, action: RefAction }
+
+@derive(Copy)
 pub enum Call {
     Begin { revision: u64 }
     Mount { instance: Inst, template: u32, owner: u64, key: ui.Id }
@@ -28,6 +34,7 @@ pub enum Call {
     Commit
     AccessName { hole: Hole, bytes: Option<Span> }
     LabelFor { hole: Hole, target: Option<Hole> }
+    RefAction { request: RefRequest }
 }
 
 pub struct Tape {
@@ -83,6 +90,10 @@ pub fn Tape.access_name(mut t: Tape, hole: Hole, name: Option<str>) {
 /// Link a label to a control's Bind port. None removes the link.
 pub fn Tape.label_for(mut t: Tape, hole: Hole, target: Option<Hole>) {
     record(mut t, .LabelFor { hole, target })
+}
+/// Request focus, blur or select-all on a live control's Bind port.
+pub fn Tape.ref_action(mut t: Tape, hole: Hole, action: RefAction) {
+    record(mut t, .RefAction { request: RefRequest { hole, action } })
 }
 pub fn Tape.style(mut t: Tape, hole: Hole, token: u32) {
     record(mut t, .Style { hole, token })
@@ -158,6 +169,10 @@ pub fn Tape.log(t: Tape) -> std.bytes.Bytes {
                 address(mut out, "label_for", hole)
                 if target is .Some(to) { inst_id(mut out, to.instance); number(mut out, to.local.to_u64()) }
                 else { out.push_str(" none") }
+            }
+            .RefAction { request } => {
+                address(mut out, "ref_action", request.hole)
+                out.push_str(match request.action { .Focus => " focus", .Blur => " blur", .Select => " select" })
             }
             .Style { hole, token } => { address(mut out, "style", hole); number(mut out, token.to_u64()) }
             .Bind { hole, site, occurrence } => {

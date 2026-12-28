@@ -207,6 +207,39 @@ fn Editor.finish_interrupted(mut e: Editor, host: u64, now: u64, mut out: Events
     if !text.is_empty() { e.finish_mark(host, text, now, mut out) }
 }
 
+fn Editor.finish_ref(mut e: Editor, r: Records, host: u64, selected: Vec<Handle>, mut out: Events) -> bool
+    needs { ui.WindowHost } {
+    // Focus sync may just have parked the old document. Apply its accepted
+    // app value before finishing its mark against that document.
+    if !e.sync_parked(r) { return false }
+    for id in selected { if id == e.id { e.area.defer_mark(); break } }
+    let now = if host == 0 { 0u64 } else { ui.WindowHost.now_ns() }
+    e.finish_interrupted(host, now, mut out)
+    for id in selected {
+        if !editor_live(r, id) { continue }
+        if id == e.id {
+            e.area.select(0, e.field.value.len)
+            e.unclamped_selection = .None
+            editor_chrome(mut e, host)
+        } else if e.parked_at(id) is .Some(i) {
+            let end = e.parked[i].field.value.len
+            e.parked[i].area.select(0, end)
+            e.parked[i].field.selection = ui.FieldSelection { anchor: 0, caret: end }
+        } else {
+            let n = r.nodes[id.slot.to_u64()-1]
+            let saved = ParkedField { pick: project_pick(n), field: FieldView {}, model: FieldModel {},
+                multiline: n.multiline, area: EditorArea {} }
+            let (status, _) = field_model(mut saved.model, mut saved.field, mut saved.area, r, n, false)
+            if !(status is .Ok) { return false }
+            let end = saved.field.value.len
+            saved.area.select(0, end)
+            saved.field.selection = ui.FieldSelection { anchor: 0, caret: end }
+            e.parked.push(move saved)
+        }
+    }
+    true
+}
+
 pub fn Editor.handle(mut e: Editor, host: u64, target: Option<Pick>, event: ui.engine.HostEvent,
     revision: u64, mut out: Events) -> bool needs { ui.WindowHost } {
     if event.kind == ui.engine.EV_COMMIT || event.kind == ui.engine.EV_PREEDIT {

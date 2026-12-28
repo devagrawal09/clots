@@ -300,6 +300,7 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
         match tape.calls[i] {
             .Begin { .. } => { return .None }
             .Commit => { return .None }
+            .RefAction { .. } => {}
             .Mount { instance, template, key, owner } => {
                 if !preview_mount(mut p, r, catalog, instance, template, owner, key) { return .None }
             }

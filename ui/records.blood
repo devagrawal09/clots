@@ -1045,6 +1045,7 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
     changes.retired.clear()
     changes.removed_keys.clear()
     changes.splices.clear()
+    changes.ref_actions.clear()
     let call_at = 0u64
     let pending = PendingInsert {}
     while call_at < tape.calls.len() {
@@ -1084,6 +1085,7 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
                 }
                 record_mark(mut r, mut changes, id, mask)
             }
+            .RefAction { request } => { changes.ref_actions.push(request) }
             .Style { hole, token } => {
                 let (id, spec) = record_target(mut r, catalog, hole)
                 let i = ni(id)

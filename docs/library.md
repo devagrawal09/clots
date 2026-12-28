@@ -53,6 +53,18 @@ The target is the control's `Port.Bind` hole, even if the app has not bound a ha
 `.None` unlinks it. A label focuses a text field or activates a button or checkbox;
 clicking an enclosed control still acts once. A disabled target ignores the label click.
 
+App refs use `Tape.ref_action(bind_hole, .Focus | .Blur | .Select)`. The Bind
+hole names the live control even without a handler. Requests resolve after layout,
+including controls mounted by the same tape. Stale, hidden or disabled targets
+are ignored. Blur clears only the addressed focus; Select focuses an editable
+field and selects all of its committed text. Requests are evaluated in tape
+order but only the resulting focus is published, so Focus followed by Select
+on the same ref works without a second focus notification. Selection is retained
+if a later request puts focus elsewhere. A newly focused
+control scrolls into view, and changing focus finishes the old field's preedit.
+`WindowApp` receives resulting events through `route_window`; direct `Loop`
+callers can drain them with `take_ref_events` after successful publication.
+
 Bind a root node to receive `.Shortcut` events for command/control/option chords, Escape,
 function keys and Blood hotkey events. The first enabled, bound root receives `event.key`
 and `event.mods`. Focused editors first handle their own commands, such as Cmd+A and Cmd+Z.

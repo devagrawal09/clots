@@ -164,6 +164,7 @@ pub struct Changes {
     retired: Vec<Handle> = []
     removed_keys: Vec<u64> = []
     splices: Vec<Splice> = []
+    ref_actions: Vec<RefRequest> = []
 }
 
 @derive(Copy)
