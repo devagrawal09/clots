@@ -1,6 +1,11 @@
 namespace clots_app
 
-pub struct Host { apples: f64 = 8.0, oranges: f64 = 3.0 }
+pub struct Host { dir: str, apples: f64 = 8.0, oranges: f64 = 3.0 }
+
+pub fn Host.open(home: Option<str>) -> Host {
+    let .Some(base) = home else { return Host { dir: "" } }
+    Host { dir: std.path.join(base, "Library/Application Support/Stock") }
+}
 
 pub fn Host.inventory(mut host: Host, sku: str) -> Result<f64, str> {
     match sku {
@@ -15,9 +20,12 @@ pub fn Host.saveStock(mut host: Host, sku: str, quantity: f64) -> Result<f64, st
     while sku == "stalled" { std.time.sleep(std.time.millis(500)) }
     std.time.sleep(std.time.millis(60))
     if sku != "apples" { return .Err("unlisted product") }
+    if host.dir.is_empty() { return .Err("home unavailable") }
+    std.sys.Fs.make_dir_all(host.dir) catch { _ => return .Err("cannot create folder") }
+    let path = std.path.join(host.dir, "stock.txt")
     let text = "${host.apples} -> ${quantity}"
-    std.sys.Fs.write("stock.txt", std.bytes.of_str(text)) catch { _ => return .Err("cannot save") }
-    let read = std.sys.Fs.read_text("stock.txt") catch { _ => return .Err("cannot read back") }
+    std.sys.Fs.write(path, std.bytes.of_str(text)) catch { _ => return .Err("cannot save") }
+    let read = std.sys.Fs.read_text(path) catch { _ => return .Err("cannot read back") }
     if read != text { return .Err("incomplete write") }
     host.apples = quantity
     .Ok(quantity)

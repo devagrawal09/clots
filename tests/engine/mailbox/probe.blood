@@ -46,7 +46,7 @@ priv fn has_text(r: clots.Records, text: str) -> bool {
     false
 }
 
-priv fn probe() needs { std.sys.Fs, std.sys.Threads, std.sys.Clock, std.sys.Stdio, std.sys.Process, clots.WindowWakeHost, clots.AppearanceHost, ui.WindowHost }
+priv fn probe() needs { std.sys.Env, std.sys.Fs, std.sys.Threads, std.sys.Clock, std.sys.Stdio, std.sys.Process, clots.WindowWakeHost, clots.AppearanceHost, ui.WindowHost }
     fails { std.sys.IoError } {
     let (links, thread) = start_mailbox()?
     defer { drain_host(links, move thread); close_mailbox(links) }
@@ -118,7 +118,7 @@ priv fn probe() needs { std.sys.Fs, std.sys.Threads, std.sys.Clock, std.sys.Stdi
     assert !wake.wake()
 }
 
-priv fn close_with_save(stalled: bool) needs { std.sys.Fs, std.sys.Threads, std.sys.Clock, std.sys.Stdio, std.sys.Process, clots.WindowWakeHost }
+priv fn close_with_save(stalled: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Threads, std.sys.Clock, std.sys.Stdio, std.sys.Process, clots.WindowWakeHost }
     fails { std.sys.IoError } {
     let (links, thread) = start_mailbox()?
     let quantity = 41.0

@@ -90,8 +90,15 @@ export pure fn readTitle(): Promise<string>
 export fn writeTitle(title: string): Promise<void>
 ```
 
-Use `namespace clots_app`, a public `Host` constructible as `Host {}` (give any fields
-defaults), and one public method **under the exported name**, not its local import alias.
+Use `namespace clots_app`, a public `Host`, and one public method **under the
+exported name**, not its local import alias. If `host.blood` has `Host.open`, the
+runner calls it once on the worker before the first call; otherwise it uses `Host {}`
+(give all fields defaults in that case). The optional constructor takes the result of
+Blood's `std.sys.home_dir()` at startup. `std.sys.Env` itself is not shareable across
+threads. If `open` is already an exported RX operation it remains an ordinary method,
+not a constructor. The example chooses its own macOS Application Support subfolder;
+a relative path could resolve under `/` when opened from Finder.
+
 The first parameter is `mut host: Host`; the others follow declaration order. Return a
 plain `Result`, not a future, callback or request ID. This complete text-file example
 uses Blood v0.0.25's filesystem service:
@@ -99,15 +106,28 @@ uses Blood v0.0.25's filesystem service:
 ```blood
 namespace clots_app
 
-pub struct Host { priv path: str = "title.txt" }
+pub struct Host { priv dir: str }
+
+pub fn Host.open(home: Option<str>) -> Host {
+    let .Some(base) = home else { return Host { dir: "" } }
+    Host { dir: std.path.join(base, "Library/Application Support/TitlePad") }
+}
 
 pub fn Host.readTitle(mut host: Host) -> Result<str, str> needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text(host.path) catch { _ => return .Err("cannot read title") }
+    if host.dir.is_empty() { return .Err("home unavailable") }
+    let path = std.path.join(host.dir, "title.txt")
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => return .Ok("Untitled"),
+        _ => return .Err("cannot read title")
+    }
     .Ok(move text)
 }
 
 pub fn Host.writeTitle(mut host: Host, title: str) -> Result<(), str> needs { std.sys.Fs } {
-    std.sys.Fs.write(host.path, std.bytes.of_str(title)) catch { _ => return .Err("cannot save title") }
+    if host.dir.is_empty() { return .Err("home unavailable") }
+    std.sys.Fs.make_dir_all(host.dir) catch { _ => return .Err("cannot create folder") }
+    let path = std.path.join(host.dir, "title.txt")
+    std.sys.Fs.write(path, std.bytes.of_str(title)) catch { _ => return .Err("cannot save title") }
     .Ok(())
 }
 ```
@@ -135,10 +155,10 @@ array, `Some` into an option, and a capitalized field name into a record. For ex
 returned from it. Build with `node --conditions=browser scripts/build-app.mjs path/to/app.rx OUT`
 (empty output directory; set `BLOOD_BIN` and `BLOOD_SRC` first). Blood checks every signature.
 
-Run `OUT/app check settle tree` on a machine with an offscreen window backend to
+Run `HOME="$(mktemp -d)" OUT/app check settle tree` on a machine with an offscreen window backend to
 inspect the first settled frame without opening a visible window. `settle` waits up to
 five seconds per outstanding reply, including requests launched by earlier replies;
-put it after a save to inspect the outcome. A plain `tree` never waits for a slow host.
+put it after a save to inspect the outcome. Reuse the same temporary `HOME` to check persistence without touching real files. A plain `tree` never waits for a slow host.
 
 One background thread creates a single `Host` for the window and runs one call at a time
 in launch order: a second save starts only after the first method returns, even if its
