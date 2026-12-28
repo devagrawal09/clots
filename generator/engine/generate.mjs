@@ -170,20 +170,20 @@ function emitRegion(r, emit) {
   const update = [`let fresh = ${path}.id.slot == 0`,
     `if fresh { ${path}.id = mount(mut app.slots, mut t, ${id}) }`, `let id = ${path}.id`,
     ...r.cells.flatMap(c => emitCell(r,c,emit))];
+  for (const group of r.domGroups) if (group.owned) {
+    const seen = `${path}.props${group.id}`, reads = ['app.heap.tracking = true'];
+    for (const {e,env} of group.reads) reads.push(`let _ = ${emit.expr(e,env,reads)}`);
+    reads.push('app.heap.tracking = false', `${seen} = std.mem.replace(mut app.heap.reads, [])`);
+    const propUpdate = `dom_props_${group.id}`;
+    update.push(`let ${propUpdate} = fresh`,
+      `for dep in ${seen} { if latest_input_changed(mut app, dep, false) { ${propUpdate} = true; break } }`,
+      `if ${propUpdate} ${block(reads)}`,
+      `for dep in ${seen} { root_read(mut app.heap, dep) }`);
+  }
   const release = [];
   for (const p of r.ports) {
     const hole = `clots.Hole { instance: id, local: ${p.local} }`, c = p.child;
-    let propUpdate = 'false';
-    if (p.propReads?.length) {
-      const seen = `${path}.props${p.local}`, reads = ['app.heap.tracking = true'];
-      for (const e of p.propReads) reads.push(`let _ = ${emit.expr(e,p.env,reads)}`);
-      reads.push('app.heap.tracking = false', `${seen} = std.mem.replace(mut app.heap.reads, [])`);
-      propUpdate = `dom_props_${p.local}`;
-      update.push(`let ${propUpdate} = fresh`,
-        `for dep in ${seen} { if latest_input_changed(mut app, dep, false) { ${propUpdate} = true; break } }`,
-        `if ${propUpdate} ${block(reads)}`,
-        `for dep in ${seen} { root_read(mut app.heap, dep) }`);
-    }
+    const propUpdate = p.domProps ? `dom_props_${p.domProps}` : 'false';
     if (p.type === 'Presentation') {
       if (p.rule) {
         update.push(`if fresh { t.present(${hole}, clots.Presentation { box: ui.Box { w: .Fill, h: ui.Sizing.fixed(1.0) },

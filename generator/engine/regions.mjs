@@ -1,15 +1,17 @@
 import {elements} from '../../frontend/reader/elements.ts';
 import {binding, need} from './expressions.mjs';
+import {domPropPlan} from './dom-props.mjs';
 
 // One region per lifetime. Components expand in the region that owns them.
 export function regions(plan) {
   const templates = [], sites = [];
+  const dom = domPropPlan(plan);
   function region(parent, list = false) {
     const id = templates.length + 1;
     const base = parent ? `${parent.path}.child${id}` : 'app.root';
     const path = list ? `${base}[i${id}]` : base;
     const indices = [...(parent?.indices ?? []), ...(list ? [`i${id}`] : [])];
-    const r = {id, path, indices, parent, list, base, nodes: [], ports: [], fields: [], cells: [], effects: [], access: [], observers: []};
+    const r = {id, path, indices, parent, list, base, nodes: [], ports: [], fields: [], cells: [], effects: [], access: [], observers: [], domGroups: []};
     templates.push(r);
     if (parent) parent.fields.push(`child${id}: ${list ? `Vec<Region${id}> = []` : `Region${id} = Region${id} {}`}`);
     if (list) r.fields.push('item: Value = Value {}');
@@ -53,7 +55,7 @@ export function regions(plan) {
     }
     return env;
   }
-  function walk(r, parent, views, env, stack, gates = [], insideForm = false) {
+  function walk(r, parent, views, env, stack, gates = [], insideForm = false, domGroups = new Map()) {
     const port = (type, node, data) => {
       const local = r.ports.length + 1;
       r.ports.push({type, node, local, env, ...data});
@@ -64,7 +66,6 @@ export function regions(plan) {
       if (type === 'Field') r.fields.push(`seen${node}: u64 = 0`, ...(data.localEdit
         ? [`edit${node}: Option<str> = .None`] : [`ack${node}: bool = false`]));
       if (type === 'Checked') r.fields.push(`edit${node}: Option<bool> = .None`);
-      if (data.propReads?.length) r.fields.push(`props${local}: Vec<Read> = []`);
       if (type === 'Text' || type === 'Field') r.fields.push(`last${local}: str = ""`);
     };
     // Keep adjacent text and expression runs on one native line. Plain inline
@@ -114,7 +115,7 @@ export function regions(plan) {
         }
       } else {
         need(v.k === 'el', `view ${v.k}`);
-        if (!v.tag) { walk(r, parent, v.children, env, stack, gates, insideForm); continue; }
+        if (!v.tag) { walk(r, parent, v.children, env, stack, gates, insideForm, domGroups); continue; }
         const component = env.get(v.tag);
         if (component?.def?.k === 'component') {
           const {def} = component;
@@ -131,6 +132,29 @@ export function regions(plan) {
         const button = element.kind === 'button', field = element.kind === 'field';
         const checkbox = field && v.attrs.some(a=>a.name === 'type' && a.e.v === 'checkbox');
         const form = v.tag === 'form';
+        const eventName = form ? 'onSubmit' : checkbox ? 'onChange' : field ? 'onInput' : button ? 'onClick' : null;
+        // Each expansion has separate instances of the compiler's binding
+        // groups. Child lifetimes and component/slot expansion start fresh.
+        for (const a of v.attrs) {
+          const key = dom.groups.get(a);
+          if (!key) continue;
+          if (!domGroups.has(key)) {
+            const group = {id:r.domGroups.length+1, reads:[], owned:false};
+            r.domGroups.push(group);
+            domGroups.set(key,group);
+          }
+          domGroups.get(key).reads.push({e:a.e,env});
+        }
+        function observe(name) {
+          const a = v.attrs.find(a => a.name === name);
+          if (!a || a.e.k === 'lit') return undefined;
+          need(dom.placed.has(a), `DOM prop placement for ${v.tag}.${name} (line ${v.line ?? '?'})`);
+          const group = domGroups.get(dom.groups.get(a));
+          if (!group) return undefined;
+          if (!group.owned) r.fields.push(`props${group.id}: Vec<Read> = []`);
+          group.owned = true;
+          return group.id;
+        }
         const type = v.attrs.find(a=>a.name === 'type');
         const submit = button && (type?.e.v === 'submit' || !type && insideForm);
         const multiline = v.tag === 'textarea';
@@ -163,29 +187,23 @@ export function regions(plan) {
             });
           }
           port('Text', node, {parts:label(v.children)});
-          if (composite) walk(r,node,v.children,env,stack,gates,insideForm);
+          if (composite) walk(r,node,v.children,env,stack,gates,insideForm,domGroups);
         } else if (v.tag === 'fieldset' && disabled) {
           const first = v.children.findIndex(x => x.k === 'el' && x.tag === 'legend');
-          if (first < 0) walk(r,node,v.children,env,stack,own,insideForm);
+          if (first < 0) walk(r,node,v.children,env,stack,own,insideForm,domGroups);
           else {
-            walk(r,node,v.children.slice(0,first),env,stack,own,insideForm);
-            walk(r,node,[v.children[first]],env,stack,gates,insideForm);
-            walk(r,node,v.children.slice(first+1),env,stack,own,insideForm);
+            walk(r,node,v.children.slice(0,first),env,stack,own,insideForm,domGroups);
+            walk(r,node,[v.children[first]],env,stack,gates,insideForm,domGroups);
+            walk(r,node,v.children.slice(first+1),env,stack,own,insideForm,domGroups);
           }
-        } else if (!field) walk(r, node, v.children, env, stack, gates, insideForm || form);
+        } else if (!field) walk(r, node, v.children, env, stack, gates, insideForm || form, domGroups);
         const value = v.attrs.find(a=>a.name === 'value')?.e;
-        const eventName = form ? 'onSubmit' : checkbox ? 'onChange' : field ? 'onInput' : button ? 'onClick' : null;
         const eventKind = form ? 'Submit' : checkbox ? 'Checked' : field ? 'Field' : 'Activate';
         const event = attrs[eventName];
         const localEdit = field && !checkbox && !event;
-        // DOM owns edits between prop updates. Dynamic value/checked is
-        // written again when a reactive attribute update reruns.
-        const propReads = e => e && e.k !== 'lit' ? v.attrs
-          .filter(a => a.e.k !== 'lit' && !['style','ref',eventName].includes(a.name))
-          .map(a => a.e) : [];
         if (field && !checkbox && (value || localEdit))
-          port('Field',node,{parts:value ? [{e:value}] : [],localEdit,propReads:localEdit ? propReads(value) : []});
-        if (checkbox) port('Checked',node,{e:attrs.checked ?? {k:'lit',v:false},propReads:propReads(attrs.checked)});
+          port('Field',node,{parts:value ? [{e:value}] : [],localEdit,domProps:localEdit ? observe('value') : undefined});
+        if (checkbox) port('Checked',node,{e:attrs.checked ?? {k:'lit',v:false},domProps:observe('checked')});
         const ref = v.attrs.find(a=>a.name === 'ref')?.e;
         if (ref) {
           need(button || field, `ref on ${v.tag}`);
