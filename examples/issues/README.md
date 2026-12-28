@@ -38,8 +38,8 @@ row identity, draft text and key traversal before any windowing is added.
 It also checks scroll clamping on the rendered DOM, including after changes
 to the list in the same turn.
 
-The native reader still needs the `e.target.value` read and the scroll-area
-`ref`/`scrollTo` effect. Check it without compiling:
+The native reader accepts `e.target.value` on the field's own handler; it
+still needs the scroll-area `ref`/`scrollTo` effect. Check it without compiling:
 
 ```sh
 node --conditions=browser scripts/build-app.mjs examples/issues/app.rx --print

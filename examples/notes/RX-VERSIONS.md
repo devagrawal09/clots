@@ -1,5 +1,10 @@
 # RX version check
 
+This is the original version investigation, before Clots moved to `00d07749`.
+The current checkout uses a source adapter for the old `optimistic` spelling.
+The 54-frame trace, command lines, and conclusions below describe that older
+checkout; the current Notes recording has 96 frames.
+
 | RX checkout | Result with this app |
 | --- | --- |
 | Pin `fdbcad921c6bc1cae59cbebe9905eeabc480e88f` | The reference checker accepts all five modules and the host declaration. The reference compiler and Chromium run all 54 steps on Solid 2.0.6. |

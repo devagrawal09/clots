@@ -1,4 +1,4 @@
-// Use the recorded RX main runtime results with the pinned compiler. See README.md.
+// Compare with the corrected RX runtime recording. See README.md.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
