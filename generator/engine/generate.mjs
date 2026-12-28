@@ -242,8 +242,12 @@ function emitRegion(r, emit) {
         // Keep it as the editor's last acknowledged text so a later DOM
         // binding run can replace it through the ordinary field write path.
         const replace = p.childDefault ? `(!${path}.dirty${p.node} && value != ${last})` : `(${propUpdate} || value != ${last})`;
+        const write = p.domProps
+          ? `if !fresh && ${propUpdate} && edited is .Some(_) { t.replace_field(${hole}, ${path}.seen${p.node}, value) }
+             else { t.field(${hole}, ${path}.seen${p.node}, value) }`
+          : `t.field(${hole}, ${path}.seen${p.node}, value)`;
         update.push(`let edited = std.mem.replace(mut ${path}.edit${p.node}, .None)`,
-          `if fresh || ${replace} { t.field(${hole}, ${path}.seen${p.node}, value); ${last} = move value }
+          `if fresh || ${replace} { ${write}; ${last} = move value }
           else if edited is .Some(draft) { t.field(${hole}, ${path}.seen${p.node}, draft) }`);
       } else update.push(`text(mut t, ${hole}, mut ${last}, move value, fresh)`);
     }

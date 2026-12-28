@@ -45,6 +45,7 @@ pub enum Call {
     AccessName { hole: Hole, bytes: Option<Span> }
     LabelFor { hole: Hole, target: Option<Hole> }
     RefAction { request: RefRequest }
+    FieldReplace { hole: Hole, revision: u64, bytes: Span }
 }
 
 pub struct Tape {
@@ -124,6 +125,12 @@ pub fn Tape.field(mut t: Tape, hole: Hole, revision: u64, value: str) {
     let bytes = save(mut t, value)
     record(mut t, .Field { hole, revision, bytes })
 }
+/// Replace the committed editor text, even if the app repeats its prior value.
+/// Like a normal field write, this neither overwrites a newer edit nor drops preedit.
+pub fn Tape.replace_field(mut t: Tape, hole: Hole, revision: u64, value: str) {
+    let bytes = save(mut t, value)
+    record(mut t, .FieldReplace { hole, revision, bytes })
+}
 pub fn Tape.state(mut t: Tape, hole: Hole, value: bool) {
     record(mut t, .State { hole, value })
 }
@@ -200,6 +207,9 @@ pub fn Tape.log(t: Tape) -> std.bytes.Bytes {
             }
             .Field { hole, revision, bytes } => {
                 address(mut out, "field", hole); number(mut out, revision); payload(mut out, t.bytes, bytes)
+            }
+            .FieldReplace { hole, revision, bytes } => {
+                address(mut out, "replace_field", hole); number(mut out, revision); payload(mut out, t.bytes, bytes)
             }
             .State { hole, value } => { address(mut out, "state", hole); number(mut out, if value { 1 } else { 0 }) }
             .Show { hole, arm, child, parked } => {

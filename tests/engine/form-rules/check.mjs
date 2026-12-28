@@ -23,6 +23,7 @@ const scenarios = {
     input(0,'Rejected title'), input(1,'Rejected notes'), click(0), click(1),
     click(2), input(0,'Accepted title'), input(1,'Accepted notes'), click(0),
   ],
+  'controlled-same-turn': [input(0,'Much longer rejected title'), input(1,'Much longer rejected message')],
   'button-types': [enter(0), click(5), enter(0), click(0), click(2), click(5), click(0),
     enter(2), click(1), click(2), click(3), click(4), click(6), click(0), enter(0), click(0)],
   'reset-button': [input(0,'Edited note'), click(0)],
@@ -143,7 +144,7 @@ if (mode !== 'browser') {
       const actual = compareNative(await generate(entry), comparison, entry);
       // These ASCII insertions use the same byte/character offsets on both
       // targets. Echoing an accepted edit must not disturb the editor caret.
-      if (suite.milestone === 'controlled-drafts') {
+      if (suite.milestone === 'controlled-drafts' || suite.milestone === 'controlled-same-turn') {
         for (const [i, event] of suite.events.entries()) if (event.kind === 'input')
           assert.deepEqual(actual[i].selection, suite.frames[i].selection, `edit ${i}: caret`);
       }

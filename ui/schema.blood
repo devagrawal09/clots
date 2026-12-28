@@ -96,6 +96,7 @@ pub struct Node {
     label_for: Handle = Handle {}
     value: StringId = StringId {}
     field_revision: u64 = 0
+    field_replacement: u64 = 0
     role: Option<ui.engine.Role> = .None
     flags: u8 = 0
     action: ui.engine.Action = .Scope

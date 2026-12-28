@@ -46,6 +46,44 @@ priv fn ime_text(mut w: Loop, ev: ui.engine.HostEvent, text: str, mut out: Event
     assert w.editor.ime(0, .None, ev, text, w.revision, mut out)
 }
 
+test "clots replaces repeated model text without losing preedit or accepting a stale write" {
+    provide { ui.WindowHost } {
+        let c = ime_catalog()
+        let w = ime_open(c)
+        let t = Tape.new()
+        let value = ime_hole(IME_A, 3)
+        t.begin(2)
+        t.field(value, 0, "Seed")
+        t.commit()
+        assert w.turn(c, t, IME_VIEW, false) is .Ok
+        assert w.editor.select(0, 0, 4)
+        let out = Events {}
+        ime_text(mut w, ime_text_event(ui.engine.EV_COMMIT), "Draft", mut out)
+        assert w.editor.field.rev == 1
+        ime_text(mut w, ime_text_event(ui.engine.EV_PREEDIT, 0, 3, 3), "に", mut out)
+
+        t.begin(3)
+        t.replace_field(value, 0, "Seed")
+        t.commit()
+        assert w.turn(c, t, IME_VIEW, false) is .Ok
+        assert std.bytes.eq(w.editor.display.view_of(), "Draftに")
+        t.begin(4)
+        t.field(value, 1, "Seed")
+        t.commit()
+        assert w.turn(c, t, IME_VIEW, false) is .Ok
+        assert std.bytes.eq(w.editor.display.view_of(), "Draftに")
+
+        t.begin(5)
+        t.replace_field(value, 1, "Seed")
+        t.commit()
+        assert w.turn(c, t, IME_VIEW, false) is .Ok
+        assert w.editor.field.value == "Seed"
+        assert std.bytes.eq(w.editor.display.view_of(), "Seedに")
+        ime_text(mut w, ime_text_event(ui.engine.EV_COMMIT, 0, 0, ui.engine.COMMIT_COMPOSED), "日本", mut out)
+        assert w.editor.field.value == "Seed日本"
+    }
+}
+
 test "clots keeps a composing document when its replacement is disabled" {
     provide { ui.WindowHost } {
         let c = ime_catalog()

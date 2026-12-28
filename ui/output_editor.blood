@@ -24,6 +24,7 @@ struct EditorScope {
 
 struct FieldModel {
     revision: u64 = 0
+    replacement: u64 = 0
     stamp: StringId = StringId {}
     value: str = ""
 }
@@ -399,14 +400,16 @@ fn Editor.wheel_field(mut e: Editor, r: Records, c: Catalog, l: Layout, p: Proje
 priv fn field_model(mut model: FieldModel, mut field: FieldView, mut area: EditorArea,
     r: Records, node: Node, same: bool) -> Status {
     let sid = node.value
-    if same && sid == model.stamp && node.field_revision == model.revision { return .Ok }
+    let replace_text = node.field_replacement > model.replacement
+    if same && !replace_text && sid == model.stamp && node.field_revision == model.revision { return .Ok }
     if !output_string(r, sid) { return .Rebuild }
     model.stamp = sid
     model.revision = node.field_revision
+    model.replacement = node.field_replacement
     if same && node.field_revision < field.rev { return .Ok }
     let value = if sid.slot == 0 { "" }
         else { editor_text(std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1].bytes.view_of()), node.multiline) }
-    let replace = !same || (value != model.value && value != field.value)
+    let replace = !same || ((replace_text || value != model.value) && value != field.value)
     if replace {
         area.set(value)
         field.value = value.clone()

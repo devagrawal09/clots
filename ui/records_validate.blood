@@ -344,7 +344,7 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
                 if !(h.port is .Bind) { return .None }
             }
-            .Field { hole, bytes, .. } => {
+            .Field { hole, bytes, .. } | .FieldReplace { hole, bytes, .. } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
                 if !(h.port is .Field) || !record_span_valid(tape.bytes.view_of(), bytes) { return .None }
             }
