@@ -13,7 +13,7 @@ export default component Names() {
   source title := "Hello"
   tone = theme.accent
   <main>
-    <button onClick={() => { title := "Changed" }}>Change</button>
+    <button style={{ color: tone }} onClick={() => { title := "Changed" }}>Change</button>
     <Frame color={theme.text}>{title}</Frame>
     <Wrap><strong>{title}</strong></Wrap>
     <Wrap>{title}</Wrap>

@@ -265,8 +265,8 @@ export async function traceFrames(file, clicks, palette, dark) {
           const style = structuredClone(node.props[probeStyle] ?? {});
           if (node.tag === 'button' && style.bg == null) {
             style.bg = {r:0, g:0, b:0, a:0};
-            style.pressedBg ??= style.hoverBg ?? {...palette.text, a:.11};
-            style.hoverBg ??= {...palette.text, a:.06};
+            style.pressedBg ??= style.hoverBg ?? {...palette.text, a:dark ? .065 : .11};
+            style.hoverBg ??= {...palette.text, a:dark ? .035 : .06};
           }
           styles.push(style);
         } else if (node.tag === 'hr') styles.push({w:'fill',h:1,bg:palette.border});
