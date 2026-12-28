@@ -187,7 +187,7 @@ function effectPlan(r, emit) {
       `let job = ${emit.callback(d,inner)}`,
       `let birth: Vec<u64> = []`, `for n in ${r.path}.birth { birth.push(n) }`,
       `expect_effect(mut app, ${r.path}.id, ${site}, inputs)`,
-      `queue_effect(mut app, Effect { birth: move birth, owner: ${r.path}.id, site: ${site}, inputs, apply: move job }, ${r.path}.floor)`);
+      `queue_effect(mut app, Effect { registered: ${r.path}.registered${site}, birth: move birth, owner: ${r.path}.id, site: ${site}, inputs, apply: move job }, ${r.path}.floor)`);
     lines.push(`if true ${block(body)}`);
   }
   return `priv fn effects_${r.id}(mut app: App${params(r)}) ${block(lines)}`;
@@ -196,8 +196,14 @@ function effectPlan(r, emit) {
 function emitRegion(r, emit) {
   const {path, id} = r;
   const update = [`let fresh = ${path}.id.slot == 0`,
-    `if fresh { ${path}.id = mount(mut app.slots, mut t, ${id}); ${path}.registration = sequence(mut app.heap) }`, `let id = ${path}.id`,
-    ...r.cells.flatMap(c => emitCell(r,c,emit))];
+    `if fresh { ${path}.id = mount(mut app.slots, mut t, ${id}); ${path}.registration = sequence(mut app.heap) }`, `let id = ${path}.id`];
+  // RX creates an effect's observer at its declaration, before reading the
+  // following view. Only evaluation of its delivered inputs waits for refs.
+  for (let i = 0; i <= r.cells.length; i++) {
+    for (const {site, before} of r.observers) if (before === i)
+      update.push(`if fresh { ${path}.registered${site} = sequence(mut app.heap) }`);
+    if (i < r.cells.length) update.push(...emitCell(r,r.cells[i],emit));
+  }
   for (const group of r.domGroups) if (group.owned) {
     const seen = `${path}.props${group.id}`, reads = ['app.heap.tracking = true'];
     for (const {e,env} of group.reads) reads.push(`let _ = ${emit.expr(e,env,reads)}`);

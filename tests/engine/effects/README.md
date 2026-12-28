@@ -96,3 +96,9 @@ each queue the same heap height and FIFO rule applies. The retained generator
 keeps queue position on the actual written cell; a derived subscriber inherits
 the first notification that reaches it. The full-walk check remains independent
 of those ranks.
+
+`reveal.rx` lowers a threshold to create rows in a filtered list. Pinned RX
+registers each effect when its declaration executes, before the subsequent
+view creates its list observer; their common dependency therefore queues the
+existing length effect before the creator that mounts the rows (`ML234`).
+This changes on RX `09a772b7` (`234ML`); keep the pin's order until the update.

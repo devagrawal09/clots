@@ -54,8 +54,11 @@ export function regions(plan) {
         env.set(d.name, {...cell(r, env, d.init ?? d.e, d.k === 'eq' || d.question, d.key),
           keywords:attributeKeywords.get(d),
           ...(d.k === 'eq' ? {memoExpr:d.e,memoEnv:env} : {})});
-      } else if (d.k === 'effect') r.observers.push({d,env,site:r.effects.push(d)});
-      else need(d.k === 'typedecl', `unsupported ${syntax(d)} declaration (line ${d.line})`);
+      } else if (d.k === 'effect') {
+        const site = r.effects.push(d);
+        r.observers.push({d,env,site,before:r.cells.length});
+        r.fields.push(`registered${site}: u64 = 0`);
+      } else need(d.k === 'typedecl', `unsupported ${syntax(d)} declaration (line ${d.line})`);
     }
     return env;
   }

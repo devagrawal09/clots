@@ -147,7 +147,7 @@ priv fn notification(h: Heap, observer: Observer, future: bool) -> Vec<u64> {
     }
     move first
 }
-priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64, future: bool = false) -> Observer {
+priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64, future: bool = false, registered: u64 = 0) -> Observer {
     let next = Observer { height: height(h, reads, floor), rank: notification(h, old, future) }
     for read in reads {
         let position = 0u64
@@ -158,7 +158,7 @@ priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64, futu
                 break
             }
         }
-        if position == 0 { position = sequence(mut h) }
+        if position == 0 { position = if registered != 0 { registered } else { sequence(mut h) } }
         next.links.push(Link { read, position })
     }
     move next
@@ -181,6 +181,7 @@ priv fn observe_memo(mut h: Heap, source: Value, floor: u64) {
 priv struct Command { target: clots.Hole, op: clots.RefAction }
 priv struct Callback { site: u64 = 0, saved: Vec<Value> = [] }
 priv struct Effect {
+    registered: u64 = 0
     birth: Vec<u64> = []
     observer: Observer = Observer {}
     owner: clots.Inst
@@ -273,7 +274,7 @@ priv fn queue_effect(mut app: App, move next: Effect, floor: u64) {
     }
     if next.inputs.ref_id == 0 { return }
     if !mounted {
-        next.observer = subscribe(mut app.heap, next.observer, reads, floor)
+        next.observer = subscribe(mut app.heap, next.observer, reads, floor, false, next.registered)
         if next.birth.is_empty() { next.observer.rank.push(0); next.observer.rank.push(0) }
         for n in next.birth { next.observer.rank.push(n) }
         next.observer.rank.push(sequence(mut app.heap))
