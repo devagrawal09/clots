@@ -64,6 +64,15 @@ export function emitter(plan) {
     if (b?.def && ['fn','action'].includes(b.def.k)) return emit('flag(true)');
     if (b?.palette) return emit('theme_values(mut app.heap)');
     switch (e.k) {
+      case 'latest': return expr(e.e,env,out,true,active);
+      case 'pending': {
+        const prior = emit('app.heap.pending_read');
+        out.push('app.heap.pending_read = false');
+        sub(e.e);
+        const test = emit('flag(app.heap.pending_read)');
+        out.push(`app.heap.pending_read = ${prior} || app.heap.pending_read`);
+        return test;
+      }
       case 'peek': {
         const tracking = emit('app.heap.tracking');
         out.push('app.heap.tracking = false');
@@ -270,11 +279,12 @@ export function emitter(plan) {
       } else need(false, `statement ${s.k}`);
     }
   }
-  function ask(e,env,target,out) {
+  function ask(e,env,target,out,change = 0) {
     const call = e.e, host = call.k === 'call' && binding(call.f,env)?.host;
     need(host, 'await expects an imported host call');
-    const args = call.args.map(a=>expr(a,env,out));
-    out.push(`ask(mut app, ${target}, ${quote(host)}, [${args.join(', ')}])`);
+    out.push('app.heap.tracking = true');
+    const args = call.args.map(a=>expr(a,env,out,true));
+    out.push('app.heap.tracking = false', `ask(mut app, ${target}, ${quote(host)}, [${args.join(', ')}], ${change})`);
   }
   return {expr, key, ask, continuations, invoke(e, env, out) {
     const fn = binding(e, env);

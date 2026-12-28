@@ -34,7 +34,7 @@ function emitCell(r, cell, emit) {
   const body = [];
   if (e.k === 'await') {
     body.push(`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`, `put(mut app.heap, ${source}, 0, Value {})`,
-      `put(mut app.heap, ${source}, 0, number(1.0))`, `put(mut app.heap, ${source}, 0, number(0.0))`);
+      `put(mut app.heap, ${source}, 0, number(1.0))`);
     emit.ask(e,env,source,body);
     return [`if fresh ${block(body)}`, `app.heap.roots.push(${source}.ref_id)`];
   }
@@ -64,6 +64,22 @@ function emitRows(p, hole) {
     `${base} = move rows`, 'let next: Vec<clots.Inst> = []',
     `for ${i} in 0..${base}.len() ${block([`${c.path}.item = fetch(mut app.heap, offset(xs, ${i}), false)`,draw(c),`next.push(${c.path}.id)`])}`,
     `reconcile(mut t, ${hole}, old, next)`];
+}
+
+// Check mounted standing questions before publishing their input writes.
+// This traversal never calls an action or creates a new region.
+function questions(r,emit) {
+  const lines = [`if ${r.path}.id.slot == 0 { return }`];
+  for (const {e,env,source} of r.cells) if (e.k === 'await') {
+    const ask = [];
+    emit.ask(e,env,source,ask,'group');
+    lines.push(`if question_inputs(mut app.heap, ${source}) is .Some(group) ${block(ask)}`);
+  }
+  for (const {child} of r.ports) if (child) {
+    const scan = `reconsider_${child.id}(mut app${args(child)})`;
+    lines.push(child.list ? `for ${child.indices.at(-1)} in 0..${child.base}.len() { ${scan} }` : scan);
+  }
+  return `priv fn reconsider_${r.id}(mut app: App${params(r)}) ${block(lines)}`;
 }
 
 function emitRegion(r, emit) {
@@ -166,6 +182,7 @@ pub fn App.route(mut app: App, records: clots.Records, event: clots.Routed, byte
     true
 }
 pub fn app_catalog() -> clots.Catalog ${block(['let c = clots.Catalog {}', ...templates.map(template), 'move c'])}
+${templates.map(r => questions(r,emit)).join('\n')}
 ${templates.map(r => emitRegion(r,emit)).join('\n\n')}
 priv fn render(mut app: App, mut t: clots.Tape) {
     app.revision += 1
@@ -197,6 +214,7 @@ pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut
     }
     let owner = n.instance
     match n.binding.site ${block([...sites.map((s,i) => handler(s,i,emit)), '_ => return false'])}
+    reconsider_1(mut app)
     publish(mut app.heap)
     render(mut app, mut t)
     true
