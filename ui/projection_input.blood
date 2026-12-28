@@ -309,8 +309,56 @@ fn project_displayed(p: Projection, r: Records, key: u64) -> Option<Pick> {
     .None
 }
 
-fn project_activate(p: Projection, mut out: Events, target: Pick) {
-    if target.action == 1 && target.binding.site != 0 { project_event(mut out, p, target, .Activate) }
+fn project_default_submit(r: Records, form: Handle) -> Handle {
+    // Walk document order rather than visible hits: a clipped default button
+    // still owns implicit submission, and nested forms own their own buttons.
+    let h = r.nodes[form.slot.to_u64()-1].first
+    while project_live(r, h) {
+        let node = r.nodes[h.slot.to_u64()-1]
+        if node.submit { return h }
+        if !node.form && project_live(r, node.first) {
+            h = node.first
+            continue
+        }
+        loop {
+            let n = r.nodes[h.slot.to_u64()-1]
+            if project_live(r, n.next) { h = n.next; break }
+            if !project_live(r, n.parent) || n.parent == form { return Handle {} }
+            h = n.parent
+        }
+    }
+    Handle {}
+}
+
+fn project_submit(p: Projection, r: Records, mut out: Events, source: Handle, implicit: bool = false) {
+    let h = r.nodes[source.slot.to_u64()-1].parent
+    while project_live(r, h) {
+        let node = r.nodes[h.slot.to_u64()-1]
+        if node.form {
+            let target = project_pick(node)
+            if target.binding.site != 0 && project_pick_live(r, target) {
+                if implicit {
+                    let button = project_default_submit(r, h)
+                    if button.slot != 0 && !project_pick_live(r, project_pick(r.nodes[button.slot.to_u64()-1])) { return }
+                }
+                project_event(mut out, p, target, .Submit)
+            }
+            // An unbound nested form must not bubble to an outer one.
+            return
+        }
+        h = node.parent
+    }
+}
+
+fn project_activate(p: Projection, r: Records, mut out: Events, target: Pick) {
+    if target.action == SUBMIT_ACTION { project_submit(p, r, mut out, target.id); return }
+    if target.binding.site == 0 { return }
+    if target.action == CHECKBOX_ACTION {
+        let checked = (r.nodes[target.id.slot.to_u64()-1].flags & ui.CHECKED) == 0
+        out.items.push(Routed { revision: p.revision, target, kind: .Checked, checked })
+    } else if target.action == 1 {
+        project_event(mut out, p, target, .Activate)
+    }
 }
 
 fn project_scroll_delta(p: Projection, mut i: Interaction, mut out: Events,
@@ -457,7 +505,7 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
             if input.grip is .Some(down) && pick is .Some(up) && input.capture == down.id
                 && down.id == up.id && down.key == up.key && down.action == up.action
                 && project_bound(r, down.binding, up.binding) {
-                project_activate(p, mut out, up)
+                project_activate(p, r, mut out, up)
             }
             input.grip = .None
             input.grip_path.clear()
@@ -477,21 +525,34 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
                 input.focus_visible = true
                 project_dirty(mut input, input.focus)
             }
+            if key is .Hotkey { .. } || (event.kind == ui.engine.EV_KEY
+                && (mods.cmd || mods.ctrl || mods.opt || (key is .Escape | .F { .. }))) {
+                if project_shortcut_target(r) is .Some(target) {
+                    out.items.push(Routed { revision: p.revision, target, kind: .Shortcut, key: .Some(key), mods })
+                }
+                return .Ok
+            }
             if mods.cmd || mods.ctrl || mods.opt { return .Ok }
             if key is .Tab {
                 project_tab_route(p, r, l, mut input, mut out, mods.shift)
             } else if key is .Enter | .Space && !mods.shift {
                 if input.focused is .Some(target) && project_displayed_layout(p, r, l, target.key) is .Some(shown)
-                    && target.id == shown.id && project_bound(r, target.binding, shown.binding)
-                    && !(key is .Space && target.action == 2) {
-                    project_activate(p, mut out, shown)
+                    && target.id == shown.id && project_bound(r, target.binding, shown.binding) {
+                    if shown.action == 2 {
+                        let field = r.nodes[shown.id.slot.to_u64()-1]
+                        if key is .Enter && field.action is .Field && !field.multiline && (field.flags & ui.READ_ONLY) == 0 {
+                            project_submit(p, r, mut out, shown.id, true)
+                        }
+                    } else if shown.action == CHECKBOX_ACTION && key is .Enter {
+                        project_submit(p, r, mut out, shown.id, true)
+                    } else { project_activate(p, r, mut out, shown) }
                 }
             } else if key is .Up | .Down | .PageUp | .PageDown | .Home | .End {
                 project_keyboard_scroll(p, r, mut input, mut out, key)
-            } else if key is .Hotkey { id: _ } { return .Invalid }
+            }
         }
         .Activate { id } => {
-            if project_displayed_layout(p, r, l, id.bits) is .Some(shown) { project_activate(p, mut out, shown) }
+            if project_displayed_layout(p, r, l, id.bits) is .Some(shown) { project_activate(p, r, mut out, shown) }
         }
         .Focus { id } => {
             if id.is_none() { project_focus(p, r, mut input, mut out, .None, false) }

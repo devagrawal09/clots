@@ -31,7 +31,8 @@ fn editor_text(value: str, multiline: bool) -> str {
     text
 }
 
-fn shaped_editor_line(text: str, start: u64, font: ui.Font, host: u64) -> EditorLine needs { ui.WindowHost } {
+fn shaped_editor_line(text: str, start: u64, font: ui.Font, host: u64,
+    single: bool = false, marked: bool = false) -> EditorLine needs { ui.WindowHost } {
     let stops: Vec<u64> = [0u64]
     let at = 0u64
     while at < text.len {
@@ -45,8 +46,20 @@ fn shaped_editor_line(text: str, start: u64, font: ui.Font, host: u64) -> Editor
         offsets.push(0.0)
         let x: f32 = 0.0
         for i in 1..stops.len() {
-            x += std.text.grapheme_width(text[stops[i-1]..stops[i]]).to_f32() * size * 7.0 / 13.0
+            let cluster = text[stops[i-1]..stops[i]]
+            if single && host == 0 {
+                let count = 0u64
+                for b in std.bytes.of_str(cluster) { if (b & 0xc0u8) != 0x80u8 { count += 1 } }
+                x += count.to_f32()
+                offsets.push(x * (7.0 * (size / 13.0)))
+                continue
+            }
+            x += std.text.grapheme_width(cluster).to_f32() * size * 7.0 / 13.0
             offsets.push(x)
+        }
+        if single && host == 0 && !marked && stops.len() > 1 {
+            let width = x * (7.0 * (size / 13.0))
+            for i in 1..stops.len() { offsets[i] = (i.to_f64() / (stops.len()-1).to_f64()).to_f32() * width }
         }
     }
     let ink: f32 = 0.0
@@ -54,7 +67,9 @@ fn shaped_editor_line(text: str, start: u64, font: ui.Font, host: u64) -> Editor
     EditorLine { start, end: start+text.len, stops: move stops, offsets: move offsets, ink }
 }
 
-fn editor_lines(text: str, width: f32, font: ui.Font, host: u64) -> EditorLines needs { ui.WindowHost } {
+fn editor_lines(text: str, width: f32, font: ui.Font, host: u64,
+    single: bool = false, marked: bool = false) -> EditorLines needs { ui.WindowHost } {
+    if single { return EditorLines { rows: [shaped_editor_line(text, 0, font, host, true, marked)] } }
     let font_line = if host == 0 {
         ui.engine.TextSystem.empty(ui.OutlineText {}, font)
     } else { ui.engine.HostText { handle: host, fontset_rev: 0 }.empty(font) }
@@ -73,11 +88,13 @@ fn editor_lines(text: str, width: f32, font: ui.Font, host: u64) -> EditorLines 
                 let used: f32 = 0.0
                 while last < paragraph.stops.len() {
                     let lo = paragraph.stops[last-1]
-                    let hi = paragraph.stops[last]
                     let advance = std.f32.abs(paragraph.offsets[last] - paragraph.offsets[last-1])
-                    if last > first+1 && used+advance > width { break }
+                    let space = std.text.is_whitespace(std.text.decode_char(text, begin+lo).c)
+                    // A trailing space hangs on the line, rather than
+                    // pushing a word that already fits onto the next row.
+                    if last > first+1 && used+advance > width && !space { break }
                     used += advance
-                    if std.text.is_whitespace(std.text.decode_char(text, begin+lo).c) { break_at = last }
+                    if space { break_at = last }
                     last += 1
                 }
                 let natural = last-1
@@ -103,20 +120,29 @@ fn editor_row(lines: EditorLines, byte: u64, affinity: Option<u64>) -> u64 {
     0
 }
 
-fn editor_x(line: EditorLine, byte: u64) -> f32 {
+fn editor_x(line: EditorLine, byte: u64, round_up: bool = false) -> f32 {
     let at = if byte < line.start { 0 } else { byte-line.start }
     let j = line.stops.len()
     while j > 0 {
         j -= 1
-        if line.stops[j] <= at { return line.offsets[j] }
+        if line.stops[j] <= at {
+            if round_up && line.stops[j] < at && j+1 < line.stops.len() { return line.offsets[j+1] }
+            return line.offsets[j]
+        }
     }
     0.0
 }
 
 fn editor_hit_line(line: EditorLine, x: f32) -> u64 {
+    let ordered = true
+    for j in 1..line.stops.len() {
+        if line.offsets[j] < line.offsets[j-1] { ordered = false; break }
+    }
     let nearest = 0u64
     for j in 1..line.stops.len() {
-        if std.f32.abs(x-line.offsets[j]) < std.f32.abs(x-line.offsets[nearest]) { nearest = j }
+        let dist = std.f32.abs(x-line.offsets[j])
+        let current = std.f32.abs(x-line.offsets[nearest])
+        if dist < current || (ordered && dist == current) { nearest = j }
     }
     line.start+line.stops[nearest]
 }

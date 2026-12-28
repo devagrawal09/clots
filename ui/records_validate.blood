@@ -95,6 +95,13 @@ priv fn preview_check_template(mut p: RecordPreview, catalog: Catalog, template:
         if s.kind is .Grid { at, cols } {
             if at.to_u64() + cols.to_u64() > catalog.tracks.len() { return false }
         }
+        if s.checkbox || s.submit {
+            if s.form || (s.checkbox && s.submit) || !(s.kind is .Button)
+                || !(s.action is .Scope | .Press) { return false }
+        }
+        if s.form && (!(s.action is .Scope) || !(s.kind is .Col(_) | .Row(_) | .Stack | .Grid { .. })) {
+            return false
+        }
     }
     for h in t.holes {
         if h.node == 0 || h.node.to_u64() > t.nodes.len() { return false }

@@ -23,7 +23,27 @@ pub struct Loop {
     // A failed native call may have consumed entries, so retain the union
     // of possible IDs until it acknowledges the removals.
     priv ax_host: u64 = 0
+    priv host_outputs: HostOutputs = HostOutputs {}
     priv ax_sent: Map<u64, bool> = Map.new<u64, bool>()
+}
+
+@derive(Copy)
+priv enum ImeOutput { Off, Probe, On }
+
+@derive(Copy)
+priv struct HostOutputs {
+    ax: bool = false
+    ime: ImeOutput = .Off
+}
+
+priv fn host_outputs(host: u64) -> HostOutputs needs { ui.WindowHost } {
+    if host == 0 { return HostOutputs {} }
+    // Blood v25's Mac capability mask predates CAP_IME, but both
+    // publications are supported on native and offscreen Mac surfaces.
+    if std.os.target() is .MacOs { return HostOutputs { ax: true, ime: .On } }
+    let caps = ui.host_capabilities()
+    let ime = if !caps.has(ui.CAP_IME) { ImeOutput.Off } else if std.os.linux() { ImeOutput.Probe } else { ImeOutput.On }
+    HostOutputs { ax: caps.has(ui.CAP_A11Y), ime }
 }
 
 pub fn Loop.new() -> Loop {
@@ -86,6 +106,7 @@ priv fn solve_current(mut w: Loop, catalog: Catalog, limits: Constraints) -> Sta
 pub fn Loop.turn(mut w: Loop, catalog: Catalog, tape: Tape, limits: Constraints, force: bool,
     dark: Option<bool> = .None)
     -> Status needs { ui.WindowHost } {
+    if w.ready() { reveal_local_edit(mut w) }
     let measured = w.measure(catalog, tape, limits, dark)
     if !(measured is .Ok) { return measured }
     present_current(mut w, catalog, limits, force)
@@ -95,6 +116,7 @@ pub fn Loop.turn(mut w: Loop, catalog: Catalog, tape: Tape, limits: Constraints,
 pub fn Loop.refresh(mut w: Loop, catalog: Catalog, limits: Constraints, force: bool = false,
     dark: Option<bool> = .None) -> Status needs { ui.WindowHost } {
     if !w.ready() { return .Invalid }
+    reveal_local_edit(mut w)
     w.changes = Changes { revision: w.r.revision }
     if dark is .Some(value) && value != w.r.dark {
         // Dirty marks are scoped to a records pass, not the app revision.
@@ -113,7 +135,8 @@ pub fn Loop.recover(mut w: Loop, catalog: Catalog, limits: Constraints) -> Statu
     if w.r.revision == 0 || w.needs_delivery() { return .Invalid }
     w.layout = Layout.new()
     w.p = Projection {}
-    w.editor = Editor.new()
+    // The editor owns input history, not derived frame state. Rebind its
+    // geometry below; Editor.sync rejects retired or replaced field values.
     w.paint = Paint { window_chrome: w.paint.window_chrome }
     w.fb.clear()
     w.ax = Semantics { receiver: w.ax.receiver }
@@ -135,17 +158,25 @@ priv fn complete_access(ax: Semantics, sent: Map<u64, bool>) -> AxPacket {
     move packet
 }
 
-priv fn send_frame_access(mut sent: Map<u64, bool>, host: u64, packet: AxPacket, cursor: ui.ImeCursor)
+priv fn send_frame_access(mut sent: Map<u64, bool>, host: u64, mut outputs: HostOutputs, packet: AxPacket, cursor: ui.ImeCursor)
     -> bool needs { ui.WindowHost } {
-    if host != 0 && !deliver_access(host, packet) {
+    if outputs.ax && !deliver_access(host, packet) {
         for node in packet.nodes { sent.insert(node.id, true) }
         return false
     }
     for id in packet.removed { let _ = sent.remove(id) }
     for node in packet.nodes { sent.insert(node.id, true) }
-    if host == 0 { return true }
+    if outputs.ime is .Off { return true }
     let one: [ui.ImeCursor; 1] = [cursor]
-    ui.WindowHost.set_ime_cursor(host, one) == 1
+    let delivered = ui.WindowHost.set_ime_cursor(host, one) == 1
+    if outputs.ime is .Probe {
+        // CAP_IME describes the linked Wayland backend, not this surface.
+        // Use the real cursor to probe, so discovery doesn't clear preedit.
+        // Allow later frames to discover a late compositor attachment.
+        if delivered { outputs.ime = .On }
+        return true
+    }
+    delivered
 }
 
 priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, force: bool, full_access: bool = false)
@@ -165,12 +196,13 @@ priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, forc
     let changed_host = w.ax_host != limits.host
     if changed_host {
         w.ax_host = limits.host
+        w.host_outputs = host_outputs(limits.host)
         w.ax_sent.clear()
     }
     if full_access || changed_host { w.ax.delta = complete_access(w.ax, w.ax_sent) }
-    if !send_frame_access(mut w.ax_sent, limits.host, w.ax.delta, w.editor.cursor) { return .Rebuild }
+    if !send_frame_access(mut w.ax_sent, limits.host, mut w.host_outputs, w.ax.delta, w.editor.cursor) { return .Rebuild }
     if limits.host != 0 {
-        if force || w.paint.changed || w.revision == 0 {
+        if force || changed_host || w.paint.changed || w.revision == 0 {
             if !submit(limits.host, w.fb, ui.PRESENT_SYNC_TX) { return .Rebuild }
         }
     }
@@ -188,10 +220,27 @@ priv fn publish(mut w: Loop) {
 pub fn Loop.retry(mut w: Loop) -> Status needs { ui.WindowHost } {
     if w.pending == 0 || w.pending_host == 0 { return .Invalid }
     let packet = complete_access(w.ax, w.ax_sent)
-    if !send_frame_access(mut w.ax_sent, w.pending_host, packet, w.editor.cursor) { return .Rebuild }
+    if !send_frame_access(mut w.ax_sent, w.pending_host, mut w.host_outputs, packet, w.editor.cursor) { return .Rebuild }
     if !submit(w.pending_host, w.fb, ui.PRESENT_SYNC_TX) { return .Rebuild }
     publish(mut w)
     .Ok
+}
+
+priv fn reveal_edit(mut w: Loop, mut out: Events) {
+    if !w.editor.reveal_edit { return }
+    w.editor.reveal_edit = false
+    if w.input.focus == w.editor.id && project_live(w.r, w.editor.id) {
+        project_reveal_focus(w.p, w.r, w.layout, mut w.input, mut out, w.editor.id)
+    }
+}
+
+// Decoded input and offscreen replay can edit without going through
+// Loop.event. Scroll those edits into sight before their next frame too.
+priv fn reveal_local_edit(mut w: Loop) {
+    if w.editor.reveal_edit {
+        let out = Events {}
+        reveal_edit(mut w, mut out)
+    }
 }
 
 pub fn Loop.event(mut w: Loop, catalog: Catalog, host: u64, ev: ui.engine.HostEvent, mut out: Events)
@@ -199,10 +248,18 @@ pub fn Loop.event(mut w: Loop, catalog: Catalog, host: u64, ev: ui.engine.HostEv
     if !w.ready() { return .Invalid }
     let target = if ev.kind == ui.engine.EV_DOWN {
         w.p.pick_layout(w.r, w.layout, .Control, ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
-    } else if ev.kind == ui.engine.EV_SCROLL && w.editor.multiline {
+    } else if ev.kind == ui.engine.EV_SCROLL {
         w.p.pick_layout(w.r, w.layout, .Control, w.input.x, w.input.y)
     } else { Option<Pick>.None }
-    if w.editor.handle(host, target, ev, w.revision, mut out) { return .Ok }
+    if ev.kind == ui.engine.EV_SCROLL && target is .Some(hit)
+        && w.editor.wheel_field(w.r, catalog, w.layout, w.p, hit, -ev.b.to_f32()/16.0) {
+        project_dirty(mut w.input, hit.id)
+        return .Ok
+    }
+    if w.editor.handle(host, target, ev, w.revision, mut out) {
+        reveal_edit(mut w, mut out)
+        return .Ok
+    }
     let before = w.input.focus
     let status = w.p.route_layout(w.r, w.layout, mut w.input, ev, mut out)
     if !(status is .Ok) { return status }
@@ -210,4 +267,44 @@ pub fn Loop.event(mut w: Loop, catalog: Catalog, host: u64, ev: ui.engine.HostEv
         return sync_editor(mut w, catalog, host)
     }
     .Ok
+}
+
+test "clots skips unsupported frame channels and preserves supported delivery failures" {
+    provide { ui.WindowHost } {
+        let sent = Map.new<u64, bool>()
+        let packet = AxPacket { focus_changed: true }
+        let cursor = ui.ImeCursor.inactive()
+        let missing = std.u64.MAX
+        let outputs = HostOutputs {}
+        assert send_frame_access(mut sent, missing, mut outputs, packet, cursor)
+        outputs = HostOutputs { ax: true }
+        assert !send_frame_access(mut sent, missing, mut outputs, packet, cursor)
+        outputs = HostOutputs { ime: .On }
+        assert !send_frame_access(mut sent, missing, mut outputs, packet, cursor)
+        outputs = HostOutputs { ime: .Probe }
+        assert send_frame_access(mut sent, missing, mut outputs, packet, cursor)
+        assert outputs.ime is .Probe
+
+        let sh = ui.Window.open(80.0, 60.0, "delivery", .Light, .Headless { scale: .Scale1x })
+        if sh.is_open() {
+            defer { sh.close() }
+            // Model a host with a frame sink but no optional output channels.
+            let host = sh.host_handle()
+            if std.os.target() is .MacOs {
+                // Model late attachment with a real cursor receiver.
+                assert send_frame_access(mut sent, host, mut outputs, packet, cursor)
+                assert outputs.ime is .On
+                assert !send_frame_access(mut sent, missing, mut outputs, packet, cursor)
+            }
+            let w = Loop.new()
+            w.ax_host = host
+            let c = Catalog { templates: [Template { nodes: [Spec { kind: .Text }] }] }
+            let tape = Tape.new()
+            tape.begin(1)
+            tape.mount(Inst { slot: 1, generation: 1 }, 1, 1, ui.key("root"))
+            tape.commit()
+            assert w.turn(c, tape, Constraints { width: 80.0, height: 60.0, host }, true) is .Ok
+            assert w.ready() && !w.needs_delivery()
+        }
+    }
 }

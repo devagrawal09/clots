@@ -42,6 +42,12 @@ pub struct Spec {
     tier: u8 = 0
     z: i32 = 0
     payload: u32 = 0
+    /// A Button with a Switch role. Port.Checked controls its value.
+    checkbox: bool = false
+    /// A container whose Port.Bind receives submit events.
+    form: bool = false
+    /// A Button that submits its nearest form instead of dispatching Activate.
+    submit: bool = false
 }
 
 pub struct Template {
@@ -104,6 +110,9 @@ pub struct Node {
     scroll_request: f32 = 0.0
     order: u32 = 0
     dirty: u32 = 0
+    checkbox: bool = false
+    form: bool = false
+    submit: bool = false
 }
 
 pub struct Instance {
