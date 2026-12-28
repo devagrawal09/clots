@@ -17,6 +17,10 @@ export class ProjectionMap {
     if (program.view.length) this.markup(program.view, this.named(source.statements, "__view").initializer);
   }
 
+  attribute(n: ts.JsxOpeningLikeElement, index: number) {
+    return this.need(n.attributes.properties[index], ts.isJsxAttribute);
+  }
+
   private need<T extends ts.Node>(n: ts.Node | undefined, test: (n: ts.Node) => n is T): T {
     if (n && test(n)) return n;
     throw new Error(`rx-projection-mismatch: ${n?.getText(this.source) ?? "missing node"}`);
@@ -81,6 +85,7 @@ export class ProjectionMap {
           break;
         }
         case "expr": this.expr(s.e, this.need(n, ts.isExpressionStatement).expression); break;
+        case "throw": this.expr(s.e, this.need(n, ts.isThrowStatement).expression); break;
         case "return": if (s.e) this.expr(s.e, this.need(n, ts.isReturnStatement).expression); break;
         case "sif": {
           const x = this.need(n, ts.isIfStatement);
@@ -95,10 +100,21 @@ export class ProjectionMap {
           this.stmts(s.body, this.need(this.need(unwrap(call.expression), ts.isArrowFunction).body, ts.isBlock).statements);
           break;
         }
-        case "write": {
+        case "write": case "optimistic": {
           const call = this.need(this.need(n, ts.isExpressionStatement).expression, ts.isCallExpression);
           this.target(s.target, this.need(call.expression, ts.isCallExpression).arguments[0]);
           this.expr(s.e, call.arguments[0]);
+          break;
+        }
+        case "try": {
+          const x = this.need(n, ts.isTryStatement);
+          this.stmts(s.body, x.tryBlock.statements);
+          if (s.handler) {
+            const h = this.need(x.catchClause, ts.isCatchClause).block.statements;
+            if (s.catchName) this.values.set(s, this.named(h, s.catchName).name);
+            this.stmts(s.handler, h.slice(s.catchName ? 1 : 0));
+          }
+          if (s.fin) this.stmts(s.fin, this.need(x.finallyBlock, ts.isBlock).statements);
           break;
         }
       }
@@ -125,7 +141,30 @@ export class ProjectionMap {
     this.expressions.set(e, n);
     switch (e.k) {
       case "lit": case "id": break;
-      case "peek": this.expr(e.e, n); break; // erased by the projection
+      case "peek": case "latest": this.expr(e.e, n); break; // erased by the projection
+      case "pending": case "throw": this.expr(e.e, this.need(n, ts.isCallExpression).arguments[0]); break;
+      case "await": {
+        if (ts.isAwaitExpression(n)) {
+          if (e.init) throw new Error("unsupported imperative-await-initial");
+          this.expr(e.e, n.expression);
+          break;
+        }
+        let x = this.need(n, ts.isCallExpression);
+        if (e.init) {
+          this.expr(e.init, x.arguments[1]);
+          x = this.need(x.arguments[0], ts.isCallExpression);
+        }
+        this.expr(e.e, x.arguments[0]);
+        break;
+      }
+      case "catch": {
+        const x = this.need(n, ts.isCallExpression);
+        this.expr(e.e, x.arguments[0]);
+        const f = this.need(x.arguments[1], ts.isArrowFunction);
+        if (ts.isBlock(f.body)) throw new Error("rx-projection-mismatch: block in catch expression");
+        this.expr(e.alt, f.body);
+        break;
+      }
       case "un": this.expr(e.e, this.need(n, ts.isPrefixUnaryExpression).operand); break;
       case "bin": {
         const x = this.need(n, ts.isBinaryExpression);
@@ -194,19 +233,27 @@ export class ProjectionMap {
 
   private children(ms: Markup[], nodes: readonly ts.JsxChild[]) {
     const xs = nodes.filter(n => !ts.isJsxText(n)); // all RX text is projected as { "..." }
-    if (ms.length !== xs.length) throw new Error("rx-projection-mismatch: markup children");
-    ms.forEach((m, i) => {
-      const n = xs[i];
+    let i = 0;
+    const next = () => xs[i++];
+    const jsx = (n: ts.JsxChild) => this.need(n, ts.isJsxExpression).expression;
+    for (const m of ms) {
+      const n = next();
       switch (m.k) {
         case "text": break;
         case "read": this.expr(m.e, this.need(n, ts.isJsxExpression).expression); break;
         case "el": {
-          if (!m.tag) return this.children(m.children, this.need(n, ts.isJsxFragment).children);
+          if (!m.tag) { this.children(m.children, this.need(n, ts.isJsxFragment).children); break; }
           const open = ts.isJsxElement(n) ? n.openingElement : this.need(n, ts.isJsxSelfClosingElement);
           this.sites.set(m, open);
           m.attrs.forEach((a, j) => {
             const init = this.need(open.attributes.properties[j], ts.isJsxAttribute).initializer;
-            if (init || a.e.k !== "lit" || a.e.v !== true) this.expr(a.e, this.need(init, ts.isJsxExpression).expression);
+            if (init || a.e.k !== "lit" || a.e.v !== true) {
+              let v = this.need(init, ts.isJsxExpression).expression;
+              if (a.name === "style" && this.attribute(open, j).name.getText(this.source) === "data-clots-style") {
+                v = this.need(v, ts.isCallExpression).arguments[0];
+              }
+              this.expr(a.e, v);
+            }
             // Bare boolean attributes have no TS expression; their literal type is known.
             else this.values.set(a.e, open.attributes.properties[j]);
           });
@@ -228,8 +275,28 @@ export class ProjectionMap {
           this.region(m.decls, m.body, f.body);
           break;
         }
+        case "loading": {
+          let fallback = jsx(n);
+          if (m.on) {
+            this.expr(m.on, this.need(fallback, ts.isVoidExpression).expression);
+            fallback = jsx(next());
+          }
+          this.markup(m.fallback, fallback);
+          this.region(m.decls, m.body, jsx(next())!);
+          break;
+        }
+        case "errored": {
+          const call = this.need(jsx(n), ts.isCallExpression);
+          const arrow = this.need(unwrap(call.expression), ts.isArrowFunction);
+          if (ts.isBlock(arrow.body)) throw new Error("rx-projection-mismatch: block in error fallback");
+          if (m.errName) this.values.set(m, arrow.parameters[0].name);
+          this.markup(m.fallback, arrow.body);
+          this.region(m.decls, m.body, jsx(next())!);
+          break;
+        }
       }
-    });
+    }
+    if (i !== xs.length) throw new Error("rx-projection-mismatch: markup children");
   }
 }
 

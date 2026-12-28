@@ -1,4 +1,4 @@
-import type {Program} from '#rx/src/ast.ts';
+import type {Decl, Program} from '#rx/src/ast.ts';
 
 // The checked AST is the operation vocabulary. Preserve object identity through
 // lowering: two occurrences on one source line need not have the same type.
@@ -14,4 +14,6 @@ export type Plan = {
   types: Map<object, Type>;
   // Projected lexical declaration order already accounts for forward reads.
   order: Map<object, number>;
+  // .d.rx import declaration → local binding → call signature with awaited result.
+  hosts: Map<Decl, Map<string, Type>>;
 };
