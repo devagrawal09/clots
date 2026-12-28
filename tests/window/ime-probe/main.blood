@@ -53,7 +53,6 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
         holes: [clots.HoleSpec { node: 1, port: .Bind }, clots.HoleSpec { node: 1, port: .Disabled },
             clots.HoleSpec { node: 1, port: .Field }]
     }
-    t.label_for(hole(ROOT, 2), .Some(hole(B)))
     let c = clots.Catalog { templates: [move root, move field] }
     let w = clots.Loop.new()
     let limits = clots.Constraints { width: 300.0, height: 120.0, host: sh.host_handle() }
@@ -65,6 +64,7 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
         t.bind(hole(row), 1, row.slot.to_u64()-1)
         t.insert(ROWS, row, clots.Inst {})
     }
+    t.label_for(hole(ROOT, 2), .Some(hole(B)))
     t.ref_action(hole(A), .Focus)
     t.commit()
     assert w.turn(c, t, limits, true) is .Ok
