@@ -24,3 +24,13 @@ compare just one case.
   attribute's result is unchanged. Fields with a static or absent `value`
   retain their local edits. A checkbox toggles without a handler, and a
   handler that leaves authored `checked` unchanged need not undo the toggle.
+- **`button-types` and `reset-*`:** two callers of a shared wrapper, a named
+  constant, a removed type, keyboard activation, click-time type changes and
+  named refusals for reset.
+- **`legends`:** a component, a conditional and a nested non-direct legend
+  compete with a later direct legend while the fieldset changes state.
+- **`textarea-children`:** text and expression defaults update only before an
+  edit; an explicit `value` takes precedence.
+- **`controlled-drafts` and `controlled-same-turn`:** a rejected edit can
+  survive its handler, but not a reactive assignment in the same binding
+  group. Check both later and same-event assignments, including the caret.

@@ -29,8 +29,7 @@ manifest](manifest.mjs). Pass group names instead to run a subset, e.g.
 directory with logs and traces. To resume an interrupted command, add
 `--resume engine-gate-XXXXXX` after the job count, using the printed directory
 name and the same checkout, tools and groups. Otherwise no results are reused.
-Each lane has a private
-cache, each group its own temp directory, each Blood build its own workspace
+Each lane has a private cache, each group its own temp directory, each Blood build its own workspace
 and database. The runner deletes build workspaces and caches at the end.
 Do not combine parallel lanes with a shared build lock.
 
@@ -49,3 +48,5 @@ Do not combine parallel lanes with a shared build lock.
   wake host. On Mac it uses the unmodified native offscreen surface. Real Mac
   window/wake checks (`node tests/window/check.mjs OUT --native-wake`) and
   the [manual IME check](../preedit/README.md) are **additional**, not in 49.
+
+See [element and handler boundaries](skips.md) for omissions, reasons and coverage.
