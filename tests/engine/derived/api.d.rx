@@ -1,0 +1,2 @@
+export pure fn load(): Promise<{ title: string; notes: number[] }>
+export fn save(value: string): Promise<string>

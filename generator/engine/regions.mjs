@@ -46,7 +46,9 @@ export function regions(plan) {
       } else if (['component','fn','action'].includes(d.k)) env.set(d.name, {def:d, env});
       else if (d.k === 'source' || d.k === 'eq') {
         need(!d.deferred, `deferred value ${d.name}`);
-        env.set(d.name, cell(r, env, d.init ?? d.e, d.k === 'eq', d.key));
+        // `source x = expr` is writable, but unlike `:=` its derivation
+        // runs again when an observed input changes (including a reply).
+        env.set(d.name, cell(r, env, d.init ?? d.e, d.k === 'eq' || d.question, d.key));
       } else need(d.k === 'typedecl', `declaration ${d.k}`);
     }
     return env;
