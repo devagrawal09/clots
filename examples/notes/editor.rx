@@ -17,7 +17,7 @@ export component Editor(props: {
   dirty = props.note ? title != props.note.title || body != props.note.body : false
 
   <section class="editor" style={{ w: "fill", gap: 8, pad: 9, borderWidth: 1, border: theme.border, radius: 8, h: "fill" }}>
-    <h2 style={{ font: 16, color: theme.text }}>Editor</h2>
+    <h2 style={{ font: { size: 16, face: "bold" }, color: theme.text }}>Editor</h2>
     {if props.note {
       <form class="edit-form" style={{ gap: 6, h: "fill" }} onSubmit={e => {
         e.preventDefault()

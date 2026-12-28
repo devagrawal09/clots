@@ -73,7 +73,7 @@ export default component Notes() {
   }
 
   <main class="app" style={{ h: "fill", gap: 10, pad: 12, bg: theme.bg }}>
-    <h1 style={{ font: 24, color: theme.text }}>Notebook</h1>
+    <h1 style={{ font: { size: 24, face: "bold" }, color: theme.text }}>Notebook</h1>
     {errored fallback(error) {
       <div class="load-state" style={{ gap: 8, pad: 9, borderWidth: 1, border: theme.border, radius: 8, h: "fill" }} role="alert">
         <p>Could not load notes.</p>
