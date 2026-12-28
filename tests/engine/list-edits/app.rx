@@ -1,0 +1,61 @@
+type Item = { id: number; label: string; tall: boolean }
+
+fn item(id: number): Item {
+  { id: id, label: "Row " + id, tall: id % 3 == 0 }
+}
+
+fn ten(base: number): Item[] {
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => item(base + n))
+}
+
+fn hundred(base: number): Item[] {
+  [...ten(base), ...ten(base + 10), ...ten(base + 20), ...ten(base + 30), ...ten(base + 40),
+   ...ten(base + 50), ...ten(base + 60), ...ten(base + 70), ...ten(base + 80), ...ten(base + 90)]
+}
+
+fn thousand(base: number): Item[] {
+  [...hundred(base), ...hundred(base + 100), ...hundred(base + 200), ...hundred(base + 300), ...hundred(base + 400),
+   ...hundred(base + 500), ...hundred(base + 600), ...hundred(base + 700), ...hundred(base + 800), ...hundred(base + 900)]
+}
+
+component EditRow(props: { row: Item; remove: (id: number) => void }) {
+  source edits := 0
+  source draft: string | undefined := undefined
+
+  <article class={props.row.tall ? "row tall" : "row"} data-row-id={"" + props.row.id}
+    style={{ direction: "row", minH: props.row.tall ? 50 : 28, gap: 4 }}>
+    <label for={"row-input-" + props.row.id}>{"Draft for " + props.row.id}</label>
+    <input id={"row-input-" + props.row.id} value={draft ?? props.row.label}
+      onInput={e => { draft := e.target.value }} />
+    <button onClick={() => { edits := edits + 1 }}>{"Bump: " + edits}</button>
+    <button onClick={() => { props.remove(props.row.id) }}>Remove</button>
+  </article>
+}
+
+export default component ListEdits() {
+  source rows: Item[] := [...hundred(0), ...ten(100), ...ten(110)]
+  source next := 120
+  listed key id = rows.map(row => ({ ...row }))
+
+  action swap() {
+    if (rows.length > 17) {
+      rows := list => list.map((row, index) => index == 2 ? list[17] : index == 17 ? list[2] : row)
+    }
+  }
+
+  action remove(id: number) { rows := list => list.filter(row => row.id != id) }
+
+  <main style={{ w: "fill", h: "fill", gap: 4 }}>
+    <div class="controls" style={{ direction: "row", gap: 4 }}>
+      <button onClick={() => { rows := list => list.map(row => ({ ...row, label: "Edited " + row.id })) }}>Bulk edit</button>
+      <button onClick={() => { swap() }}>Swap rows</button>
+      <button onClick={() => { rows := list => [...list, item(next)]; next := next + 1 }}>Append 1</button>
+      <button onClick={() => { rows := list => [...list, ...thousand(next)]; next := next + 1000 }}>Append 1000</button>
+      <button onClick={() => { rows := [] }}>Clear</button>
+    </div>
+    <p>{"" + rows.length} rows</p>
+    <section data-scroll="rows" style={{ scroll: true, w: "fill", h: "fill" }}>
+      {for row in listed { <EditRow row={row} remove={remove} /> }}
+    </section>
+  </main>
+}

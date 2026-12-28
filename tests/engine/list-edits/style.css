@@ -1,0 +1,9 @@
+* { box-sizing: border-box; }
+body, p { margin: 0; }
+body { font: 13px system-ui, sans-serif; }
+main { height: 100dvh; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.controls { display: flex; gap: 4px; }
+section { flex: 1; min-height: 0; overflow: auto; border: 1px solid #b5becd; }
+.row { min-height: 28px; display: flex; align-items: start; gap: 4px; padding: 3px; }
+.row.tall { min-height: 50px; background: #eaf0f9; }
+label { min-width: 100px; }
