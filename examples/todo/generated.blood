@@ -34,6 +34,344 @@ priv fn text(mut t: clots.Tape, hole: clots.Hole, mut last: str, move value: str
 }
 
 
+// Resolve names over this frame's entire live tree. A label can precede,
+// follow or wrap its control and either can live in a moving row.
+priv struct NameSite {
+    port: clots.Hole
+    control: Option<clots.Hole> = .None
+    key: str = ""
+    explicit: str = ""
+    hint: str = ""
+    content: str = ""
+    wrapped: u64 = 0
+    target: Option<clots.Hole> = .None
+    name: str = ""
+}
+priv struct Names { sites: Vec<NameSite> = [], stack: Vec<u64> = [], hidden: u64 = 0 }
+priv fn has_control(names: Names, hole: clots.Hole) -> bool {
+    for site in names.sites { if site.control == .Some(hole) { return true } }
+    false
+}
+priv fn name_space(value: str, trim: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    let gap = false
+    for b in std.bytes.of_str(value) {
+        if b == 32 || b == 9 || b == 10 || b == 12 || b == 13 { gap = true; continue }
+        if gap && (!trim || out.len() != 0) { out.push_byte(32) }
+        gap = false
+        out.push_byte(b)
+    }
+    if gap && !trim { out.push_byte(32) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+priv fn name_text(mut names: Names, text: str) {
+    if names.hidden != 0 { return }
+    for index in names.stack { names.sites[index].content.push(text) }
+}
+priv fn name_open(mut names: Names, move site: NameSite) {
+    if site.control is .Some(_) {
+        for index in names.stack {
+            if names.sites[index].control is .None { site.wrapped = index+1 }
+        }
+    }
+    names.stack.push(names.sites.len())
+    names.sites.push(move site)
+}
+priv fn resolve_names(mut t: clots.Tape, mut names: Names, prior: Names) {
+    for i in 0..names.sites.len() {
+        if names.sites[i].control is .Some(_) { continue }
+        let linked = !names.sites[i].key.is_empty()
+        for j in 0..names.sites.len() {
+            let .Some(control) = names.sites[j].control else { continue }
+            if linked && names.sites[i].key != names.sites[j].key { continue }
+            if !linked && names.sites[j].wrapped != i+1 { continue }
+            names.sites[i].target = .Some(control)
+            let caption = names.sites[i].content.clone()
+            names.sites[j].name.push(" ")
+            names.sites[j].name.push(caption)
+            break
+        }
+    }
+    for i in 0..names.sites.len() {
+        let port = names.sites[i].port
+        let old = for j in 0..prior.sites.len() { if prior.sites[j].port == port { break j } } else { prior.sites.len() }
+        if names.sites[i].control is .None {
+            let target = names.sites[i].target
+            if old == prior.sites.len() || prior.sites[old].target != target { t.label_for(port, target) }
+        } else {
+            let name = name_space(names.sites[i].name, true)
+            if !name_space(names.sites[i].explicit, true).is_empty() { name = name_space(names.sites[i].explicit, false) }
+            if name.is_empty() { name = name_space(names.sites[i].content, true) }
+            if name.is_empty() { name = name_space(names.sites[i].hint, false) }
+            if old == prior.sites.len() || prior.sites[old].name != name { t.access_name(port, .Some(name.clone())) }
+            names.sites[i].name = move name
+        }
+    }
+}
+priv fn name_attr(h: Heap, value: Value) -> str {
+    if value.tag is .Missing | .Null { "" } else { display(h, value) }
+}
+
+
+// An edge keeps its registration position while its owner and read survive.
+// Rank encodes the FIFO path through the dirty heap: a source write precedes
+// computed notifications, whose own heap order precedes the outgoing edge.
+@derive(Copy)
+priv struct Link { read: Read, position: u64 }
+priv struct Observer {
+    links: Vec<Link> = []
+    height: u64 = 0
+    computed: bool = false
+    rank: Vec<u64> = []
+}
+priv fn sequence(mut h: Heap) -> u64 { h.sequence += 1; h.sequence }
+priv fn listen(mut h: Heap) {
+    assert !h.tracking && h.reads.is_empty()
+    h.tracking = true
+    h.listening = true
+}
+priv fn heard(mut h: Heap) -> Vec<Read> {
+    h.tracking = false
+    h.listening = false
+    std.mem.replace(mut h.reads, [])
+}
+priv fn height(h: Heap, reads: Vec<Read>, floor: u64) -> u64 {
+    let level = floor
+    for read in reads {
+        let input = h.objects[read.at.owner].observer
+        if input.computed && input.height >= level { level = input.height + 1 }
+    }
+    level
+}
+// Creating children is itself a computation. A fresh owner inherits its
+// creator's queue position, including when mounts and updates interleave.
+priv fn creation(parent: Vec<u64>, creator: Observer, depth: u64) -> Vec<u64> {
+    let rank: Vec<u64> = []
+    if creator.rank.is_empty() {
+        for n in parent { rank.push(n) }
+    } else {
+        for i in 0..depth { rank.push(creator.height + depth - i) }
+        for n in creator.rank { rank.push(n) }
+    }
+    move rank
+}
+priv fn show_observer(mut h: Heap, old: Observer, floor: u64) -> Observer {
+    let reads = heard(mut h)
+    let result = subscribe(mut h, old, reads, floor)
+    for link in result.links { h.roots.push(link.read.at.owner) }
+    move result
+}
+priv fn precedes(a: Vec<u64>, b: Vec<u64>) -> bool {
+    for i in 0..a.len() {
+        if i == b.len() { return false }
+        if a[i] != b[i] { return a[i] < b[i] }
+    }
+    a.len() < b.len()
+}
+priv fn notification(h: Heap, observer: Observer) -> Vec<u64> {
+    let first: Vec<u64> = []
+    for link in observer.links {
+        let read = link.read
+        let o = h.objects[read.at.owner]
+        let i = read.at.index
+        let end = o.fields.len() - o.added
+        let different = if read.extent { end != read.version }
+            else if read.absent { i < end }
+            else { i >= end || o.fields[i].version != read.version }
+        if !different && o.failure.ref_id == read.failure { continue }
+        let rank: Vec<u64> = []
+        if o.observer.computed && !o.observer.rank.is_empty() {
+            rank.push(o.observer.height + 1)
+            for n in o.observer.rank { rank.push(n) }
+        } else {
+            rank.push(0)
+            let index = if read.extent { read.version } else { i }
+            rank.push(if index < end { o.fields[index].notified } else { 0 })
+        }
+        rank.push(link.position)
+        if first.is_empty() || precedes(rank, first) { first = move rank }
+    }
+    move first
+}
+priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64) -> Observer {
+    let next = Observer { height: height(h, reads, floor), rank: notification(h, old) }
+    for read in reads {
+        let position = 0u64
+        for link in old.links {
+            let prev = link.read
+            if prev.at.owner == read.at.owner && prev.at.index == read.at.index && prev.at.key == read.at.key && prev.extent == read.extent {
+                position = link.position
+                break
+            }
+        }
+        if position == 0 { position = sequence(mut h) }
+        next.links.push(Link { read, position })
+    }
+    move next
+}
+priv fn observe_memo(mut h: Heap, source: Value, reads: Vec<Read>, floor: u64) {
+    let old = std.mem.replace(mut h.objects[source.ref_id].observer, Observer {})
+    let next = subscribe(mut h, old, reads, floor)
+    next.computed = true
+    h.objects[source.ref_id].observer = move next
+}
+
+// Jobs capture values and source cells, never the index of a retained row.
+priv struct Command { target: clots.Hole, op: clots.RefAction }
+priv struct Callback { site: u64 = 0, saved: Vec<Value> = [] }
+priv struct Effect {
+    birth: Vec<u64> = []
+    observer: Observer = Observer {}
+    owner: clots.Inst
+    site: u64
+    inputs: Value = Value {}
+    apply: Callback = Callback {}
+    cleanup: Callback = Callback {}
+}
+
+// RX EF-2 snapshots a whole store. A later write to the same object must
+// not change the last delivered inputs (also used by cleanup).
+// A plain computed array is not itself a store. Its elements may still be
+// live proxies: equality sees the same row until it is replaced or removed.
+priv fn snapshot(mut h: Heap, value: Value) -> Value {
+    let plain = !h.objects[value.ref_id].backed && !value.draft
+    copy_input(mut h, value, plain)
+}
+priv fn copy_input(mut h: Heap, value: Value, plain: bool) -> Value {
+    if !(value.tag is .Record | .List) { return committed(value) }
+    let result = allocate(mut h, value.tag)
+    // A different proxy compares against the previous observation, not
+    // against a row that may have been edited in this very same change.
+    if plain && h.objects[value.ref_id].backed { h.objects[result.ref_id].observed = value.ref_id }
+    for i in 0..read_size(mut h, value) {
+        let cell = h.objects[value.ref_id].fields[i]
+        let _ = fetch(mut h, offset(value, i), false)
+        let child = copy_input(mut h, if value.draft { Value { draft: true, ..cell.next } } else { cell.value }, plain)
+        put(mut h, result, cell.key, child)
+    }
+    result
+}
+priv fn same_input(h: Heap, a: Value, b: Value) -> bool {
+    if same_store_value(h, a, b) { return true }
+    if a.tag != b.tag || !(a.tag is .Record | .List) { return false }
+    let origin = h.objects[a.ref_id].observed
+    if origin != 0 && origin == h.objects[b.ref_id].observed { return true }
+    if size(h, a) != size(h, b) { return false }
+    for i in 0..size(h, a) {
+        let cell = h.objects[a.ref_id].fields[i]
+        let j = if a.tag is .List { i } else { member(h, b, cell.key).index }
+        if j >= size(h, b) || !same_input(h, cell.value, h.objects[b.ref_id].fields[j].value) { return false }
+    }
+    true
+}
+@derive(Copy)
+priv struct Expected { owner: clots.Inst, site: u64 }
+// Use only last delivered inputs and the complete walk, never subscription
+// state, to predict which owner/site pairs should apply in this publication.
+priv fn expect_effect(mut app: App, owner: clots.Inst, site: u64, inputs: Value) {
+    if inputs.ref_id == 0 { return }
+    for old in app.effects {
+        if old.owner == owner && old.site == site && same_input(app.heap, old.inputs, inputs) { return }
+    }
+    app.expected.push(Expected { owner, site })
+}
+priv fn verify_jobs(mut app: App) {
+    for job in app.live {
+        if job.apply.site == 0 { continue }
+        let found = false
+        for i in 0..app.expected.len() {
+            if app.expected[i].owner == job.owner && app.expected[i].site == job.site {
+                let _ = app.expected.remove(i) catch { std.NotFound => { assert false; return } }
+                found = true
+                break
+            }
+        }
+        assert found
+    }
+    assert app.expected.is_empty()
+}
+priv fn queue_effect(mut app: App, move next: Effect, floor: u64) {
+    let reads = heard(mut app.heap)
+    let mounted = false
+    for i in 0..app.effects.len() {
+        if app.effects[i].owner != next.owner || app.effects[i].site != next.site { continue }
+        let old = app.effects.remove(i) catch { std.NotFound => { assert false; return } }
+        mounted = true
+        if next.inputs.ref_id == 0 { app.live.push(move old); return }
+        old.observer = subscribe(mut app.heap, old.observer, reads, floor)
+        if old.observer.rank.is_empty() || same_input(app.heap, old.inputs, next.inputs) {
+            // Keep the latest comparison sample even when no apply is due.
+            // Cleanup still captures the arguments of its actual apply.
+            old.inputs = next.inputs
+            app.live.push(move old)
+            return
+        }
+        next.observer = std.mem.replace(mut old.observer, Observer {})
+        next.cleanup = std.mem.replace(mut old.cleanup, Callback {})
+        break
+    }
+    if next.inputs.ref_id == 0 { return }
+    if !mounted {
+        next.observer = subscribe(mut app.heap, next.observer, reads, floor)
+        if next.birth.is_empty() { next.observer.rank.push(0) }
+        for n in next.birth { next.observer.rank.push(n) }
+        next.observer.rank.push(sequence(mut app.heap))
+    } else {
+        let rank: Vec<u64> = [next.observer.height + 1]
+        for n in next.observer.rank { rank.push(n) }
+        next.observer.rank = move rank
+    }
+    app.due = true
+    app.live.push(move next)
+}
+priv fn keep_jobs(mut app: App) {
+    for old in app.effects {
+        if old.cleanup.site != 0 { app.due = true }
+        for value in old.cleanup.saved { app.heap.roots.push(value.ref_id) }
+    }
+    for e in app.live {
+        app.heap.roots.push(e.inputs.ref_id)
+        for link in e.observer.links { app.heap.roots.push(link.read.at.owner) }
+        for value in e.apply.saved { app.heap.roots.push(value.ref_id) }
+        for value in e.cleanup.saved { app.heap.roots.push(value.ref_id) }
+    }
+    if !app.due { app.effects = std.mem.replace(mut app.live, []) }
+}
+priv fn run_effects(mut app: App, mut t: clots.Tape) {
+    app.due = false
+    begin_change(mut app.heap)
+    if !app.bindings.is_empty() {
+        let jobs = std.mem.replace(mut app.bindings, [])
+        for job in jobs { let _ = apply_job(mut app, job) }
+        reconsider_1(mut app)
+        publish(mut app.heap)
+        render(mut app, mut t)
+        return
+    }
+    // Disposed owners are absent from the just-published tree. Run their
+    // cleanups inside out before delivering changed inputs to live owners.
+    while app.effects.try_pop() is .Some(old) {
+        if old.cleanup.site != 0 { let _ = apply_job(mut app, old.cleanup) }
+    }
+    let live = std.mem.replace(mut app.live, [])
+    while true {
+        let i = live.len()
+        for j in 0..live.len() {
+            if live[j].apply.site == 0 { continue }
+            if i == live.len() || precedes(live[j].observer.rank, live[i].observer.rank) { i = j }
+        }
+        if i == live.len() { break }
+        if live[i].cleanup.site != 0 { let _ = apply_job(mut app, live[i].cleanup) }
+        let job = std.mem.replace(mut live[i].apply, Callback {})
+        live[i].cleanup = apply_job(mut app, job)
+    }
+    app.effects = move live
+    reconsider_1(mut app)
+    publish(mut app.heap)
+    render(mut app, mut t)
+}
+
+
 @derive(Copy)
 priv struct NativeStyle {
     box: ui.Box = ui.Box {}
@@ -57,8 +395,7 @@ impl std.Eq for NativeStyle {
 }
 
 priv fn native_style_number(v: Value) -> f64 {
-    assert v.tag is .Number
-    v.d
+    if v.tag is .Number && v.d >= 0.0 && v.d.to_f32().is_finite() { v.d } else { 0.0 }
 }
 
 priv fn native_style_points(v: Value) -> f32 {
@@ -74,23 +411,20 @@ priv fn native_style_axis(h: Heap, v: Value) -> ui.Sizing {
     if !(v.tag is .String) { return ui.Sizing.fixed(native_style_points(v)) }
     let word = display(h, v)
     if word == "fill" { return .Fill }
-    assert word == "hug"
     .Hug
 }
 
 priv fn native_style_align(h: Heap, v: Value) -> ui.Align {
-    assert v.tag is .String
     match display(h, v) {
         "start" => .Start
         "center" => .Center
         "end" => .End
         "baseline" => .Baseline
-        _ => { assert false; .Start }
+        _ => .Start
     }
 }
 
 priv fn native_style_justify(h: Heap, v: Value) -> ui.Justify {
-    assert v.tag is .String
     match display(h, v) {
         "start" => .Start
         "center" => .Center
@@ -98,19 +432,16 @@ priv fn native_style_justify(h: Heap, v: Value) -> ui.Justify {
         "space-between" => .SpaceBetween
         "space-around" => .SpaceAround
         "space-evenly" => .SpaceEvenly
-        _ => { assert false; .Start }
+        _ => .Start
     }
 }
 
 priv fn native_style_row(h: Heap, v: Value) -> bool {
-    assert v.tag is .String
     let word = display(h, v)
-    assert word == "row" || word == "col"
     word == "row"
 }
 
 priv fn native_style_scroll(v: Value) -> bool {
-    assert v.tag is .Flag
     v.n != 0
 }
 
@@ -130,7 +461,6 @@ priv fn native_style_font(mut h: Heap, v: Value) -> ui.Font {
     let face = native_style_member(mut h, v, STYLE_FACE)
     if face.tag is .Missing { return ui.Font.sized(size, ui.FACE_REGULAR) }
     let name = display(h, face)
-    assert name == "regular" || name == "bold"
     ui.Font.sized(size, if name == "bold" { ui.FACE_BOLD } else { ui.FACE_REGULAR })
 }
 
@@ -158,7 +488,6 @@ priv fn native_style_channel(v: Value, palette: ui.Theme) -> f32 {
 }
 
 priv fn native_style_color(mut h: Heap, v: Value, light: ui.Theme, dark: ui.Theme) -> (ui.Color, ui.Color) {
-    assert v.tag is .Record
     // ui.Color's native channels are linear sRGB with straight alpha.
     let r = native_style_member(mut h, v, STYLE_R)
     let g = native_style_member(mut h, v, STYLE_G)
@@ -173,14 +502,17 @@ priv fn native_style_color(mut h: Heap, v: Value, light: ui.Theme, dark: ui.Them
 }
 
 priv fn native_style(mut h: Heap, src: Value, box: ui.Box) -> NativeStyle {
-    assert src.tag is .Record
+    if !(src.tag is .Record) { return NativeStyle { box } }
     let light = ui.Theme.light()
     let dark = ui.Theme.dark()
     let result = NativeStyle { box }
     for i in 0..size(h, src) {
         let at = offset(src, i)
         let val = fetch(mut h, at, false)
-        if val.tag is .Missing { continue }
+        if val.tag is .Missing | .Null { continue }
+        // A missing or unusable measurement leaves the widget default
+        // intact. In particular, zero opacity is not the same as absent.
+        if val.tag is .Number && (!(val.d >= 0.0) || !val.d.to_f32().is_finite()) { continue }
         match h.objects[src.ref_id].fields[i].key {
             STYLE_W => result.box.w = native_style_axis(h, val)
             STYLE_H => result.box.h = native_style_axis(h, val)
@@ -238,7 +570,7 @@ priv fn native_style(mut h: Heap, src: Value, box: ui.Box) -> NativeStyle {
                 result.light.color = .Some(l)
                 result.dark.color = .Some(d)
             }
-            _ => assert false
+            _ => {}
         }
     }
     result
@@ -254,40 +586,127 @@ priv fn typography(s: NativeStyle) -> NativeStyle {
     }
 }
 
+// No background specified means the enclosing surface remains visible.
+// An explicit hover/press color still wins; default tints are overlays.
+priv fn control_surface(s: ui.Style, ink: ui.Color, dark: bool) -> ui.Style {
+    if s.bg is .Some(_) { return s }
+    ui.Style { bg: .Some(ui.Color.clear()),
+        hover_bg: .Some(s.hover_bg ?? ui.Color { a: if dark { 0.035 } else { 0.06 }, ..ink }),
+        pressed_bg: .Some(s.pressed_bg ?? s.hover_bg ?? ui.Color { a: if dark { 0.065 } else { 0.11 }, ..ink }), ..s }
+}
+
 
 // The host owns I/O. Requests survive a frame; a reply is another turn.
 priv struct Request {
     id: u64
     method: str
     args: Vec<Value>
-    target: Value
+    target: Value = Value {}
+    saved: Vec<Value> = []
+    site: u64 = 0
+    change: u64 = 0
 }
-priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>) {
+@derive(Copy)
+priv struct QuestionInput { at: Place, read: Value, extent: bool }
+
+priv fn input_value(mut h: Heap, at: Place, extent: bool) -> Value {
+    if extent { return number(h.objects[at.owner].fields.len().to_f64()) }
+    if at.key != 0 {
+        let owner = Value { tag: .Record, ref_id: at.owner, draft: true }
+        let resolved = member(h, owner, at.key)
+        return fetch(mut h, resolved, true)
+    }
+    fetch(mut h, at, true)
+}
+
+// Compare actual reads against the last launched evaluation. An unrelated
+// input must not restart an already waiting request on every publication.
+priv fn question_inputs(mut h: Heap, target: Value) -> Option<u64> {
+    let changed = false
+    let group = 0u64
+    for i in 0..h.objects[target.ref_id].inputs.len() {
+        let input = h.objects[target.ref_id].inputs[i]
+        let now = input_value(mut h, input.at, input.extent)
+        if unchanged(h, now, input.read) { continue }
+        changed = true
+        if input.at.index < h.objects[input.at.owner].fields.len() {
+            let id = h.objects[input.at.owner].fields[input.at.index].change
+            group = join_changes(mut h, group, id)
+        }
+    }
+    if changed { .Some(group) } else { .None }
+}
+priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>, group: u64) {
+    let reads = std.mem.replace(mut app.heap.reads, [])
+    app.heap.objects[target.ref_id].inputs.clear()
+    for r in reads {
+        let read = input_value(mut app.heap, r.at, r.extent)
+        app.heap.objects[target.ref_id].inputs.push(QuestionInput { at: r.at, read, extent: r.extent })
+    }
+    // Superseding a request transfers its hold, not its right to answer.
+    let change = group
+    for i in 0..app.requests.len() {
+        if app.requests[i].target.ref_id != target.ref_id || app.requests[i].change == 0 { continue }
+        let old = leader(app.heap, app.requests[i].change)
+        app.heap.changes[old].waiting -= 1
+        app.requests[i].change = 0
+        change = join_changes(mut app.heap, change, old)
+    }
+    if fetch(mut app.heap, offset(target, 1), false).d != 0.0 { change = 0 }
+    if change != 0 { app.heap.changes[change].waiting += 1 }
+    app.heap.objects[target.ref_id].waiting = change != 0
     app.serial += 1
-    app.requests.push(Request { id: app.serial, method: method.clone(), args: move args, target })
-    store(mut app.heap, offset(target, 2), number(app.serial.to_f64()))
+    app.requests.push(Request { id: app.serial, method: method.clone(), args: move args, target, change })
+    app.heap.objects[target.ref_id].ticket = app.serial
+    app.heap.objects[target.ref_id].loading = app.heap.objects[target.ref_id].fields[1].value.d > 0.0
+}
+priv fn suspend_action(mut app: App, site: u64, method: str, move args: Vec<Value>, move saved: Vec<Value>) {
+    app.serial += 1
+    let change = leader(app.heap, app.heap.current)
+    app.heap.changes[change].waiting += 1
+    app.requests.push(Request { id: app.serial, method: method.clone(), args: move args, saved: move saved, site, change })
 }
 priv fn App.reply(mut app: App, id: u64, ok: bool, value: Value, mut t: clots.Tape) -> bool {
     for i in 0..app.requests.len() {
         if app.requests[i].id != id { continue }
         let request = app.requests.remove(i) catch { std.NotFound => { return false } }
+        if request.site != 0 {
+            let change = leader(app.heap, request.change)
+            app.heap.current = change
+            app.heap.changes[change].waiting -= 1
+            resume_action(mut app, request, ok, value)
+            reconsider_1(mut app)
+            publish(mut app.heap)
+            render(mut app, mut t)
+            return true
+        }
         let target = request.target
-        if fetch(mut app.heap, offset(target, 2), false).d != id.to_f64() { return false }
+        if app.heap.objects[target.ref_id].ticket != id { return false }
+        if request.change != 0 {
+            let change = leader(app.heap, request.change)
+            app.heap.changes[change].waiting -= 1
+        }
+        app.heap.objects[target.ref_id].waiting = false
+        app.heap.objects[target.ref_id].loading = false
+        let failure = if ok { Value {} } else { value }
+        app.heap.objects[target.ref_id].failure = failure
+        store(mut app.heap, offset(target, 2), failure)
         if ok { store(mut app.heap, offset(target, 0), value) }
         store(mut app.heap, offset(target, 1), number(if ok { 0.0 } else { -1.0 }))
+        reconsider_1(mut app)
+        publish(mut app.heap)
         render(mut app, mut t)
         return true
     }
     false
 }
 
-// Host execution is outside RX evaluation. Convert at each end; the request
-// and response payloads never refer to the expression arena.
-pub fn App.answer(mut app: App, id: u64, mut t: clots.Tape) -> bool {
-    for i in 0..app.requests.len() {
-        if app.requests[i].id != id { continue }
-        let call = to_call(mut app.heap, app.requests[i])
-        let reply = run_host(mut app.host, move call)
+// Replies cross the host boundary by typed variant and ID, never by a view
+// handle. A duplicate, stale or mismatched response must not resume a caller.
+pub fn App.accept(mut app: App, id: u64, move reply: HostReply, mut t: clots.Tape) -> bool {
+    for request in app.requests {
+        if request.id != id { continue }
+        if request.method != reply_method(reply) { return false }
         let (ok, value) = from_reply(mut app.heap, move reply)
         return app.reply(id, ok, value, mut t)
     }
@@ -295,24 +714,159 @@ pub fn App.answer(mut app: App, id: u64, mut t: clots.Tape) -> bool {
 }
 
 
+// One change per launch, with union on writes to the same underlying slot.
+// Pending continuations keep their original handle, even after a union.
+priv struct Change { parent: u64 = 0, waiting: u64 = 0 }
+priv struct Computation { output: u64, inputs: Vec<Place> = [] }
+
+priv fn begin_change(mut h: Heap) {
+    h.current = h.changes.len()
+    h.changes.push(Change {})
+}
+priv fn leader(h: Heap, id: u64) -> u64 {
+    let at = id
+    while h.changes[at].parent != 0 { at = h.changes[at].parent }
+    at
+}
+priv fn join_changes(mut h: Heap, left: u64, right: u64) -> u64 {
+    let a = leader(h, left)
+    let b = leader(h, right)
+    if a == 0 { return b }
+    if b == 0 || a == b { return a }
+    let count = h.changes[b].waiting
+    h.changes[b].parent = a
+    h.changes[b].waiting = 0
+    h.changes[a].waiting += count
+    a
+}
+priv fn watch(mut h: Heap, output: Value, reads: Vec<Read>) {
+    let c = Computation { output: output.ref_id }
+    let loading = false
+    let failure = Value {}
+    let waiting = false
+    for r in reads {
+        c.inputs.push(r.at)
+        if r.at.index != 0 { continue }
+        let o = h.objects[r.at.owner]
+        loading = loading || o.loading
+        waiting = waiting || o.waiting
+        if !r.caught && failure.ref_id == 0 { failure = o.failure }
+    }
+    h.objects[output.ref_id].loading = loading
+    h.objects[output.ref_id].failure = failure
+    h.objects[output.ref_id].waiting = waiting
+    h.computations.push(move c)
+}
+// Only plain, changed truth creates a hold through a memo. A visible
+// optimistic preview by itself must not park unrelated user edits.
+priv fn join_readers(mut h: Heap) {
+    for i in 0..h.computations.len() {
+        let group = 0u64
+        for j in 0..h.computations[i].inputs.len() {
+            let at = h.computations[i].inputs[j]
+            let owner = h.objects[at.owner]
+            let input = owner.influence
+            if at.index < owner.fields.len() {
+                let c = owner.fields[at.index]
+                if c.written && !unchanged(h, c.value, c.next) { input = c.change }
+            }
+            group = join_changes(mut h, group, input)
+        }
+        let dest = h.computations[i].output
+        h.objects[dest].influence = group
+    }
+}
+priv fn preview(h: Heap, at: Place) -> Value {
+    if at.index >= h.objects[at.owner].fields.len() { return Value {} }
+    let c = h.objects[at.owner].fields[at.index]
+    if c.guessed { c.guess } else { c.value }
+}
+priv fn stage(mut h: Heap, at: Place, value: Value, optimistic: bool) {
+    if at.owner == 0 { return }
+    // Grow only the unpublished suffix until this change settles.
+    while h.objects[at.owner].fields.len() <= at.index {
+        h.objects[at.owner].fields.push(Cell { key: at.key, value: Value {}, next: Value {} })
+        h.objects[at.owner].added += 1
+    }
+    let c = h.objects[at.owner].fields[at.index]
+    if c.staged == 0 { c.staged = sequence(mut h) }
+    c.change = join_changes(mut h, c.change, h.current)
+    if optimistic {
+        c.guessed = true
+        c.guess = committed(value)
+    } else {
+        c.written = true
+        c.next = committed(value)
+    }
+    h.objects[at.owner].fields[at.index] = c
+}
+priv fn publish(mut h: Heap) {
+    join_readers(mut h)
+    for i in 1..h.objects.len() {
+        h.objects[i].influence = 0
+        let end = h.objects[i].fields.len()
+        let visible = end - h.objects[i].added
+        h.objects[i].added = 0
+        for j in 0..end {
+            let c = h.objects[i].fields[j]
+            if c.change == 0 { continue }
+            if h.changes[leader(h, c.change)].waiting != 0 {
+                if c.guessed {
+                    if !unchanged(h, c.value, c.guess) { c.version += 1; c.notified = c.staged; c.staged = 0 }
+                    c.value = c.guess
+                    h.objects[i].fields[j] = c
+                } else if j >= visible && h.objects[i].added == 0 { h.objects[i].added = end - j }
+                continue
+            }
+            store(mut h, Place { owner: i, index: j }, c.next)
+        }
+    }
+    h.current = 0
+    for change in h.changes { if change.waiting != 0 { return } }
+    h.changes.clear()
+    h.changes.push(Change {})
+}
+
+
 // Scalars travel by value, arrays and records by identity. A source or memo
 // owns a single slot. Its fields have independent versions for memo reads.
 @derive(Copy, Eq)
-priv enum Tag { Missing, Null, Number, Theme, Flag, String, Record, List }
+priv enum Tag { Handle, Missing, Null, Number, Theme, Flag, String, Record, List }
 @derive(Copy, Eq)
 priv struct Value { tag: Tag = .Missing, n: i64 = 0, d: f64 = 0.0, ref_id: u64 = 0, draft: bool = false }
 @derive(Copy)
 priv struct Place { owner: u64, index: u64, key: u64 = 0, draft: bool = false }
 @derive(Copy)
-priv struct Read { at: Place, version: u64, extent: bool = false, absent: bool = false }
+priv struct Read { at: Place, version: u64, caught: bool = false, failure: u64 = 0, extent: bool = false, absent: bool = false }
 @derive(Copy)
-priv struct Cell { value: Value, next: Value, version: u64 = 0, key: u64 = 0 }
+priv struct Cell {
+    value: Value
+    next: Value
+    version: u64 = 0
+    staged: u64 = 0
+    notified: u64 = 0
+    key: u64 = 0
+    change: u64 = 0
+    written: bool = false
+    guessed: bool = false
+    guess: Value = Value {}
+}
 priv struct Object {
+    target: clots.Hole = clots.Hole { instance: clots.Inst {}, local: 0 }
     string: str = ""
     units: Vec<u16> = []
     fields: Vec<Cell> = []
     added: u64 = 0
     signal: bool = false
+    observer: Observer = Observer {}
+    backed: bool = false
+    observed: u64 = 0
+    influence: u64 = 0
+    inputs: Vec<QuestionInput> = []
+    waiting: bool = false
+    ticket: u64 = 0
+    loading: bool = false
+    failure: Value = Value {}
     live: bool = false
     vacant: bool = false
 }
@@ -322,6 +876,14 @@ priv struct Heap {
     roots: Vec<u64> = []
     reads: Vec<Read> = []
     tracking: bool = false
+    listening: bool = false
+    sequence: u64 = 0
+    pending_read: bool = false
+    loading: bool = false
+    failure: Value = Value {}
+    current: u64 = 0
+    changes: Vec<Change> = [Change {}]
+    computations: Vec<Computation> = []
 }
 priv fn allocate(mut h: Heap, tag: Tag) -> Value {
     let i = h.free.try_pop() ?? 0u64
@@ -376,7 +938,12 @@ priv fn same(h: Heap, a: Value, b: Value) -> bool {
     if a.tag is .Number && b.tag is .Number { return a.d == b.d }
     committed(a) == committed(b) || (a.tag is .String && b.tag is .String && compare_values(h, a, b) == 0)
 }
-// Solid's store fields use Object.is, unlike its default signals and RX ==.
+// Row keys and change detection use SameValueZero. A comparison written
+// in RX still uses JS equality: NaN is unequal to itself there.
+priv fn unchanged(h: Heap, a: Value, b: Value) -> bool {
+    same(h, a, b) || (a.tag is .Number && b.tag is .Number && a.d.is_nan() && b.d.is_nan())
+}
+// Store fields additionally distinguish signed zero.
 priv fn same_store_value(h: Heap, a: Value, b: Value) -> bool {
     if a.tag is .Number && b.tag is .Number {
         return a.d.to_bits() == b.d.to_bits() || (a.d.is_nan() && b.d.is_nan())
@@ -385,17 +952,39 @@ priv fn same_store_value(h: Heap, a: Value, b: Value) -> bool {
 }
 // The pinned RX runtime uses JSON formatting for a non-string read or
 // str(value). JavaScript + uses ordinary String conversion instead.
+priv fn json_value(h: Heap, v: Value) -> str {
+    if v.tag is .String { return std.json.encode(h.objects[v.ref_id].string) }
+    if v.tag is .Missing || (v.tag is .Number && !v.d.is_finite()) { return "null" }
+    if !(v.tag is .List | .Record) { return display(h, v) }
+    let list = v.tag is .List
+    let out: str = if list { "[" } else { "{" }
+    let comma = false
+    for i in 0..size(h, v) {
+        let c = h.objects[v.ref_id].fields[i]
+        let item = if v.draft { c.next } else { c.value }
+        if !list && item.tag is .Missing { continue }
+        if comma { out.push_byte(44) }
+        comma = true
+        if !list { out.push(std.json.encode(field_name(c.key))); out.push_byte(58) }
+        out.push(json_value(h, item))
+    }
+    out.push_byte(if list { 93u8 } else { 125u8 })
+    move out
+}
 priv fn append_value(h: Heap, v: Value, formatted: bool, mut units: Vec<u16>) {
     if v.tag is .String {
         for unit in h.objects[v.ref_id].units { units.push(unit) }
     } else {
-        let text = if formatted && v.tag is .Number && !v.d.is_finite() { "null" } else { display(h, v) }
+        let text = if formatted && !(v.tag is .Missing) { json_value(h, v) } else { display(h, v) }
         for unit in std.utf16.utf8_to_utf16(text) { units.push(unit) }
     }
 }
 priv fn label(h: Heap, parts: Vec<Value>) -> str {
     let units: Vec<u16> = []
-    for v in parts { append_value(h, v, true, mut units) }
+    for v in parts {
+        if v.tag is .List && size(h, v) == 0 { continue }
+        append_value(h, v, true, mut units)
+    }
     std.utf16.utf16_to_utf8_lossy(units.view_of())
 }
 priv fn plus(mut h: Heap, a: Value, b: Value) -> Value {
@@ -429,13 +1018,22 @@ priv fn member(h: Heap, v: Value, key: u64) -> Place {
 priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
     let pending = at.draft || draft
     let o = h.objects[at.owner]
+    if at.index == 0 && o.failure.ref_id != 0 && h.failure.ref_id == 0 { h.failure = o.failure }
+    if at.index == 0 && (!h.tracking || h.listening) {
+        if o.waiting { h.pending_read = true }
+        if o.loading { h.loading = true }
+    }
     if at.index >= o.fields.len() || (!pending && at.index >= o.fields.len() - o.added) {
         if h.tracking && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true }) }
         return Value {}
     }
     let c = o.fields[at.index]
-    if h.tracking { h.reads.push(Read { at, version: c.version }) }
-    if pending { Value { draft: true, ..c.next } } else { c.value }
+    if h.tracking { h.reads.push(Read { at, version: c.version, failure: o.failure.ref_id }) }
+    let value = if pending { Value { draft: true, ..c.next } } else { c.value }
+    // A field read through a store returns its nested proxy, not a fresh
+    // object for the projection to reconcile. Identity follows the record.
+    if o.backed && (value.tag is .List | .Record) { h.objects[value.ref_id].backed = true }
+    value
 }
 priv fn put(mut h: Heap, v: Value, key: u64, value: Value) {
     let c = Cell { key, value: committed(value), next: committed(value) }
@@ -446,6 +1044,11 @@ priv fn put(mut h: Heap, v: Value, key: u64, value: Value) {
     h.objects[v.ref_id].fields.push(c)
 }
 priv fn spread(mut h: Heap, to: Value, from: Value, draft: bool) {
+    if from.tag is .String {
+        let chars = text_items(mut h, from, true)
+        spread(mut h, to, chars, draft)
+        return
+    }
     let n = read_size(mut h, from)
     for i in 0..n {
         let key = h.objects[from.ref_id].fields[i].key
@@ -456,23 +1059,18 @@ priv fn spread(mut h: Heap, to: Value, from: Value, draft: bool) {
 priv fn store(mut h: Heap, at: Place, value: Value) {
     let c = h.objects[at.owner].fields[at.index]
     let signal = h.objects[at.owner].signal
-    let equal = if signal { same(h, c.value, value) } else { same_store_value(h, c.value, value) }
+    let equal = if signal { unchanged(h, c.value, value) } else { same_store_value(h, c.value, value) }
     if !equal {
-        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value, next: value, version: c.version + 1 }
-    } else { h.objects[at.owner].fields[at.index].next = c.value }
-}
-priv fn publish(mut h: Heap) {
-    for i in 1..h.objects.len() {
-        h.objects[i].added = 0
-        for j in 0..h.objects[i].fields.len() {
-            let value = h.objects[i].fields[j].next
-            store(mut h, Place { owner: i, index: j }, value)
-        }
+        let notified = if c.staged != 0 { c.staged } else { sequence(mut h) }
+        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value, next: value, version: c.version + 1, notified }
+    } else {
+        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value: c.value, next: c.value, version: c.version, notified: c.notified }
     }
 }
 priv fn changed(h: Heap, reads: Vec<Read>) -> bool {
     for r in reads {
         let o = h.objects[r.at.owner]
+        if r.caught && r.at.index == 0 && r.failure != o.failure.ref_id { return true }
         if r.extent {
             if o.fields.len() != r.version { return true }
         } else if r.absent {
@@ -485,9 +1083,18 @@ priv fn changed(h: Heap, reads: Vec<Read>) -> bool {
 priv fn mark(mut h: Heap, i: u64) {
     if i == 0 || h.objects[i].live { return }
     h.objects[i].live = true
+    let observed = h.objects[i].observed
+    if observed != 0 { mark(mut h, observed) }
+    for j in 0..h.objects[i].inputs.len() {
+        let input = h.objects[i].inputs[j]
+        mark(mut h, input.at.owner)
+        mark(mut h, input.read.ref_id)
+    }
     for j in 0..h.objects[i].fields.len() {
-        let child = h.objects[i].fields[j].value.ref_id
-        mark(mut h, child)
+        let c = h.objects[i].fields[j]
+        mark(mut h, c.value.ref_id)
+        mark(mut h, c.next.ref_id)
+        mark(mut h, c.guess.ref_id)
     }
 }
 priv fn collect(mut h: Heap) {
@@ -503,15 +1110,6 @@ priv fn collect(mut h: Heap) {
             h.free.push(i)
         }
     }
-}
-priv fn stage(mut h: Heap, at: Place, value: Value) {
-    // Grow only the unpublished suffix. Point reads and list iteration still
-    // see the previous extent until the whole action has finished.
-    while h.objects[at.owner].fields.len() <= at.index {
-        h.objects[at.owner].fields.push(Cell { key: at.key, value: Value {}, next: Value {} })
-        h.objects[at.owner].added += 1
-    }
-    h.objects[at.owner].fields[at.index].next = committed(value)
 }
 priv fn bound(n: f64, len: u64) -> u64 {
     if n.is_nan() { return 0 }
@@ -529,14 +1127,19 @@ priv fn project(mut h: Heap, old: Value, next: Value, key: u64) -> Value {
     let n = read_size(mut h, next)
     for i in 0..n {
         let row = fetch(mut h, offset(next, i), false)
+        if h.objects[row.ref_id].backed {
+            put(mut h, result, 0, row)
+            continue
+        }
         let id = member(h, row, key)
         let k = fetch(mut h, id, false)
         let copy = Value {}
         for j in 0..size(h, old) {
             if used[j] { continue }
             let prev = h.objects[old.ref_id].fields[j].value
+            if h.objects[prev.ref_id].backed { continue }
             let pk = member(h, prev, key)
-            if !same(h, k, h.objects[pk.owner].fields[pk.index].value) { continue }
+            if !unchanged(h, k, h.objects[pk.owner].fields[pk.index].value) { continue }
             copy = prev
             used[j] = true
             break
@@ -569,18 +1172,18 @@ priv fn matches(h: Heap, old: Vec<Value>, next: Value) -> Vec<u64> {
     let a = 0u64
     let b = old.len()
     let c = count
-    while a < b && a < c && same(h, old[a], h.objects[next.ref_id].fields[a].value) {
+    while a < b && a < c && unchanged(h, old[a], h.objects[next.ref_id].fields[a].value) {
         result[a] = a
         a += 1
     }
-    while b > a && c > a && same(h, old[b - 1], h.objects[next.ref_id].fields[c - 1].value) {
+    while b > a && c > a && unchanged(h, old[b - 1], h.objects[next.ref_id].fields[c - 1].value) {
         b -= 1
         c -= 1
         result[c] = b
     }
     for i in a..c {
         for j in a..b {
-            if !used[j] && same(h, old[j], h.objects[next.ref_id].fields[i].value) {
+            if !used[j] && unchanged(h, old[j], h.objects[next.ref_id].fields[i].value) {
                 used[j] = true
                 result[i] = j
                 break
@@ -595,7 +1198,7 @@ priv fn length(mut h: Heap, v: Value) -> Value {
 }
 priv fn to_text(mut h: Heap, v: Value) -> Value {
     if v.tag is .String { return v }
-    let s = label(h, [v])
+    let s = if v.tag is .Missing { "undefined" } else { json_value(h, v) }
     string_value(mut h, s)
 }
 priv fn compare_values(h: Heap, a: Value, b: Value) -> i64 {
@@ -613,17 +1216,6 @@ priv fn compare_values(h: Heap, a: Value, b: Value) -> i64 {
     if left.len() == right.len() { 0 } else { -1 }
 }
 
-priv fn lower_text(mut h: Heap, value: Value) -> Value {
-    let input = display(h, value)
-    let at = 0u64
-    let result: str = ""
-    while at < input.len {
-        let ch = input.decode_char(at)
-        result.push_char(std.text.lower_char(ch.c))
-        at += ch.len
-    }
-    string_value(mut h, result)
-}
 priv fn slice_text(mut h: Heap, value: Value, start: f64, end: f64) -> Value {
     let units = h.objects[value.ref_id].units
     let lo = bound(start, units.len())
@@ -632,8 +1224,17 @@ priv fn slice_text(mut h: Heap, value: Value, start: f64, end: f64) -> Value {
     unit_string(mut h, move part)
 }
 
+// Non-index property keys never address a list element. In particular,
+// converting NaN, fractional and negative numbers to u64 would hit row 0.
+priv fn index_place(obj: Value, index: Value) -> Place {
+    if !(index.tag is .Number) || !(index.d >= 0.0 && index.d < 4294967295.0) || std.f64.trunc(index.d) != index.d {
+        return Place { owner: 0, index: 0 }
+    }
+    offset(obj, index.d.to_u64())
+}
 priv fn index_value(mut h: Heap, obj: Value, index: Value) -> Value {
-    if !(index.d >= 0.0 && index.d < 4294967295.0) || std.f64.trunc(index.d) != index.d { return Value {} }
+    let at = index_place(obj, index)
+    if at.owner == 0 { return Value {} }
     if obj.tag is .String {
         let units = h.objects[obj.ref_id].units
         let i = index.d.to_u64()
@@ -641,7 +1242,190 @@ priv fn index_value(mut h: Heap, obj: Value, index: Value) -> Value {
         let unit = units[i]
         return unit_string(mut h, [unit])
     }
-    fetch(mut h, offset(obj, index.d.to_u64()), false)
+    fetch(mut h, at, false)
+}
+
+priv fn record_item(mut h: Heap, value: Value, key: Value, draft: bool) -> Value {
+    let name = display(h, key)
+    let n = read_size(mut h, value)
+    for i in 0..n {
+        if field_name(h.objects[value.ref_id].fields[i].key) == name {
+            return fetch(mut h, offset(value, i), draft)
+        }
+    }
+    Value {}
+}
+
+
+// JS iteration spreads Unicode scalars, while the pinned Solid For reads
+// array-like indices (UTF-16 code units). Preserve unmatched surrogates.
+priv fn text_items(mut h: Heap, v: Value, scalars: bool) -> Value {
+    if !(v.tag is .String) { return v }
+    let xs = allocate(mut h, .List)
+    let i = 0u64
+    let n = h.objects[v.ref_id].units.len()
+    while i < n {
+        let u = h.objects[v.ref_id].units[i]
+        let units: Vec<u16> = [u]
+        i += 1
+        if scalars && u >= 0xd800 && u <= 0xdbff && i < n {
+            let lo = h.objects[v.ref_id].units[i]
+            if lo >= 0xdc00 && lo <= 0xdfff { units.push(lo); i += 1 }
+        }
+        let part = unit_string(mut h, move units)
+        put(mut h, xs, 0, part)
+    }
+    xs
+}
+priv fn js_space(u: u16) -> bool {
+    (u >= 9 && u <= 13) || u == 32 || u == 160 || u == 0x1680 || (u >= 0x2000 && u <= 0x200a)
+        || u == 0x2028 || u == 0x2029 || u == 0x202f || u == 0x205f || u == 0x3000 || u == 0xfeff
+}
+priv fn trim_text(mut h: Heap, value: Value, left: bool, right: bool) -> Value {
+    let units = h.objects[value.ref_id].units
+    let lo = 0u64
+    let hi = units.len()
+    while left && lo < hi && js_space(units[lo]) { lo += 1 }
+    while right && hi > lo && js_space(units[hi - 1]) { hi -= 1 }
+    let part = units.view_of()[lo..hi].to_vec()
+    unit_string(mut h, move part)
+}
+priv fn case_kind(data: str, cp: u32) -> u32 {
+    let i = 0u64
+    while i < data.len {
+        let lo = data.decode_char(i)
+        if cp < lo.c { break }
+        i += lo.len
+        let hi = data.decode_char(i)
+        i += hi.len
+        let kind = data.decode_char(i)
+        if cp <= hi.c { return kind.c }
+        i += kind.len
+    }
+    0
+}
+priv fn next_cased(input: str, start: u64, properties: str) -> bool {
+    let i = start
+    while i < input.len {
+        let ch = input.decode_char(i)
+        let kind = case_kind(properties, ch.c)
+        if kind != 2 { return kind == 1 }
+        i += ch.len
+    }
+    false
+}
+priv fn change_case(mut h: Heap, value: Value, upper: bool) -> Value {
+    let input = display(h, value)
+    let data = case_data(upper)
+    let properties = case_properties()
+    let result: str = ""
+    let at = 0u64
+    let cased = false
+    while at < input.len {
+        let ch = input.decode_char(at)
+        at += ch.len
+        let mapped = false
+        if !upper && ch.c == 0x03a3 && cased && !next_cased(input, at, properties) {
+            result.push_char(std.text.Char(0x03c2u32))
+            mapped = true
+        }
+        let i = 0u64
+        while !mapped && i < data.len {
+            let key = data.decode_char(i)
+            if key.c > ch.c { break }
+            i += key.len
+            mapped = key.c == ch.c
+            while i < data.len {
+                let part = data.decode_char(i)
+                i += part.len
+                if part.c == 1 { break }
+                if mapped { result.push_char(part.c) }
+            }
+        }
+        if !mapped { result.push_char(ch.c) }
+        let kind = case_kind(properties, ch.c)
+        if kind != 2 { cased = kind == 1 }
+    }
+    string_value(mut h, result)
+}
+priv fn slice_end(value: Value) -> f64 {
+    if value.tag is .Missing { std.f64.INFINITY } else { numeric(value) }
+}
+priv fn clamp_index(n: f64, len: u64) -> u64 {
+    if !(n > 0.0) { 0 } else if n >= len.to_f64() { len } else { n.to_u64() }
+}
+priv fn text_search(h: Heap, value: Value, query: Value, start: f64, reverse: bool) -> i64 {
+    let text = h.objects[value.ref_id].units
+    let pattern = h.objects[query.ref_id].units
+    let i = clamp_index(start, text.len())
+    while i <= text.len() {
+        let j = 0u64
+        while j < pattern.len() && i + j < text.len() && pattern[j] == text[i + j] { j += 1 }
+        if j == pattern.len() { return i.to_i64() }
+        if reverse { if i == 0 { break }; i -= 1 } else { i += 1 }
+    }
+    -1
+}
+
+priv fn js_string(mut h: Heap, value: Value) -> Value {
+    if value.tag is .String { return value }
+    if value.tag is .List { return join_list(mut h, value, Value {}) }
+    let text = display(h, value)
+    string_value(mut h, text)
+}
+priv fn lexical_order(mut h: Heap, a: Value, b: Value) -> i64 {
+    let x = js_string(mut h, a)
+    let y = js_string(mut h, b)
+    compare_values(h, x, y)
+}
+
+priv fn text_edge(h: Heap, value: Value, query: Value, at: f64, end: bool) -> bool {
+    let pos = clamp_index(at, h.objects[value.ref_id].units.len())
+    let n = h.objects[query.ref_id].units.len()
+    if end && pos < n { return false }
+    let start = if end { pos - n } else { pos }
+    text_search(h, value, query, start.to_f64(), false) == start.to_i64()
+}
+priv fn substring(mut h: Heap, value: Value, a: f64, b: f64) -> Value {
+    let n = h.objects[value.ref_id].units.len()
+    let x = clamp_index(a, n)
+    let y = clamp_index(b, n)
+    slice_text(mut h, value, std.num.min(x, y).to_f64(), std.num.max(x, y).to_f64())
+}
+priv fn relative_item(mut h: Heap, items: Value, at: f64, char_at: bool) -> Value {
+    let len = length(mut h, items).d
+    let i = if at.is_nan() { 0.0 } else { std.f64.trunc(at) }
+    if i < 0.0 && !char_at { i += len }
+    let value = index_value(mut h, items, number(i))
+    if char_at && value.tag is .Missing { return string_value(mut h, "") }
+    value
+}
+priv fn list_position(mut h: Heap, xs: Value, needle: Value, start: f64, reverse: bool, includes: bool) -> Value {
+    let n = read_size(mut h, xs)
+    let at = if start.is_nan() { 0.0 } else { std.f64.trunc(start) }
+    if at < 0.0 { at += n.to_f64() }
+    if !reverse && at < 0.0 { at = 0.0 }
+    if reverse && at >= n.to_f64() { at = n.to_f64() - 1.0 }
+    while at >= 0.0 && at < n.to_f64() {
+        let v = fetch(mut h, offset(xs, at.to_u64()), false)
+        if includes && unchanged(h, v, needle) { return flag(true) }
+        if !includes && same(h, v, needle) { return number(at) }
+        at += if reverse { -1.0 } else { 1.0 }
+    }
+    if includes { flag(false) } else { number(-1.0) }
+}
+priv fn join_list(mut h: Heap, xs: Value, separator: Value) -> Value {
+    let sep = if separator.tag is .Missing { string_value(mut h, ",") } else { separator }
+    let units: Vec<u16> = []
+    let n = read_size(mut h, xs)
+    for i in 0..n {
+        if i != 0 { append_value(h, sep, false, mut units) }
+        let value = fetch(mut h, offset(xs, i), false)
+        if value.tag is .Missing | .Null { continue }
+        let item = js_string(mut h, value)
+        append_value(h, item, false, mut units)
+    }
+    unit_string(mut h, move units)
 }
 
 
@@ -796,6 +1580,8 @@ pub fn reconcile(mut tape: clots.Tape, range: clots.Hole, old: Vec<clots.Inst>, 
     }
 }
 
+priv fn case_data(upper: bool) -> str { if upper { "aA\u{1}bB\u{1}cC\u{1}dD\u{1}eE\u{1}fF\u{1}gG\u{1}hH\u{1}iI\u{1}jJ\u{1}kK\u{1}lL\u{1}mM\u{1}nN\u{1}oO\u{1}pP\u{1}qQ\u{1}rR\u{1}sS\u{1}tT\u{1}uU\u{1}vV\u{1}wW\u{1}xX\u{1}yY\u{1}zZ\u{1}µΜ\u{1}ßSS\u{1}àÀ\u{1}áÁ\u{1}âÂ\u{1}ãÃ\u{1}äÄ\u{1}åÅ\u{1}æÆ\u{1}çÇ\u{1}èÈ\u{1}éÉ\u{1}êÊ\u{1}ëË\u{1}ìÌ\u{1}íÍ\u{1}îÎ\u{1}ïÏ\u{1}ðÐ\u{1}ñÑ\u{1}òÒ\u{1}óÓ\u{1}ôÔ\u{1}õÕ\u{1}öÖ\u{1}øØ\u{1}ùÙ\u{1}úÚ\u{1}ûÛ\u{1}üÜ\u{1}ýÝ\u{1}þÞ\u{1}ÿŸ\u{1}āĀ\u{1}ăĂ\u{1}ąĄ\u{1}ćĆ\u{1}ĉĈ\u{1}ċĊ\u{1}čČ\u{1}ďĎ\u{1}đĐ\u{1}ēĒ\u{1}ĕĔ\u{1}ėĖ\u{1}ęĘ\u{1}ěĚ\u{1}ĝĜ\u{1}ğĞ\u{1}ġĠ\u{1}ģĢ\u{1}ĥĤ\u{1}ħĦ\u{1}ĩĨ\u{1}īĪ\u{1}ĭĬ\u{1}įĮ\u{1}ıI\u{1}ĳĲ\u{1}ĵĴ\u{1}ķĶ\u{1}ĺĹ\u{1}ļĻ\u{1}ľĽ\u{1}ŀĿ\u{1}łŁ\u{1}ńŃ\u{1}ņŅ\u{1}ňŇ\u{1}ŉʼN\u{1}ŋŊ\u{1}ōŌ\u{1}ŏŎ\u{1}őŐ\u{1}œŒ\u{1}ŕŔ\u{1}ŗŖ\u{1}řŘ\u{1}śŚ\u{1}ŝŜ\u{1}şŞ\u{1}šŠ\u{1}ţŢ\u{1}ťŤ\u{1}ŧŦ\u{1}ũŨ\u{1}ūŪ\u{1}ŭŬ\u{1}ůŮ\u{1}űŰ\u{1}ųŲ\u{1}ŵŴ\u{1}ŷŶ\u{1}źŹ\u{1}żŻ\u{1}žŽ\u{1}ſS\u{1}ƀɃ\u{1}ƃƂ\u{1}ƅƄ\u{1}ƈƇ\u{1}ƌƋ\u{1}ƒƑ\u{1}ƕǶ\u{1}ƙƘ\u{1}ƚȽ\u{1}ƛꟜ\u{1}ƞȠ\u{1}ơƠ\u{1}ƣƢ\u{1}ƥƤ\u{1}ƨƧ\u{1}ƭƬ\u{1}ưƯ\u{1}ƴƳ\u{1}ƶƵ\u{1}ƹƸ\u{1}ƽƼ\u{1}ƿǷ\u{1}ǅǄ\u{1}ǆǄ\u{1}ǈǇ\u{1}ǉǇ\u{1}ǋǊ\u{1}ǌǊ\u{1}ǎǍ\u{1}ǐǏ\u{1}ǒǑ\u{1}ǔǓ\u{1}ǖǕ\u{1}ǘǗ\u{1}ǚǙ\u{1}ǜǛ\u{1}ǝƎ\u{1}ǟǞ\u{1}ǡǠ\u{1}ǣǢ\u{1}ǥǤ\u{1}ǧǦ\u{1}ǩǨ\u{1}ǫǪ\u{1}ǭǬ\u{1}ǯǮ\u{1}ǰJ̌\u{1}ǲǱ\u{1}ǳǱ\u{1}ǵǴ\u{1}ǹǸ\u{1}ǻǺ\u{1}ǽǼ\u{1}ǿǾ\u{1}ȁȀ\u{1}ȃȂ\u{1}ȅȄ\u{1}ȇȆ\u{1}ȉȈ\u{1}ȋȊ\u{1}ȍȌ\u{1}ȏȎ\u{1}ȑȐ\u{1}ȓȒ\u{1}ȕȔ\u{1}ȗȖ\u{1}șȘ\u{1}țȚ\u{1}ȝȜ\u{1}ȟȞ\u{1}ȣȢ\u{1}ȥȤ\u{1}ȧȦ\u{1}ȩȨ\u{1}ȫȪ\u{1}ȭȬ\u{1}ȯȮ\u{1}ȱȰ\u{1}ȳȲ\u{1}ȼȻ\u{1}ȿⱾ\u{1}ɀⱿ\u{1}ɂɁ\u{1}ɇɆ\u{1}ɉɈ\u{1}ɋɊ\u{1}ɍɌ\u{1}ɏɎ\u{1}ɐⱯ\u{1}ɑⱭ\u{1}ɒⱰ\u{1}ɓƁ\u{1}ɔƆ\u{1}ɖƉ\u{1}ɗƊ\u{1}əƏ\u{1}ɛƐ\u{1}ɜꞫ\u{1}ɠƓ\u{1}ɡꞬ\u{1}ɣƔ\u{1}ɤꟋ\u{1}ɥꞍ\u{1}ɦꞪ\u{1}ɨƗ\u{1}ɩƖ\u{1}ɪꞮ\u{1}ɫⱢ\u{1}ɬꞭ\u{1}ɯƜ\u{1}ɱⱮ\u{1}ɲƝ\u{1}ɵƟ\u{1}ɽⱤ\u{1}ʀƦ\u{1}ʂꟅ\u{1}ʃƩ\u{1}ʇꞱ\u{1}ʈƮ\u{1}ʉɄ\u{1}ʊƱ\u{1}ʋƲ\u{1}ʌɅ\u{1}ʒƷ\u{1}ʝꞲ\u{1}ʞꞰ\u{1}ͅΙ\u{1}ͱͰ\u{1}ͳͲ\u{1}ͷͶ\u{1}ͻϽ\u{1}ͼϾ\u{1}ͽϿ\u{1}ΐΪ́\u{1}άΆ\u{1}έΈ\u{1}ήΉ\u{1}ίΊ\u{1}ΰΫ́\u{1}αΑ\u{1}βΒ\u{1}γΓ\u{1}δΔ\u{1}εΕ\u{1}ζΖ\u{1}ηΗ\u{1}θΘ\u{1}ιΙ\u{1}κΚ\u{1}λΛ\u{1}μΜ\u{1}νΝ\u{1}ξΞ\u{1}οΟ\u{1}πΠ\u{1}ρΡ\u{1}ςΣ\u{1}σΣ\u{1}τΤ\u{1}υΥ\u{1}φΦ\u{1}χΧ\u{1}ψΨ\u{1}ωΩ\u{1}ϊΪ\u{1}ϋΫ\u{1}όΌ\u{1}ύΎ\u{1}ώΏ\u{1}ϐΒ\u{1}ϑΘ\u{1}ϕΦ\u{1}ϖΠ\u{1}ϗϏ\u{1}ϙϘ\u{1}ϛϚ\u{1}ϝϜ\u{1}ϟϞ\u{1}ϡϠ\u{1}ϣϢ\u{1}ϥϤ\u{1}ϧϦ\u{1}ϩϨ\u{1}ϫϪ\u{1}ϭϬ\u{1}ϯϮ\u{1}ϰΚ\u{1}ϱΡ\u{1}ϲϹ\u{1}ϳͿ\u{1}ϵΕ\u{1}ϸϷ\u{1}ϻϺ\u{1}аА\u{1}бБ\u{1}вВ\u{1}гГ\u{1}дД\u{1}еЕ\u{1}жЖ\u{1}зЗ\u{1}иИ\u{1}йЙ\u{1}кК\u{1}лЛ\u{1}мМ\u{1}нН\u{1}оО\u{1}пП\u{1}рР\u{1}сС\u{1}тТ\u{1}уУ\u{1}фФ\u{1}хХ\u{1}цЦ\u{1}чЧ\u{1}шШ\u{1}щЩ\u{1}ъЪ\u{1}ыЫ\u{1}ьЬ\u{1}эЭ\u{1}юЮ\u{1}яЯ\u{1}ѐЀ\u{1}ёЁ\u{1}ђЂ\u{1}ѓЃ\u{1}єЄ\u{1}ѕЅ\u{1}іІ\u{1}їЇ\u{1}јЈ\u{1}љЉ\u{1}њЊ\u{1}ћЋ\u{1}ќЌ\u{1}ѝЍ\u{1}ўЎ\u{1}џЏ\u{1}ѡѠ\u{1}ѣѢ\u{1}ѥѤ\u{1}ѧѦ\u{1}ѩѨ\u{1}ѫѪ\u{1}ѭѬ\u{1}ѯѮ\u{1}ѱѰ\u{1}ѳѲ\u{1}ѵѴ\u{1}ѷѶ\u{1}ѹѸ\u{1}ѻѺ\u{1}ѽѼ\u{1}ѿѾ\u{1}ҁҀ\u{1}ҋҊ\u{1}ҍҌ\u{1}ҏҎ\u{1}ґҐ\u{1}ғҒ\u{1}ҕҔ\u{1}җҖ\u{1}ҙҘ\u{1}қҚ\u{1}ҝҜ\u{1}ҟҞ\u{1}ҡҠ\u{1}ңҢ\u{1}ҥҤ\u{1}ҧҦ\u{1}ҩҨ\u{1}ҫҪ\u{1}ҭҬ\u{1}үҮ\u{1}ұҰ\u{1}ҳҲ\u{1}ҵҴ\u{1}ҷҶ\u{1}ҹҸ\u{1}һҺ\u{1}ҽҼ\u{1}ҿҾ\u{1}ӂӁ\u{1}ӄӃ\u{1}ӆӅ\u{1}ӈӇ\u{1}ӊӉ\u{1}ӌӋ\u{1}ӎӍ\u{1}ӏӀ\u{1}ӑӐ\u{1}ӓӒ\u{1}ӕӔ\u{1}ӗӖ\u{1}әӘ\u{1}ӛӚ\u{1}ӝӜ\u{1}ӟӞ\u{1}ӡӠ\u{1}ӣӢ\u{1}ӥӤ\u{1}ӧӦ\u{1}өӨ\u{1}ӫӪ\u{1}ӭӬ\u{1}ӯӮ\u{1}ӱӰ\u{1}ӳӲ\u{1}ӵӴ\u{1}ӷӶ\u{1}ӹӸ\u{1}ӻӺ\u{1}ӽӼ\u{1}ӿӾ\u{1}ԁԀ\u{1}ԃԂ\u{1}ԅԄ\u{1}ԇԆ\u{1}ԉԈ\u{1}ԋԊ\u{1}ԍԌ\u{1}ԏԎ\u{1}ԑԐ\u{1}ԓԒ\u{1}ԕԔ\u{1}ԗԖ\u{1}ԙԘ\u{1}ԛԚ\u{1}ԝԜ\u{1}ԟԞ\u{1}ԡԠ\u{1}ԣԢ\u{1}ԥԤ\u{1}ԧԦ\u{1}ԩԨ\u{1}ԫԪ\u{1}ԭԬ\u{1}ԯԮ\u{1}աԱ\u{1}բԲ\u{1}գԳ\u{1}դԴ\u{1}եԵ\u{1}զԶ\u{1}էԷ\u{1}ըԸ\u{1}թԹ\u{1}ժԺ\u{1}իԻ\u{1}լԼ\u{1}խԽ\u{1}ծԾ\u{1}կԿ\u{1}հՀ\u{1}ձՁ\u{1}ղՂ\u{1}ճՃ\u{1}մՄ\u{1}յՅ\u{1}նՆ\u{1}շՇ\u{1}ոՈ\u{1}չՉ\u{1}պՊ\u{1}ջՋ\u{1}ռՌ\u{1}սՍ\u{1}վՎ\u{1}տՏ\u{1}րՐ\u{1}ցՑ\u{1}ւՒ\u{1}փՓ\u{1}քՔ\u{1}օՕ\u{1}ֆՖ\u{1}ևԵՒ\u{1}აᲐ\u{1}ბᲑ\u{1}გᲒ\u{1}დᲓ\u{1}ეᲔ\u{1}ვᲕ\u{1}ზᲖ\u{1}თᲗ\u{1}იᲘ\u{1}კᲙ\u{1}ლᲚ\u{1}მᲛ\u{1}ნᲜ\u{1}ოᲝ\u{1}პᲞ\u{1}ჟᲟ\u{1}რᲠ\u{1}სᲡ\u{1}ტᲢ\u{1}უᲣ\u{1}ფᲤ\u{1}ქᲥ\u{1}ღᲦ\u{1}ყᲧ\u{1}შᲨ\u{1}ჩᲩ\u{1}ცᲪ\u{1}ძᲫ\u{1}წᲬ\u{1}ჭᲭ\u{1}ხᲮ\u{1}ჯᲯ\u{1}ჰᲰ\u{1}ჱᲱ\u{1}ჲᲲ\u{1}ჳᲳ\u{1}ჴᲴ\u{1}ჵᲵ\u{1}ჶᲶ\u{1}ჷᲷ\u{1}ჸᲸ\u{1}ჹᲹ\u{1}ჺᲺ\u{1}ჽᲽ\u{1}ჾᲾ\u{1}ჿᲿ\u{1}ᏸᏰ\u{1}ᏹᏱ\u{1}ᏺᏲ\u{1}ᏻᏳ\u{1}ᏼᏴ\u{1}ᏽᏵ\u{1}ᲀВ\u{1}ᲁД\u{1}ᲂО\u{1}ᲃС\u{1}ᲄТ\u{1}ᲅТ\u{1}ᲆЪ\u{1}ᲇѢ\u{1}ᲈꙊ\u{1}ᲊᲉ\u{1}ᵹꝽ\u{1}ᵽⱣ\u{1}ᶎꟆ\u{1}ḁḀ\u{1}ḃḂ\u{1}ḅḄ\u{1}ḇḆ\u{1}ḉḈ\u{1}ḋḊ\u{1}ḍḌ\u{1}ḏḎ\u{1}ḑḐ\u{1}ḓḒ\u{1}ḕḔ\u{1}ḗḖ\u{1}ḙḘ\u{1}ḛḚ\u{1}ḝḜ\u{1}ḟḞ\u{1}ḡḠ\u{1}ḣḢ\u{1}ḥḤ\u{1}ḧḦ\u{1}ḩḨ\u{1}ḫḪ\u{1}ḭḬ\u{1}ḯḮ\u{1}ḱḰ\u{1}ḳḲ\u{1}ḵḴ\u{1}ḷḶ\u{1}ḹḸ\u{1}ḻḺ\u{1}ḽḼ\u{1}ḿḾ\u{1}ṁṀ\u{1}ṃṂ\u{1}ṅṄ\u{1}ṇṆ\u{1}ṉṈ\u{1}ṋṊ\u{1}ṍṌ\u{1}ṏṎ\u{1}ṑṐ\u{1}ṓṒ\u{1}ṕṔ\u{1}ṗṖ\u{1}ṙṘ\u{1}ṛṚ\u{1}ṝṜ\u{1}ṟṞ\u{1}ṡṠ\u{1}ṣṢ\u{1}ṥṤ\u{1}ṧṦ\u{1}ṩṨ\u{1}ṫṪ\u{1}ṭṬ\u{1}ṯṮ\u{1}ṱṰ\u{1}ṳṲ\u{1}ṵṴ\u{1}ṷṶ\u{1}ṹṸ\u{1}ṻṺ\u{1}ṽṼ\u{1}ṿṾ\u{1}ẁẀ\u{1}ẃẂ\u{1}ẅẄ\u{1}ẇẆ\u{1}ẉẈ\u{1}ẋẊ\u{1}ẍẌ\u{1}ẏẎ\u{1}ẑẐ\u{1}ẓẒ\u{1}ẕẔ\u{1}ẖH̱\u{1}ẗT̈\u{1}ẘW̊\u{1}ẙY̊\u{1}ẚAʾ\u{1}ẛṠ\u{1}ạẠ\u{1}ảẢ\u{1}ấẤ\u{1}ầẦ\u{1}ẩẨ\u{1}ẫẪ\u{1}ậẬ\u{1}ắẮ\u{1}ằẰ\u{1}ẳẲ\u{1}ẵẴ\u{1}ặẶ\u{1}ẹẸ\u{1}ẻẺ\u{1}ẽẼ\u{1}ếẾ\u{1}ềỀ\u{1}ểỂ\u{1}ễỄ\u{1}ệỆ\u{1}ỉỈ\u{1}ịỊ\u{1}ọỌ\u{1}ỏỎ\u{1}ốỐ\u{1}ồỒ\u{1}ổỔ\u{1}ỗỖ\u{1}ộỘ\u{1}ớỚ\u{1}ờỜ\u{1}ởỞ\u{1}ỡỠ\u{1}ợỢ\u{1}ụỤ\u{1}ủỦ\u{1}ứỨ\u{1}ừỪ\u{1}ửỬ\u{1}ữỮ\u{1}ựỰ\u{1}ỳỲ\u{1}ỵỴ\u{1}ỷỶ\u{1}ỹỸ\u{1}ỻỺ\u{1}ỽỼ\u{1}ỿỾ\u{1}ἀἈ\u{1}ἁἉ\u{1}ἂἊ\u{1}ἃἋ\u{1}ἄἌ\u{1}ἅἍ\u{1}ἆἎ\u{1}ἇἏ\u{1}ἐἘ\u{1}ἑἙ\u{1}ἒἚ\u{1}ἓἛ\u{1}ἔἜ\u{1}ἕἝ\u{1}ἠἨ\u{1}ἡἩ\u{1}ἢἪ\u{1}ἣἫ\u{1}ἤἬ\u{1}ἥἭ\u{1}ἦἮ\u{1}ἧἯ\u{1}ἰἸ\u{1}ἱἹ\u{1}ἲἺ\u{1}ἳἻ\u{1}ἴἼ\u{1}ἵἽ\u{1}ἶἾ\u{1}ἷἿ\u{1}ὀὈ\u{1}ὁὉ\u{1}ὂὊ\u{1}ὃὋ\u{1}ὄὌ\u{1}ὅὍ\u{1}ὐΥ̓\u{1}ὑὙ\u{1}ὒΥ̓̀\u{1}ὓὛ\u{1}ὔΥ̓́\u{1}ὕὝ\u{1}ὖΥ̓͂\u{1}ὗὟ\u{1}ὠὨ\u{1}ὡὩ\u{1}ὢὪ\u{1}ὣὫ\u{1}ὤὬ\u{1}ὥὭ\u{1}ὦὮ\u{1}ὧὯ\u{1}ὰᾺ\u{1}άΆ\u{1}ὲῈ\u{1}έΈ\u{1}ὴῊ\u{1}ήΉ\u{1}ὶῚ\u{1}ίΊ\u{1}ὸῸ\u{1}όΌ\u{1}ὺῪ\u{1}ύΎ\u{1}ὼῺ\u{1}ώΏ\u{1}ᾀἈΙ\u{1}ᾁἉΙ\u{1}ᾂἊΙ\u{1}ᾃἋΙ\u{1}ᾄἌΙ\u{1}ᾅἍΙ\u{1}ᾆἎΙ\u{1}ᾇἏΙ\u{1}ᾈἈΙ\u{1}ᾉἉΙ\u{1}ᾊἊΙ\u{1}ᾋἋΙ\u{1}ᾌἌΙ\u{1}ᾍἍΙ\u{1}ᾎἎΙ\u{1}ᾏἏΙ\u{1}ᾐἨΙ\u{1}ᾑἩΙ\u{1}ᾒἪΙ\u{1}ᾓἫΙ\u{1}ᾔἬΙ\u{1}ᾕἭΙ\u{1}ᾖἮΙ\u{1}ᾗἯΙ\u{1}ᾘἨΙ\u{1}ᾙἩΙ\u{1}ᾚἪΙ\u{1}ᾛἫΙ\u{1}ᾜἬΙ\u{1}ᾝἭΙ\u{1}ᾞἮΙ\u{1}ᾟἯΙ\u{1}ᾠὨΙ\u{1}ᾡὩΙ\u{1}ᾢὪΙ\u{1}ᾣὫΙ\u{1}ᾤὬΙ\u{1}ᾥὭΙ\u{1}ᾦὮΙ\u{1}ᾧὯΙ\u{1}ᾨὨΙ\u{1}ᾩὩΙ\u{1}ᾪὪΙ\u{1}ᾫὫΙ\u{1}ᾬὬΙ\u{1}ᾭὭΙ\u{1}ᾮὮΙ\u{1}ᾯὯΙ\u{1}ᾰᾸ\u{1}ᾱᾹ\u{1}ᾲᾺΙ\u{1}ᾳΑΙ\u{1}ᾴΆΙ\u{1}ᾶΑ͂\u{1}ᾷΑ͂Ι\u{1}ᾼΑΙ\u{1}ιΙ\u{1}ῂῊΙ\u{1}ῃΗΙ\u{1}ῄΉΙ\u{1}ῆΗ͂\u{1}ῇΗ͂Ι\u{1}ῌΗΙ\u{1}ῐῘ\u{1}ῑῙ\u{1}ῒΪ̀\u{1}ΐΪ́\u{1}ῖΙ͂\u{1}ῗΪ͂\u{1}ῠῨ\u{1}ῡῩ\u{1}ῢΫ̀\u{1}ΰΫ́\u{1}ῤΡ̓\u{1}ῥῬ\u{1}ῦΥ͂\u{1}ῧΫ͂\u{1}ῲῺΙ\u{1}ῳΩΙ\u{1}ῴΏΙ\u{1}ῶΩ͂\u{1}ῷΩ͂Ι\u{1}ῼΩΙ\u{1}ⅎℲ\u{1}ⅰⅠ\u{1}ⅱⅡ\u{1}ⅲⅢ\u{1}ⅳⅣ\u{1}ⅴⅤ\u{1}ⅵⅥ\u{1}ⅶⅦ\u{1}ⅷⅧ\u{1}ⅸⅨ\u{1}ⅹⅩ\u{1}ⅺⅪ\u{1}ⅻⅫ\u{1}ⅼⅬ\u{1}ⅽⅭ\u{1}ⅾⅮ\u{1}ⅿⅯ\u{1}ↄↃ\u{1}ⓐⒶ\u{1}ⓑⒷ\u{1}ⓒⒸ\u{1}ⓓⒹ\u{1}ⓔⒺ\u{1}ⓕⒻ\u{1}ⓖⒼ\u{1}ⓗⒽ\u{1}ⓘⒾ\u{1}ⓙⒿ\u{1}ⓚⓀ\u{1}ⓛⓁ\u{1}ⓜⓂ\u{1}ⓝⓃ\u{1}ⓞⓄ\u{1}ⓟⓅ\u{1}ⓠⓆ\u{1}ⓡⓇ\u{1}ⓢⓈ\u{1}ⓣⓉ\u{1}ⓤⓊ\u{1}ⓥⓋ\u{1}ⓦⓌ\u{1}ⓧⓍ\u{1}ⓨⓎ\u{1}ⓩⓏ\u{1}ⰰⰀ\u{1}ⰱⰁ\u{1}ⰲⰂ\u{1}ⰳⰃ\u{1}ⰴⰄ\u{1}ⰵⰅ\u{1}ⰶⰆ\u{1}ⰷⰇ\u{1}ⰸⰈ\u{1}ⰹⰉ\u{1}ⰺⰊ\u{1}ⰻⰋ\u{1}ⰼⰌ\u{1}ⰽⰍ\u{1}ⰾⰎ\u{1}ⰿⰏ\u{1}ⱀⰐ\u{1}ⱁⰑ\u{1}ⱂⰒ\u{1}ⱃⰓ\u{1}ⱄⰔ\u{1}ⱅⰕ\u{1}ⱆⰖ\u{1}ⱇⰗ\u{1}ⱈⰘ\u{1}ⱉⰙ\u{1}ⱊⰚ\u{1}ⱋⰛ\u{1}ⱌⰜ\u{1}ⱍⰝ\u{1}ⱎⰞ\u{1}ⱏⰟ\u{1}ⱐⰠ\u{1}ⱑⰡ\u{1}ⱒⰢ\u{1}ⱓⰣ\u{1}ⱔⰤ\u{1}ⱕⰥ\u{1}ⱖⰦ\u{1}ⱗⰧ\u{1}ⱘⰨ\u{1}ⱙⰩ\u{1}ⱚⰪ\u{1}ⱛⰫ\u{1}ⱜⰬ\u{1}ⱝⰭ\u{1}ⱞⰮ\u{1}ⱟⰯ\u{1}ⱡⱠ\u{1}ⱥȺ\u{1}ⱦȾ\u{1}ⱨⱧ\u{1}ⱪⱩ\u{1}ⱬⱫ\u{1}ⱳⱲ\u{1}ⱶⱵ\u{1}ⲁⲀ\u{1}ⲃⲂ\u{1}ⲅⲄ\u{1}ⲇⲆ\u{1}ⲉⲈ\u{1}ⲋⲊ\u{1}ⲍⲌ\u{1}ⲏⲎ\u{1}ⲑⲐ\u{1}ⲓⲒ\u{1}ⲕⲔ\u{1}ⲗⲖ\u{1}ⲙⲘ\u{1}ⲛⲚ\u{1}ⲝⲜ\u{1}ⲟⲞ\u{1}ⲡⲠ\u{1}ⲣⲢ\u{1}ⲥⲤ\u{1}ⲧⲦ\u{1}ⲩⲨ\u{1}ⲫⲪ\u{1}ⲭⲬ\u{1}ⲯⲮ\u{1}ⲱⲰ\u{1}ⲳⲲ\u{1}ⲵⲴ\u{1}ⲷⲶ\u{1}ⲹⲸ\u{1}ⲻⲺ\u{1}ⲽⲼ\u{1}ⲿⲾ\u{1}ⳁⳀ\u{1}ⳃⳂ\u{1}ⳅⳄ\u{1}ⳇⳆ\u{1}ⳉⳈ\u{1}ⳋⳊ\u{1}ⳍⳌ\u{1}ⳏⳎ\u{1}ⳑⳐ\u{1}ⳓⳒ\u{1}ⳕⳔ\u{1}ⳗⳖ\u{1}ⳙⳘ\u{1}ⳛⳚ\u{1}ⳝⳜ\u{1}ⳟⳞ\u{1}ⳡⳠ\u{1}ⳣⳢ\u{1}ⳬⳫ\u{1}ⳮⳭ\u{1}ⳳⳲ\u{1}ⴀႠ\u{1}ⴁႡ\u{1}ⴂႢ\u{1}ⴃႣ\u{1}ⴄႤ\u{1}ⴅႥ\u{1}ⴆႦ\u{1}ⴇႧ\u{1}ⴈႨ\u{1}ⴉႩ\u{1}ⴊႪ\u{1}ⴋႫ\u{1}ⴌႬ\u{1}ⴍႭ\u{1}ⴎႮ\u{1}ⴏႯ\u{1}ⴐႰ\u{1}ⴑႱ\u{1}ⴒႲ\u{1}ⴓႳ\u{1}ⴔႴ\u{1}ⴕႵ\u{1}ⴖႶ\u{1}ⴗႷ\u{1}ⴘႸ\u{1}ⴙႹ\u{1}ⴚႺ\u{1}ⴛႻ\u{1}ⴜႼ\u{1}ⴝႽ\u{1}ⴞႾ\u{1}ⴟႿ\u{1}ⴠჀ\u{1}ⴡჁ\u{1}ⴢჂ\u{1}ⴣჃ\u{1}ⴤჄ\u{1}ⴥჅ\u{1}ⴧჇ\u{1}ⴭჍ\u{1}ꙁꙀ\u{1}ꙃꙂ\u{1}ꙅꙄ\u{1}ꙇꙆ\u{1}ꙉꙈ\u{1}ꙋꙊ\u{1}ꙍꙌ\u{1}ꙏꙎ\u{1}ꙑꙐ\u{1}ꙓꙒ\u{1}ꙕꙔ\u{1}ꙗꙖ\u{1}ꙙꙘ\u{1}ꙛꙚ\u{1}ꙝꙜ\u{1}ꙟꙞ\u{1}ꙡꙠ\u{1}ꙣꙢ\u{1}ꙥꙤ\u{1}ꙧꙦ\u{1}ꙩꙨ\u{1}ꙫꙪ\u{1}ꙭꙬ\u{1}ꚁꚀ\u{1}ꚃꚂ\u{1}ꚅꚄ\u{1}ꚇꚆ\u{1}ꚉꚈ\u{1}ꚋꚊ\u{1}ꚍꚌ\u{1}ꚏꚎ\u{1}ꚑꚐ\u{1}ꚓꚒ\u{1}ꚕꚔ\u{1}ꚗꚖ\u{1}ꚙꚘ\u{1}ꚛꚚ\u{1}ꜣꜢ\u{1}ꜥꜤ\u{1}ꜧꜦ\u{1}ꜩꜨ\u{1}ꜫꜪ\u{1}ꜭꜬ\u{1}ꜯꜮ\u{1}ꜳꜲ\u{1}ꜵꜴ\u{1}ꜷꜶ\u{1}ꜹꜸ\u{1}ꜻꜺ\u{1}ꜽꜼ\u{1}ꜿꜾ\u{1}ꝁꝀ\u{1}ꝃꝂ\u{1}ꝅꝄ\u{1}ꝇꝆ\u{1}ꝉꝈ\u{1}ꝋꝊ\u{1}ꝍꝌ\u{1}ꝏꝎ\u{1}ꝑꝐ\u{1}ꝓꝒ\u{1}ꝕꝔ\u{1}ꝗꝖ\u{1}ꝙꝘ\u{1}ꝛꝚ\u{1}ꝝꝜ\u{1}ꝟꝞ\u{1}ꝡꝠ\u{1}ꝣꝢ\u{1}ꝥꝤ\u{1}ꝧꝦ\u{1}ꝩꝨ\u{1}ꝫꝪ\u{1}ꝭꝬ\u{1}ꝯꝮ\u{1}ꝺꝹ\u{1}ꝼꝻ\u{1}ꝿꝾ\u{1}ꞁꞀ\u{1}ꞃꞂ\u{1}ꞅꞄ\u{1}ꞇꞆ\u{1}ꞌꞋ\u{1}ꞑꞐ\u{1}ꞓꞒ\u{1}ꞔꟄ\u{1}ꞗꞖ\u{1}ꞙꞘ\u{1}ꞛꞚ\u{1}ꞝꞜ\u{1}ꞟꞞ\u{1}ꞡꞠ\u{1}ꞣꞢ\u{1}ꞥꞤ\u{1}ꞧꞦ\u{1}ꞩꞨ\u{1}ꞵꞴ\u{1}ꞷꞶ\u{1}ꞹꞸ\u{1}ꞻꞺ\u{1}ꞽꞼ\u{1}ꞿꞾ\u{1}ꟁꟀ\u{1}ꟃꟂ\u{1}ꟈꟇ\u{1}ꟊꟉ\u{1}ꟍꟌ\u{1}꟏꟎\u{1}ꟑꟐ\u{1}ꟓ꟒\u{1}ꟕ꟔\u{1}ꟗꟖ\u{1}ꟙꟘ\u{1}ꟛꟚ\u{1}ꟶꟵ\u{1}ꭓꞳ\u{1}ꭰᎠ\u{1}ꭱᎡ\u{1}ꭲᎢ\u{1}ꭳᎣ\u{1}ꭴᎤ\u{1}ꭵᎥ\u{1}ꭶᎦ\u{1}ꭷᎧ\u{1}ꭸᎨ\u{1}ꭹᎩ\u{1}ꭺᎪ\u{1}ꭻᎫ\u{1}ꭼᎬ\u{1}ꭽᎭ\u{1}ꭾᎮ\u{1}ꭿᎯ\u{1}ꮀᎰ\u{1}ꮁᎱ\u{1}ꮂᎲ\u{1}ꮃᎳ\u{1}ꮄᎴ\u{1}ꮅᎵ\u{1}ꮆᎶ\u{1}ꮇᎷ\u{1}ꮈᎸ\u{1}ꮉᎹ\u{1}ꮊᎺ\u{1}ꮋᎻ\u{1}ꮌᎼ\u{1}ꮍᎽ\u{1}ꮎᎾ\u{1}ꮏᎿ\u{1}ꮐᏀ\u{1}ꮑᏁ\u{1}ꮒᏂ\u{1}ꮓᏃ\u{1}ꮔᏄ\u{1}ꮕᏅ\u{1}ꮖᏆ\u{1}ꮗᏇ\u{1}ꮘᏈ\u{1}ꮙᏉ\u{1}ꮚᏊ\u{1}ꮛᏋ\u{1}ꮜᏌ\u{1}ꮝᏍ\u{1}ꮞᏎ\u{1}ꮟᏏ\u{1}ꮠᏐ\u{1}ꮡᏑ\u{1}ꮢᏒ\u{1}ꮣᏓ\u{1}ꮤᏔ\u{1}ꮥᏕ\u{1}ꮦᏖ\u{1}ꮧᏗ\u{1}ꮨᏘ\u{1}ꮩᏙ\u{1}ꮪᏚ\u{1}ꮫᏛ\u{1}ꮬᏜ\u{1}ꮭᏝ\u{1}ꮮᏞ\u{1}ꮯᏟ\u{1}ꮰᏠ\u{1}ꮱᏡ\u{1}ꮲᏢ\u{1}ꮳᏣ\u{1}ꮴᏤ\u{1}ꮵᏥ\u{1}ꮶᏦ\u{1}ꮷᏧ\u{1}ꮸᏨ\u{1}ꮹᏩ\u{1}ꮺᏪ\u{1}ꮻᏫ\u{1}ꮼᏬ\u{1}ꮽᏭ\u{1}ꮾᏮ\u{1}ꮿᏯ\u{1}ﬀFF\u{1}ﬁFI\u{1}ﬂFL\u{1}ﬃFFI\u{1}ﬄFFL\u{1}ﬅST\u{1}ﬆST\u{1}ﬓՄՆ\u{1}ﬔՄԵ\u{1}ﬕՄԻ\u{1}ﬖՎՆ\u{1}ﬗՄԽ\u{1}ａＡ\u{1}ｂＢ\u{1}ｃＣ\u{1}ｄＤ\u{1}ｅＥ\u{1}ｆＦ\u{1}ｇＧ\u{1}ｈＨ\u{1}ｉＩ\u{1}ｊＪ\u{1}ｋＫ\u{1}ｌＬ\u{1}ｍＭ\u{1}ｎＮ\u{1}ｏＯ\u{1}ｐＰ\u{1}ｑＱ\u{1}ｒＲ\u{1}ｓＳ\u{1}ｔＴ\u{1}ｕＵ\u{1}ｖＶ\u{1}ｗＷ\u{1}ｘＸ\u{1}ｙＹ\u{1}ｚＺ\u{1}𐐨𐐀\u{1}𐐩𐐁\u{1}𐐪𐐂\u{1}𐐫𐐃\u{1}𐐬𐐄\u{1}𐐭𐐅\u{1}𐐮𐐆\u{1}𐐯𐐇\u{1}𐐰𐐈\u{1}𐐱𐐉\u{1}𐐲𐐊\u{1}𐐳𐐋\u{1}𐐴𐐌\u{1}𐐵𐐍\u{1}𐐶𐐎\u{1}𐐷𐐏\u{1}𐐸𐐐\u{1}𐐹𐐑\u{1}𐐺𐐒\u{1}𐐻𐐓\u{1}𐐼𐐔\u{1}𐐽𐐕\u{1}𐐾𐐖\u{1}𐐿𐐗\u{1}𐑀𐐘\u{1}𐑁𐐙\u{1}𐑂𐐚\u{1}𐑃𐐛\u{1}𐑄𐐜\u{1}𐑅𐐝\u{1}𐑆𐐞\u{1}𐑇𐐟\u{1}𐑈𐐠\u{1}𐑉𐐡\u{1}𐑊𐐢\u{1}𐑋𐐣\u{1}𐑌𐐤\u{1}𐑍𐐥\u{1}𐑎𐐦\u{1}𐑏𐐧\u{1}𐓘𐒰\u{1}𐓙𐒱\u{1}𐓚𐒲\u{1}𐓛𐒳\u{1}𐓜𐒴\u{1}𐓝𐒵\u{1}𐓞𐒶\u{1}𐓟𐒷\u{1}𐓠𐒸\u{1}𐓡𐒹\u{1}𐓢𐒺\u{1}𐓣𐒻\u{1}𐓤𐒼\u{1}𐓥𐒽\u{1}𐓦𐒾\u{1}𐓧𐒿\u{1}𐓨𐓀\u{1}𐓩𐓁\u{1}𐓪𐓂\u{1}𐓫𐓃\u{1}𐓬𐓄\u{1}𐓭𐓅\u{1}𐓮𐓆\u{1}𐓯𐓇\u{1}𐓰𐓈\u{1}𐓱𐓉\u{1}𐓲𐓊\u{1}𐓳𐓋\u{1}𐓴𐓌\u{1}𐓵𐓍\u{1}𐓶𐓎\u{1}𐓷𐓏\u{1}𐓸𐓐\u{1}𐓹𐓑\u{1}𐓺𐓒\u{1}𐓻𐓓\u{1}𐖗𐕰\u{1}𐖘𐕱\u{1}𐖙𐕲\u{1}𐖚𐕳\u{1}𐖛𐕴\u{1}𐖜𐕵\u{1}𐖝𐕶\u{1}𐖞𐕷\u{1}𐖟𐕸\u{1}𐖠𐕹\u{1}𐖡𐕺\u{1}𐖣𐕼\u{1}𐖤𐕽\u{1}𐖥𐕾\u{1}𐖦𐕿\u{1}𐖧𐖀\u{1}𐖨𐖁\u{1}𐖩𐖂\u{1}𐖪𐖃\u{1}𐖫𐖄\u{1}𐖬𐖅\u{1}𐖭𐖆\u{1}𐖮𐖇\u{1}𐖯𐖈\u{1}𐖰𐖉\u{1}𐖱𐖊\u{1}𐖳𐖌\u{1}𐖴𐖍\u{1}𐖵𐖎\u{1}𐖶𐖏\u{1}𐖷𐖐\u{1}𐖸𐖑\u{1}𐖹𐖒\u{1}𐖻𐖔\u{1}𐖼𐖕\u{1}𐳀𐲀\u{1}𐳁𐲁\u{1}𐳂𐲂\u{1}𐳃𐲃\u{1}𐳄𐲄\u{1}𐳅𐲅\u{1}𐳆𐲆\u{1}𐳇𐲇\u{1}𐳈𐲈\u{1}𐳉𐲉\u{1}𐳊𐲊\u{1}𐳋𐲋\u{1}𐳌𐲌\u{1}𐳍𐲍\u{1}𐳎𐲎\u{1}𐳏𐲏\u{1}𐳐𐲐\u{1}𐳑𐲑\u{1}𐳒𐲒\u{1}𐳓𐲓\u{1}𐳔𐲔\u{1}𐳕𐲕\u{1}𐳖𐲖\u{1}𐳗𐲗\u{1}𐳘𐲘\u{1}𐳙𐲙\u{1}𐳚𐲚\u{1}𐳛𐲛\u{1}𐳜𐲜\u{1}𐳝𐲝\u{1}𐳞𐲞\u{1}𐳟𐲟\u{1}𐳠𐲠\u{1}𐳡𐲡\u{1}𐳢𐲢\u{1}𐳣𐲣\u{1}𐳤𐲤\u{1}𐳥𐲥\u{1}𐳦𐲦\u{1}𐳧𐲧\u{1}𐳨𐲨\u{1}𐳩𐲩\u{1}𐳪𐲪\u{1}𐳫𐲫\u{1}𐳬𐲬\u{1}𐳭𐲭\u{1}𐳮𐲮\u{1}𐳯𐲯\u{1}𐳰𐲰\u{1}𐳱𐲱\u{1}𐳲𐲲\u{1}𐵰𐵐\u{1}𐵱𐵑\u{1}𐵲𐵒\u{1}𐵳𐵓\u{1}𐵴𐵔\u{1}𐵵𐵕\u{1}𐵶𐵖\u{1}𐵷𐵗\u{1}𐵸𐵘\u{1}𐵹𐵙\u{1}𐵺𐵚\u{1}𐵻𐵛\u{1}𐵼𐵜\u{1}𐵽𐵝\u{1}𐵾𐵞\u{1}𐵿𐵟\u{1}𐶀𐵠\u{1}𐶁𐵡\u{1}𐶂𐵢\u{1}𐶃𐵣\u{1}𐶄𐵤\u{1}𐶅𐵥\u{1}𑣀𑢠\u{1}𑣁𑢡\u{1}𑣂𑢢\u{1}𑣃𑢣\u{1}𑣄𑢤\u{1}𑣅𑢥\u{1}𑣆𑢦\u{1}𑣇𑢧\u{1}𑣈𑢨\u{1}𑣉𑢩\u{1}𑣊𑢪\u{1}𑣋𑢫\u{1}𑣌𑢬\u{1}𑣍𑢭\u{1}𑣎𑢮\u{1}𑣏𑢯\u{1}𑣐𑢰\u{1}𑣑𑢱\u{1}𑣒𑢲\u{1}𑣓𑢳\u{1}𑣔𑢴\u{1}𑣕𑢵\u{1}𑣖𑢶\u{1}𑣗𑢷\u{1}𑣘𑢸\u{1}𑣙𑢹\u{1}𑣚𑢺\u{1}𑣛𑢻\u{1}𑣜𑢼\u{1}𑣝𑢽\u{1}𑣞𑢾\u{1}𑣟𑢿\u{1}𖹠𖹀\u{1}𖹡𖹁\u{1}𖹢𖹂\u{1}𖹣𖹃\u{1}𖹤𖹄\u{1}𖹥𖹅\u{1}𖹦𖹆\u{1}𖹧𖹇\u{1}𖹨𖹈\u{1}𖹩𖹉\u{1}𖹪𖹊\u{1}𖹫𖹋\u{1}𖹬𖹌\u{1}𖹭𖹍\u{1}𖹮𖹎\u{1}𖹯𖹏\u{1}𖹰𖹐\u{1}𖹱𖹑\u{1}𖹲𖹒\u{1}𖹳𖹓\u{1}𖹴𖹔\u{1}𖹵𖹕\u{1}𖹶𖹖\u{1}𖹷𖹗\u{1}𖹸𖹘\u{1}𖹹𖹙\u{1}𖹺𖹚\u{1}𖹻𖹛\u{1}𖹼𖹜\u{1}𖹽𖹝\u{1}𖹾𖹞\u{1}𖹿𖹟\u{1}𖺻𖺠\u{1}𖺼𖺡\u{1}𖺽𖺢\u{1}𖺾𖺣\u{1}𖺿𖺤\u{1}𖻀𖺥\u{1}𖻁𖺦\u{1}𖻂𖺧\u{1}𖻃𖺨\u{1}𖻄𖺩\u{1}𖻅𖺪\u{1}𖻆𖺫\u{1}𖻇𖺬\u{1}𖻈𖺭\u{1}𖻉𖺮\u{1}𖻊𖺯\u{1}𖻋𖺰\u{1}𖻌𖺱\u{1}𖻍𖺲\u{1}𖻎𖺳\u{1}𖻏𖺴\u{1}𖻐𖺵\u{1}𖻑𖺶\u{1}𖻒𖺷\u{1}𖻓𖺸\u{1}𞤢𞤀\u{1}𞤣𞤁\u{1}𞤤𞤂\u{1}𞤥𞤃\u{1}𞤦𞤄\u{1}𞤧𞤅\u{1}𞤨𞤆\u{1}𞤩𞤇\u{1}𞤪𞤈\u{1}𞤫𞤉\u{1}𞤬𞤊\u{1}𞤭𞤋\u{1}𞤮𞤌\u{1}𞤯𞤍\u{1}𞤰𞤎\u{1}𞤱𞤏\u{1}𞤲𞤐\u{1}𞤳𞤑\u{1}𞤴𞤒\u{1}𞤵𞤓\u{1}𞤶𞤔\u{1}𞤷𞤕\u{1}𞤸𞤖\u{1}𞤹𞤗\u{1}𞤺𞤘\u{1}𞤻𞤙\u{1}𞤼𞤚\u{1}𞤽𞤛\u{1}𞤾𞤜\u{1}𞤿𞤝\u{1}𞥀𞤞\u{1}𞥁𞤟\u{1}𞥂𞤠\u{1}𞥃𞤡\u{1}" } else { "Aa\u{1}Bb\u{1}Cc\u{1}Dd\u{1}Ee\u{1}Ff\u{1}Gg\u{1}Hh\u{1}Ii\u{1}Jj\u{1}Kk\u{1}Ll\u{1}Mm\u{1}Nn\u{1}Oo\u{1}Pp\u{1}Qq\u{1}Rr\u{1}Ss\u{1}Tt\u{1}Uu\u{1}Vv\u{1}Ww\u{1}Xx\u{1}Yy\u{1}Zz\u{1}Àà\u{1}Áá\u{1}Ââ\u{1}Ãã\u{1}Ää\u{1}Åå\u{1}Ææ\u{1}Çç\u{1}Èè\u{1}Éé\u{1}Êê\u{1}Ëë\u{1}Ìì\u{1}Íí\u{1}Îî\u{1}Ïï\u{1}Ðð\u{1}Ññ\u{1}Òò\u{1}Óó\u{1}Ôô\u{1}Õõ\u{1}Öö\u{1}Øø\u{1}Ùù\u{1}Úú\u{1}Ûû\u{1}Üü\u{1}Ýý\u{1}Þþ\u{1}Āā\u{1}Ăă\u{1}Ąą\u{1}Ćć\u{1}Ĉĉ\u{1}Ċċ\u{1}Čč\u{1}Ďď\u{1}Đđ\u{1}Ēē\u{1}Ĕĕ\u{1}Ėė\u{1}Ęę\u{1}Ěě\u{1}Ĝĝ\u{1}Ğğ\u{1}Ġġ\u{1}Ģģ\u{1}Ĥĥ\u{1}Ħħ\u{1}Ĩĩ\u{1}Īī\u{1}Ĭĭ\u{1}Įį\u{1}İi̇\u{1}Ĳĳ\u{1}Ĵĵ\u{1}Ķķ\u{1}Ĺĺ\u{1}Ļļ\u{1}Ľľ\u{1}Ŀŀ\u{1}Łł\u{1}Ńń\u{1}Ņņ\u{1}Ňň\u{1}Ŋŋ\u{1}Ōō\u{1}Ŏŏ\u{1}Őő\u{1}Œœ\u{1}Ŕŕ\u{1}Ŗŗ\u{1}Řř\u{1}Śś\u{1}Ŝŝ\u{1}Şş\u{1}Šš\u{1}Ţţ\u{1}Ťť\u{1}Ŧŧ\u{1}Ũũ\u{1}Ūū\u{1}Ŭŭ\u{1}Ůů\u{1}Űű\u{1}Ųų\u{1}Ŵŵ\u{1}Ŷŷ\u{1}Ÿÿ\u{1}Źź\u{1}Żż\u{1}Žž\u{1}Ɓɓ\u{1}Ƃƃ\u{1}Ƅƅ\u{1}Ɔɔ\u{1}Ƈƈ\u{1}Ɖɖ\u{1}Ɗɗ\u{1}Ƌƌ\u{1}Ǝǝ\u{1}Əə\u{1}Ɛɛ\u{1}Ƒƒ\u{1}Ɠɠ\u{1}Ɣɣ\u{1}Ɩɩ\u{1}Ɨɨ\u{1}Ƙƙ\u{1}Ɯɯ\u{1}Ɲɲ\u{1}Ɵɵ\u{1}Ơơ\u{1}Ƣƣ\u{1}Ƥƥ\u{1}Ʀʀ\u{1}Ƨƨ\u{1}Ʃʃ\u{1}Ƭƭ\u{1}Ʈʈ\u{1}Ưư\u{1}Ʊʊ\u{1}Ʋʋ\u{1}Ƴƴ\u{1}Ƶƶ\u{1}Ʒʒ\u{1}Ƹƹ\u{1}Ƽƽ\u{1}Ǆǆ\u{1}ǅǆ\u{1}Ǉǉ\u{1}ǈǉ\u{1}Ǌǌ\u{1}ǋǌ\u{1}Ǎǎ\u{1}Ǐǐ\u{1}Ǒǒ\u{1}Ǔǔ\u{1}Ǖǖ\u{1}Ǘǘ\u{1}Ǚǚ\u{1}Ǜǜ\u{1}Ǟǟ\u{1}Ǡǡ\u{1}Ǣǣ\u{1}Ǥǥ\u{1}Ǧǧ\u{1}Ǩǩ\u{1}Ǫǫ\u{1}Ǭǭ\u{1}Ǯǯ\u{1}Ǳǳ\u{1}ǲǳ\u{1}Ǵǵ\u{1}Ƕƕ\u{1}Ƿƿ\u{1}Ǹǹ\u{1}Ǻǻ\u{1}Ǽǽ\u{1}Ǿǿ\u{1}Ȁȁ\u{1}Ȃȃ\u{1}Ȅȅ\u{1}Ȇȇ\u{1}Ȉȉ\u{1}Ȋȋ\u{1}Ȍȍ\u{1}Ȏȏ\u{1}Ȑȑ\u{1}Ȓȓ\u{1}Ȕȕ\u{1}Ȗȗ\u{1}Șș\u{1}Țț\u{1}Ȝȝ\u{1}Ȟȟ\u{1}Ƞƞ\u{1}Ȣȣ\u{1}Ȥȥ\u{1}Ȧȧ\u{1}Ȩȩ\u{1}Ȫȫ\u{1}Ȭȭ\u{1}Ȯȯ\u{1}Ȱȱ\u{1}Ȳȳ\u{1}Ⱥⱥ\u{1}Ȼȼ\u{1}Ƚƚ\u{1}Ⱦⱦ\u{1}Ɂɂ\u{1}Ƀƀ\u{1}Ʉʉ\u{1}Ʌʌ\u{1}Ɇɇ\u{1}Ɉɉ\u{1}Ɋɋ\u{1}Ɍɍ\u{1}Ɏɏ\u{1}Ͱͱ\u{1}Ͳͳ\u{1}Ͷͷ\u{1}Ϳϳ\u{1}Άά\u{1}Έέ\u{1}Ήή\u{1}Ίί\u{1}Όό\u{1}Ύύ\u{1}Ώώ\u{1}Αα\u{1}Ββ\u{1}Γγ\u{1}Δδ\u{1}Εε\u{1}Ζζ\u{1}Ηη\u{1}Θθ\u{1}Ιι\u{1}Κκ\u{1}Λλ\u{1}Μμ\u{1}Νν\u{1}Ξξ\u{1}Οο\u{1}Ππ\u{1}Ρρ\u{1}Σσ\u{1}Ττ\u{1}Υυ\u{1}Φφ\u{1}Χχ\u{1}Ψψ\u{1}Ωω\u{1}Ϊϊ\u{1}Ϋϋ\u{1}Ϗϗ\u{1}Ϙϙ\u{1}Ϛϛ\u{1}Ϝϝ\u{1}Ϟϟ\u{1}Ϡϡ\u{1}Ϣϣ\u{1}Ϥϥ\u{1}Ϧϧ\u{1}Ϩϩ\u{1}Ϫϫ\u{1}Ϭϭ\u{1}Ϯϯ\u{1}ϴθ\u{1}Ϸϸ\u{1}Ϲϲ\u{1}Ϻϻ\u{1}Ͻͻ\u{1}Ͼͼ\u{1}Ͽͽ\u{1}Ѐѐ\u{1}Ёё\u{1}Ђђ\u{1}Ѓѓ\u{1}Єє\u{1}Ѕѕ\u{1}Іі\u{1}Її\u{1}Јј\u{1}Љљ\u{1}Њњ\u{1}Ћћ\u{1}Ќќ\u{1}Ѝѝ\u{1}Ўў\u{1}Џџ\u{1}Аа\u{1}Бб\u{1}Вв\u{1}Гг\u{1}Дд\u{1}Ее\u{1}Жж\u{1}Зз\u{1}Ии\u{1}Йй\u{1}Кк\u{1}Лл\u{1}Мм\u{1}Нн\u{1}Оо\u{1}Пп\u{1}Рр\u{1}Сс\u{1}Тт\u{1}Уу\u{1}Фф\u{1}Хх\u{1}Цц\u{1}Чч\u{1}Шш\u{1}Щщ\u{1}Ъъ\u{1}Ыы\u{1}Ьь\u{1}Ээ\u{1}Юю\u{1}Яя\u{1}Ѡѡ\u{1}Ѣѣ\u{1}Ѥѥ\u{1}Ѧѧ\u{1}Ѩѩ\u{1}Ѫѫ\u{1}Ѭѭ\u{1}Ѯѯ\u{1}Ѱѱ\u{1}Ѳѳ\u{1}Ѵѵ\u{1}Ѷѷ\u{1}Ѹѹ\u{1}Ѻѻ\u{1}Ѽѽ\u{1}Ѿѿ\u{1}Ҁҁ\u{1}Ҋҋ\u{1}Ҍҍ\u{1}Ҏҏ\u{1}Ґґ\u{1}Ғғ\u{1}Ҕҕ\u{1}Җҗ\u{1}Ҙҙ\u{1}Ққ\u{1}Ҝҝ\u{1}Ҟҟ\u{1}Ҡҡ\u{1}Ңң\u{1}Ҥҥ\u{1}Ҧҧ\u{1}Ҩҩ\u{1}Ҫҫ\u{1}Ҭҭ\u{1}Үү\u{1}Ұұ\u{1}Ҳҳ\u{1}Ҵҵ\u{1}Ҷҷ\u{1}Ҹҹ\u{1}Һһ\u{1}Ҽҽ\u{1}Ҿҿ\u{1}Ӏӏ\u{1}Ӂӂ\u{1}Ӄӄ\u{1}Ӆӆ\u{1}Ӈӈ\u{1}Ӊӊ\u{1}Ӌӌ\u{1}Ӎӎ\u{1}Ӑӑ\u{1}Ӓӓ\u{1}Ӕӕ\u{1}Ӗӗ\u{1}Әә\u{1}Ӛӛ\u{1}Ӝӝ\u{1}Ӟӟ\u{1}Ӡӡ\u{1}Ӣӣ\u{1}Ӥӥ\u{1}Ӧӧ\u{1}Өө\u{1}Ӫӫ\u{1}Ӭӭ\u{1}Ӯӯ\u{1}Ӱӱ\u{1}Ӳӳ\u{1}Ӵӵ\u{1}Ӷӷ\u{1}Ӹӹ\u{1}Ӻӻ\u{1}Ӽӽ\u{1}Ӿӿ\u{1}Ԁԁ\u{1}Ԃԃ\u{1}Ԅԅ\u{1}Ԇԇ\u{1}Ԉԉ\u{1}Ԋԋ\u{1}Ԍԍ\u{1}Ԏԏ\u{1}Ԑԑ\u{1}Ԓԓ\u{1}Ԕԕ\u{1}Ԗԗ\u{1}Ԙԙ\u{1}Ԛԛ\u{1}Ԝԝ\u{1}Ԟԟ\u{1}Ԡԡ\u{1}Ԣԣ\u{1}Ԥԥ\u{1}Ԧԧ\u{1}Ԩԩ\u{1}Ԫԫ\u{1}Ԭԭ\u{1}Ԯԯ\u{1}Աա\u{1}Բբ\u{1}Գգ\u{1}Դդ\u{1}Եե\u{1}Զզ\u{1}Էէ\u{1}Ըը\u{1}Թթ\u{1}Ժժ\u{1}Իի\u{1}Լլ\u{1}Խխ\u{1}Ծծ\u{1}Կկ\u{1}Հհ\u{1}Ձձ\u{1}Ղղ\u{1}Ճճ\u{1}Մմ\u{1}Յյ\u{1}Նն\u{1}Շշ\u{1}Ոո\u{1}Չչ\u{1}Պպ\u{1}Ջջ\u{1}Ռռ\u{1}Սս\u{1}Վվ\u{1}Տտ\u{1}Րր\u{1}Ցց\u{1}Ււ\u{1}Փփ\u{1}Քք\u{1}Օօ\u{1}Ֆֆ\u{1}Ⴀⴀ\u{1}Ⴁⴁ\u{1}Ⴂⴂ\u{1}Ⴃⴃ\u{1}Ⴄⴄ\u{1}Ⴅⴅ\u{1}Ⴆⴆ\u{1}Ⴇⴇ\u{1}Ⴈⴈ\u{1}Ⴉⴉ\u{1}Ⴊⴊ\u{1}Ⴋⴋ\u{1}Ⴌⴌ\u{1}Ⴍⴍ\u{1}Ⴎⴎ\u{1}Ⴏⴏ\u{1}Ⴐⴐ\u{1}Ⴑⴑ\u{1}Ⴒⴒ\u{1}Ⴓⴓ\u{1}Ⴔⴔ\u{1}Ⴕⴕ\u{1}Ⴖⴖ\u{1}Ⴗⴗ\u{1}Ⴘⴘ\u{1}Ⴙⴙ\u{1}Ⴚⴚ\u{1}Ⴛⴛ\u{1}Ⴜⴜ\u{1}Ⴝⴝ\u{1}Ⴞⴞ\u{1}Ⴟⴟ\u{1}Ⴠⴠ\u{1}Ⴡⴡ\u{1}Ⴢⴢ\u{1}Ⴣⴣ\u{1}Ⴤⴤ\u{1}Ⴥⴥ\u{1}Ⴧⴧ\u{1}Ⴭⴭ\u{1}Ꭰꭰ\u{1}Ꭱꭱ\u{1}Ꭲꭲ\u{1}Ꭳꭳ\u{1}Ꭴꭴ\u{1}Ꭵꭵ\u{1}Ꭶꭶ\u{1}Ꭷꭷ\u{1}Ꭸꭸ\u{1}Ꭹꭹ\u{1}Ꭺꭺ\u{1}Ꭻꭻ\u{1}Ꭼꭼ\u{1}Ꭽꭽ\u{1}Ꭾꭾ\u{1}Ꭿꭿ\u{1}Ꮀꮀ\u{1}Ꮁꮁ\u{1}Ꮂꮂ\u{1}Ꮃꮃ\u{1}Ꮄꮄ\u{1}Ꮅꮅ\u{1}Ꮆꮆ\u{1}Ꮇꮇ\u{1}Ꮈꮈ\u{1}Ꮉꮉ\u{1}Ꮊꮊ\u{1}Ꮋꮋ\u{1}Ꮌꮌ\u{1}Ꮍꮍ\u{1}Ꮎꮎ\u{1}Ꮏꮏ\u{1}Ꮐꮐ\u{1}Ꮑꮑ\u{1}Ꮒꮒ\u{1}Ꮓꮓ\u{1}Ꮔꮔ\u{1}Ꮕꮕ\u{1}Ꮖꮖ\u{1}Ꮗꮗ\u{1}Ꮘꮘ\u{1}Ꮙꮙ\u{1}Ꮚꮚ\u{1}Ꮛꮛ\u{1}Ꮜꮜ\u{1}Ꮝꮝ\u{1}Ꮞꮞ\u{1}Ꮟꮟ\u{1}Ꮠꮠ\u{1}Ꮡꮡ\u{1}Ꮢꮢ\u{1}Ꮣꮣ\u{1}Ꮤꮤ\u{1}Ꮥꮥ\u{1}Ꮦꮦ\u{1}Ꮧꮧ\u{1}Ꮨꮨ\u{1}Ꮩꮩ\u{1}Ꮪꮪ\u{1}Ꮫꮫ\u{1}Ꮬꮬ\u{1}Ꮭꮭ\u{1}Ꮮꮮ\u{1}Ꮯꮯ\u{1}Ꮰꮰ\u{1}Ꮱꮱ\u{1}Ꮲꮲ\u{1}Ꮳꮳ\u{1}Ꮴꮴ\u{1}Ꮵꮵ\u{1}Ꮶꮶ\u{1}Ꮷꮷ\u{1}Ꮸꮸ\u{1}Ꮹꮹ\u{1}Ꮺꮺ\u{1}Ꮻꮻ\u{1}Ꮼꮼ\u{1}Ꮽꮽ\u{1}Ꮾꮾ\u{1}Ꮿꮿ\u{1}Ᏸᏸ\u{1}Ᏹᏹ\u{1}Ᏺᏺ\u{1}Ᏻᏻ\u{1}Ᏼᏼ\u{1}Ᏽᏽ\u{1}Ᲊᲊ\u{1}Აა\u{1}Ბბ\u{1}Გგ\u{1}Დდ\u{1}Ეე\u{1}Ვვ\u{1}Ზზ\u{1}Თთ\u{1}Იი\u{1}Კკ\u{1}Ლლ\u{1}Მმ\u{1}Ნნ\u{1}Ოო\u{1}Პპ\u{1}Ჟჟ\u{1}Რრ\u{1}Სს\u{1}Ტტ\u{1}Უუ\u{1}Ფფ\u{1}Ქქ\u{1}Ღღ\u{1}Ყყ\u{1}Შშ\u{1}Ჩჩ\u{1}Ცც\u{1}Ძძ\u{1}Წწ\u{1}Ჭჭ\u{1}Ხხ\u{1}Ჯჯ\u{1}Ჰჰ\u{1}Ჱჱ\u{1}Ჲჲ\u{1}Ჳჳ\u{1}Ჴჴ\u{1}Ჵჵ\u{1}Ჶჶ\u{1}Ჷჷ\u{1}Ჸჸ\u{1}Ჹჹ\u{1}Ჺჺ\u{1}Ჽჽ\u{1}Ჾჾ\u{1}Ჿჿ\u{1}Ḁḁ\u{1}Ḃḃ\u{1}Ḅḅ\u{1}Ḇḇ\u{1}Ḉḉ\u{1}Ḋḋ\u{1}Ḍḍ\u{1}Ḏḏ\u{1}Ḑḑ\u{1}Ḓḓ\u{1}Ḕḕ\u{1}Ḗḗ\u{1}Ḙḙ\u{1}Ḛḛ\u{1}Ḝḝ\u{1}Ḟḟ\u{1}Ḡḡ\u{1}Ḣḣ\u{1}Ḥḥ\u{1}Ḧḧ\u{1}Ḩḩ\u{1}Ḫḫ\u{1}Ḭḭ\u{1}Ḯḯ\u{1}Ḱḱ\u{1}Ḳḳ\u{1}Ḵḵ\u{1}Ḷḷ\u{1}Ḹḹ\u{1}Ḻḻ\u{1}Ḽḽ\u{1}Ḿḿ\u{1}Ṁṁ\u{1}Ṃṃ\u{1}Ṅṅ\u{1}Ṇṇ\u{1}Ṉṉ\u{1}Ṋṋ\u{1}Ṍṍ\u{1}Ṏṏ\u{1}Ṑṑ\u{1}Ṓṓ\u{1}Ṕṕ\u{1}Ṗṗ\u{1}Ṙṙ\u{1}Ṛṛ\u{1}Ṝṝ\u{1}Ṟṟ\u{1}Ṡṡ\u{1}Ṣṣ\u{1}Ṥṥ\u{1}Ṧṧ\u{1}Ṩṩ\u{1}Ṫṫ\u{1}Ṭṭ\u{1}Ṯṯ\u{1}Ṱṱ\u{1}Ṳṳ\u{1}Ṵṵ\u{1}Ṷṷ\u{1}Ṹṹ\u{1}Ṻṻ\u{1}Ṽṽ\u{1}Ṿṿ\u{1}Ẁẁ\u{1}Ẃẃ\u{1}Ẅẅ\u{1}Ẇẇ\u{1}Ẉẉ\u{1}Ẋẋ\u{1}Ẍẍ\u{1}Ẏẏ\u{1}Ẑẑ\u{1}Ẓẓ\u{1}Ẕẕ\u{1}ẞß\u{1}Ạạ\u{1}Ảả\u{1}Ấấ\u{1}Ầầ\u{1}Ẩẩ\u{1}Ẫẫ\u{1}Ậậ\u{1}Ắắ\u{1}Ằằ\u{1}Ẳẳ\u{1}Ẵẵ\u{1}Ặặ\u{1}Ẹẹ\u{1}Ẻẻ\u{1}Ẽẽ\u{1}Ếế\u{1}Ềề\u{1}Ểể\u{1}Ễễ\u{1}Ệệ\u{1}Ỉỉ\u{1}Ịị\u{1}Ọọ\u{1}Ỏỏ\u{1}Ốố\u{1}Ồồ\u{1}Ổổ\u{1}Ỗỗ\u{1}Ộộ\u{1}Ớớ\u{1}Ờờ\u{1}Ởở\u{1}Ỡỡ\u{1}Ợợ\u{1}Ụụ\u{1}Ủủ\u{1}Ứứ\u{1}Ừừ\u{1}Ửử\u{1}Ữữ\u{1}Ựự\u{1}Ỳỳ\u{1}Ỵỵ\u{1}Ỷỷ\u{1}Ỹỹ\u{1}Ỻỻ\u{1}Ỽỽ\u{1}Ỿỿ\u{1}Ἀἀ\u{1}Ἁἁ\u{1}Ἂἂ\u{1}Ἃἃ\u{1}Ἄἄ\u{1}Ἅἅ\u{1}Ἆἆ\u{1}Ἇἇ\u{1}Ἐἐ\u{1}Ἑἑ\u{1}Ἒἒ\u{1}Ἓἓ\u{1}Ἔἔ\u{1}Ἕἕ\u{1}Ἠἠ\u{1}Ἡἡ\u{1}Ἢἢ\u{1}Ἣἣ\u{1}Ἤἤ\u{1}Ἥἥ\u{1}Ἦἦ\u{1}Ἧἧ\u{1}Ἰἰ\u{1}Ἱἱ\u{1}Ἲἲ\u{1}Ἳἳ\u{1}Ἴἴ\u{1}Ἵἵ\u{1}Ἶἶ\u{1}Ἷἷ\u{1}Ὀὀ\u{1}Ὁὁ\u{1}Ὂὂ\u{1}Ὃὃ\u{1}Ὄὄ\u{1}Ὅὅ\u{1}Ὑὑ\u{1}Ὓὓ\u{1}Ὕὕ\u{1}Ὗὗ\u{1}Ὠὠ\u{1}Ὡὡ\u{1}Ὢὢ\u{1}Ὣὣ\u{1}Ὤὤ\u{1}Ὥὥ\u{1}Ὦὦ\u{1}Ὧὧ\u{1}ᾈᾀ\u{1}ᾉᾁ\u{1}ᾊᾂ\u{1}ᾋᾃ\u{1}ᾌᾄ\u{1}ᾍᾅ\u{1}ᾎᾆ\u{1}ᾏᾇ\u{1}ᾘᾐ\u{1}ᾙᾑ\u{1}ᾚᾒ\u{1}ᾛᾓ\u{1}ᾜᾔ\u{1}ᾝᾕ\u{1}ᾞᾖ\u{1}ᾟᾗ\u{1}ᾨᾠ\u{1}ᾩᾡ\u{1}ᾪᾢ\u{1}ᾫᾣ\u{1}ᾬᾤ\u{1}ᾭᾥ\u{1}ᾮᾦ\u{1}ᾯᾧ\u{1}Ᾰᾰ\u{1}Ᾱᾱ\u{1}Ὰὰ\u{1}Άά\u{1}ᾼᾳ\u{1}Ὲὲ\u{1}Έέ\u{1}Ὴὴ\u{1}Ήή\u{1}ῌῃ\u{1}Ῐῐ\u{1}Ῑῑ\u{1}Ὶὶ\u{1}Ίί\u{1}Ῠῠ\u{1}Ῡῡ\u{1}Ὺὺ\u{1}Ύύ\u{1}Ῥῥ\u{1}Ὸὸ\u{1}Όό\u{1}Ὼὼ\u{1}Ώώ\u{1}ῼῳ\u{1}Ωω\u{1}Kk\u{1}Åå\u{1}Ⅎⅎ\u{1}Ⅰⅰ\u{1}Ⅱⅱ\u{1}Ⅲⅲ\u{1}Ⅳⅳ\u{1}Ⅴⅴ\u{1}Ⅵⅵ\u{1}Ⅶⅶ\u{1}Ⅷⅷ\u{1}Ⅸⅸ\u{1}Ⅹⅹ\u{1}Ⅺⅺ\u{1}Ⅻⅻ\u{1}Ⅼⅼ\u{1}Ⅽⅽ\u{1}Ⅾⅾ\u{1}Ⅿⅿ\u{1}Ↄↄ\u{1}Ⓐⓐ\u{1}Ⓑⓑ\u{1}Ⓒⓒ\u{1}Ⓓⓓ\u{1}Ⓔⓔ\u{1}Ⓕⓕ\u{1}Ⓖⓖ\u{1}Ⓗⓗ\u{1}Ⓘⓘ\u{1}Ⓙⓙ\u{1}Ⓚⓚ\u{1}Ⓛⓛ\u{1}Ⓜⓜ\u{1}Ⓝⓝ\u{1}Ⓞⓞ\u{1}Ⓟⓟ\u{1}Ⓠⓠ\u{1}Ⓡⓡ\u{1}Ⓢⓢ\u{1}Ⓣⓣ\u{1}Ⓤⓤ\u{1}Ⓥⓥ\u{1}Ⓦⓦ\u{1}Ⓧⓧ\u{1}Ⓨⓨ\u{1}Ⓩⓩ\u{1}Ⰰⰰ\u{1}Ⰱⰱ\u{1}Ⰲⰲ\u{1}Ⰳⰳ\u{1}Ⰴⰴ\u{1}Ⰵⰵ\u{1}Ⰶⰶ\u{1}Ⰷⰷ\u{1}Ⰸⰸ\u{1}Ⰹⰹ\u{1}Ⰺⰺ\u{1}Ⰻⰻ\u{1}Ⰼⰼ\u{1}Ⰽⰽ\u{1}Ⰾⰾ\u{1}Ⰿⰿ\u{1}Ⱀⱀ\u{1}Ⱁⱁ\u{1}Ⱂⱂ\u{1}Ⱃⱃ\u{1}Ⱄⱄ\u{1}Ⱅⱅ\u{1}Ⱆⱆ\u{1}Ⱇⱇ\u{1}Ⱈⱈ\u{1}Ⱉⱉ\u{1}Ⱊⱊ\u{1}Ⱋⱋ\u{1}Ⱌⱌ\u{1}Ⱍⱍ\u{1}Ⱎⱎ\u{1}Ⱏⱏ\u{1}Ⱐⱐ\u{1}Ⱑⱑ\u{1}Ⱒⱒ\u{1}Ⱓⱓ\u{1}Ⱔⱔ\u{1}Ⱕⱕ\u{1}Ⱖⱖ\u{1}Ⱗⱗ\u{1}Ⱘⱘ\u{1}Ⱙⱙ\u{1}Ⱚⱚ\u{1}Ⱛⱛ\u{1}Ⱜⱜ\u{1}Ⱝⱝ\u{1}Ⱞⱞ\u{1}Ⱟⱟ\u{1}Ⱡⱡ\u{1}Ɫɫ\u{1}Ᵽᵽ\u{1}Ɽɽ\u{1}Ⱨⱨ\u{1}Ⱪⱪ\u{1}Ⱬⱬ\u{1}Ɑɑ\u{1}Ɱɱ\u{1}Ɐɐ\u{1}Ɒɒ\u{1}Ⱳⱳ\u{1}Ⱶⱶ\u{1}Ȿȿ\u{1}Ɀɀ\u{1}Ⲁⲁ\u{1}Ⲃⲃ\u{1}Ⲅⲅ\u{1}Ⲇⲇ\u{1}Ⲉⲉ\u{1}Ⲋⲋ\u{1}Ⲍⲍ\u{1}Ⲏⲏ\u{1}Ⲑⲑ\u{1}Ⲓⲓ\u{1}Ⲕⲕ\u{1}Ⲗⲗ\u{1}Ⲙⲙ\u{1}Ⲛⲛ\u{1}Ⲝⲝ\u{1}Ⲟⲟ\u{1}Ⲡⲡ\u{1}Ⲣⲣ\u{1}Ⲥⲥ\u{1}Ⲧⲧ\u{1}Ⲩⲩ\u{1}Ⲫⲫ\u{1}Ⲭⲭ\u{1}Ⲯⲯ\u{1}Ⲱⲱ\u{1}Ⲳⲳ\u{1}Ⲵⲵ\u{1}Ⲷⲷ\u{1}Ⲹⲹ\u{1}Ⲻⲻ\u{1}Ⲽⲽ\u{1}Ⲿⲿ\u{1}Ⳁⳁ\u{1}Ⳃⳃ\u{1}Ⳅⳅ\u{1}Ⳇⳇ\u{1}Ⳉⳉ\u{1}Ⳋⳋ\u{1}Ⳍⳍ\u{1}Ⳏⳏ\u{1}Ⳑⳑ\u{1}Ⳓⳓ\u{1}Ⳕⳕ\u{1}Ⳗⳗ\u{1}Ⳙⳙ\u{1}Ⳛⳛ\u{1}Ⳝⳝ\u{1}Ⳟⳟ\u{1}Ⳡⳡ\u{1}Ⳣⳣ\u{1}Ⳬⳬ\u{1}Ⳮⳮ\u{1}Ⳳⳳ\u{1}Ꙁꙁ\u{1}Ꙃꙃ\u{1}Ꙅꙅ\u{1}Ꙇꙇ\u{1}Ꙉꙉ\u{1}Ꙋꙋ\u{1}Ꙍꙍ\u{1}Ꙏꙏ\u{1}Ꙑꙑ\u{1}Ꙓꙓ\u{1}Ꙕꙕ\u{1}Ꙗꙗ\u{1}Ꙙꙙ\u{1}Ꙛꙛ\u{1}Ꙝꙝ\u{1}Ꙟꙟ\u{1}Ꙡꙡ\u{1}Ꙣꙣ\u{1}Ꙥꙥ\u{1}Ꙧꙧ\u{1}Ꙩꙩ\u{1}Ꙫꙫ\u{1}Ꙭꙭ\u{1}Ꚁꚁ\u{1}Ꚃꚃ\u{1}Ꚅꚅ\u{1}Ꚇꚇ\u{1}Ꚉꚉ\u{1}Ꚋꚋ\u{1}Ꚍꚍ\u{1}Ꚏꚏ\u{1}Ꚑꚑ\u{1}Ꚓꚓ\u{1}Ꚕꚕ\u{1}Ꚗꚗ\u{1}Ꚙꚙ\u{1}Ꚛꚛ\u{1}Ꜣꜣ\u{1}Ꜥꜥ\u{1}Ꜧꜧ\u{1}Ꜩꜩ\u{1}Ꜫꜫ\u{1}Ꜭꜭ\u{1}Ꜯꜯ\u{1}Ꜳꜳ\u{1}Ꜵꜵ\u{1}Ꜷꜷ\u{1}Ꜹꜹ\u{1}Ꜻꜻ\u{1}Ꜽꜽ\u{1}Ꜿꜿ\u{1}Ꝁꝁ\u{1}Ꝃꝃ\u{1}Ꝅꝅ\u{1}Ꝇꝇ\u{1}Ꝉꝉ\u{1}Ꝋꝋ\u{1}Ꝍꝍ\u{1}Ꝏꝏ\u{1}Ꝑꝑ\u{1}Ꝓꝓ\u{1}Ꝕꝕ\u{1}Ꝗꝗ\u{1}Ꝙꝙ\u{1}Ꝛꝛ\u{1}Ꝝꝝ\u{1}Ꝟꝟ\u{1}Ꝡꝡ\u{1}Ꝣꝣ\u{1}Ꝥꝥ\u{1}Ꝧꝧ\u{1}Ꝩꝩ\u{1}Ꝫꝫ\u{1}Ꝭꝭ\u{1}Ꝯꝯ\u{1}Ꝺꝺ\u{1}Ꝼꝼ\u{1}Ᵹᵹ\u{1}Ꝿꝿ\u{1}Ꞁꞁ\u{1}Ꞃꞃ\u{1}Ꞅꞅ\u{1}Ꞇꞇ\u{1}Ꞌꞌ\u{1}Ɥɥ\u{1}Ꞑꞑ\u{1}Ꞓꞓ\u{1}Ꞗꞗ\u{1}Ꞙꞙ\u{1}Ꞛꞛ\u{1}Ꞝꞝ\u{1}Ꞟꞟ\u{1}Ꞡꞡ\u{1}Ꞣꞣ\u{1}Ꞥꞥ\u{1}Ꞧꞧ\u{1}Ꞩꞩ\u{1}Ɦɦ\u{1}Ɜɜ\u{1}Ɡɡ\u{1}Ɬɬ\u{1}Ɪɪ\u{1}Ʞʞ\u{1}Ʇʇ\u{1}Ʝʝ\u{1}Ꭓꭓ\u{1}Ꞵꞵ\u{1}Ꞷꞷ\u{1}Ꞹꞹ\u{1}Ꞻꞻ\u{1}Ꞽꞽ\u{1}Ꞿꞿ\u{1}Ꟁꟁ\u{1}Ꟃꟃ\u{1}Ꞔꞔ\u{1}Ʂʂ\u{1}Ᶎᶎ\u{1}Ꟈꟈ\u{1}Ꟊꟊ\u{1}Ɤɤ\u{1}Ꟍꟍ\u{1}꟎꟏\u{1}Ꟑꟑ\u{1}꟒ꟓ\u{1}꟔ꟕ\u{1}Ꟗꟗ\u{1}Ꟙꟙ\u{1}Ꟛꟛ\u{1}Ƛƛ\u{1}Ꟶꟶ\u{1}Ａａ\u{1}Ｂｂ\u{1}Ｃｃ\u{1}Ｄｄ\u{1}Ｅｅ\u{1}Ｆｆ\u{1}Ｇｇ\u{1}Ｈｈ\u{1}Ｉｉ\u{1}Ｊｊ\u{1}Ｋｋ\u{1}Ｌｌ\u{1}Ｍｍ\u{1}Ｎｎ\u{1}Ｏｏ\u{1}Ｐｐ\u{1}Ｑｑ\u{1}Ｒｒ\u{1}Ｓｓ\u{1}Ｔｔ\u{1}Ｕｕ\u{1}Ｖｖ\u{1}Ｗｗ\u{1}Ｘｘ\u{1}Ｙｙ\u{1}Ｚｚ\u{1}𐐀𐐨\u{1}𐐁𐐩\u{1}𐐂𐐪\u{1}𐐃𐐫\u{1}𐐄𐐬\u{1}𐐅𐐭\u{1}𐐆𐐮\u{1}𐐇𐐯\u{1}𐐈𐐰\u{1}𐐉𐐱\u{1}𐐊𐐲\u{1}𐐋𐐳\u{1}𐐌𐐴\u{1}𐐍𐐵\u{1}𐐎𐐶\u{1}𐐏𐐷\u{1}𐐐𐐸\u{1}𐐑𐐹\u{1}𐐒𐐺\u{1}𐐓𐐻\u{1}𐐔𐐼\u{1}𐐕𐐽\u{1}𐐖𐐾\u{1}𐐗𐐿\u{1}𐐘𐑀\u{1}𐐙𐑁\u{1}𐐚𐑂\u{1}𐐛𐑃\u{1}𐐜𐑄\u{1}𐐝𐑅\u{1}𐐞𐑆\u{1}𐐟𐑇\u{1}𐐠𐑈\u{1}𐐡𐑉\u{1}𐐢𐑊\u{1}𐐣𐑋\u{1}𐐤𐑌\u{1}𐐥𐑍\u{1}𐐦𐑎\u{1}𐐧𐑏\u{1}𐒰𐓘\u{1}𐒱𐓙\u{1}𐒲𐓚\u{1}𐒳𐓛\u{1}𐒴𐓜\u{1}𐒵𐓝\u{1}𐒶𐓞\u{1}𐒷𐓟\u{1}𐒸𐓠\u{1}𐒹𐓡\u{1}𐒺𐓢\u{1}𐒻𐓣\u{1}𐒼𐓤\u{1}𐒽𐓥\u{1}𐒾𐓦\u{1}𐒿𐓧\u{1}𐓀𐓨\u{1}𐓁𐓩\u{1}𐓂𐓪\u{1}𐓃𐓫\u{1}𐓄𐓬\u{1}𐓅𐓭\u{1}𐓆𐓮\u{1}𐓇𐓯\u{1}𐓈𐓰\u{1}𐓉𐓱\u{1}𐓊𐓲\u{1}𐓋𐓳\u{1}𐓌𐓴\u{1}𐓍𐓵\u{1}𐓎𐓶\u{1}𐓏𐓷\u{1}𐓐𐓸\u{1}𐓑𐓹\u{1}𐓒𐓺\u{1}𐓓𐓻\u{1}𐕰𐖗\u{1}𐕱𐖘\u{1}𐕲𐖙\u{1}𐕳𐖚\u{1}𐕴𐖛\u{1}𐕵𐖜\u{1}𐕶𐖝\u{1}𐕷𐖞\u{1}𐕸𐖟\u{1}𐕹𐖠\u{1}𐕺𐖡\u{1}𐕼𐖣\u{1}𐕽𐖤\u{1}𐕾𐖥\u{1}𐕿𐖦\u{1}𐖀𐖧\u{1}𐖁𐖨\u{1}𐖂𐖩\u{1}𐖃𐖪\u{1}𐖄𐖫\u{1}𐖅𐖬\u{1}𐖆𐖭\u{1}𐖇𐖮\u{1}𐖈𐖯\u{1}𐖉𐖰\u{1}𐖊𐖱\u{1}𐖌𐖳\u{1}𐖍𐖴\u{1}𐖎𐖵\u{1}𐖏𐖶\u{1}𐖐𐖷\u{1}𐖑𐖸\u{1}𐖒𐖹\u{1}𐖔𐖻\u{1}𐖕𐖼\u{1}𐲀𐳀\u{1}𐲁𐳁\u{1}𐲂𐳂\u{1}𐲃𐳃\u{1}𐲄𐳄\u{1}𐲅𐳅\u{1}𐲆𐳆\u{1}𐲇𐳇\u{1}𐲈𐳈\u{1}𐲉𐳉\u{1}𐲊𐳊\u{1}𐲋𐳋\u{1}𐲌𐳌\u{1}𐲍𐳍\u{1}𐲎𐳎\u{1}𐲏𐳏\u{1}𐲐𐳐\u{1}𐲑𐳑\u{1}𐲒𐳒\u{1}𐲓𐳓\u{1}𐲔𐳔\u{1}𐲕𐳕\u{1}𐲖𐳖\u{1}𐲗𐳗\u{1}𐲘𐳘\u{1}𐲙𐳙\u{1}𐲚𐳚\u{1}𐲛𐳛\u{1}𐲜𐳜\u{1}𐲝𐳝\u{1}𐲞𐳞\u{1}𐲟𐳟\u{1}𐲠𐳠\u{1}𐲡𐳡\u{1}𐲢𐳢\u{1}𐲣𐳣\u{1}𐲤𐳤\u{1}𐲥𐳥\u{1}𐲦𐳦\u{1}𐲧𐳧\u{1}𐲨𐳨\u{1}𐲩𐳩\u{1}𐲪𐳪\u{1}𐲫𐳫\u{1}𐲬𐳬\u{1}𐲭𐳭\u{1}𐲮𐳮\u{1}𐲯𐳯\u{1}𐲰𐳰\u{1}𐲱𐳱\u{1}𐲲𐳲\u{1}𐵐𐵰\u{1}𐵑𐵱\u{1}𐵒𐵲\u{1}𐵓𐵳\u{1}𐵔𐵴\u{1}𐵕𐵵\u{1}𐵖𐵶\u{1}𐵗𐵷\u{1}𐵘𐵸\u{1}𐵙𐵹\u{1}𐵚𐵺\u{1}𐵛𐵻\u{1}𐵜𐵼\u{1}𐵝𐵽\u{1}𐵞𐵾\u{1}𐵟𐵿\u{1}𐵠𐶀\u{1}𐵡𐶁\u{1}𐵢𐶂\u{1}𐵣𐶃\u{1}𐵤𐶄\u{1}𐵥𐶅\u{1}𑢠𑣀\u{1}𑢡𑣁\u{1}𑢢𑣂\u{1}𑢣𑣃\u{1}𑢤𑣄\u{1}𑢥𑣅\u{1}𑢦𑣆\u{1}𑢧𑣇\u{1}𑢨𑣈\u{1}𑢩𑣉\u{1}𑢪𑣊\u{1}𑢫𑣋\u{1}𑢬𑣌\u{1}𑢭𑣍\u{1}𑢮𑣎\u{1}𑢯𑣏\u{1}𑢰𑣐\u{1}𑢱𑣑\u{1}𑢲𑣒\u{1}𑢳𑣓\u{1}𑢴𑣔\u{1}𑢵𑣕\u{1}𑢶𑣖\u{1}𑢷𑣗\u{1}𑢸𑣘\u{1}𑢹𑣙\u{1}𑢺𑣚\u{1}𑢻𑣛\u{1}𑢼𑣜\u{1}𑢽𑣝\u{1}𑢾𑣞\u{1}𑢿𑣟\u{1}𖹀𖹠\u{1}𖹁𖹡\u{1}𖹂𖹢\u{1}𖹃𖹣\u{1}𖹄𖹤\u{1}𖹅𖹥\u{1}𖹆𖹦\u{1}𖹇𖹧\u{1}𖹈𖹨\u{1}𖹉𖹩\u{1}𖹊𖹪\u{1}𖹋𖹫\u{1}𖹌𖹬\u{1}𖹍𖹭\u{1}𖹎𖹮\u{1}𖹏𖹯\u{1}𖹐𖹰\u{1}𖹑𖹱\u{1}𖹒𖹲\u{1}𖹓𖹳\u{1}𖹔𖹴\u{1}𖹕𖹵\u{1}𖹖𖹶\u{1}𖹗𖹷\u{1}𖹘𖹸\u{1}𖹙𖹹\u{1}𖹚𖹺\u{1}𖹛𖹻\u{1}𖹜𖹼\u{1}𖹝𖹽\u{1}𖹞𖹾\u{1}𖹟𖹿\u{1}𖺠𖺻\u{1}𖺡𖺼\u{1}𖺢𖺽\u{1}𖺣𖺾\u{1}𖺤𖺿\u{1}𖺥𖻀\u{1}𖺦𖻁\u{1}𖺧𖻂\u{1}𖺨𖻃\u{1}𖺩𖻄\u{1}𖺪𖻅\u{1}𖺫𖻆\u{1}𖺬𖻇\u{1}𖺭𖻈\u{1}𖺮𖻉\u{1}𖺯𖻊\u{1}𖺰𖻋\u{1}𖺱𖻌\u{1}𖺲𖻍\u{1}𖺳𖻎\u{1}𖺴𖻏\u{1}𖺵𖻐\u{1}𖺶𖻑\u{1}𖺷𖻒\u{1}𖺸𖻓\u{1}𞤀𞤢\u{1}𞤁𞤣\u{1}𞤂𞤤\u{1}𞤃𞤥\u{1}𞤄𞤦\u{1}𞤅𞤧\u{1}𞤆𞤨\u{1}𞤇𞤩\u{1}𞤈𞤪\u{1}𞤉𞤫\u{1}𞤊𞤬\u{1}𞤋𞤭\u{1}𞤌𞤮\u{1}𞤍𞤯\u{1}𞤎𞤰\u{1}𞤏𞤱\u{1}𞤐𞤲\u{1}𞤑𞤳\u{1}𞤒𞤴\u{1}𞤓𞤵\u{1}𞤔𞤶\u{1}𞤕𞤷\u{1}𞤖𞤸\u{1}𞤗𞤹\u{1}𞤘𞤺\u{1}𞤙𞤻\u{1}𞤚𞤼\u{1}𞤛𞤽\u{1}𞤜𞤾\u{1}𞤝𞤿\u{1}𞤞𞥀\u{1}𞤟𞥁\u{1}𞤠𞥂\u{1}𞤡𞥃\u{1}" } }
+priv fn case_properties() -> str { "''\u{2}..\u{2}::\u{2}AZ\u{1}^^\u{2}``\u{2}az\u{1}¨¨\u{2}ªª\u{1}­­\u{2}¯¯\u{2}´´\u{2}µµ\u{1}·¸\u{2}ºº\u{1}ÀÖ\u{1}Øö\u{1}øƺ\u{1}Ƽƿ\u{1}Ǆʓ\u{1}ʖʯ\u{1}ʰͯ\u{2}Ͱͳ\u{1}ʹ͵\u{2}Ͷͷ\u{1}ͺͺ\u{2}ͻͽ\u{1}ͿͿ\u{1}΄΅\u{2}ΆΆ\u{1}··\u{2}ΈΊ\u{1}ΌΌ\u{1}ΎΡ\u{1}Σϵ\u{1}Ϸҁ\u{1}҃҉\u{2}Ҋԯ\u{1}ԱՖ\u{1}ՙՙ\u{2}՟՟\u{2}ՠֈ\u{1}ֽ֑\u{2}ֿֿ\u{2}ׁׂ\u{2}ׅׄ\u{2}ׇׇ\u{2}״״\u{2}؀؅\u{2}ؚؐ\u{2}؜؜\u{2}ــ\u{2}ًٟ\u{2}ٰٰ\u{2}ۖ۝\u{2}۟ۨ\u{2}۪ۭ\u{2}܏܏\u{2}ܑܑ\u{2}ܰ݊\u{2}ަް\u{2}߫ߵ\u{2}ߺߺ\u{2}߽߽\u{2}ࠖ࠭\u{2}࡙࡛\u{2}࢈࢈\u{2}࢐࢑\u{2}ࢗ࢟\u{2}ࣉं\u{2}ऺऺ\u{2}़़\u{2}ुै\u{2}््\u{2}॑ॗ\u{2}ॢॣ\u{2}ॱॱ\u{2}ঁঁ\u{2}়়\u{2}ুৄ\u{2}্্\u{2}ৢৣ\u{2}৾৾\u{2}ਁਂ\u{2}਼਼\u{2}ੁੂ\u{2}ੇੈ\u{2}ੋ੍\u{2}ੑੑ\u{2}ੰੱ\u{2}ੵੵ\u{2}ઁં\u{2}઼઼\u{2}ુૅ\u{2}ેૈ\u{2}્્\u{2}ૢૣ\u{2}ૺ૿\u{2}ଁଁ\u{2}଼଼\u{2}ିି\u{2}ୁୄ\u{2}୍୍\u{2}୕ୖ\u{2}ୢୣ\u{2}ஂஂ\u{2}ீீ\u{2}்்\u{2}ఀఀ\u{2}ఄఄ\u{2}఼఼\u{2}ాీ\u{2}ెై\u{2}ొ్\u{2}ౕౖ\u{2}ౢౣ\u{2}ಁಁ\u{2}಼಼\u{2}ಿಿ\u{2}ೆೆ\u{2}ೌ್\u{2}ೢೣ\u{2}ഀഁ\u{2}഻഼\u{2}ുൄ\u{2}്്\u{2}ൢൣ\u{2}ඁඁ\u{2}්්\u{2}ිු\u{2}ූූ\u{2}ัั\u{2}ิฺ\u{2}ๆ๎\u{2}ັັ\u{2}ິຼ\u{2}ໆໆ\u{2}່໎\u{2}༘༙\u{2}༵༵\u{2}༷༷\u{2}༹༹\u{2}ཱཾ\u{2}྄ྀ\u{2}྆྇\u{2}ྍྗ\u{2}ྙྼ\u{2}࿆࿆\u{2}ိူ\u{2}ဲ့\u{2}္်\u{2}ွှ\u{2}ၘၙ\u{2}ၞၠ\u{2}ၱၴ\u{2}ႂႂ\u{2}ႅႆ\u{2}ႍႍ\u{2}ႝႝ\u{2}ႠჅ\u{1}ჇჇ\u{1}ჍჍ\u{1}აჺ\u{1}ჼჼ\u{2}ჽჿ\u{1}፝፟\u{2}ᎠᏵ\u{1}ᏸᏽ\u{1}ᜒ᜔\u{2}ᜲᜳ\u{2}ᝒᝓ\u{2}ᝲᝳ\u{2}឴឵\u{2}ិួ\u{2}ំំ\u{2}៉៓\u{2}ៗៗ\u{2}៝៝\u{2}᠋᠏\u{2}ᡃᡃ\u{2}ᢅᢆ\u{2}ᢩᢩ\u{2}ᤠᤢ\u{2}ᤧᤨ\u{2}ᤲᤲ\u{2}᤻᤹\u{2}ᨘᨗ\u{2}ᨛᨛ\u{2}ᩖᩖ\u{2}ᩘᩞ\u{2}᩠᩠\u{2}ᩢᩢ\u{2}ᩥᩬ\u{2}ᩳ᩼\u{2}᩿᩿\u{2}ᪧᪧ\u{2}᪰᫝\u{2}᫠᫫\u{2}ᬀᬃ\u{2}᬴᬴\u{2}ᬶᬺ\u{2}ᬼᬼ\u{2}ᭂᭂ\u{2}᭫᭳\u{2}ᮀᮁ\u{2}ᮢᮥ\u{2}ᮨᮩ\u{2}᮫ᮭ\u{2}᯦᯦\u{2}ᯨᯩ\u{2}ᯭᯭ\u{2}ᯯᯱ\u{2}ᰬᰳ\u{2}ᰶ᰷\u{2}ᱸᱽ\u{2}ᲀᲊ\u{1}ᲐᲺ\u{1}ᲽᲿ\u{1}᳐᳒\u{2}᳔᳠\u{2}᳢᳨\u{2}᳭᳭\u{2}᳴᳴\u{2}᳸᳹\u{2}ᴀᴫ\u{1}ᴬᵪ\u{2}ᵫᵷ\u{1}ᵸᵸ\u{2}ᵹᶚ\u{1}ᶛ᷿\u{2}Ḁἕ\u{1}ἘἝ\u{1}ἠὅ\u{1}ὈὍ\u{1}ὐὗ\u{1}ὙὙ\u{1}ὛὛ\u{1}ὝὝ\u{1}Ὗώ\u{1}ᾀᾴ\u{1}ᾶᾼ\u{1}᾽᾽\u{2}ιι\u{1}᾿῁\u{2}ῂῄ\u{1}ῆῌ\u{1}῍῏\u{2}ῐΐ\u{1}ῖΊ\u{1}῝῟\u{2}ῠῬ\u{1}῭`\u{2}ῲῴ\u{1}ῶῼ\u{1}´῾\u{2}​‏\u{2}‘’\u{2}․․\u{2}‧‧\u{2}‪‮\u{2}⁠⁤\u{2}⁦⁯\u{2}ⁱⁱ\u{2}ⁿⁿ\u{2}ₐₜ\u{2}⃐⃰\u{2}ℂℂ\u{1}ℇℇ\u{1}ℊℓ\u{1}ℕℕ\u{1}ℙℝ\u{1}ℤℤ\u{1}ΩΩ\u{1}ℨℨ\u{1}Kℭ\u{1}ℯℴ\u{1}ℹℹ\u{1}ℼℿ\u{1}ⅅⅉ\u{1}ⅎⅎ\u{1}Ⅰⅿ\u{1}Ↄↄ\u{1}Ⓐⓩ\u{1}Ⰰⱻ\u{1}ⱼⱽ\u{2}Ȿⳤ\u{1}Ⳬⳮ\u{1}⳯⳱\u{2}Ⳳⳳ\u{1}ⴀⴥ\u{1}ⴧⴧ\u{1}ⴭⴭ\u{1}ⵯⵯ\u{2}⵿⵿\u{2}ⷠⷿ\u{2}ⸯⸯ\u{2}々々\u{2}〪〭\u{2}〱〵\u{2}〻〻\u{2}゙ゞ\u{2}ーヾ\u{2}ꀕꀕ\u{2}ꓸꓽ\u{2}ꘌꘌ\u{2}Ꙁꙭ\u{1}꙯꙲\u{2}ꙴ꙽\u{2}ꙿꙿ\u{2}Ꚁꚛ\u{1}ꚜꚟ\u{2}꛰꛱\u{2}꜀꜡\u{2}Ꜣꝯ\u{1}ꝰꝰ\u{2}ꝱꞇ\u{1}ꞈ꞊\u{2}Ꞌꞎ\u{1}ꞐꟜ\u{1}꟱ꟴ\u{2}Ꟶꟶ\u{1}ꟸꟹ\u{2}ꟺꟺ\u{1}ꠂꠂ\u{2}꠆꠆\u{2}ꠋꠋ\u{2}ꠥꠦ\u{2}꠬꠬\u{2}꣄ꣅ\u{2}꣠꣱\u{2}ꣿꣿ\u{2}ꤦ꤭\u{2}ꥇꥑ\u{2}ꦀꦂ\u{2}꦳꦳\u{2}ꦶꦹ\u{2}ꦼꦽ\u{2}ꧏꧏ\u{2}ꧥꧦ\u{2}ꨩꨮ\u{2}ꨱꨲ\u{2}ꨵꨶ\u{2}ꩃꩃ\u{2}ꩌꩌ\u{2}ꩰꩰ\u{2}ꩼꩼ\u{2}ꪰꪰ\u{2}ꪴꪲ\u{2}ꪷꪸ\u{2}ꪾ꪿\u{2}꫁꫁\u{2}ꫝꫝ\u{2}ꫬꫭ\u{2}ꫳꫴ\u{2}꫶꫶\u{2}ꬰꭚ\u{1}꭛ꭟ\u{2}ꭠꭨ\u{1}ꭩ꭫\u{2}ꭰꮿ\u{1}ꯥꯥ\u{2}ꯨꯨ\u{2}꯭꯭\u{2}ﬀﬆ\u{1}ﬓﬗ\u{1}ﬞﬞ\u{2}﮲﯂\u{2}︀️\u{2}︓︓\u{2}︠︯\u{2}﹒﹒\u{2}﹕﹕\u{2}﻿﻿\u{2}＇＇\u{2}．．\u{2}：：\u{2}ＡＺ\u{1}＾＾\u{2}｀｀\u{2}ａｚ\u{1}ｰｰ\u{2}ﾞﾟ\u{2}￣￣\u{2}￹￻\u{2}𐇽𐇽\u{2}𐋠𐋠\u{2}𐍶𐍺\u{2}𐐀𐑏\u{1}𐒰𐓓\u{1}𐓘𐓻\u{1}𐕰𐕺\u{1}𐕼𐖊\u{1}𐖌𐖒\u{1}𐖔𐖕\u{1}𐖗𐖡\u{1}𐖣𐖱\u{1}𐖳𐖹\u{1}𐖻𐖼\u{1}𐞀𐞅\u{2}𐞇𐞰\u{2}𐞲𐞺\u{2}𐨁𐨃\u{2}𐨅𐨆\u{2}𐨌𐨏\u{2}𐨺𐨸\u{2}𐨿𐨿\u{2}𐫦𐫥\u{2}𐲀𐲲\u{1}𐳀𐳲\u{1}𐴤𐴧\u{2}𐵎𐵎\u{2}𐵐𐵥\u{1}𐵩𐵭\u{2}𐵯𐵯\u{2}𐵰𐶅\u{1}𐺫𐺬\u{2}𐻅𐻅\u{2}𐻺𐻿\u{2}𐽆𐽐\u{2}𐾅𐾂\u{2}𑀁𑀁\u{2}𑀸𑁆\u{2}𑁰𑁰\u{2}𑁳𑁴\u{2}𑁿𑂁\u{2}𑂳𑂶\u{2}𑂺𑂹\u{2}𑂽𑂽\u{2}𑃂𑃂\u{2}𑃍𑃍\u{2}𑄀𑄂\u{2}𑄧𑄫\u{2}𑄭𑄴\u{2}𑅳𑅳\u{2}𑆀𑆁\u{2}𑆶𑆾\u{2}𑇉𑇌\u{2}𑇏𑇏\u{2}𑈯𑈱\u{2}𑈴𑈴\u{2}𑈶𑈷\u{2}𑈾𑈾\u{2}𑉁𑉁\u{2}𑋟𑋟\u{2}𑋣𑋪\u{2}𑌀𑌁\u{2}𑌻𑌼\u{2}𑍀𑍀\u{2}𑍦𑍬\u{2}𑍰𑍴\u{2}𑎻𑏀\u{2}𑏎𑏎\u{2}𑏐𑏐\u{2}𑏒𑏒\u{2}𑏡𑏢\u{2}𑐸𑐿\u{2}𑑂𑑄\u{2}𑑆𑑆\u{2}𑑞𑑞\u{2}𑒳𑒸\u{2}𑒺𑒺\u{2}𑒿𑓀\u{2}𑓃𑓂\u{2}𑖲𑖵\u{2}𑖼𑖽\u{2}𑗀𑖿\u{2}𑗜𑗝\u{2}𑘳𑘺\u{2}𑘽𑘽\u{2}𑘿𑙀\u{2}𑚫𑚫\u{2}𑚭𑚭\u{2}𑚰𑚵\u{2}𑚷𑚷\u{2}𑜝𑜝\u{2}𑜟𑜟\u{2}𑜢𑜥\u{2}𑜧𑜫\u{2}𑠯𑠷\u{2}𑠺𑠹\u{2}𑢠𑣟\u{1}𑤻𑤼\u{2}𑤾𑤾\u{2}𑥃𑥃\u{2}𑧔𑧗\u{2}𑧚𑧛\u{2}𑧠𑧠\u{2}𑨁𑨊\u{2}𑨳𑨸\u{2}𑨻𑨾\u{2}𑩇𑩇\u{2}𑩑𑩖\u{2}𑩙𑩛\u{2}𑪊𑪖\u{2}𑪘𑪙\u{2}𑭠𑭠\u{2}𑭢𑭤\u{2}𑭦𑭦\u{2}𑰰𑰶\u{2}𑰸𑰽\u{2}𑰿𑰿\u{2}𑲒𑲧\u{2}𑲪𑲰\u{2}𑲲𑲳\u{2}𑲵𑲶\u{2}𑴱𑴶\u{2}𑴺𑴺\u{2}𑴼𑴽\u{2}𑴿𑵅\u{2}𑵇𑵇\u{2}𑶐𑶑\u{2}𑶕𑶕\u{2}𑶗𑶗\u{2}𑷙𑷙\u{2}𑻳𑻴\u{2}𑼀𑼁\u{2}𑼶𑼺\u{2}𑽀𑽀\u{2}𑽂𑽂\u{2}𑽚𑽚\u{2}𓐰𓑀\u{2}𓑇𓑕\u{2}𖄢\u{2}𖄭𖄯\u{2}𖫰𖫴\u{2}𖬰𖬶\u{2}𖭀𖭃\u{2}𖵀𖵂\u{2}𖵫𖵬\u{2}𖹀𖹿\u{1}𖺠𖺸\u{1}𖺻𖻓\u{1}𖽏𖽏\u{2}𖾏𖾟\u{2}𖿠𖿡\u{2}𖿣𖿤\u{2}𖿲𖿳\u{2}𚿰𚿳\u{2}𚿵𚿻\u{2}𚿽𚿾\u{2}𛲝𛲞\u{2}𛲠𛲣\u{2}𜼀𜼭\u{2}𜼰𜽆\u{2}𝅧𝅩\u{2}𝅳𝆂\u{2}𝆋𝆅\u{2}𝆪𝆭\u{2}𝉂𝉄\u{2}𝐀𝑔\u{1}𝑖𝒜\u{1}𝒞𝒟\u{1}𝒢𝒢\u{1}𝒥𝒦\u{1}𝒩𝒬\u{1}𝒮𝒹\u{1}𝒻𝒻\u{1}𝒽𝓃\u{1}𝓅𝔅\u{1}𝔇𝔊\u{1}𝔍𝔔\u{1}𝔖𝔜\u{1}𝔞𝔹\u{1}𝔻𝔾\u{1}𝕀𝕄\u{1}𝕆𝕆\u{1}𝕊𝕐\u{1}𝕒𝚥\u{1}𝚨𝛀\u{1}𝛂𝛚\u{1}𝛜𝛺\u{1}𝛼𝜔\u{1}𝜖𝜴\u{1}𝜶𝝎\u{1}𝝐𝝮\u{1}𝝰𝞈\u{1}𝞊𝞨\u{1}𝞪𝟂\u{1}𝟄𝟋\u{1}𝨀𝨶\u{2}𝨻𝩬\u{2}𝩵𝩵\u{2}𝪄𝪄\u{2}𝪛𝪟\u{2}𝪡𝪯\u{2}𝼀𝼉\u{1}𝼋𝼞\u{1}𝼥𝼪\u{1}𞀀𞀆\u{2}𞀈𞀘\u{2}𞀛𞀡\u{2}𞀣𞀤\u{2}𞀦𞀪\u{2}𞀰𞁭\u{2}𞂏𞂏\u{2}𞄰𞄽\u{2}𞊮𞊮\u{2}𞋬𞋯\u{2}𞓫𞓯\u{2}𞗯𞗮\u{2}𞛣𞛣\u{2}𞛦𞛦\u{2}𞛮𞛯\u{2}𞛵𞛵\u{2}𞛿𞛿\u{2}𞣐𞣖\u{2}𞤀𞥃\u{1}𞥄𞥋\u{2}🄰🅉\u{1}🅐🅩\u{1}🅰🆉\u{1}🏻🏿\u{2}󠀁󠀁\u{2}󠀠󠁿\u{2}󠄀󠇯\u{2}" }
 priv const STYLE_W: u64 = 1u64
 priv const STYLE_H: u64 = 2u64
 priv const STYLE_GAP: u64 = 3u64
@@ -873,9 +1659,21 @@ priv fn to_call(mut h: Heap, req: Request) -> HostCall {
     }
 }
 
-pub fn run_host(mut host: Host, move call: HostCall) -> HostReply {
+pub fn run_host(mut host: Host, move call: HostCall) -> HostReply needs { std.sys.Fs, std.sys.Clock } {
     match move call {
         .InvalidHostCall(error) => .InvalidHostCall(move error)
+    }
+}
+
+priv fn host_failure(method: str, message: str) -> HostReply {
+    match method {
+        _ => .InvalidHostCall(message.clone())
+    }
+}
+
+priv fn reply_method(reply: HostReply) -> str {
+    match reply {
+        .InvalidHostCall(_) => ""
     }
 }
 
@@ -884,36 +1682,48 @@ priv fn from_reply(mut h: Heap, move reply: HostReply) -> (bool, Value) {
         .InvalidHostCall(error) => (false, string_value(mut h, error))
     }
 }
+
 pub struct App {
     priv root: Region1 = Region1 {}
-    priv host: Host = Host {}
+    priv effects: Vec<Effect> = []
+    priv expected: Vec<Expected> = []
+    priv live: Vec<Effect> = []
+    priv due: bool = false
+    priv bindings: Vec<Callback> = []
+    priv commands: Vec<Command> = []
+    priv names: Names = Names {}
     priv requests: Vec<Request> = []
     priv serial: u64 = 0
     priv slots: Slots = Slots {}
     priv heap: Heap = Heap {}
     priv pending: clots.Tape = clots.Tape.new()
+    priv submission: Option<Submission> = .None
+    priv prevented: bool = false
     revision: u64 = 0
 }
+priv struct Submission { button: clots.Hole, event: clots.Routed }
 pub fn App.new() -> App { App {} }
+pub fn App.more(app: App) -> bool { app.submission is .Some(_) || app.due }
 pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     if app.revision == 0 { app.start(mut t); return true }
     if app.pending.sealed_revision() == 0 {
-        if app.requests.is_empty() { return false }
-        let id = app.requests[0].id
-        return app.answer(id, mut t)
+        if std.mem.replace(mut app.submission, .None) is .Some(next) {
+            // The button's click has published, including memo and lifetime
+            // updates. A removed submitter cannot perform its default action.
+            finish_submission(mut app, next)
+            render(mut app, mut t)
+            return true
+        }
+        if !app.due { return false }
+        run_effects(mut app, mut t)
+        return true
     }
     t = std.mem.replace(mut app.pending, clots.Tape.new())
     true
 }
 pub fn App.route(mut app: App, records: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
-    if !(event.kind is .Activate) || event.revision != records.revision { return false }
-    let target = event.target
-    if target.action != 1 || target.id.slot == 0 || target.id.slot.to_u64() > records.nodes.len() { return false }
-    let n = records.nodes[target.id.slot.to_u64()-1]
-    if n.key.bits != target.key || n.binding.site != target.binding.site || n.binding.owner != target.binding.owner
-        || n.binding.instance != target.binding.instance || n.binding.occurrence != target.binding.occurrence { return false }
     let t = clots.Tape.new()
-    if !app.click(records, event.target.id, mut t) { return false }
+    if !app.dispatch(records, event, bytes, mut t) { return false }
     app.pending = move t
     true
 }
@@ -948,16 +1758,27 @@ pub fn app_catalog() -> clots.Catalog {
         let name = name_span(mut t, "n6")
         t.nodes.push(clots.Spec { name, parent_local: 2, kind: .Button, role: .Some(.Button), action: .Press, box: ui.Box.fixed(180.0, 32.0) })
         t.holes.push(clots.HoleSpec { node: 4, port: .Text, before_local: 0 })
+        t.holes.push(clots.HoleSpec { node: 5, port: .AccessName, before_local: 0 })
         t.holes.push(clots.HoleSpec { node: 5, port: .Text, before_local: 0 })
         t.holes.push(clots.HoleSpec { node: 5, port: .Bind, before_local: 0 })
+        t.holes.push(clots.HoleSpec { node: 6, port: .AccessName, before_local: 0 })
         t.holes.push(clots.HoleSpec { node: 6, port: .Text, before_local: 0 })
         t.holes.push(clots.HoleSpec { node: 6, port: .Bind, before_local: 0 })
         c.templates.push(move t)
     }
     move c
 }
+priv fn reconsider_1(mut app: App) {
+    if app.root.id.slot == 0 { return }
+    for i2 in 0..app.root.child2.len() { reconsider_2(mut app, i2) }
+}
+priv fn reconsider_2(mut app: App, i2: u64) {
+    if app.root.child2[i2].id.slot == 0 { return }
+}
 priv struct Region1 {
     id: clots.Inst = clots.Inst {}
+    floor: u64 = 0
+    birth: Vec<u64> = []
     s1: Value = Value {}
     last1: str = ""
     s2: Value = Value {}
@@ -999,16 +1820,20 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
         if fresh {
             app.root.s1 = allocate(mut app.heap, .Record)
             app.heap.objects[app.root.s1.ref_id].signal = true
+            app.heap.objects[app.root.s1.ref_id].backed = v1.tag is .List | .Record
             put(mut app.heap, app.root.s1, 0, v1)
         } else { store(mut app.heap, offset(app.root.s1, 0), v1) }
     }
     app.heap.roots.push(app.root.s1.ref_id)
     if fresh || changed(app.heap, app.root.reads2) {
+        let outside_failure = app.heap.failure
+        app.heap.failure = Value {}
         app.heap.tracking = true
         let v15 = fetch(mut app.heap, offset(app.root.s1, 0), false)
         let v16 = member(app.heap, v15, 37)
         let v17 = fetch(mut app.heap, v16, false)
         app.heap.tracking = false
+        app.heap.failure = outside_failure
         app.root.reads2 = std.mem.replace(mut app.heap.reads, [])
         if fresh {
             app.root.s2 = allocate(mut app.heap, .Record)
@@ -1017,11 +1842,17 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
         } else { store(mut app.heap, offset(app.root.s2, 0), v17) }
     }
     app.heap.roots.push(app.root.s2.ref_id)
+    watch(mut app.heap, app.root.s2, app.root.reads2)
+    observe_memo(mut app.heap, app.root.s2, app.root.reads2, app.root.floor)
     for dep in app.root.reads2 { app.heap.roots.push(dep.at.owner) }
-    let v18 = string_value(mut app.heap, "Todo")
-    let value = label(app.heap, [v18])
+    let value = {
+        let v18 = string_value(mut app.heap, "Todo")
+        label(app.heap, [v18])
+    }
     text(mut t, clots.Hole { instance: id, local: 1 }, mut app.root.last1, move value, fresh)
-    let xs = fetch(mut app.heap, offset(app.root.s2, 0), false)
+    let input = fetch(mut app.heap, offset(app.root.s2, 0), false)
+    let xs = text_items(mut app.heap, input, false)
+    app.heap.roots.push(xs.ref_id)
     let old: Vec<clots.Inst> = []
     let values: Vec<Value> = []
     for row in app.root.child2 { old.push(row.id); values.push(row.item) }
@@ -1036,6 +1867,8 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
     let next: Vec<clots.Inst> = []
     for i2 in 0..app.root.child2.len() {
         app.root.child2[i2].item = fetch(mut app.heap, offset(xs, i2), false)
+        app.root.child2[i2].floor = app.heap.objects[app.root.s2.ref_id].observer.height + 1
+        if app.root.child2[i2].id.slot == 0 { app.root.child2[i2].birth = creation(app.root.birth, app.heap.objects[app.root.s2.ref_id].observer, 1) }
         draw_2(mut app, mut t, i2)
         next.push(app.root.child2[i2].id)
     }
@@ -1049,48 +1882,137 @@ priv fn release_1(mut app: App) {
 
 priv struct Region2 {
     id: clots.Inst = clots.Inst {}
+    floor: u64 = 0
+    birth: Vec<u64> = []
     item: Value = Value {}
     last1: str = ""
-    last2: str = ""
-    last4: str = ""
+    last3: str = ""
+    last6: str = ""
 }
 priv fn draw_2(mut app: App, mut t: clots.Tape, i2: u64) {
     let fresh = app.root.child2[i2].id.slot == 0
     if fresh { app.root.child2[i2].id = mount(mut app.slots, mut t, 2) }
     let id = app.root.child2[i2].id
-    let v19 = member(app.heap, app.root.child2[i2].item, 39)
-    let v20 = fetch(mut app.heap, v19, false)
-    let value = label(app.heap, [v20])
-    text(mut t, clots.Hole { instance: id, local: 1 }, mut app.root.child2[i2].last1, move value, fresh)
-    let v21 = member(app.heap, app.root.child2[i2].item, 40)
-    let v22 = fetch(mut app.heap, v21, false)
-    let v25 = if truth(app.heap, v22) {
-        let v23 = string_value(mut app.heap, "Undo")
-        v23
-    } else {
-        let v24 = string_value(mut app.heap, "Done")
-        v24
+    let value = {
+        let v19 = member(app.heap, app.root.child2[i2].item, 39)
+        let v20 = fetch(mut app.heap, v19, false)
+        label(app.heap, [v20])
     }
-    let value = label(app.heap, [v25])
-    text(mut t, clots.Hole { instance: id, local: 2 }, mut app.root.child2[i2].last2, move value, fresh)
-    if fresh { t.bind(clots.Hole { instance: id, local: 3 }, 1, 0) }
-    let v26 = string_value(mut app.heap, "Remove")
-    let value = label(app.heap, [v26])
-    text(mut t, clots.Hole { instance: id, local: 4 }, mut app.root.child2[i2].last4, move value, fresh)
-    if fresh { t.bind(clots.Hole { instance: id, local: 5 }, 2, 0) }
+    text(mut t, clots.Hole { instance: id, local: 1 }, mut app.root.child2[i2].last1, move value, fresh)
+    let value = {
+        let v21 = member(app.heap, app.root.child2[i2].item, 40)
+        let v22 = fetch(mut app.heap, v21, false)
+        let v25 = if truth(app.heap, v22) {
+            let v23 = string_value(mut app.heap, "Undo")
+            v23
+        } else {
+            let v24 = string_value(mut app.heap, "Done")
+            v24
+        }
+        label(app.heap, [v25])
+    }
+    text(mut t, clots.Hole { instance: id, local: 3 }, mut app.root.child2[i2].last3, move value, fresh)
+    if fresh { t.bind(clots.Hole { instance: id, local: 4 }, 1, 0) }
+    let value = {
+        let v26 = string_value(mut app.heap, "Remove")
+        label(app.heap, [v26])
+    }
+    text(mut t, clots.Hole { instance: id, local: 6 }, mut app.root.child2[i2].last6, move value, fresh)
+    if fresh { t.bind(clots.Hole { instance: id, local: 7 }, 2, 0) }
 }
 priv fn release_2(mut app: App, i2: u64) {
     app.slots.retired.push(app.root.child2[i2].id.slot)
     app.root.child2[i2] = Region2 {}
 }
+priv fn names_1(mut app: App, mut names: Names) {
+    if app.root.id.slot == 0 { return }
+    name_text(mut names, " ")
+    name_text(mut names, app.root.last1)
+    for i2 in 0..app.root.child2.len() { names_2(mut app, mut names, i2) }
+    name_text(mut names, " ")
+}
+priv fn names_2(mut app: App, mut names: Names, i2: u64) {
+    if app.root.child2[i2].id.slot == 0 { return }
+    name_text(mut names, " ")
+    name_text(mut names, app.root.child2[i2].last1)
+    name_text(mut names, " ")
+    name_open(mut names, NameSite { port: clots.Hole { instance: app.root.child2[i2].id, local: 2 }, key: "", explicit: "", hint: "", control: .Some(clots.Hole { instance: app.root.child2[i2].id, local: 4 }) })
+    name_text(mut names, app.root.child2[i2].last3)
+    name_text(mut names, " ")
+    let _ = names.stack.try_pop()
+    name_text(mut names, " ")
+    name_open(mut names, NameSite { port: clots.Hole { instance: app.root.child2[i2].id, local: 5 }, key: "", explicit: "", hint: "", control: .Some(clots.Hole { instance: app.root.child2[i2].id, local: 7 }) })
+    name_text(mut names, app.root.child2[i2].last6)
+    name_text(mut names, " ")
+    let _ = names.stack.try_pop()
+    name_text(mut names, " ")
+}
+priv fn refs_1(mut app: App) {
+    if app.root.id.slot == 0 { return }
+    for i2 in 0..app.root.child2.len() { refs_2(mut app, i2) }
+}
+priv fn refs_2(mut app: App, i2: u64) {
+    if app.root.child2[i2].id.slot == 0 { return }
+}
+priv fn effects_1(mut app: App) {
+    if app.root.id.slot == 0 { return }
+    for i2 in 0..app.root.child2.len() { effects_2(mut app, i2) }
+}
+priv fn effects_2(mut app: App, i2: u64) {
+    if app.root.child2[i2].id.slot == 0 { return }
+}
+priv fn submit_1(mut app: App, event: clots.Routed) -> bool {
+    if app.root.id.slot == 0 { return false }
+    false
+}
+priv fn finish_submission(mut app: App, next: Submission) {
+    if !has_control(app.names, next.button) || !submit_1(mut app, next.event) { return }
+    reconsider_1(mut app)
+    publish(mut app.heap)
+}
+priv fn apply_job(mut app: App, request: Callback) -> Callback {
+    let cleanup = Callback {}
+    while true {
+        match request.site {
+    _ => { assert false }
+}
+        break
+    }
+    move cleanup
+}
 priv fn render(mut app: App, mut t: clots.Tape) {
     app.revision += 1
     t.begin(app.revision)
+    app.heap.computations.clear()
+    app.heap.loading = false
+    app.heap.failure = Value {}
     draw_1(mut app, mut t)
+    let names = Names {}
+    names_1(mut app, mut names)
+    resolve_names(mut t, mut names, app.names)
+    app.names = move names
+    for command in app.commands { t.ref_action(command.target, command.op) }
+    app.commands.clear()
     t.commit()
+    // The default action is part of activation, before running refs/effects.
+    if !(app.submission is .Some(_)) { refs_1(mut app) }
+    if !(app.submission is .Some(_)) && app.bindings.is_empty() {
+        effects_1(mut app)
+        verify_jobs(mut app)
+        keep_jobs(mut app)
+    } else {
+        if !app.bindings.is_empty() { app.due = true }
+        for job in app.bindings { for value in job.saved { app.heap.roots.push(value.ref_id) } }
+        for e in app.effects {
+            app.heap.roots.push(e.inputs.ref_id)
+            for link in e.observer.links { app.heap.roots.push(link.read.at.owner) }
+            for value in e.cleanup.saved { app.heap.roots.push(value.ref_id) }
+        }
+    }
     for request in app.requests {
         app.heap.roots.push(request.target.ref_id)
         for arg in request.args { app.heap.roots.push(arg.ref_id) }
+        for local in request.saved { app.heap.roots.push(local.ref_id) }
     }
     collect(mut app.heap)
     app.slots.free.append_move(std.mem.replace(mut app.slots.retired, []))
@@ -1100,24 +2022,27 @@ pub fn App.start(mut app: App, mut t: clots.Tape) {
     render(mut app, mut t)
 }
 pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut t: clots.Tape) -> bool {
-    if records.revision != app.revision || target.slot == 0 || target.slot.to_u64() > records.nodes.len() { return false }
-    let n = records.nodes[target.slot.to_u64() - 1]
-    if n.id != target || !(n.action is .Press) || (n.flags & ui.DISABLED) != 0 { return false }
-    let parent = n.parent
-    while parent.slot != 0 {
-        let ancestor = records.nodes[parent.slot.to_u64()-1]
-        if (ancestor.flags & ui.DISABLED) != 0 { return false }
-        parent = ancestor.parent
-    }
+    let p = clots.Projection { revision: records.revision }
+    let .Some(event) = p.activate(records, target) else { return false }
+    app.dispatch(records, event, [], mut t)
+}
+priv fn App.dispatch(mut app: App, records: clots.Records, event: clots.Routed, bytes: Vec<u8>, mut t: clots.Tape) -> bool {
+    if event.revision != app.revision || records.revision != app.revision { return false }
+    if event.value.at > bytes.len() || event.value.len > bytes.len() - event.value.at { return false }
+    let projection = clots.Projection { revision: records.revision }
+    if !projection.admits(records, event) { return false }
+    let n = records.nodes[event.target.id.slot.to_u64()-1]
     let owner = n.instance
+    app.prevented = false
     match n.binding.site {
     1 => {
-        if n.local != 5 { return false }
+        if n.local != 5 || !(event.kind is .Activate) { return false }
         let .Some(h) = records.instances[owner.slot.to_u64() - 1].range else { return false }
         let .Some(at) = records.rank(h, owner) else { return false }
         let i2 = at.rank
         owner = h.instance
         if app.root.child2[i2].id != n.instance { return false }
+        begin_change(mut app.heap)
         let v27 = Value {}
         while true {
             let v28 = fetch(mut app.heap, offset(app.root.s1, 0), true)
@@ -1137,23 +2062,24 @@ pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut
                 let v42 = flag(same(app.heap, v39, v41))
                 if truth(app.heap, v42) { v35 = number(v36.to_f64()); break }
             }
-            let v43 = offset(v30, v35.d.to_u64())
+            let v43 = index_place(v30, v35)
             let v44 = fetch(mut app.heap, v43, true)
             let v45 = member(app.heap, v44, 40)
             let v46 = member(app.heap, app.root.child2[i2].item, 40)
             let v47 = fetch(mut app.heap, v46, false)
             let v48 = flag(!truth(app.heap, v47))
-            stage(mut app.heap, v45, v48)
+            stage(mut app.heap, v45, v48, false)
             break
         }
     }
     2 => {
-        if n.local != 6 { return false }
+        if n.local != 6 || !(event.kind is .Activate) { return false }
         let .Some(h) = records.instances[owner.slot.to_u64() - 1].range else { return false }
         let .Some(at) = records.rank(h, owner) else { return false }
         let i2 = at.rank
         owner = h.instance
         if app.root.child2[i2].id != n.instance { return false }
+        begin_change(mut app.heap)
         let v49 = Value {}
         while true {
             let v50 = fetch(mut app.heap, offset(app.root.s1, 0), true)
@@ -1172,13 +2098,78 @@ pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut
                 let v63 = flag(!same(app.heap, v60, v62))
                 if truth(app.heap, v63) { put(mut app.heap, v56, 0, v58) }
             }
-            stage(mut app.heap, v51, v56)
+            stage(mut app.heap, v51, v56, false)
             break
         }
     }
     _ => return false
 }
+    if n.submit && event.kind is .Activate && !app.prevented {
+        if projection.submit_target(records, n.id) is .Some(submit) {
+            app.submission = .Some(Submission { button: clots.Hole { instance: n.instance, local: submit_button_hole(n.binding.site) }, event: submit })
+        }
+    }
+    reconsider_1(mut app)
     publish(mut app.heap)
     render(mut app, mut t)
     true
+}
+priv fn submit_button_hole(site: u32) -> u32 {
+    match site {
+    _ => 0
+}
+}
+priv fn resume_action(mut app: App, request: Request, ok: bool, answer: Value) {
+    let returned = Value {}
+    while true {
+        match request.site {
+    _ => { assert false }
+}
+        break
+    }
+}
+priv fn field_name(id: u64) -> str {
+    match id {
+    1 => "w"
+    2 => "h"
+    3 => "gap"
+    4 => "align"
+    5 => "justify"
+    6 => "pad"
+    7 => "minW"
+    8 => "minH"
+    9 => "maxW"
+    10 => "maxH"
+    11 => "direction"
+    12 => "scroll"
+    13 => "bg"
+    14 => "hoverBg"
+    15 => "pressedBg"
+    16 => "border"
+    17 => "borderWidth"
+    18 => "radius"
+    19 => "color"
+    20 => "font"
+    21 => "opacity"
+    22 => "left"
+    23 => "top"
+    24 => "right"
+    25 => "bottom"
+    26 => "r"
+    27 => "g"
+    28 => "b"
+    29 => "a"
+    30 => "size"
+    31 => "face"
+    32 => "surface"
+    33 => "text"
+    34 => "muted"
+    35 => "subtle"
+    36 => "accent"
+    37 => "todos"
+    38 => "id"
+    39 => "title"
+    40 => "done"
+    _ => ""
+}
 }

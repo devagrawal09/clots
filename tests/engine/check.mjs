@@ -3,7 +3,7 @@
 // Add --solid-only to validate the reference and event scripts without Blood.
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {copyFileSync, existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, join, relative, resolve} from 'node:path';
 import {build, checkSetup, generate, packageFile, root, workspace} from '../../scripts/blood.mjs';
@@ -256,6 +256,10 @@ export async function runFixtures({args = [], cases: ownCases = fixtures} = {}) 
         let palettes = solidPalettes;
         if (out) {
           const {code} = await generate(file);
+          if (file === join(root, 'examples/todo/todo.rx')) {
+            const saved = readFileSync(join(root, 'examples/todo/generated.blood'));
+            assert.ok(saved.equals(Buffer.from(code)), 'stale examples/todo/generated.blood; regenerate with scripts/build-app.mjs --print');
+          }
           writeFileSync(join(app, 'generated.blood'), code);
           build(out, appName, binary);
           palettes = decodePalettes(execFileSync(binary, ['palette'], {encoding: 'utf8'}));
