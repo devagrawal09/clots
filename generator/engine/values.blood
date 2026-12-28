@@ -28,6 +28,9 @@ priv struct Object {
     added: u64 = 0
     signal: bool = false
     influence: u64 = 0
+    inputs: Vec<QuestionInput> = []
+    waiting: bool = false
+    ticket: u64 = 0
     live: bool = false
     vacant: bool = false
 }
@@ -37,6 +40,7 @@ priv struct Heap {
     roots: Vec<u64> = []
     reads: Vec<Read> = []
     tracking: bool = false
+    pending_read: bool = false
     current: u64 = 0
     changes: Vec<Change> = [Change {}]
     computations: Vec<Computation> = []
@@ -147,6 +151,7 @@ priv fn member(h: Heap, v: Value, key: u64) -> Place {
 priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
     let pending = at.draft || draft
     let o = h.objects[at.owner]
+    if o.waiting { h.pending_read = true }
     if at.index >= o.fields.len() || (!pending && at.index >= o.fields.len() - o.added) {
         if h.tracking && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true }) }
         return Value {}
@@ -196,6 +201,11 @@ priv fn changed(h: Heap, reads: Vec<Read>) -> bool {
 priv fn mark(mut h: Heap, i: u64) {
     if i == 0 || h.objects[i].live { return }
     h.objects[i].live = true
+    for j in 0..h.objects[i].inputs.len() {
+        let input = h.objects[i].inputs[j]
+        mark(mut h, input.at.owner)
+        mark(mut h, input.read.ref_id)
+    }
     for j in 0..h.objects[i].fields.len() {
         let c = h.objects[i].fields[j]
         mark(mut h, c.value.ref_id)

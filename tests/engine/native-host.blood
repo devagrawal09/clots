@@ -15,11 +15,13 @@ priv fn Delivery.release(mut d: Delivery, mut app: App, id: u64, failure: Option
         for i in 0..d.ready.len() {
             if d.ready[i].id != id { continue }
             let message = d.ready.remove(i) catch { _ => return false }
-            if failure is .Some(error) {
+            let count = app.requests.len()
+            let emitted = if failure is .Some(error) {
                 let method = reply_method(message.reply)
-                return app.accept(id, host_failure(method, error), mut t)
-            }
-            return app.accept(id, move message.reply, mut t)
+                app.accept(id, host_failure(method, error), mut t)
+            } else { app.accept(id, move message.reply, mut t) }
+            // Superseded standing questions consume the reply without a UI turn.
+            return emitted || app.requests.len() < count
         }
         let next = std.hot.with_box<HostLinks, Option<HostMessage>>(d.links, |ports| {
             match ports.replies.recv_timeout(5_000_000_000u64) { .Ok(m) => .Some(move m), .Err(_) => .None }

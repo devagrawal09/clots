@@ -1,0 +1,22 @@
+import { sample } from "./api"
+
+export default component Dial() {
+  source selected := 1
+  source pulse := 0
+  source answer: number = await sample(0, selected)
+  action askAgain() { refresh answer }
+
+  <main>
+    <button onClick={() => { selected := n => n + 1 }}>Next choice</button>
+    <button onClick={() => { askAgain() }}>Refresh</button>
+    <button onClick={() => { pulse := n => n + 1 }}>Pulse</button>
+    <p>selected={selected};pulse={pulse}</p>
+    {errored fallback(error) {
+      <p>Rejected</p>
+    } {
+      {loading fallback { <p>Loading</p> } {
+        <p>answer={answer};latest={latest answer};pending={pending? answer ? "yes" : "no"}</p>
+      }}
+    }}
+  </main>
+}
