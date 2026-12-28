@@ -16,10 +16,32 @@ priv struct StoredNote {
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-priv struct Notebook {
+priv struct NotebookV1 {
     version: u64
     notes: Vec<StoredNote>
 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct StoredFolder {
+    id: u64
+    name: str
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Notebook {
+    version: u64
+    folders: Vec<StoredFolder>
+    notes: Vec<StoredNote>
+    nextFolderId: u64
+    nextNoteId: u64
+    clock: u64
+}
+
+// Read the version before applying that version's full, strict schema.
+@derive(std.Json)
+priv struct FileVersion { version: u64 }
 
 priv const MAX_SAFE_INTEGER: u64 = 9007199254740991
 
@@ -28,8 +50,12 @@ pub fn Host.open(home: Option<str>) -> Host {
     Host { dir: std.path.join(base, "Library/Application Support/Clots Notes") }
 }
 
-priv fn sample_notes() -> Notebook {
-    Notebook { version: 1, notes: [
+priv fn default_folders() -> Vec<StoredFolder> {
+    [StoredFolder { id: 1, name: "Inbox" }, StoredFolder { id: 2, name: "Ideas" }]
+}
+
+priv fn sample_notes() -> Vec<StoredNote> {
+    [
         StoredNote { id: 11, folderId: 1, title: "Packing list",
             body: "Notebook, charger, and a warm layer.", pinned: false, updated: 3 },
         StoredNote { id: 12, folderId: 1, title: "Weekend plans",
@@ -40,7 +66,46 @@ priv fn sample_notes() -> Notebook {
             body: "Try herbs in the kitchen window.", pinned: false, updated: 4 },
         StoredNote { id: 22, folderId: 2, title: "Reading corner",
             body: "Find a small lamp with a warm bulb.", pinned: false, updated: 5 },
-    ] }
+    ]
+}
+
+priv fn from_v1(move notes: Vec<StoredNote>) -> Notebook {
+    let last_id: u64 = 0
+    let clock: u64 = 0
+    for note in notes {
+        if note.id > last_id { last_id = note.id }
+        if note.updated > clock { clock = note.updated }
+    }
+    // Clamp before adding one; validate the original record IDs below.
+    let next = if last_id > MAX_SAFE_INTEGER { MAX_SAFE_INTEGER + 1 } else { last_id + 1 }
+    Notebook { version: 2, folders: default_folders(), notes: move notes,
+        nextFolderId: 3, nextNoteId: next, clock: clock }
+}
+
+priv fn validate(book: Notebook) -> Result<(), str> {
+    if book.nextFolderId == 0 || book.nextFolderId > MAX_SAFE_INTEGER + 1 ||
+        book.nextNoteId == 0 || book.nextNoteId > MAX_SAFE_INTEGER + 1 ||
+        book.clock > MAX_SAFE_INTEGER {
+        return .Err("The notebook contains invalid counters.")
+    }
+    let folder_ids: std.Map<u64, bool> = std.Map.new()
+    for folder in book.folders {
+        if folder.id == 0 || folder.id >= book.nextFolderId || folder.name.trim().is_empty() ||
+            folder_ids.contains(folder.id) {
+            return .Err("The notebook contains invalid folders.")
+        }
+        folder_ids.insert(folder.id, true)
+    }
+    if !folder_ids.contains(1) { return .Err("The notebook is missing its Inbox folder.") }
+    let ids: std.Map<u64, bool> = std.Map.new()
+    for note in book.notes {
+        if note.id == 0 || note.id >= book.nextNoteId || note.updated > book.clock ||
+            !folder_ids.contains(note.folderId) || ids.contains(note.id) {
+            return .Err("The notebook contains invalid notes.")
+        }
+        ids.insert(note.id, true)
+    }
+    .Ok(())
 }
 
 priv fn read_notebook(dir: str) -> Result<Notebook, str> needs { std.sys.Fs } {
@@ -48,63 +113,111 @@ priv fn read_notebook(dir: str) -> Result<Notebook, str> needs { std.sys.Fs } {
     let path = std.path.join(dir, "notes.json")
     // Use lstat so a dangling link is not mistaken for a missing notebook.
     let info = std.sys.Fs.lstat(path) catch {
-        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => return .Ok(sample_notes()),
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => return .Ok(from_v1(sample_notes())),
         _ => return .Err("Cannot find the notes file.")
     }
     if !(info.kind is .File) { return .Err("The notes path is not a regular file.") }
     let text = std.sys.Fs.read_text(path) catch { _ => return .Err("Cannot read the notes file.") }
-    let book = std.json.decode<Notebook>(text) catch { _ => return .Err("The notes file is damaged.") }
-    if book.version != 1 { return .Err("Unsupported notes file version.") }
-    let ids: std.Map<u64, bool> = std.Map.new()
-    for note in book.notes {
-        if note.id == 0 || note.id > MAX_SAFE_INTEGER || note.updated > MAX_SAFE_INTEGER ||
-            (note.folderId != 1 && note.folderId != 2) || ids.contains(note.id) {
-            return .Err("The notes file contains invalid note records.")
+    let header = std.json.decode<FileVersion>(text) catch { _ => return .Err("The notes file is damaged.") }
+    let book = match header.version {
+        1 => {
+            let old = std.json.decode<NotebookV1>(text) catch { _ => return .Err("The notes file is damaged.") }
+            from_v1(move old.notes)
         }
-        ids.insert(note.id, true)
+        2 => std.json.decode<Notebook>(text) catch { _ => return .Err("The notes file is damaged.") },
+        _ => return .Err("Unsupported notes file version.")
     }
+    validate(book)?
     .Ok(move book)
 }
 
-pub fn Host.loadNotes(mut host: Host) -> Result<Vec<LoadNotesResultItem>, str> needs { std.sys.Fs } {
-    let book = match move read_notebook(host.dir) {
-        .Ok(book) => move book,
-        .Err(error) => return .Err(move error)
+priv fn write_notebook(dir: str, book: Notebook) -> Result<(), str> needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(dir) catch { _ => return .Err("Cannot create the notes folder.") }
+    let text = std.json.encode_pretty(book)
+    let path = std.path.join(dir, "notes.json")
+    std.sys.Fs.write(path, std.bytes.of_str(text)) catch { _ => return .Err("Cannot save the notes file.") }
+    .Ok(())
+}
+
+priv fn note_index(book: Notebook, id: f64) -> Result<u64, str> {
+    for i in 0..book.notes.len() {
+        if book.notes[i].id.to_f64() == id { return .Ok(i) }
     }
-    let notes: Vec<LoadNotesResultItem> = []
+    .Err("That note does not exist.")
+}
+
+pub fn Host.loadNotebook(mut host: Host) -> Result<LoadNotebookResult, str> needs { std.sys.Fs } {
+    let book = read_notebook(host.dir)?
+    let folders: Vec<LoadNotebookResultFoldersItem> = []
+    for folder in book.folders {
+        folders.push(LoadNotebookResultFoldersItem { id: folder.id.to_f64(), name: folder.name.clone() })
+    }
+    let notes: Vec<LoadNotebookResultNotesItem> = []
     for note in book.notes {
-        notes.push(LoadNotesResultItem {
+        notes.push(LoadNotebookResultNotesItem {
             id: note.id.to_f64(), folderId: note.folderId.to_f64(),
             title: note.title.clone(), body: note.body.clone(),
             pinned: note.pinned, updated: note.updated.to_f64()
         })
     }
-    .Ok(move notes)
+    .Ok(LoadNotebookResult { folders: move folders, notes: move notes })
 }
 
 pub fn Host.saveNote(mut host: Host, id: f64, title: str, body: str) -> Result<f64, str> needs { std.sys.Fs } {
     // Do not overwrite a file that was damaged since the editor first loaded it.
-    let book = match move read_notebook(host.dir) {
-        .Ok(book) => move book,
-        .Err(error) => return .Err(move error)
-    }
-    let target: Option<u64> = .None
-    let latest: u64 = 0
-    for i in 0..book.notes.len() {
-        let note = book.notes[i]
-        if note.id.to_f64() == id { target = .Some(i) }
-        if note.updated > latest { latest = note.updated }
-    }
-    let .Some(index) = target else { return .Err("That note does not exist.") }
-    if latest == MAX_SAFE_INTEGER { return .Err("The note update counter is exhausted.") }
-    let updated = latest + 1
+    let book = read_notebook(host.dir)?
+    let index = note_index(book, id)?
+    if book.clock == MAX_SAFE_INTEGER { return .Err("The note update counter is exhausted.") }
+    book.clock += 1
     book.notes[index].title = title.clone()
     book.notes[index].body = body.clone()
-    book.notes[index].updated = updated
+    book.notes[index].updated = book.clock
+    write_notebook(host.dir, book)?
+    .Ok(book.clock.to_f64())
+}
 
-    std.sys.Fs.make_dir_all(host.dir) catch { _ => return .Err("Cannot create the notes folder.") }
-    let text = std.json.encode_pretty(book)
-    let path = std.path.join(host.dir, "notes.json")
-    std.sys.Fs.write(path, std.bytes.of_str(text)) catch { _ => return .Err("Cannot save the notes file.") }
-    .Ok(updated.to_f64())
+pub fn Host.createNote(mut host: Host, folderId: f64) -> Result<CreateNoteResult, str> needs { std.sys.Fs } {
+    let book = read_notebook(host.dir)?
+    let folder_id: u64 = 0
+    for folder in book.folders {
+        if folder.id.to_f64() == folderId { folder_id = folder.id; break }
+    }
+    if folder_id == 0 { return .Err("That folder does not exist.") }
+    if book.nextNoteId > MAX_SAFE_INTEGER || book.clock == MAX_SAFE_INTEGER {
+        return .Err("The note counter is exhausted.")
+    }
+    let id = book.nextNoteId
+    book.nextNoteId += 1
+    book.clock += 1
+    book.notes.push(StoredNote { id: id, folderId: folder_id, title: "", body: "",
+        pinned: false, updated: book.clock })
+    write_notebook(host.dir, book)?
+    .Ok(CreateNoteResult { id: id.to_f64(), folderId: folderId, title: "", body: "",
+        pinned: false, updated: book.clock.to_f64() })
+}
+
+pub fn Host.pinNote(mut host: Host, id: f64, pinned: bool) -> Result<(), str> needs { std.sys.Fs } {
+    let book = read_notebook(host.dir)?
+    let index = note_index(book, id)?
+    book.notes[index].pinned = pinned
+    write_notebook(host.dir, book)
+}
+
+pub fn Host.deleteNote(mut host: Host, id: f64) -> Result<(), str> needs { std.sys.Fs } {
+    let book = read_notebook(host.dir)?
+    let index = note_index(book, id)?
+    let _ = book.notes.remove(index) catch { _ => return .Err("That note does not exist.") }
+    write_notebook(host.dir, book)
+}
+
+pub fn Host.createFolder(mut host: Host, name: str) -> Result<CreateFolderResult, str> needs { std.sys.Fs } {
+    let clean_name = name.trim()
+    if clean_name.is_empty() { return .Err("A folder needs a name.") }
+    let book = read_notebook(host.dir)?
+    if book.nextFolderId > MAX_SAFE_INTEGER { return .Err("The folder counter is exhausted.") }
+    let id = book.nextFolderId
+    book.nextFolderId += 1
+    book.folders.push(StoredFolder { id: id, name: clean_name.clone() })
+    write_notebook(host.dir, book)?
+    .Ok(CreateFolderResult { id: id.to_f64(), name: clean_name.clone() })
 }
