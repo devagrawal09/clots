@@ -98,6 +98,13 @@ fn native_visit(r: clots.Records, catalog: clots.Catalog, id: clots.Handle,
     mut buttons: Vec<clots.Handle>, mut inputs: Vec<clots.Handle>, mut line: std.bytes.Bytes) {
     let n = r.nodes[id.slot.to_u64() - 1]
     assert n.id == id
+    let inst = r.instances[n.instance.slot.to_u64()-1]
+    if inst.roots[0] == id && inst.range is .Some(range) {
+        let owner = r.instances[range.instance.slot.to_u64()-1]
+        if catalog.templates[owner.template.to_u64()-1].holes[range.local.to_u64()-1].port is .Rows {
+            line.push_str("L ${inst.id.slot}:${inst.id.generation}\n")
+        }
+    }
     let disabled = (n.flags & ui.DISABLED) != 0
     if n.action is .Press && !n.checkbox {
         buttons.push(id)
@@ -147,6 +154,28 @@ fn native_ax(mut line: std.bytes.Bytes, r: clots.Records, ax: clots.AxPacket, id
     line.push_str("-\n")
 }
 
+fn native_settle(mut app: App, mut engine: clots.Loop, catalog: clots.Catalog, limits: clots.Constraints,
+    mut t: clots.Tape) needs { ui.WindowHost } {
+    let routes = 0u64
+    loop {
+        if t.sealed_revision() != 0 {
+            assert t.sealed_revision() == engine.revision + 1
+            assert engine.turn(catalog, t, limits, false) is .Ok
+        }
+        assert engine.ready()
+        let events = engine.take_ref_events()
+        let routed = false
+        for event in events.items {
+            if app.route(engine.r, event, events.bytes) { routed = true }
+        }
+        if !routed && !app.more() { return }
+        routes += 1
+        assert routes <= 64
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+}
+
 fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     let app = App {}
     let engine = clots.Loop.new()
@@ -159,25 +188,11 @@ fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, ui.WindowHost } 
         std.sys.Stdio.write_out("frame $step\n")?
         t = clots.Tape.new()
         assert native_step(step, mut delivery, mut app, mut engine, catalog, buttons, inputs, mut t)
-        if t.sealed_revision() != 0 {
-            assert t.sealed_revision() == engine.revision + 1
-            assert engine.turn(catalog, t, limits, false) is .Ok
-        }
-        while app.more() {
-            t = clots.Tape.new()
-            assert app.emit(mut t)
-            assert engine.turn(catalog, t, limits, false) is .Ok
-        }
-        assert engine.ready()
+        native_settle(mut app, mut engine, catalog, limits, mut t)
         delivery.launch(mut app)
         t = clots.Tape.new()
         if native_after(step, mut delivery, mut app, mut t) {
-            assert engine.turn(catalog, t, limits, false) is .Ok
-            while app.more() {
-                t = clots.Tape.new()
-                assert app.emit(mut t)
-                assert engine.turn(catalog, t, limits, false) is .Ok
-            }
+            native_settle(mut app, mut engine, catalog, limits, mut t)
             delivery.launch(mut app)
         }
         buttons.clear()

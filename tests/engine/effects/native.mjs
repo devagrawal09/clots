@@ -16,7 +16,19 @@ for (const {name,events,frames} of trace.suites) {
   ].filter(s=>s.trim())}));
   const actual = compareNative(await generate(entry), {events,frames:expected}, entry);
   const nodes = new Map(), live = new Set();
+  const rows = new Map(), instances = new Set();
   for (const [i,{inputs,buttons,focus}] of frames.entries()) {
+    if (frames[i].rows.length || rows.size) {
+      assert.equal(actual[i].rows.length,frames[i].rows.length);
+      for (const [j,{node}] of frames[i].rows.entries()) {
+        const id = actual[i].rows[j];
+        if (!rows.has(node)) {
+          assert.ok(!instances.has(id), `reused disposed row at frame ${i}`);
+          rows.set(node,id); instances.add(id);
+        }
+        assert.equal(id,rows.get(node),`row identity at frame ${i}`);
+      }
+    }
     for (const [j,input] of inputs.entries()) {
       const id = actual[i].nodes[buttons.length+j];
       if (!nodes.has(input.node)) {

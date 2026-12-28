@@ -82,10 +82,11 @@ export function nativeFrames(stdout) {
   return blocks.map((block, i) => {
     const [head, ...rows] = block.split('\n');
     assert.equal(head, `frame ${i}`, 'unexpected native frame header');
-    const frame = {names:[], nodes:[], focus:null, leaves: [], buttons: [], inputs: [], pending: []};
+    const frame = {rows:[], names:[], nodes:[], focus:null, leaves: [], buttons: [], inputs: [], pending: []};
     for (const row of rows) {
       let m;
       if ((m = /^F (button|input) (\d+)$/u.exec(row))) frame.focus = {kind:m[1], index:Number(m[2])};
+      else if ((m = /^L (\d+:\d+)$/u.exec(row))) frame.rows.push(m[1]);
       else if ((m = /^A (\d+:\d+) (.*)$/u.exec(row))) {
         if (!identities.has(m[1])) identities.set(m[1],identities.size + 1);
         frame.nodes.push(identities.get(m[1]));
