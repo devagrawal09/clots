@@ -19,6 +19,7 @@ const ref = resolve(here, '../../../../frontend/upstream/ref');
 export const scenarios = {
   'caught-error': ['Send invalid ticket', [1, 'Ticket refused', false],
     'Send valid ticket', [2], 'Send valid ticket', [3, 'Offline', true]],
+  'joined-waits': ['Order east', 'Order west', 'Apply both fees', [1], [2]],
 };
 
 export async function record(name) {
