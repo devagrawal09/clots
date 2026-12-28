@@ -1,5 +1,6 @@
 import { theme } from "clots"
-import { Draft, Note } from "./types.rx"
+import { Note } from "./api"
+import { Draft } from "./types.rx"
 
 fn withGuess(note: Note, guess: Draft | undefined): Note =>
   guess ? { ...note, title: guess.title, body: guess.body } : note
@@ -11,16 +12,21 @@ export component NoteList(props: {
   selected: number
   onSelect: (id: number) => void
   onPin: (id: number, pinned: boolean) => void
+  onAdd: () => void
 }) {
   source search := ""
   query = search.trim().toLowerCase()
   inFolder = props.notes.filter(note => note.folderId == props.folder)
-  previews = inFolder.map(note => withGuess(note, props.guesses.find(g => g.id == note.id)))
+  previews = inFolder.map(note => withGuess(note, props.guesses.findLast(g => g.id == note.id)))
   matches = previews.filter(note => note.title.toLowerCase().includes(query) || note.body.toLowerCase().includes(query))
   rows key id = matches.toSorted((a, b) => a.pinned == b.pinned ? b.updated - a.updated : a.pinned ? -1 : 1)
 
   <section class="note-list" style={{ w: 200, gap: 8, pad: 9, borderWidth: 1, border: theme.border, radius: 8, h: "fill" }}>
-    <h2 style={{ font: { size: 16, face: "bold" }, color: theme.text }}>Notes</h2>
+    <div class="note-heading" style={{ direction: "row", gap: 5 }}>
+      <h2 style={{ w: "fill", font: { size: 16, face: "bold" }, color: theme.text }}>Notes</h2>
+      <button style={{ w: "hug", h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }}
+        onClick={() => { props.onAdd() }}>New note</button>
+    </div>
     <input aria-label="Search notes" style={{ w: "fill", h: 30, border: theme.border, borderWidth: 1, radius: 6, pad: 6, bg: theme.bg, color: theme.text }} placeholder="Search notes" value={search}
       onInput={e => { search := e.currentTarget.value }} />
     {if rows.length == 0 {

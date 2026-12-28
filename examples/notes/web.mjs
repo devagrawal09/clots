@@ -19,9 +19,9 @@ export async function serveNotes(ref = process.env.RX_REF ?? join(repo, "fronten
   const set = loadModules(entryFile, file => {
     if (!existsSync(file)) return;
     const source = readFileSync(file, "utf8");
-    // The version comparison changes this one keyword, never the checked-in source.
+    // The version comparison changes the spelling of this keyword, not the source.
     return process.env.RX_MAIN === "1" && file === entryFile
-      ? source.replace("optimistic guesses :=", "guess guesses :=")
+      ? source.replace(/\boptimistic (?=\w+ :=)/g, "guess ")
       : source;
   });
   const { diags } = checkModules(set);

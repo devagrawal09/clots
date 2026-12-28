@@ -1,10 +1,12 @@
 import { theme } from "clots"
-import { Draft, Note } from "./types.rx"
+import { Note } from "./api"
+import { Draft } from "./types.rx"
 
 export component Editor(props: {
   note: Note | undefined
   draft: Draft | undefined
-  saving: boolean
+  submitted: Draft | undefined
+  focusTitle: number
   message: string
   confirming: boolean
   onDraft: (id: number, title: string, body: string) => void
@@ -12,19 +14,27 @@ export component Editor(props: {
   onConfirm: (open: boolean) => void
   onDelete: (id: number) => void
 }) {
+  source titleInput: HTMLInputElement | undefined := undefined
+  action bindTitle(input: HTMLInputElement) { titleInput := input }
+  effect (props.focusTitle, titleInput) {
+    if ($0 != 0 && $1) $1.focus()
+  }
+
   title = props.draft ? props.draft.title : props.note ? props.note.title : ""
   body = props.draft ? props.draft.body : props.note ? props.note.body : ""
-  dirty = props.note ? title != props.note.title || body != props.note.body : false
+  saving = !!props.submitted
+  baseline = props.submitted ?? props.note
+  dirty = baseline ? title != baseline.title || body != baseline.body : false
 
   <section class="editor" style={{ w: "fill", gap: 8, pad: 9, borderWidth: 1, border: theme.border, radius: 8, h: "fill" }}>
     <h2 style={{ font: { size: 16, face: "bold" }, color: theme.text }}>Editor</h2>
     {if props.note {
       <form class="edit-form" style={{ gap: 6, h: "fill" }} onSubmit={e => {
         e.preventDefault()
-        if (props.note && dirty && !props.saving) props.onSave(props.note.id, title, body)
+        if (props.note && dirty) props.onSave(props.note.id, title, body)
       }}>
         <label style={{ color: theme.text }} for="note-title">Title</label>
-        <input style={{ w: "fill", h: 30, border: theme.border, borderWidth: 1, radius: 6, pad: 6, bg: theme.bg, color: theme.text }} id="note-title" value={title} onInput={e => {
+        <input style={{ w: "fill", h: 30, border: theme.border, borderWidth: 1, radius: 6, pad: 6, bg: theme.bg, color: theme.text }} id="note-title" value={title} ref={bindTitle} onInput={e => {
           if (props.note) props.onDraft(props.note.id, e.currentTarget.value, body)
         }} />
         <label style={{ color: theme.text }} for="note-body">Body</label>
@@ -32,10 +42,10 @@ export component Editor(props: {
           if (props.note) props.onDraft(props.note.id, title, e.currentTarget.value)
         }} />
         <div class="edit-buttons" style={{ direction: "row", gap: 5 }}>
-          <button type="submit" style={{ w: 60, h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }} disabled={!dirty || props.saving}>Save</button>
+          <button type="submit" style={{ w: 60, h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }} disabled={!dirty}>Save</button>
           <button type="button" style={{ w: "hug", h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }} onClick={() => { props.onConfirm(true) }}>Delete</button>
         </div>
-        <p class="message" style={{ minH: 18, color: theme.muted }} role="status">{props.saving ? "Saving" : props.message}</p>
+        <p class="message" style={{ minH: 18, color: theme.muted }} role="status">{saving ? "Saving" : props.message}</p>
         {if props.confirming {
           <div class="confirmation" style={{ gap: 4, pad: 6, borderWidth: 1, border: theme.border, radius: 6 }}>
             <p>Delete this note?</p>

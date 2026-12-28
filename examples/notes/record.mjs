@@ -20,9 +20,12 @@ try {
     : page.getByRole("textbox", { name, exact: true });
   const row = id => page.locator(`[data-note="${id}"]`);
   const actionTimeout = { timeout: 2500 };
+  const originalSteps = 54;
+  const originalReplies = [];
+  const reply = (number, ok) => page.evaluate(([id, accept]) => notesTest.host.reply(id, accept), [number, ok]);
   const steps = {
     mount: () => {},
-    reply: (number, ok) => page.evaluate(([number, ok]) => notesTest.host.reply(number, ok), [number, ok]),
+    reply,
     click: name => page.getByRole("button", { name, exact: true }).click(actionTimeout),
     field: (name, value) => locate(name).fill(value, actionTimeout),
     press: (name, key) => locate(name).press(key, actionTimeout),
@@ -34,11 +37,27 @@ try {
   let frame;
   for (const [i, step] of scenario.entries()) {
     try {
-      await steps[step[0]](...step.slice(1));
+      const original = i < originalSteps;
+      const [kind, ...args] = step;
+      if (original && kind === "reply") await reply(originalReplies[args[0] - 1], args[1]);
+      else await steps[kind](...args);
       frame = await snapshot(page);
+      let acknowledged = [];
+      if (original) {
+        for (const [id, name] of frame.pending) {
+          if ((name === "load" || name === "save") && !originalReplies.includes(id)) originalReplies.push(id);
+        }
+        // The original scenario only had replies for loads and text saves.
+        // Record the extra requests, but show the same settled point as the
+        // original frame. The appended steps record both sides of a reply.
+        acknowledged = frame.pending.filter(([, name]) => name !== "load" && name !== "save");
+        for (const [id] of acknowledged) await reply(id, true);
+        if (acknowledged.length) frame = await snapshot(page);
+      }
       assert.equal(errors.length, 0, errors[0]?.stack);
       assert.equal(frame.error, undefined);
-      frames.push(`${String(i + 1).padStart(2, "0")} ${JSON.stringify(step)}\npending ${JSON.stringify(frame.pending)}\n${frame.tree}`);
+      const accepted = acknowledged.length ? `\naccepted ${JSON.stringify(acknowledged)}` : "";
+      frames.push(`${String(i + 1).padStart(2, "0")} ${JSON.stringify(step)}\npending ${JSON.stringify(frame.pending)}${accepted}\n${frame.tree}`);
     } catch (error) {
       throw Error(`Step ${i + 1} ${JSON.stringify(step)}\n${frame?.tree ?? ""}`, { cause: error });
     }
@@ -59,6 +78,7 @@ try {
   assert.match(frames[23], /No matching notes/);
   assert.match(frames[36], /This folder is empty/);
   assert.doesNotMatch(frames[32], /data-note=11/);
+  assertCreateAndMutate(frames);
   assert.deepEqual(frame.pending, []);
   assertRowIdentity(frames);
   writeFileSync(process.env.NOTES_RECORDING ?? join(here, "recording.txt"), frames.join("\n\n") + "\n");
@@ -84,6 +104,28 @@ try {
 } finally {
   await browser.close();
   server?.close();
+}
+
+function assertCreateAndMutate(frames) {
+  const tree = step => frames[step - 1];
+  assert.match(tree(56), /id="note-title" value="" disabled=false focus/);
+  assert.match(tree(60), /"Saved"/);
+  assert.match(tree(62), /aria-label="Pin New page" checked=true/);
+  assert.match(tree(64), /"Could not change the pin\."/);
+  assert.match(tree(64), /aria-label="Pin New page" checked=true/);
+  assert.doesNotMatch(tree(66), /data-note=23/);
+  assert.match(tree(67), /"Could not delete the note\."/);
+  assert.match(tree(67), /data-note=23.*selected=true/);
+  assert.doesNotMatch(tree(70), /data-note=23/);
+  assert.match(tree(73), /"Could not create the folder\."/);
+  assert.match(tree(76), /data-folder=5.*selected=true/);
+  assert.match(tree(78), /data-note=24.*selected=true/);
+  assert.match(tree(82), /\[26,"save",24,"First".*\[27,"save",24,"Second"/);
+  assert.match(tree(84), /text "Second"/);
+  assert.doesNotMatch(tree(84), /text "First"/);
+  assert.doesNotMatch(tree(90), /data-note=24/);
+  assert.match(tree(92), /"Could not create the note\."/);
+  assert.match(tree(96), /id="note-title" value="" disabled=false focus/);
 }
 
 function assertRowIdentity(frames) {

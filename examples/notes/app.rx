@@ -1,17 +1,19 @@
 import { theme } from "clots"
-import { loadNotes, saveNote } from "./api"
-import { Draft, Folder, Note, SaveState } from "./types.rx"
+import { Folder, Note, loadNotebook, saveNote, createNote, pinNote, deleteNote, createFolder } from "./api"
+import { Draft, SaveState } from "./types.rx"
 import { Editor } from "./editor.rx"
 import { NoteList } from "./note-list.rx"
 import { Sidebar } from "./sidebar.rx"
 
 export default component Notes() {
-  source folders: Folder[] := [{ id: 1, name: "Inbox" }, { id: 2, name: "Ideas" }]
-  source nextFolder := 3
+  notebook = await loadNotebook()
+  source folders: Folder[] = notebook.folders
+  source notes: Note[] = notebook.notes
   source folder := 1
   source selected := 0
   source confirming := false
-  source notes: Note[] = await loadNotes()
+  source newNote := 0
+  source problem := ""
   source drafts: Draft[] := []
   source saves: SaveState[] := []
   source guesses: Draft[] = []
@@ -19,30 +21,59 @@ export default component Notes() {
   note = notes.find(n => n.id == selected)
   draft = drafts.find(d => d.id == selected)
   saveState = saves.find(s => s.id == selected)
-  saving = guesses.some(g => g.id == selected)
+  submitted = guesses.findLast(g => g.id == selected)
 
-  action retry() { refresh notes }
+  action retry() { refresh notebook }
 
   action pickFolder(id: number) {
     folder := id
     selected := 0
     confirming := false
+    newNote := 0
   }
 
   action addFolder(name: string) {
-    let id = nextFolder
-    folders := [...folders, { id: id, name: name }]
-    nextFolder := id + 1
-    pickFolder(id)
+    try {
+      let row = await createFolder(name)
+      folders := rows => [...rows, row]
+      pickFolder(row.id)
+      problem := ""
+    } catch (error) {
+      problem := "Could not create the folder."
+    }
+  }
+
+  action addNote() {
+    let folderId = folder
+    try {
+      let row = await createNote(folderId)
+      notes := rows => [...rows, row]
+      if (folder == folderId) {
+        selected := row.id
+        confirming := false
+        newNote := row.id
+      }
+      problem := ""
+    } catch (error) {
+      problem := "Could not create the note."
+    }
   }
 
   action pickNote(id: number) {
     selected := id
     confirming := false
+    newNote := 0
   }
 
   action pin(id: number, pinned: boolean) {
-    notes := rows => rows.map(n => n.id == id ? { ...n, pinned: pinned } : n)
+    optimistic notes := rows => rows.map(n => n.id == id ? { ...n, pinned: pinned } : n)
+    try {
+      await pinNote(id, pinned)
+      notes := rows => rows.map(n => n.id == id ? { ...n, pinned: pinned } : n)
+      problem := ""
+    } catch (error) {
+      problem := "Could not change the pin."
+    }
   }
 
   action writeDraft(id: number, title: string, body: string) {
@@ -52,24 +83,33 @@ export default component Notes() {
   action confirm(open: boolean) { confirming := open }
 
   action remove(id: number) {
-    notes := rows => rows.filter(n => n.id != id)
-    drafts := drafts.filter(d => d.id != id)
-    saves := saves.filter(s => s.id != id)
-    pickNote(0)
+    optimistic notes := rows => rows.filter(n => n.id != id)
+    try {
+      await deleteNote(id)
+      notes := rows => rows.filter(n => n.id != id)
+      drafts := rows => rows.filter(d => d.id != id)
+      saves := rows => rows.filter(s => s.id != id)
+      if (selected == id) pickNote(0)
+      problem := ""
+    } catch (error) {
+      confirming := false
+      problem := "Could not delete the note."
+    }
   }
 
   // Keep guesses out of the saved list so another save can't commit them.
   // Keep the drafts too: only the list rolls back when a save fails.
   action save(id: number, title: string, body: string) {
-    optimistic guesses := rows => [...rows, { id: id, title: title, body: body }]
+    let guess = { id: id, title: title, body: body }
+    optimistic guesses := rows => [...rows, guess]
     try {
       let updated = await saveNote(id, title, body)
-      notes := rows => rows.map(n => n.id == id ? { ...n, title: title, body: body, updated: updated } : n)
+      notes := rows => rows.map(n => n.id == id && n.updated < updated ? { ...n, title: title, body: body, updated: updated } : n)
       saves := rows => [...rows.filter(s => s.id != id), { id: id, message: "Saved" }]
     } catch (error) {
       saves := rows => [...rows.filter(s => s.id != id), { id: id, message: "Could not save. Your draft is still here." }]
     }
-    guesses := rows => rows.filter(g => g.id != id)
+    guesses := rows => rows.filter(g => g != guess)
   }
 
   <main class="app" style={{ h: "fill", gap: 10, pad: 12, bg: theme.bg }}>
@@ -81,10 +121,11 @@ export default component Notes() {
       </div>
     } {
       {loading fallback { <p class="load-state" style={{ color: theme.muted }} role="status">Loading notes…</p> } {
+        {if problem != "" { <p role="alert" style={{ color: theme.text }}>{problem}</p> }}
         <div class="panes" style={{ direction: "row", gap: 8, h: "fill" }}>
           <Sidebar folders={folders} notes={notes} selected={folder} onSelect={pickFolder} onAdd={addFolder} />
-          <NoteList notes={notes} guesses={guesses} folder={folder} selected={selected} onSelect={pickNote} onPin={pin} />
-          <Editor note={note} draft={draft} saving={saving}
+          <NoteList notes={notes} guesses={guesses} folder={folder} selected={selected} onSelect={pickNote} onPin={pin} onAdd={addNote} />
+          <Editor note={note} draft={draft} submitted={submitted} focusTitle={newNote}
             message={saveState ? saveState.message : ""} confirming={confirming}
             onDraft={writeDraft} onSave={save} onConfirm={confirm} onDelete={remove} />
         </div>

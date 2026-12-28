@@ -9,9 +9,10 @@ npx --prefix examples/notes playwright install --only-shell chromium
 node examples/notes/web.mjs
 ```
 
-Open the printed URL. The demo host answers automatically. Title and body saves
-go through the host; folder creation, pinning and deleting are local to this
-session. There is no disk storage.
+Open the printed URL. The demo host answers automatically. The notebook, folders
+and edits all go through that host, but its data lives only in this browser
+session. The native host stores notes and folders separately from the web demo
+in `~/Library/Application Support/Clots Notes/notes.json`.
 
 ## Record the web reference
 
@@ -30,7 +31,10 @@ code is involved. `NOTES_RECORDING` can point to another output file;
 
 Each frame starts with a step number and its operation. Request numbers are
 assigned in call order. The `pending` line gives each outstanding request as
-`[number, kind, ...arguments]`. Nothing replies unless the step says `reply`.
+`[number, kind, ...arguments]`. The first 54 steps retain the original actions
+and reply numbers for loads and text saves. The new pin, delete and folder
+requests in those steps appear in `accepted` and are acknowledged before
+the frame is printed; later steps control every reply explicitly.
 `field` replaces the whole text field value using a DOM input event. `press`
 uses Chromium's keyboard, including focus movement and native form submission.
 
@@ -52,6 +56,10 @@ list rolls back, and the newer text typed in its editor is still there when
 the note is reopened. The recording keeps the delayed frames instead of
 assuming each host reply is an immediate commit. The small Solid-only
 `node --conditions=browser examples/notes/hold-repro.mjs` reproduces the hold.
+
+The later steps save the same note twice and deliver the newer answer first.
+The older reply cannot replace the newer text. Deleting the note while another
+save is out does not let the late save recreate it.
 
 A retry after initial load failure sends a new load request immediately.
 The pinned browser error boundary keeps its existing Retry fallback until that
