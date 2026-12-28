@@ -1,0 +1,39 @@
+// Exercise the shared window with a hand-authored app and stock UI control.
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {existsSync, mkdirSync, readdirSync, writeFileSync} from 'node:fs';
+import {join, resolve} from 'node:path';
+import {build, checkSetup, packageFile, read, root, workspace} from '../../scripts/blood.mjs';
+
+checkSetup();
+if (!process.argv[2]) throw Error('usage: check.mjs OUT');
+const out = resolve(process.argv[2]);
+if (existsSync(out) && readdirSync(out).length) throw Error(`${out} is not empty`);
+workspace(out);
+const app = join(out, 'apps/clots_app');
+mkdirSync(app);
+for (const file of ['fixture.blood', 'stock.blood']) {
+  writeFileSync(join(app, file), read(join(import.meta.dirname, file)));
+}
+const main = read(join(root, 'examples/window/main.blood'));
+const entry = '        clots.run_window(App.new(0), app_catalog())?';
+assert.ok(main.includes(entry));
+writeFileSync(join(app, 'main.blood'), main.replace(entry,
+  `        if (std.sys.Env.arg(0) ?? "") == "parity" { parity()? } else {\n${entry}\n        }`));
+writeFileSync(join(app, 'package.blood'), packageFile('clots_app'));
+const binary = join(out, 'app');
+build(out, 'clots_app', binary);
+const run = args => execFileSync(binary, args, {encoding: 'utf8'});
+console.log(run(['parity']).trim());
+for (const [w, h] of [[900, 600], [600, 400], [160, 120]]) {
+  for (const theme of ['light', 'dark']) {
+    const png = join(out, `${w}x${h}-${theme}.png`);
+    const visible = run(['check', 'resize', w, h, 'theme', theme, 'focus', 'Type here',
+      'type', 'hello', 'key', 'select-all', 'type', 'second', 'scroll', 20, 74, 48, 'png', png]);
+    assert.match(visible, new RegExp(`^tree ${w}x${h} ${theme} focus=[1-9]`));
+    assert.match(visible, /\tType here\tsecond\n/);
+    assert.match(visible, /\tNested 3\t\n/);
+    assert.ok(existsSync(png));
+  }
+}
+console.log('ready-made window: resize, theme, text entry, selection, nested scroll and PNG');

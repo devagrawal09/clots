@@ -1,0 +1,130 @@
+namespace clots_app
+
+const STOCK_ROOT: ui.Id = ui.key("root")
+
+enum Msg { Edit { change: ui.FieldChange } }
+struct Stock { field: ui.TextField = ui.TextField {} }
+
+fn stock_draw(s: Stock, mut v: ui.View<Msg>) {
+    let styles = fixture_styles(ui.Theme.light())
+    let bg = v.style(styles[0])
+    let ink = v.style(styles[1])
+    let panel = v.style(styles[2])
+    let field = v.style(styles[3])
+    v.col("root", ui.Box.fill().with_style(bg)) { mut v =>
+        v.text_field("field", "Type here", s.field, ui.FieldSpec { w: .Fill, h: .Fixed(32.0), style: field },
+            |move change| Msg.Edit { change: move change })
+        v.row("deck", ui.Box { gap: 8.0, ..ui.Box.fill() }) { mut v =>
+            for name in ["left", "right"] {
+                v.scroll(name, ui.Box.fill().with_style(panel)) { mut v =>
+                    for i in 0..24 {
+                        if name == "left" && i == 1 {
+                            v.scroll("nested", fixture_box(72.0).with_style(field)) { mut v =>
+                                for j in 0..12 { v.text_box("nested-${j}", "Nested ${j+1}", .Fill, .Fixed(24.0), ink) }
+                            }
+                        }
+                        v.text_box("${name}-${i}", "${name} ${i+1}", .Fill, .Fixed(28.0), ink)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn stock_edit(mut s: Stock, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg { .Edit { change } => { let _ = s.field.apply_change(change) } }
+    move cmds
+}
+
+fn fixture_event(kind: u32, a: i32, b: i32) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, a, b, mods: 0, t_ns: 0 }
+}
+
+fn offset(w: clots.Loop, key: ui.Id) -> f32 {
+    for sc in w.p.scrolls {
+        if w.r.nodes[sc.id.slot.to_u64()-1].key == key { return sc.offset }
+    }
+    -1.0
+}
+
+fn same_offset(w: clots.Loop, s: ui.Scene<Msg>, key: ui.Id, expected: f32) {
+    assert w.ready()
+    assert offset(w, key) == expected
+    assert s.scroll_of(key) == expected
+}
+
+fn same_box(w: clots.Loop, scene: ui.Scene<Msg>, key: ui.Id) {
+    for n in w.r.nodes {
+        if n.id.slot == 0 || n.key != key { continue }
+        let .Some(pose) = w.p.resolve_pose(w.r, w.layout, n.id) else { assert false; return }
+        assert scene.rect_of(key) == .Some(pose.presented)
+        return
+    }
+    assert false
+}
+
+fn stock_offsets(mut scene: ui.Scene<Msg>, mut s: Stock, mut shell: ui.Window, ev: ui.engine.HostEvent) {
+    let .Some(input) = ev.input(scene.eph.pointer_x, scene.eph.pointer_y) else { assert false; return }
+    scene.input_with(mut s, input, stock_draw, stock_edit)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, stock_draw)
+}
+
+fn parity() -> u8 needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let c = app_catalog()
+    let app = App.new(0)
+    let tape = clots.Tape.new()
+    let w = clots.Loop.new()
+    let limits = clots.Constraints { width: 600.0, height: 400.0 }
+    assert app.emit(mut tape)
+    assert w.turn(c, tape, limits, false) is .Ok
+    let scene = ui.Scene.open<Msg>(128, limits.width, limits.height)
+    scene.prefer(.Instant)
+    let stock = Stock {}
+    let shell = ui.Window.headless(.Light)
+    let _ = scene.step_with(stock, mut shell, ui.OutlineText {}, stock_draw)
+    let left = STOCK_ROOT.child("deck").child("left")
+    let right = STOCK_ROOT.child("deck").child("right")
+    let nested = left.child("nested")
+    same_offset(w, scene, left, 0.0)
+    same_offset(w, scene, right, 0.0)
+    same_offset(w, scene, nested, 0.0)
+    // A diagonal trackpad's horizontal-only sample must not invalidate
+    // a window. Then scroll the nested and right ports independently.
+    let events = clots.Events {}
+    assert w.event(c, 0, fixture_event(ui.engine.EV_SCROLL, 16, 0), mut events) is .Ok
+    assert events.items.is_empty()
+    let steps: Vec<(i32, i32, i32)> = [(24, 76, 48), (400, 120, 90), (24, 170, 70)]
+    for (x, y, dy) in steps {
+        let move_ev = fixture_event(ui.engine.EV_MOVE, x*16, y*16)
+        let wheel = fixture_event(ui.engine.EV_SCROLL, 0, -dy*16)
+        assert w.event(c, 0, move_ev, mut events) is .Ok
+        assert w.event(c, 0, wheel, mut events) is .Ok
+        assert w.refresh(c, limits) is .Ok
+        stock_offsets(mut scene, mut stock, mut shell, move_ev)
+        stock_offsets(mut scene, mut stock, mut shell, wheel)
+    }
+    same_offset(w, scene, left, 70.0)
+    same_offset(w, scene, right, 90.0)
+    same_offset(w, scene, nested, 48.0)
+    let field = STOCK_ROOT.child("field")
+    for key in [field, left, right, nested, nested.child("nested-2"), right.child("right-5")] {
+        same_box(w, scene, key)
+    }
+    assert w.revision == 1
+    limits.width = 900.0
+    limits.height = 600.0
+    assert w.refresh(c, limits, true, .Some(true)) is .Ok
+    assert w.revision == 1 && w.r.dark
+    stock_offsets(mut scene, mut stock, mut shell, fixture_event(ui.engine.EV_RESIZE, 900*16, 600*16))
+    for key in [field, left, right] { same_box(w, scene, key) }
+    // Recovery keeps the model revision and user-owned view offsets.
+    assert w.recover(c, limits) is .Ok
+    assert w.revision == 1 && offset(w, left) == 70.0 && offset(w, right) == 90.0
+    let dead_host = clots.Loop.new()
+    assert dead_host.turn(c, tape, clots.Constraints { host: std.u64.MAX, ..limits }, true) is .Rebuild
+    assert dead_host.needs_delivery() && dead_host.r.revision == 1 && dead_host.revision == 0
+    assert dead_host.retry() is .Rebuild
+    assert dead_host.needs_delivery() && dead_host.r.revision == 1 && dead_host.revision == 0
+    std.sys.Stdio.write_out("stock parity: peer and nested wheel offsets, presented rectangles and resize; refresh and recovery preserve revision\n")?
+    0
+}
