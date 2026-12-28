@@ -107,6 +107,7 @@ list. Screen readers then see only the rows that are built, so the policy has to
 
 - Changes appear at once. There are no animations.
 - Text fields have one line.
+- When an update can change where elements are, which are visible, or how they are grouped, accessibility may compare every element before sending updates.
 - `Semantics.receiver` has an optional setting, `.OrderedIdentity`, that sends less when rows only
   move. It gets the order wrong when rows move and hide in the same update. The default is `.Stock`.
 

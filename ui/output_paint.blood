@@ -41,6 +41,15 @@ struct SurfaceSlot { recipe: SurfaceRecipe, at: Placement }
 @derive(Copy, Eq)
 struct GlyphSlot { recipe: GlyphRecipe, at: Placement, start: u32, len: u32 }
 
+// The turn a frame was drawn from: one count per phase, and the window.
+@derive(Copy)
+struct PaintTurn {
+    records: u64 = 0
+    layout: u64 = 0
+    project: u64 = 0
+    limits: Constraints = Constraints { width: 0.0, height: 0.0 }
+}
+
 pub struct Paint {
     // The ready-made host supplies state colors when a control's catalog
     // specifies only a base color. Raw scenes keep their explicit styles.
@@ -68,6 +77,7 @@ pub struct Paint {
     priv expanded: Vec<ProjectionVisible> = []
     priv expanded_at: Vec<u32> = []
     priv valid: bool = false
+    priv drawn: PaintTurn = PaintTurn {}
     priv quads: Vec<SurfaceSlot> = []
     priv runs: Vec<GlyphSlot> = []
     priv clips: Vec<ui.engine.ClipRect> = []
@@ -357,6 +367,20 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
     true
 }
 
+// A change list covers one turn. It can speak for the retained frame only if
+// every phase ran exactly once since, for the same window and fonts: metrics
+// can change the ink of a field without moving a node.
+fn Paint.follows(a: Paint, r: Records, l: Layout, p: Projection) -> bool {
+    let old = a.drawn.limits
+    a.valid && r.turn == a.drawn.records+1 && l.epoch == a.drawn.layout+1 && p.turn_stamp == a.drawn.project+1 &&
+        l.limits.width == old.width && l.limits.height == old.height &&
+        l.limits.font_revision == old.font_revision && l.limits.host == old.host
+}
+
+fn Paint.drew(mut a: Paint, r: Records, l: Layout, p: Projection) {
+    a.drawn = PaintTurn { records: r.turn, layout: l.epoch, project: p.turn_stamp, limits: l.limits }
+}
+
 /// Projection owns viewport seek and edge overdraw. Never walk all dirty
 /// handles, all rows or all clips here, even when a theme invalidates them.
 pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout, p: Projection,
@@ -368,7 +392,14 @@ pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout
     a.poses_visited = 0
     a.span_expanded = 0
     a.span_resolved = 0
-    if a.patch_label(r, catalog, layout, p, editor, changes, mut fb) { return .Ok }
+    // Projection walks at least the root for a theme, move, height, scroll,
+    // window or interaction change. No walk and no dirty node: same frame.
+    if !a.follows(r, layout, p) { a.stream = false }
+    else if (changes.dirty.is_empty() && p.nodes_visited == 0 && !a.edited && editor.id.slot == 0) ||
+        a.patch_label(r, catalog, layout, p, editor, changes, mut fb) {
+        a.drew(r, layout, p)
+        return .Ok
+    }
     a.q = 0
     a.g = 0
     a.end = 0
@@ -434,6 +465,7 @@ pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout
     a.quads.truncate(a.q)
     a.runs.truncate(a.g)
     a.valid = true
+    a.drew(r, layout, p)
     .Ok
 }
 

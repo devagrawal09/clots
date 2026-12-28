@@ -163,12 +163,15 @@ fn counts(mut app: board_clots.App, mut e: clots.Loop, c: clots.Catalog, range: 
     step: str, expected: [u64; 5]) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     let t = clots.Tape.new()
     assert app.emit(mut t)
+    let previous = clots.AxPacket {}
+    e.ax.pack_full(mut previous)
     assert e.turn(c, t, clots.Constraints { width: WIDTH, height: HEIGHT }, false) is .Ok
+    let geometry = check_ax_delta(e, previous)
     assert_row_run(e, range, app.source_length())
     let records = [e.changes.dirty.len(), e.changes.retired.len(), e.changes.removed_keys.len(), e.changes.splices.len()]
     let got: [u64; 5] = [t.calls.len(), records[0], records[1], records[2], records[3]]
     std.sys.Stdio.write_out("counts $n $step ${got[0]} ${got[1]} ${got[2]} ${got[3]} ${got[4]}\n")?
-    report_work(e, "", n, step)?
+    report_work(e, "", n, step, geometry)?
     for i in 0..5u64 { if got[i] != expected[i] { return false } }
     true
 }
@@ -203,12 +206,77 @@ fn counts_case(n: u64) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { st
     true
 }
 
-fn report_work(e: clots.Loop, prefix: str, n: u64, step: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn report_work(e: clots.Loop, prefix: str, n: u64, step: str, geometry: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
     // Capture counters before any fresh replay, frame serialization, or hit probes.
+    let bounds: u8 = if geometry { 1 } else { 0 }
     std.sys.Stdio.write_out("${prefix}work $n $step ${e.layout.measured} ${e.layout.placed} ${e.layout.moved.len()} ${e.p.nodes_visited} ${e.p.nodes_projected}\n")?
-    std.sys.Stdio.write_out("${prefix}ax $n $step ${e.ax.rebuilt} ${e.ax.delta.nodes.len()} ${e.ax.delta.removed.len()} ${e.ax.delta.bytes.len()}\n")?
+    std.sys.Stdio.write_out("${prefix}ax $n $step ${e.ax.rebuilt} ${e.ax.delta.nodes.len()} ${e.ax.delta.removed.len()} ${e.ax.delta.bytes.len()} $bounds\n")?
     std.sys.Stdio.write_out("${prefix}span $n $step ${e.layout.indexed_runs} ${e.layout.fallback_runs} ${e.paint.span_expanded} ${e.paint.span_resolved}\n")?
     std.sys.Stdio.write_out("${prefix}paint $n $step ${e.fb.quads.len()} ${e.fb.runs.len()} ${e.fb.text.len()} ${e.paint.repacked} ${e.paint.rewritten} ${e.paint.poses_visited}\n")?
+}
+
+fn same_ax(a: ui.engine.A11yNode, x: clots.AxPacket, b: ui.engine.A11yNode, y: clots.AxPacket) -> bool {
+    if (ui.engine.A11yNode { label_at: 0, value_at: 0, ..a }) !=
+        (ui.engine.A11yNode { label_at: 0, value_at: 0, ..b }) { return false }
+    let label_a = a.label_at.to_u64()
+    let label_b = b.label_at.to_u64()
+    let value_a = a.value_at.to_u64()
+    let value_b = b.value_at.to_u64()
+    let labels = a.label_len.to_u64()
+    let values = a.value_len.to_u64()
+    std.bytes.eq(x.bytes.view_of()[label_a..(label_a+labels)], y.bytes.view_of()[label_b..(label_b+labels)]) &&
+        std.bytes.eq(x.bytes.view_of()[value_a..(value_a+values)], y.bytes.view_of()[value_b..(value_b+values)])
+}
+
+// A host needs a successor anchor when a new record is inserted, and
+// receives the full order if surviving records are reordered.
+fn check_ax_delta(e: clots.Loop, before: clots.AxPacket) -> bool {
+    let after = clots.AxPacket {}
+    e.ax.pack_full(mut after)
+    let old = Map.new<u64, u64>()
+    let current = Map.new<u64, bool>()
+    for i in 0..before.nodes.len() { old.insert(before.nodes[i].id, i) }
+    let reorder = false
+    let next = 0u64
+    for n in after.nodes {
+        current.insert(n.id, true)
+        if old.get_cloned(n.id) is .Some(i) {
+            if i < next { reorder = true }
+            next = i+1
+        }
+    }
+    check_ax_packet(before, after, e.ax.delta, old, current, reorder)
+}
+
+fn check_ax_packet(before: clots.AxPacket, after: clots.AxPacket, delta: clots.AxPacket,
+    old: Map<u64, u64>, current: Map<u64, bool>, reorder: bool) -> bool {
+    let sent = 0u64
+    let anchor = false
+    let geometry = reorder || before.nodes.len() != after.nodes.len()
+    for n in after.nodes {
+        let at = old.get_cloned(n.id)
+        let added = at is .None
+        if at is .Some(i) {
+            let b = before.nodes[i]
+            if b.parent != n.parent || b.x != n.x || b.y != n.y || b.w != n.w || b.h != n.h { geometry = true }
+        } else { geometry = true }
+        let same = if at is .Some(i) { same_ax(before.nodes[i], before, n, after) } else { false }
+        if !same || anchor || reorder {
+            assert sent < delta.nodes.len() && same_ax(delta.nodes[sent], delta, n, after)
+            sent += 1
+        }
+        anchor = added
+    }
+    assert sent == delta.nodes.len()
+    let removed = 0u64
+    for n in before.nodes {
+        if current.get_cloned(n.id) is .None {
+            assert removed < delta.removed.len() && delta.removed[removed] == n.id
+            removed += 1
+        }
+    }
+    assert removed == delta.removed.len()
+    geometry
 }
 
 // An ordinary list with two buttons in each row.
@@ -217,8 +285,11 @@ fn work_turn(mut app: warehouse_clots.App, mut e: clots.Loop, c: clots.Catalog, 
     let tape = clots.Tape.new()
     assert app.emit(mut tape)
     if !tally(tape, "work.$step", counts)? { return false }
+    let previous = clots.AxPacket {}
+    e.ax.pack_full(mut previous)
     assert e.turn(c, tape, clots.Constraints { width: WIDTH, height: HEIGHT }, false) is .Ok
-    report_work(e, "warehouse-", n, step)?
+    let geometry = check_ax_delta(e, previous)
+    report_work(e, "warehouse-", n, step, geometry)?
     true
 }
 

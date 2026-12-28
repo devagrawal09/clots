@@ -49,6 +49,9 @@ pub struct Semantics {
     compared: u64 = 0
     ranks_rewritten: u64 = 0
     priv ordered_pass: bool = false
+    priv projected: u64 = 0
+    priv solved: u64 = 0
+    priv applied: u64 = 0
     priv width: f32 = 0.0
     priv prior_state: ProjectState = ProjectState {}
     priv covered: bool = false
@@ -129,16 +132,7 @@ fn ax_role(n: Node) -> Option<ui.engine.Role> {
 /// A scroll viewport clips pixels but not the reachable AX subtree.
 fn Semantics.compute_area(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection, id: Handle) -> ui.Rect {
     let i = id.slot.to_u64() - 1
-    if r.nodes[i].first.slot == 0 {
-        let st = output_style(r, c, i)
-        if ax.geometry.leaf(ax.epoch, p, r, layout, i, st) is .Some(area) {
-            ax.slots[i].target_y = ax.geometry.target_y
-            if r.nodes[i].kind is .Text { return output_inset(area, output_layout_pad(layout, r, i, st.pad)) }
-            return area
-        }
-    }
-    let .Some((pose, clip)) = ax.geometry.resolve(ax.epoch, p, r, layout, id) else { return ui.Rect.zero() }
-    ax.slots[id.slot.to_u64()-1].target_y = ax.geometry.target_y
+    let .Some((pose, clip)) = p.resolve_geometry(r, layout, id) else { return ui.Rect.zero() }
     if !(pose.alpha > 0.0) || pose.blocked { return ui.Rect.zero() }
     let area = if r.nodes[i].kind is .Text {
         output_inset(pose.presented, output_layout_pad(layout, r, i, output_style(r, c, i).pad))
@@ -148,7 +142,7 @@ fn Semantics.compute_area(mut ax: Semantics, r: Records, c: Catalog, layout: Lay
         let k = parent.slot.to_u64() - 1
         if r.nodes[k].kind is .Scroll | .List { at: _ } { return area }
         if r.nodes[k].clip_children {
-            let .Some((up, _)) = ax.geometry.resolve(ax.epoch, p, r, layout, parent) else { return ui.Rect.zero() }
+            let .Some((up, _)) = p.resolve_geometry(r, layout, parent) else { return ui.Rect.zero() }
             let (inner, _) = ui.engine.inner_clip_box(output_style(r, c, k), up.presented)
             area = ui.engine.clip_to(inner, area)
         }
@@ -169,7 +163,7 @@ fn Semantics.area(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: 
             // the intersection, exactly as stock a11y_viewport_open does.
             let open = false
             if area.w > 0.0 && area.h > 0.0 &&
-                ax.geometry.resolve(ax.epoch, p, r, layout, id) is .Some((pose, _)) {
+                p.resolve_geometry(r, layout, id) is .Some((pose, _)) {
                 let (inner, _) = ui.engine.inner_clip_box(project_style(p, r.nodes[i].style_token), pose.presented)
                 let vp = ui.engine.clip_to(area, inner)
                 open = vp.w > 0.0 && vp.h > 0.0
@@ -335,25 +329,6 @@ fn Semantics.refresh(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, 
     ax.rebuilt += 1
     ax.slots[i].added = old is .None && wire is .Some(_)
     ax.slots[i].changed = wire != old || !ax_same(ax.scratch, ax.slots[i].bytes)
-    let st = output_style(r, c, i)
-    let clip = r.nodes[i].clip_children || st.clip_children
-    ax.slots[i].flat = ax_flat(r, layout, i, st)
-    if r.nodes[i].parent.slot != 0 && (r.nodes[i].first.slot != 0 ||
-        (r.nodes[i].kind is .Text && ui.nonneg_f32(output_layout_pad(layout, r, i, st.pad).top) != 0.0)) {
-        ax.slots[r.nodes[i].parent.slot.to_u64()-1].flat = false
-    }
-    let edge = if !clip { 0.0 } else if i < layout.cells.len() { layout.cells[i].border }
-        else { ui.nonneg_f32(st.border_w) }
-    let cut = ax.slots[i].closed != ax.slots[i].viewport_closed ||
-        clip != ax.slots[i].clipped || edge != ax.slots[i].edge ||
-        (clip && !(r.nodes[i].kind is .Scroll | .List { at: _ }) && wire != old)
-    ax.slots[i].clipped = clip
-    ax.slots[i].closed = ax.slots[i].viewport_closed
-    ax.slots[i].edge = edge
-    ax.slots[i].modal = ax_modal(r.nodes[i], st)
-    if cut || ax_inherited(old) != ax_inherited(wire) {
-        ax.slots[i].splice_epoch = 0
-    }
     if ax.slots[i].changed {
         if old is .Some(n) && wire is .None {
             // Single physical remove has already closed the rank gap.
@@ -366,22 +341,6 @@ fn Semantics.refresh(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, 
         if ax.scratch.len() > ax.slots[i].bytes.cap() { ax.byte_growths += 1 }
         ax.slots[i].bytes.push_bytes(ax.scratch.view_of())
         if !ax.ordered_pass && ax.slots[i].rank != 0 { ax.pending.push((ax.slots[i].rank, i)) }
-    }
-    if ax.ordered_pass { return true }
-    // At an unclipped root, a width-only change with no descendant
-    // placement, inherited state or scroll change cannot move a child.
-    if ax.isolated_resize && r.nodes[i].parent.slot == 0 && !clip && !cut &&
-        r.nodes[i].kind is .Col(.Start) && old is .Some(before) && wire is .Some(after) &&
-        (ui.engine.A11yNode { w: after.w, ..before }) == after { return true }
-    if ax.slots[i].rank != 0 && (cut || ax_inherited(old) != ax_inherited(wire) ||
-        (!ax.slots[i].flat && wire != old && !(r.nodes[i].kind is .Scroll))) {
-        let parent = r.nodes[i].parent
-        if !cut && parent.slot != 0 && ax.slots[parent.slot.to_u64()-1].splice_epoch == ax.epoch &&
-            old is .Some(before) && wire is .Some(after) {
-            let translated = ui.engine.A11yNode { y: after.y, ..before }
-            if translated == after { return true }
-        }
-        return ax.expand(r, c, layout, p, editor, id)
     }
     true
 }
@@ -517,272 +476,53 @@ pub fn Semantics.sync_with_catalog(mut ax: Semantics, r: Records, c: Catalog, la
         ax.previous.reserve(r.nodes.len())
     }
     while ax.slots.len() < r.nodes.len() { ax.slots.push(AxSlot {}) }
-    // Once most boxes moved, a single preorder pass has better locality
-    // than chasing changed columns, deduplicating, then revisiting order.
-    // This is a full comparison, never an unconditional full wire resend.
-    // Every declared seat may have a new logical rank/count even with
-    // no physical change or layout movement. Plain Scroll stays sparse.
     let window = !r.window.ranges.is_empty() || !r.window.lists.is_empty()
-    let ended = !window && !ax.window.is_empty()
-    if window && !ax.window_marks(r, c) { return .Rebuild }
-    if ended { ax.window.clear() }
-    let remounted = changes.retired.len() > changes.removed_keys.len()
-    let resize = ax.epoch != 1 && layout.limits.width != ax.width
-    ax.width = layout.limits.width
-    ax.isolated_resize = resize && layout.viewport_only && (layout.moved.is_empty() ||
-        (layout.moved.len() == 1 && r.nodes[layout.moved[0].slot.to_u64()-1].parent.slot == 0)) &&
-        changes.dirty.is_empty() && changes.retired.is_empty() && changes.splices.is_empty() &&
-        layout.heights.is_empty() && p.ax_ranges.is_empty() && !p.scroll_moved &&
-        !ax.covered && p.backdrop.is_empty() && ax.prior_state == p.eph
-    let tail = if window || ended || remounted || changes.full || resize { Handle {} }
-        else { ax.tail_cut(r, changes) }
-    ax.retain_flat = !resize && !changes.full && !changes.theme_changed &&
-        !ax.covered && ax.prior_state == p.eph && editor.id.slot == 0 && ax.editing.slot == 0 &&
-        changes.dirty.len()+layout.moved.len()+p.changed.len() < ax.order.len()
-    let batch_parent = if window || ended || remounted || ax.epoch == 1 || tail.slot != 0 || ax.isolated_resize { Handle {} }
-        else { ax.batch_parent(r, layout, p, changes, resize) }
-    if batch_parent.slot != 0 && ax.retain_flat {
-        // Mark only the exceptions. If marking them costs a whole preorder
-        // walk, the direct comparison is already cheaper.
-        // A full preorder never calls expand(), so reuse its epoch stamp.
-        for dirty in changes.dirty { ax.slots[dirty.node.slot.to_u64()-1].expanded = ax.epoch }
-        for h in layout.moved { ax.slots[h.slot.to_u64()-1].expanded = ax.epoch }
-        for h in p.changed { ax.slots[h.slot.to_u64()-1].expanded = ax.epoch }
-    }
-    ax.covered = !p.backdrop.is_empty()
-    ax.prior_state = p.eph
-    let full = batch_parent.slot != 0 || window || ended || changes.full || ax.epoch == 1 || layout.moved.len() * 2 > r.nodes.len()
-    // Check the old generations before remount moves their saved wires.
-    // Rebuilding preorder for a compound tape does not require re-encoding
-    // every surviving node in the tree.
-    if !full {
-        let certified = ax.certify_splices(r, c, layout, p, changes)
-        if remounted && !certified { full = true }
-    }
-    let structural = full || changes.retired.len() != 0
-    let edit = if full { AxEdit {} } else if tail.slot != 0 {
-        ax.order.truncate(ax.order.len()-changes.retired.len())
-        AxEdit { parent: tail }
-    } else { ax.sparse_edit(r, layout, changes) }
-    if edit.parent.slot != 0 {
-        // Stock needs the old survivor ranks until visibility is final.
-        structural = !ax.delta_ordered && changes.splices[0].kind is .Move
-    }
-    // Records drops reissued keys from removed_keys, but retired still
-    // names every dead generation. Preserve native identity across that
-    // one turn, without reviving the old handle or input binding.
-    if remounted {
+    let local_content = !window && ax.window.is_empty()
+    if window {
+        if !ax.window_marks(r, c) { return .Rebuild }
+    } else { ax.window.clear() }
+    // Keep identity across a same-key remount. Other retirees leave the
+    // published tree in their previous order.
+    if changes.retired.len() > changes.removed_keys.len() {
         if !ax.remount(r, changes) { return .Rebuild }
     } else {
         for h in changes.retired {
             if h.slot == 0 || h.slot.to_u64() > ax.slots.len() { return .Rebuild }
-            let i = h.slot.to_u64() - 1
-            if ax.slots[i].id == h {
-                if ax.slots[i].modal { full = true; structural = true }
-                if ax.slots[i].wire is .Some(n) { ax.lost.push((ax.slots[i].rank, n.id)) }
-                let bytes = std.mem.take(mut ax.slots[i].bytes)
-                bytes.clear()
-                ax.slots[i] = AxSlot { bytes: move bytes }
-            }
+            let i = h.slot.to_u64()-1
+            if ax.slots[i].id != h { continue }
+            if ax.slots[i].wire is .Some(n) { ax.lost.push((ax.slots[i].rank, n.id)) }
+            let bytes = std.mem.take(mut ax.slots[i].bytes)
+            bytes.clear()
+            ax.slots[i] = AxSlot { bytes: move bytes }
         }
     }
-    if !full {
-        // A changed modal backdrop can hide nodes in *other* subtrees.
-        // Conservative full diff on barrier edits, not on ordinary scrolls.
-        for h in p.changed {
-            if !output_live(r, h) { return .Rebuild }
-            let i = h.slot.to_u64() - 1
-            if ax.slots[i].modal || ax_modal(r.nodes[i], output_style(r, c, i)) {
-                full = true
-                structural = true
-                break
-            }
-        }
-    }
-    if !full {
-        // A pure reorder dirties the column's order port, not its AX
-        // properties. Its children carry the permutation. Require an
-        // unchanged, unclipped span, including the parent's geometry.
-        if edit.parent.slot != 0 && changes.splices.len() == 1 && changes.splices[0].kind is .Move &&
-            changes.dirty.len() == 1 && changes.dirty[0].node == edit.parent &&
-            layout.moved.is_empty() && layout.heights.is_empty() && !changes.theme_changed &&
-            !p.scroll_moved && p.backdrop.is_empty() {
-            let i = edit.parent.slot.to_u64()-1
-            let n = r.nodes[i]
-            if n.kind is .Col(.Start) && n.text.slot == 0 && n.value.slot == 0 &&
-                ax.slots[i].wire is .Some(_) && n.flags == ax.slots[i].flags && n.style_token == ax.slots[i].token {
-                for span in p.spans {
-                    if span.first != n.first || span.last != n.last { continue }
-                    let old = ax.slots[i].area
-                    if ax.area(r, c, layout, p, edit.parent) == old {
-                        ax.slots[i].seen = ax.epoch
-                        ax.slots[i].changed = false
-                        ax.slots[i].added = false
-                    }
-                    break
-                }
-            }
-        }
+    // Projection has proved that only the edited content could differ.
+    // This proof covers just one turn, and excludes host-provided set
+    // metadata, which can change records without moving any element.
+    let content = ax.epoch > 1 && changes.ax_content_only && p.content_only && local_content &&
+        p.turn_stamp == ax.projected + 1 && layout.epoch == ax.solved + 1 && r.turn == ax.applied + 1
+    if content {
         if ax.editing != editor.id || ax.field_revision != editor.field.rev {
             for h in [ax.editing, editor.id] {
                 if output_live(r, h) && !ax.refresh(r, c, layout, p, editor, h) { return .Rebuild }
             }
         }
-        let labels = !changes.theme_changed && layout.moved.is_empty() && layout.heights.is_empty() &&
-            p.ax_ranges.is_empty() && changes.splices.is_empty() && changes.retired.is_empty()
         for d in changes.dirty {
-            if (d.mask & (SIZE | ORDER | ROUTES)) != 0 { labels = false; break }
-        }
-        for d in changes.dirty {
-            if (d.mask & ORDER) != 0 && edit.parent.slot == 0 { structural = true }
-            if labels && (d.mask & SEMANTICS) != 0 && ax.label(r, c, d.node) { continue }
             if (d.mask & SEMANTICS) != 0 && !ax.refresh(r, c, layout, p, editor, d.node) { return .Rebuild }
         }
-        for h in layout.moved { if !ax.refresh(r, c, layout, p, editor, h) { return .Rebuild } }
-        for h in p.changed { if !ax.refresh(r, c, layout, p, editor, h) { return .Rebuild } }
-        for parent in p.ax_ranges {
-            if !output_live(r, parent) { return .Rebuild }
-            let pi = parent.slot.to_u64()-1
-            let h = r.nodes[pi].first
-            let stop = Handle {}
-            let suffix = Handle {}
-            let offset = ax.slots[pi].offset
-            for sc in p.scrolls { if sc.id == parent { offset = sc.offset; break } }
-            let only_scroll = !structural && (changes.splices.is_empty() || (edit.parent == parent && edit.appended))
-            let stable = true
-            for change in layout.heights {
-                if !edit.appended || change.child != r.nodes[edit.from.slot.to_u64()-1].instance { stable = false; break }
-            }
-            let indexed = ax.slots[pi].splice_epoch == ax.epoch
-            let compound = indexed && edit.parent != parent
-            if indexed && !compound {
-                h = edit.from
-                stop = edit.stop
-            } else if edit.parent == parent && stable && ax.slots[pi].offset == offset {
-                if edit.skip_middle {
-                    if !ax.refresh(r, c, layout, p, editor, edit.from) ||
-                        !ax.refresh(r, c, layout, p, editor, edit.other) { return .Rebuild }
-                    continue
-                }
-                h = edit.from
-                // A changed fractional left fold can propagate past the
-                // permutation. Stop only if the unchanged suffix starts
-                // with the same accumulator (or every prefix is exact).
-                if pi < layout.cells.len() && layout.cells[pi].integral { stop = edit.stop }
-                else { suffix = edit.stop }
-            }
-            let scroll = stable && only_scroll && r.nodes[pi].kind is .Scroll &&
-                ax.slots[pi].offset != offset && ax.slots[pi].wire is .Some(_)
-            // A pure permutation below a stable scroll changes only the
-            // height prefix of untouched flat rows. Seek it once and
-            // advance it in order, not once per shifted row.
-            let permute = edit.count != 0 && edit.parent == parent && stable && h.slot != 0 &&
-                r.nodes[pi].kind is .Scroll && ax.slots[pi].offset == offset && ax.slots[pi].wire is .Some(_) &&
-                !changes.theme_changed && p.backdrop.is_empty() &&
-                layout.ready && layout.cells[pi].integral && layout.moved.is_empty() &&
-                changes.dirty.len() == 1 && changes.dirty[0].node == parent &&
-                project_order_root(r, r.nodes[h.slot.to_u64()-1])
-            let origin = if scroll || permute { ax.area(r, c, layout, p, parent).y } else { 0.0 }
-            let dy = (origin - ax.slots[pi].target_y) - offset
-            let compare_prefix = false
-            let prefix = 0.0f32
-            if permute {
-                prefix = project_row_prefix(r, r.nodes[h.slot.to_u64()-1])
-                ax.geometry.queries += 1
-            }
-            while h.slot != 0 && h != stop {
-                let i = h.slot.to_u64()-1
-                if compound {
-                    // Two operations can cancel on either side of a short
-                    // interval. Walk only row keys and the certified exact
-                    // height fold; never derive a wire just to compare it.
-                    // A label/moved leaf may already have resolved its parent
-                    // this epoch, so don't mistake that fresh y for an old one.
-                    if r.nodes[i].instance == r.nodes[pi].instance {
-                        // Static leading leaves get their own dirty/moved
-                        // notifications. They don't enter the run's prefix.
-                        h = r.nodes[i].next
-                        continue
-                    }
-                    let y = layout.target(r, h, layout.cells[pi].target, prefix).y
-                    prefix = prefix + layout.boxes[i].local.h + ui.nonneg_f32(r.nodes[pi].box.gap)
-                    if ax.slots[i].id == h && ax.slots[i].area_epoch != ax.epoch &&
-                        ax.slots[i].target_y.to_bits() == y.to_bits() {
-                        h = r.nodes[i].next
-                        continue
-                    }
-                }
-                if h == suffix { compare_prefix = true }
-                // Layout's fold_y is the exact f32 accumulator used by
-                // Layout.target, not a regrouped tree sum. Equal bits plus
-                // identical remaining operands imply an identical suffix.
-                // Don't use a value refreshed earlier in this same turn.
-                if compare_prefix && i < layout.cells.len() && layout.cells[i].row && layout.cells[i].dynamic &&
-                    r.nodes[i].parent == parent && ax.slots[i].id == h &&
-                    ax.slots[i].area_epoch != ax.epoch && ax.slots[i].wire is .Some(_) &&
-                    layout.cells[i].fold_y.to_bits() == ax.slots[i].target_y.to_bits() { break }
-                if permute && (!layout.cells[i].row || !project_order_root(r, r.nodes[i])) { permute = false }
-                if (scroll || permute) && ax.slots[i].flat && ax.slots[i].seen != ax.epoch && ax.slots[i].id == h &&
-                    !(r.nodes[i].kind is .Text) && ax.slots[i].wire is .Some(w) && w.parent == r.nodes[pi].key.bits {
-                    if permute {
-                        ax.slots[i].target_y = layout.target(r, h, layout.cells[pi].target, prefix).y
-                    }
-                    // Preserve the exact project_frame addition order, not
-                    // old relative y minus delta (which can lose low bits).
-                    let y = (ax.slots[i].target_y + dy + 0.0) - origin
-                    if y.to_bits() != w.y.to_bits() {
-                        ax.slots[i].wire = .Some(ui.engine.A11yNode { y, ..w })
-                        if structural {
-                            // The surviving endpoint proof may still fail.
-                            // Preserve the dirty bit for the general packer.
-                            ax.slots[i].seen = ax.epoch
-                            ax.slots[i].changed = true
-                            ax.slots[i].added = false
-                        } else { ax.pending.push((ax.slots[i].rank, i)) }
-                        ax.rebuilt += 1
-                    }
-                } else if !ax.refresh(r, c, layout, p, editor, h) { return .Rebuild }
-                if permute { prefix = prefix + layout.boxes[i].local.h + ui.nonneg_f32(r.nodes[pi].box.gap) }
-                // A rounded presented row can compare equal even when its
-                // unscrolled target changed. Descendant targets are computed
-                // before the inherited transform, so compare them as well.
-                let translated = indexed && ax.slots[i].wire is .Some(_) && !ax.slots[i].added
-                if !translated && !ax.slots[i].flat && !ax.expand(r, c, layout, p, editor, h) { return .Rebuild }
-                h = r.nodes[h.slot.to_u64() - 1].next
-            }
-        }
-    }
-    if structural {
-        ax.ordered_pass = full
-        if (full || ax.delta_ordered || !ax.resend_move(r, changes, edit)) &&
-            !ax.splice(r, c, layout, p, editor, full, batch_parent) { return .Rebuild }
+        ax.pending.sort_by(|a: (u64, u64), b: (u64, u64)| -> std.Ordering {
+            if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal }
+        })
+        for pair in ax.pending { ax.delta.add(ax.slots[pair.1]) }
     } else {
-        // ax_ranges already iterates siblings in tree order. Don't pay for a
-        // comparison sort on every scroll when the emitted ranks are monotone.
-        let last: u64 = 0
-        let ordered = true
-        for pair in ax.pending {
-            if pair.0 < last { ordered = false; break }
-            last = pair.0
-        }
-        if !ordered {
-            ax.pending.sort_by(|a: (u64, u64), b: (u64, u64)| -> std.Ordering {
-                if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal }
-            })
-        }
-        let through: u64 = 0
-        for pair in ax.pending {
-            if pair.0 == 0 { return .Rebuild }
-            if pair.0 > through { ax.delta.add(ax.slots[pair.1]); through = pair.0 }
-            if ax.slots[pair.1].seen == ax.epoch && ax.slots[pair.1].added {
-                let j = pair.0
-                while j < ax.order.len() && ax.slots[ax.order[j]].wire is .None { j += 1 }
-                if j < ax.order.len() { ax.delta.add(ax.slots[ax.order[j]]); through = j + 1 }
-            }
-        }
+        // Compare final accessibility values even for descendants whose
+        // immediate parent kept the same parent-relative bounds.
+        ax.ordered_pass = true
+        if !ax.splice(r, c, layout, p, editor, true, Handle {}) { return .Rebuild }
     }
-    ax.spans.clear()
-    for span in p.spans { ax.spans.push(span) }
+    ax.projected = p.turn_stamp
+    ax.solved = layout.epoch
+    ax.applied = r.turn
     // Access.diff removes IDs in previous-tree order, not mutation order.
     let removed_ordered = true
     let previous_rank = 0u64
