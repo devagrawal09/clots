@@ -78,15 +78,21 @@ test "clots label clicks reach their linked enabled controls once" {
             assert clicked.items[0].checked && clicked.items[0].target.id == check && w.input.focus == check
         }
 
-        let _ = control_click(mut w, c, 14)
         tape.begin(2)
         tape.state(control_hole(5), true)
         tape.commit()
         assert w.turn(c, tape, CONTROL_LIMITS, false) is .Ok
-        let ignored = control_click(mut w, c, 70)
-        assert ignored.items.is_empty() && w.input.focus == field
-        let nested = control_click(mut w, c, 98)
-        assert nested.items.is_empty() && w.input.focus == field
+        // Clicking either the caption or its disabled nested checkbox blurs
+        // on Down. Neither can activate the checkbox on Up.
+        for y in [70i32, 98i32] {
+            let _ = control_click(mut w, c, 14)
+            let down = control_event(mut w, c, ui.engine.EV_DOWN, 8*16, y*16)
+            assert down.items.len() == 1 && down.items[0].kind is .Blur && down.items[0].target.id == field
+            assert w.input.focus.slot == 0
+            let up = control_event(mut w, c, ui.engine.EV_UP, 8*16, y*16)
+            assert up.items.is_empty() && w.input.focus.slot == 0
+        }
+        let _ = control_click(mut w, c, 14)
         let external = control_click(mut w, c, 154)
         assert external.items.len() == 1 && external.items[0].kind is .Blur && w.input.focus.slot == 0
 

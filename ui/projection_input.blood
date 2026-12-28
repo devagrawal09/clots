@@ -288,11 +288,13 @@ fn project_pointer(p: Projection, r: Records, mut i: Interaction, x: f32, y: f32
     i.hit_tests += tests
     if at is .Some(j) && p.hits[j].pick is .Some(pick) {
         if project_pick_live(r, pick) { return (.Some(pick), false) }
-        // Only disabled descendants of a label contribute a control hit
-        // that is deliberately unpickable. Unlike background, it won't blur.
+        // Disabled controls inside a label block forwarding. A label's own
+        // disabled control still clears focus, just like background.
         if project_live(r, pick.id) {
             let n = r.nodes[pick.id.slot.to_u64()-1]
-            if project_control(n) && project_under_label(r, n) { return (.None, true) }
+            if project_control(n) && project_under_label(r, n) {
+                return (.None, !project_under_label(r, n, true))
+            }
         }
     }
     (.None, false)
@@ -543,7 +545,14 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
             let (pick, blocked) = project_pointer(p, r, mut input, x, y)
             if blocked || (pick is .Some(source) && source.action == LABEL_ACTION) {
                 project_drop_grip(mut input)
-                if !blocked { input.label_down = pick }
+                if pick is .Some(label) {
+                    let id = r.nodes[label.id.slot.to_u64()-1].label_for
+                    if project_child_of(r, id, label.id) && project_default_pick(r, id) is .None {
+                        project_pointer_focus(p, r, mut input, mut out, .None)
+                    } else {
+                        input.label_down = pick
+                    }
+                }
                 return .Ok
             }
             input.label_down = .None
