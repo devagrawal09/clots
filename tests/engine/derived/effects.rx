@@ -1,6 +1,6 @@
 import { load, save } from "./api"
 export default component Delivery() {
-  answer = await load()
+  answer = await load() catch (e) => { title: "Failed", notes: [] }
   source stamp := ""
   source seen := ""
   source preview = "Original"
@@ -9,7 +9,7 @@ export default component Delivery() {
     optimistic preview := "Sending"
     try { let result = await save("Saved"); preview := result } catch (error) {}
   }
-  effect (answer.title catch (e) => "Failed") { stamp := old => old + "|" + $0 }
+  effect (answer.title) { stamp := old => old + "|" + $0 }
   effect (preview) { seen := old => old + "|" + $0 }
   <main>
     <button onClick={() => { reload() }}>Refresh</button>
