@@ -79,7 +79,7 @@ light/dark theme, name unknown fields in errors. No CSS, JSON sheet or invented 
 <div style={{ scroll: true, h: "fill" }}> ... </div>
 ```
 
-**Planned for the reviewed controls merge.** Fields keep native revisions, selection, IME and undo until a controlled update. Checkbox change supplies
+Fields keep native revisions, selection, IME and undo until a controlled update. Checkbox change supplies
 checked. Submit button or single-line Enter dispatches submit unless canceled; textarea Enter inserts a line.
 
 A field handler can copy `e.target.value` or `e.target.checked`, just like `currentTarget`.
@@ -146,7 +146,10 @@ pub fn Host.writeTitle(mut host: Host, title: str) -> Result<(), str> needs { st
 
 The runner provides `std.sys.Fs` and `std.sys.Clock`; omit `needs` if neither is used.
 Relative paths are resolved from the process's working directory. `read_text` checks
-UTF-8; `write` replaces the file atomically and durably. Choose a writable path, create
+UTF-8. `Fs.write` syncs a temporary file, renames it over the destination, then syncs
+its directory. A late sync failure can return an error even though the complete new
+file has already replaced the old one. Read it back before assuming a rollback.
+Choose a writable path, create
 its parent first, and decide separately what to do on first run. Don't turn a corrupt
 or unreadable file into an empty successful result. Catch I/O failures and return
 `.Err(message)` so RX can handle them; `.Ok(value)` resumes the successful path.
@@ -167,6 +170,8 @@ array, `Some` into an option, and a capitalized field name into a record. For ex
 returned from it. Build with `node --conditions=browser scripts/build-app.mjs path/to/app.rx OUT`
 (empty output directory; set `BLOOD_BIN` and `BLOOD_SRC` first). Blood checks every signature.
 
+`OUT/app check --help` lists the commands without opening a window. `press`, `hover` and
+`focus` take the exact accessible name from `tree`, not a substring of visible text.
 Run `HOME="$(mktemp -d)" OUT/app check settle tree` on a machine with an offscreen window backend to
 inspect the first settled frame without opening a visible window. `settle` waits up to
 five seconds per outstanding reply, including requests launched by earlier replies;
@@ -232,10 +237,20 @@ required by RX for its map to fresh records. After M5 restore the 100 vs 10,000 
 it is deliberately not a gate while the app walks from the root.
 
 The [mutation checks](../tests/engine/mutations.md) list the distinguishing frames and rejected
-events. On a build with the reviewed controls runtime, use `node --conditions=browser tests/engine/notes.mjs all > notes.json` and
+events. Use `node --conditions=browser tests/engine/notes.mjs all > notes.json` and
 `node --conditions=browser tests/engine/native.mjs examples/notes/app.rx notes.json`. The former
-replays the 18-, 50- and 96-step Solid traces. Until that merge the main generator refuses fields,
-checkboxes and submit, including entries that would use those controls only after loading.
+records the 18-, 50- and 96-step Solid traces. The latter replays the first against the native
+loop. Append `m3` for the editing trace or `m4` for the full saving and failure trace.
+`tests/engine/chromium-ax.mjs` checks control names, lifetimes and linked label clicks against Chromium.
+`tests/engine/hosted-presentation.mjs` compares authored styles against native light and dark output for all three traces and the controls fixture.
+`tests/engine/disk/check.mjs` runs the [real mailbox and restart tests](../tests/engine/disk/README.md) in temporary homes.
+For effect, ref, lifetime and selection comparisons, run:
+
+```sh
+trace=$(mktemp)
+node --conditions=browser tests/engine/effects/chromium.mjs > "$trace"
+node --conditions=browser tests/engine/effects/native.mjs "$trace"
+```
 
 ## Milestones
 
