@@ -105,7 +105,11 @@ fn native_visit(r: clots.Records, catalog: clots.Catalog, id: clots.Handle,
 }
 
 pub fn main() fails { std.sys.IoError } {
-    provide { std.sys.SystemStdio, std.sys.SystemEnv, ui.WindowHost } {
+    provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Threads.Live,
+        std.sys.SystemFs, std.sys.Clock.Live, ui.WindowHost, clots.WindowWakeHost } {
+        let (links, thread) = start_mailbox()?
+        defer { drain_host(links, move thread); close_mailbox(links) }
+        let delivery = Delivery { links }
         let app = App {}
         let engine = clots.Loop.new()
         let t = clots.Tape.new()
@@ -116,12 +120,13 @@ pub fn main() fails { std.sys.IoError } {
         for step in 0..native_steps() {
             std.sys.Stdio.write_out("frame $step\n")?
             t = clots.Tape.new()
-            assert native_step(step, mut app, mut engine, catalog, buttons, inputs, mut t)
+            assert native_step(step, mut delivery, mut app, mut engine, catalog, buttons, inputs, mut t)
             if t.sealed_revision() != 0 {
                 assert t.sealed_revision() == engine.revision + 1
                 assert engine.turn(catalog, t, limits, false) is .Ok
             }
             assert engine.ready()
+            delivery.launch(mut app)
             buttons.clear()
             inputs.clear()
             let line = std.bytes.Bytes.new()

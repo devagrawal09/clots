@@ -1,0 +1,16 @@
+namespace clots
+
+// Expose the check runner's real latch for the standalone smoke test only.
+pub fn attach_probe_wake() -> WindowWake needs { AppearanceHost } {
+    // Kind zero only sets the actual C latch and never posts to a surface.
+    // A nonzero sentinel allows that path on a hostless Linux build.
+    let token = AppearanceHost.wake_attach(1, 0)
+    assert token != 0
+    WindowWake { token }
+}
+pub fn take_probe_wake(wake: WindowWake) -> bool needs { AppearanceHost } {
+    AppearanceHost.wake_take(wake.token, APP_PENDING) != 0
+}
+pub fn detach_probe_wake(wake: WindowWake) needs { AppearanceHost } {
+    AppearanceHost.wake_detach(wake.token)
+}

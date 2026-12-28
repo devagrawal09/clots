@@ -1,0 +1,30 @@
+namespace clots_app
+
+// Delay *delivery*, never the worker or the launching action. A scripted
+// transport error substitutes the correct typed error after consuming the
+// worker's reply. The worker still sees every invocation exactly once.
+struct Delivery { links: u64, sent: u64 = 0, ready: Vec<HostMessage> = [] }
+
+fn Delivery.launch(mut d: Delivery, mut app: App) {
+    submit_jobs(mut app, d.links, .None, mut d.sent)
+}
+
+priv fn Delivery.release(mut d: Delivery, mut app: App, id: u64, failure: Option<str>, mut t: clots.Tape) -> bool {
+    if id > d.sent { return false }
+    loop {
+        for i in 0..d.ready.len() {
+            if d.ready[i].id != id { continue }
+            let message = d.ready.remove(i) catch { _ => return false }
+            if failure is .Some(error) {
+                let method = reply_method(message.reply)
+                return app.accept(id, host_failure(method, error), mut t)
+            }
+            return app.accept(id, move message.reply, mut t)
+        }
+        let next = std.hot.with_box<HostLinks, Option<HostMessage>>(d.links, |ports| {
+            match ports.replies.recv_timeout(5_000_000_000u64) { .Ok(m) => .Some(move m), .Err(_) => .None }
+        })
+        let .Some(message) = move next else { return false }
+        d.ready.push(move message)
+    }
+}

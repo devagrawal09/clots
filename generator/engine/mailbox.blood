@@ -1,0 +1,154 @@
+namespace clots_app
+
+priv struct HostJob { id: u64, call: HostCall, wake: Option<clots.WindowWake> }
+priv struct HostMessage { id: u64, reply: HostReply }
+priv linear struct HostLinks {
+    jobs: std.sync.Channel<HostJob>
+    replies: std.sync.Channel<HostMessage>
+    done: std.sync.Channel<()>
+}
+priv linear struct HostWorker {
+    jobs: std.sync.Receiver<HostJob>
+    replies: std.sync.Sink<HostMessage>
+    done: std.sync.Sink<()>
+}
+
+priv fn host_worker(move w: HostWorker) -> () needs { clots.WindowWakeHost, std.sys.Fs, std.sys.Clock } {
+    let HostWorker { jobs, replies, done } = move w
+    defer {
+        jobs.release()
+        replies.release()
+        let _ = done.try_send(())
+        done.release()
+    }
+    let host = Host {}
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed => return }
+        let HostJob { id, call, wake } = move job
+        let answer = run_host(mut host, move call)
+        if !(replies.try_send(HostMessage { id, reply: move answer }) is .Ok) { return }
+        if wake is .Some(token) { let _ = token.wake() }
+    }
+}
+
+pub fn start_mailbox() -> (u64, std.sys.Thread<()>)
+    needs { std.sys.Threads, clots.WindowWakeHost, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let jobs = std.sync.Channel.unbounded<HostJob>()
+    let replies = std.sync.Channel.unbounded<HostMessage>()
+    let done = std.sync.Channel.new<()>(1)
+    let rx = jobs.with_receiver(|r| r.share())
+    let tx = replies.sink()
+    let end = done.sink()
+    let links = match std.hot.try_box_new<HostLinks>(HostLinks { jobs: move jobs, replies: move replies, done: move done }) {
+        .Ok(ptr) => ptr,
+        .Err(links) => {
+            let HostLinks { jobs, replies, done } = move links
+            jobs.release()
+            replies.release()
+            done.release()
+            rx.release()
+            tx.release()
+            end.release()
+            assert false
+            0u64
+        }
+    }
+    let worker = HostWorker { jobs: move rx, replies: move tx, done: move end }
+    let thread = match std.sys.Thread.spawn(move worker, std.sys.Thread.Options {}, host_worker) {
+        .Ok(thread) => move thread,
+        .Err(failed) => {
+            let HostWorker { jobs, replies, done } = move failed.arg
+            jobs.release()
+            replies.release()
+            done.release()
+            close_mailbox(links)
+            fail failed.error
+        }
+    }
+    (links, move thread)
+}
+
+pub fn close_mailbox(links: u64) {
+    let HostLinks { jobs, replies, done } = std.hot.box_into_inner<HostLinks>(links)
+    replies.release()
+    jobs.release()
+    done.release()
+}
+
+// No app or UI callbacks between closing the queue and joining. Close stops
+// new sends but preserves queued calls; release would discard them.
+pub fn drain_host(links: u64, move thread: std.sys.Thread<()>)
+    needs { std.sys.Stdio, std.sys.Process } {
+    let finished = std.hot.with_box<HostLinks, bool>(links, |ports| {
+        ports.jobs.close()
+        ports.done.recv_timeout(5_000_000_000u64) is .Ok
+    })
+    if !finished {
+        let message = std.bytes.of_str("clots: host did not stop within 5 seconds\n")
+        let _ = try { std.sys.Stdio.write_err_bytes(message.view_of())?; true } catch { _ => false }
+        std.sys.Process.exit(124u8)
+    }
+    std.sys.Thread.join(move thread)
+}
+
+priv fn post_job(links: u64, move job: HostJob) -> bool {
+    let ports = std.hot.box_take<HostLinks>(links)
+    let posted = ports.jobs.try_send(move job) is .Ok
+    std.hot.box_put<HostLinks>(links, move ports)
+    posted
+}
+
+priv fn poll_reply(links: u64) -> Option<HostMessage> {
+    std.hot.with_box<HostLinks, Option<HostMessage>>(links, |ports| {
+        match ports.replies.try_recv() { .Ok(item) => .Some(move item), .Err(_) => .None }
+    })
+}
+
+// UI-thread state. Only copied calls, typed replies and the sendable wake
+// token cross the thread boundary. The worker never owns an arena handle.
+pub struct MailboxWindow {
+    app: App
+    links: u64
+    wake: Option<clots.WindowWake> = .None
+    sent: u64 = 0
+}
+
+fn submit_jobs(mut app: App, links: u64, wake: Option<clots.WindowWake>, mut sent: u64) {
+    for req in app.requests {
+        if req.id <= sent { continue }
+        let call = to_call(mut app.heap, req)
+        assert post_job(links, HostJob { id: req.id, call: move call, wake })
+        sent = req.id
+    }
+}
+
+priv fn mailbox_apply(mut win: MailboxWindow, move message: HostMessage, mut t: clots.Tape) -> bool {
+    let HostMessage { id, reply } = move message
+    App.accept(mut win.app, id, move reply, mut t)
+}
+
+impl clots.WindowApp for MailboxWindow {
+    fn wake_ready(mut win: MailboxWindow, wake: clots.WindowWake) { win.wake = .Some(wake) }
+
+    fn more_window(win: MailboxWindow) -> bool {
+        std.hot.with_box<HostLinks, bool>(win.links, |ports| ports.replies.len() != 0)
+    }
+
+    fn emit_window(mut win: MailboxWindow, mut t: clots.Tape) -> bool {
+        if win.app.emit(mut t) {
+            submit_jobs(mut win.app, win.links, win.wake, mut win.sent)
+            return true
+        }
+        // Discard stale messages without consuming an emit opportunity.
+        while poll_reply(win.links) is .Some(message) {
+            if !mailbox_apply(mut win, move message, mut t) { continue }
+            submit_jobs(mut win.app, win.links, win.wake, mut win.sent)
+            return true
+        }
+        false
+    }
+
+    fn route_window(mut win: MailboxWindow, r: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
+        win.app.route(r, event, bytes)
+    }
+}

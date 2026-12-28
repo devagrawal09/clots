@@ -175,7 +175,7 @@ export function hostPrelude(plan, emit) {
     `priv fn to_call(mut h: Heap, req: Request) -> HostCall ${block([
       `match req.method ${block([...toCall, `_ => .${invalid}("unknown host method \${req.method}")`])}`,
     ])}`,
-    `pub fn run_host(mut host: Host, move call: HostCall) -> HostReply ${block([
+    `pub fn run_host(mut host: Host, move call: HostCall) -> HostReply needs { std.sys.Fs, std.sys.Clock } ${block([
       `match move call ${block([...dispatch, `.${invalid}(error) => .${invalid}(move error)`])}`,
     ])}`,
     `priv fn host_failure(method: str, message: str) -> HostReply ${block([

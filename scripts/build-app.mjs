@@ -33,8 +33,8 @@ try {
   mkdirSync(app);
   writeHost(app, input, hosts);
   writeFileSync(join(app, 'generated.blood'), code);
-  copyFileSync(join(root, 'examples/window/main.blood'), join(app, 'main.blood'));
-  writeFileSync(join(app, 'package.blood'), packageFile('clots_app'));
+  copyFileSync(join(root, 'examples/window', hosts.length ? 'hosted.blood' : 'main.blood'), join(app, 'main.blood'));
+  writeFileSync(join(app, 'package.blood'), packageFile('clots_app', hosts.length > 0));
   build(out, 'clots_app', join(out, 'app'));
 } catch (error) {
   fail(error.message);
