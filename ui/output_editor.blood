@@ -5,6 +5,8 @@ struct ParkedField {
     pick: Pick
     field: ui.TextField
     model_revision: u64
+    model_stamp: StringId
+    model_value: str
 }
 
 pub struct Editor {
@@ -20,6 +22,8 @@ pub struct Editor {
     min_w: f32 = 0.0
     priv pick: Option<Pick> = .None
     priv model_revision: u64 = 0
+    priv model_stamp: StringId = StringId {}
+    priv model_value: str = ""
     priv prior_edit_selection: Option<ui.FieldSelection> = .None
     priv unclamped_selection: Option<ui.FieldSelection> = .None
     priv outer: ui.Rect = ui.Rect.zero()
@@ -44,7 +48,9 @@ priv fn Editor.switch_field(mut e: Editor, r: Records, pick: Pick) -> bool {
     if e.pick is .Some(old) && editor_live(r, old.id) && old.id != pick.id {
         e.field.blur()
         let field = std.mem.replace(mut e.field, ui.TextField {})
-        e.parked.push(ParkedField { pick: old, field: move field, model_revision: e.model_revision })
+        let value = std.mem.replace(mut e.model_value, "")
+        e.parked.push(ParkedField { pick: old, field: move field, model_revision: e.model_revision,
+            model_stamp: e.model_stamp, model_value: move value })
     } else { e.field = ui.TextField {} }
     while j < e.parked.len() {
         let old = e.parked[j].pick
@@ -52,6 +58,8 @@ priv fn Editor.switch_field(mut e: Editor, r: Records, pick: Pick) -> bool {
             let saved = e.parked.swap_remove(j) catch { std.NotFound => return false }
             if editor_target(old, pick) {
                 e.model_revision = saved.model_revision
+                e.model_stamp = saved.model_stamp
+                e.model_value = move saved.model_value
                 e.field = move saved.field
                 restored = true
             }
@@ -370,27 +378,29 @@ pub fn Editor.sync(mut e: Editor, host: u64, r: Records, catalog: Catalog, p: Pr
         e.unclamped_selection = .None
     }
     if !same { same = e.switch_field(r, pick) }
-    if rebound || !same || node.field_revision != e.model_revision {
+    if rebound || !same || node.field_revision != e.model_revision || node.value != e.model_stamp {
         let sid = node.value
         let value = ""
         if sid.slot != 0 {
             let si = sid.slot.to_u64() - 1u64
             if si >= r.strings.len() || r.strings[si].id != sid { return .Rebuild }
-            value = std.text.from_utf8_lossy(r.strings[si].bytes.view_of())
+            value = ui.field_single_line(std.text.from_utf8_lossy(r.strings[si].bytes.view_of()))
         }
-        // A stable binding can echo an edit. A replacement declaring a
-        // different model revision is not that echo, even if its bytes
-        // happen to match the old binding's still-pending edit.
-        if (rebound && node.field_revision != e.model_revision)
-            || !same || node.field_revision != e.field.rev || value != e.field.value {
+        // A revision is ordering, not an instruction to reset the editor.
+        // Neither an unchanged authored value nor an echo of local typing
+        // should move the caret, clear marked text, or discard undo.
+        let field_clock = e.field.rev
+        if !same || (value != e.model_value && value != e.field.value) {
             if rebound {
                 editor_replace_survivor(mut e, value, node.field_revision)
             } else {
                 e.field.set(value)
-                e.field.rev = node.field_revision
                 e.unclamped_selection = .None
             }
         }
+        e.field.rev = std.num.max(field_clock, node.field_revision)
+        e.model_stamp = sid
+        e.model_value = move value
         e.model_revision = node.field_revision
         e.prior_edit_selection = .None
     }

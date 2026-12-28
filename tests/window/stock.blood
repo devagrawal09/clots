@@ -69,7 +69,51 @@ fn stock_offsets(mut scene: ui.Scene<Msg>, mut s: Stock, mut shell: ui.Window, e
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, stock_draw)
 }
 
+fn controlled_commit(mut w: clots.Loop, value: str, mut events: clots.Events) needs { ui.WindowHost } {
+    assert w.editor.ime(0, .None, fixture_event(ui.engine.EV_COMMIT, 0, 0), value, w.revision, mut events)
+}
+
+fn controlled_value(mut w: clots.Loop, c: clots.Catalog, limits: clots.Constraints,
+    model_revision: u64, value: str) needs { ui.WindowHost } {
+    let tape = clots.Tape.new()
+    tape.begin(w.revision + 1)
+    tape.field(FIELD, model_revision, value)
+    tape.commit()
+    assert w.turn(c, tape, limits, false) is .Ok
+}
+
+fn controlled_field() needs { ui.WindowHost } {
+    let c = app_catalog()
+    let app = App.new(0)
+    let initial = clots.Tape.new()
+    let w = clots.Loop.new()
+    let limits = clots.Constraints { width: 600.0, height: 400.0 }
+    assert app.emit(mut initial)
+    assert w.turn(c, initial, limits, false) is .Ok
+    let events = clots.Events {}
+    assert w.event(c, 0, fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB, 0), mut events) is .Ok
+    controlled_commit(mut w, "é👩‍💻", mut events)
+    let typed = w.editor.field.selection.caret
+    // A new model revision of the previously authored value is not an overwrite.
+    controlled_value(mut w, c, limits, 8, "")
+    assert w.editor.field.value == "é👩‍💻" && w.editor.field.selection.caret == typed
+    assert w.event(c, 0, fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_LEFT, 0), mut events) is .Ok
+    assert w.editor.field.selection.caret == 3
+    // An echo after caret movement still must not disturb selection or undo.
+    controlled_value(mut w, c, limits, 9, "é👩‍💻")
+    assert w.editor.field.selection.caret == 3
+    assert w.event(c, 0, ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 122, b: 0, mods: 1, t_ns: 0 }, mut events) is .Ok
+    assert w.editor.field.value.is_empty()
+    // A genuinely different app value replaces local text while focused.
+    controlled_commit(mut w, "local", mut events)
+    controlled_value(mut w, c, limits, 10, "remote")
+    assert w.editor.field.value == "remote" && w.editor.active
+    controlled_commit(mut w, "!", mut events)
+    assert w.editor.field.value == "remote!"
+}
+
 fn parity() -> u8 needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    controlled_field()
     let c = app_catalog()
     let app = App.new(0)
     let tape = clots.Tape.new()
