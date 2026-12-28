@@ -1,0 +1,5 @@
+export type Issue = { id: number; title: string; assignee: string }
+
+export pure fn loadIssues(): Promise<Issue[]>
+export fn newIssue(): Promise<Issue>
+export fn assignIssue(id: number): Promise<string>

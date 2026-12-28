@@ -1,0 +1,103 @@
+import { assignIssue, Issue, loadIssues, newIssue } from "./api"
+import { theme } from "clots"
+
+export default component Issues() {
+  source issues: Issue[] = await loadIssues()
+  source taking: number[] = []
+  source openOnly := false
+  source query := ""
+  source selected: number | undefined := undefined
+  source dark := false
+  source status := ""
+  source feed: HTMLDivElement | undefined := undefined
+
+  action bindFeed(element: HTMLDivElement) { feed := element }
+  effect (query, openOnly, feed) {
+    if ($2) $2.scrollTo(0, 0)
+  }
+
+  visible key id = issues.filter(issue =>
+    issue.title.includes(query) && (!openOnly || (!issue.assignee && !taking.includes(issue.id))))
+  openCount = issues.filter(issue => !issue.assignee && !taking.includes(issue.id)).length
+  action retryLoad() { refresh issues }
+
+  action take(id: number) {
+    optimistic taking := ids => [...ids, id]
+    try {
+      let assignee = await assignIssue(id)
+      // Find by ID in the current list, not by a saved position or row proxy.
+      issues := rows => rows.map(row => row.id == id ? { ...row, assignee: assignee } : row)
+      status := ""
+    } catch (error) {
+      status := "Could not assign #" + id
+    }
+  }
+
+  action add() {
+    try {
+      let issue = await newIssue()
+      issues := rows => [...rows, issue]
+      status := ""
+    } catch (error) {
+      status := "Could not create issue"
+    }
+  }
+
+  action remove(id: number) {
+    issues := rows => rows.filter(row => row.id != id)
+    if (selected == id) selected := undefined
+  }
+
+  action moveToTop(id: number) {
+    issues := rows => {
+      let row = rows.find(item => item.id == id)
+      return row ? [row, ...rows.filter(item => item.id != id)] : rows
+    }
+  }
+
+  // The button switches the content palette; the window still follows the system.
+  paper = dark ? { r: 0.09, g: 0.11, b: 0.15, a: 1 } : { r: 0.96, g: 0.97, b: 0.98, a: 1 }
+  panel = dark ? { r: 0.15, g: 0.18, b: 0.23, a: 1 } : { r: 1, g: 1, b: 1, a: 1 }
+  ink = dark ? { r: 0.92, g: 0.94, b: 0.98, a: 1 } : { r: 0.09, g: 0.12, b: 0.16, a: 1 }
+  selection = dark ? { r: 0.22, g: 0.32, b: 0.47, a: 1 } : { r: 0.81, g: 0.88, b: 0.98, a: 1 }
+  control = { bg: panel, color: ink, borderWidth: 1, border: theme.border, radius: 3 }
+
+  <main class={dark ? "app dark" : "app"} style={{ w: "fill", h: "fill", pad: 8, gap: 6, bg: paper, color: ink, font: 13 }}>
+    {errored fallback(error) {
+      <p role="alert" style={{ color: ink }}>Could not load issues</p>
+      <button style={control} onClick={() => { retryLoad() }}>Retry</button>
+    } {
+      {loading fallback {
+        <p role="status" style={{ color: ink }}>Loading issues…</p>
+      } {
+        <div class="controls" style={{ direction: "row", w: "fill", h: 32, gap: 4 }}>
+          <button style={{ ...control, w: 104, h: 32 }} onClick={() => { openOnly := !openOnly }}>{openOnly ? "Filter: open" : "Filter: all"}</button>
+          <button style={{ ...control, w: 104, h: 32 }} onClick={() => { add() }}>New issue</button>
+          <button style={{ ...control, w: 104, h: 32 }} onClick={() => { dark := !dark }}>{dark ? "Light theme" : "Dark theme"}</button>
+          <b style={{ color: ink }}>{"" + openCount} open</b>
+        </div>
+        <div class="query" style={{ direction: "row", w: "fill", h: 28, gap: 6 }}>
+          <label for="issue-search" style={{ w: 104, color: ink }}>Search titles</label>
+          <input id="issue-search" style={{ ...control, w: "fill", h: 28 }} value={query} onInput={e => { query := e.target.value }} />
+        </div>
+        <p class="notice" role="status" style={{ w: "fill", minH: 22, color: ink }}>
+          {status || (visible.length == 0 ? "Nothing to triage" : "")}
+        </p>
+        <div class="issues" data-scroll="issues" ref={bindFeed} style={{ scroll: true, w: "fill", h: "fill", bg: panel }}>
+          {for issue in visible {
+            <div class={selected == issue.id ? "issue selected" : "issue"} data-issue={"" + issue.id}
+              style={{ direction: "row", gap: 4, minH: 24, w: "fill", h: "hug", bg: selected == issue.id ? selection : panel }}>
+              <button class="title" style={{ ...control, w: "fill", h: "hug", minH: 24, bg: selected == issue.id ? selection : panel }}
+                aria-pressed={selected == issue.id ? "true" : "false"} onClick={() => { selected := issue.id }}>{issue.title}</button>
+              <button class="owner" style={{ ...control, w: 64, h: 24, bg: selected == issue.id ? selection : panel }} aria-pressed={selected == issue.id ? "true" : "false"}
+                onClick={() => { selected := issue.id }}>{taking.includes(issue.id) ? "me" : issue.assignee || "nobody"}</button>
+              <button style={{ ...control, w: 46, h: 24 }} onClick={() => { take(issue.id) }}>Take</button>
+              <button style={{ ...control, w: 55, h: 24 }} onClick={() => { remove(issue.id) }}>Delete</button>
+              <button style={{ ...control, w: 83, h: 24 }} onClick={() => { moveToTop(issue.id) }}>Move to top</button>
+            </div>
+          }}
+        </div>
+      }}
+    }}
+  </main>
+}
