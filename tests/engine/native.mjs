@@ -91,7 +91,11 @@ export function nativeFrames(stdout) {
       else if ((m = /^L (\d+:\d+)$/u.exec(row))) frame.rows.push(m[1]);
       else if ((m = /^D ([01])$/u.exec(row))) frame.dark = m[1] === '1';
       else if (/^S (?:row|col) /u.test(row)) (frame.styles ??= []).push(decodeStyle(row.slice(2).split(' ')));
-      else if ((m = /^X (\d+) (.*)$/u.exec(row))) (frame.axNodes ??= []).push([Number(m[1]), unhex(m[2])]);
+      else if ((m = /^X (\d+) (\d+) ([a-f0-9]+) ([a-f0-9]*)$/u.exec(row))) {
+        const name = unhex(m[3]);
+        (frame.axNodes ??= []).push([Number(m[1]), name]);
+        (frame.axParents ??= []).push([name, Number(m[2]), unhex(m[4])]);
+      }
       else if ((m = /^A (\d+:\d+) (.*)$/u.exec(row))) {
         if (!identities.has(m[1])) identities.set(m[1],identities.size + 1);
         frame.nodes.push(identities.get(m[1]));
@@ -178,11 +182,18 @@ export function compareReplay(binary, suite, entry, mode) {
       const {axNames, axNodes} = frames[i];
       if (axNames) {
         const byName = (a, b) => a[1].localeCompare(b[1]);
-        assert.deepEqual((frame.axNodes ?? []).filter(([, name]) => axNames.includes(name)).sort(byName), axNodes.toSorted(byName),
+        const named = (frame.axNodes ?? []).filter(([role, name], index) =>
+          axNames.includes(name) && !(role === 6 && frame.axParents[index][2] === name));
+        assert.deepEqual(named.sort(byName), axNodes.toSorted(byName),
           `${context}: AX roles and visibility`);
       }
       if (frames[i].axControls) assert.deepEqual(frame.names.map(name => name !== null), frames[i].axControls,
         `${context}: control presence in AX tree`);
+      if (frames[i].axParents) {
+        const parents = frames[i].axParents;
+        assert.deepEqual(parents.map(([name]) => frame.axParents?.find(p => p[0] === name)), parents,
+          `${context}: AX parent roles and names`);
+      }
       if (frames[i].nodes) assert.deepEqual(frame.nodes,frames[i].nodes,`${context}: retained control identity`);
       const controls = frames[i].buttons.concat(frames[i].inputs);
       if (controls.some(c=>c.accessibleName != null)) {
@@ -225,5 +236,6 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const program = await generate(entry);
   const label = basename(entry);
   const frames = compareNative(program, suite, entry);
-  console.log(`${label}: ${frames.length} frames match Solid ${suite.milestone} (leaves, controls, pending requests)`);
+  if (suite.acceptedDifferences) console.log(`${label}: ${frames.length} native AX frames checked, ${suite.acceptedDifferences.length} accepted differences recorded`);
+  else console.log(`${label}: ${frames.length} frames match Solid ${suite.milestone} (leaves, controls, pending requests)`);
 }

@@ -1,6 +1,7 @@
 import {attributeKeywords, elements} from '../../frontend/reader/elements.ts';
 import {binding, need} from './expressions.mjs';
 import {domPropPlan} from './dom-props.mjs';
+import {authoredRole} from './ax-roles.mjs';
 
 function buttonTypes(e, env, seen = new Set()) {
   if (e.k === 'lit') return [typeof e.v === 'string' ? e.v.toLowerCase() : undefined];
@@ -200,16 +201,19 @@ export function regions(plan) {
         const kind = v.tag === 'hr' ? 'Rule' : v.tag === 'br' ? 'Break' : composite ? 'Pressable' : button ? 'Button' : checkbox ? 'Check' : field ? 'Field' : 'Col';
         const style = v.attrs.find(a => a.name === 'style')?.e;
         const textual = ['inline','text'].includes(element.kind);
-        const node = r.nodes.push({parent,kind,style,styleEnv:env,form,checkbox,multiline,submit,dynamicSubmit,hint:hint?.v,role:textual ? 'Group' : element.role,
-          textRole:textual ? element.role : 'Label'});
         const attrs = Object.fromEntries(v.attrs.map(a=>[a.name,a.e]));
+        const role = authoredRole(v.tag, element.kind, attrs, env, r.nodes[parent-1]);
+        const node = r.nodes.push({parent,kind,style,styleEnv:env,form,checkbox,multiline,submit,dynamicSubmit,hint:hint?.v,role:textual ? 'Group' : element.role,
+          axRole:role?.native, axPresentation:role?.presentation,
+          textRole:textual && !role ? element.role : 'Label'});
         const hidden = attrs['aria-hidden'];
         if (hidden) port('AxHidden',node,{e:hidden});
         const block = element.kind !== 'inline' || !!style || !!r.nodes[parent-1].style;
-        const site = button || field || v.tag === 'label';
+        const site = button || field || v.tag === 'label' || !!role?.native;
+        const fromContent = role?.native ? role.fromContent : button || field || v.tag === 'label';
         if (site) port(v.tag === 'label' ? 'LabelFor' : 'AccessName',node,{});
         if (dynamicSubmit) port('Submit',node,{e:type.e});
-        r.access.push({node,attrs,env,hidden,block,site,open:true});
+        r.access.push({node,attrs,env,hidden,block,site,fromContent,open:true});
         if (kind === 'Rule' && !style) port('Presentation',node,{rule:true});
         // Fragments, slots, components and branch/row lifetimes are transparent
         // to the DOM parent relation. Consume a direct-child gate only when we

@@ -22,9 +22,10 @@ function template(r) {
       Button: 'kind: .Button, role: .Some(.Button), action: .Press, box: ui.Box.fixed(180.0, 32.0)',
     }[n.kind];
     const attrs = ['form','submit','multiline'].filter(k=>n[k]).map(k=>`, ${k}: true`).join('');
+    const ax = n.axRole ? `, ax_role: .Some(.${n.axRole})` : n.axPresentation ? ', ax_presentation: true' : '';
     if (n.hint) lines.push(`let hint = name_span(mut t, ${quote(n.hint)})`);
     lines.push(`let name = name_span(mut t, "n${i + 1}")`,
-      `t.nodes.push(clots.Spec { name, parent_local: ${n.parent}, ${shape}${attrs}${n.hint ? ", label: hint" : ""} })`);
+      `t.nodes.push(clots.Spec { name, parent_local: ${n.parent}, ${shape}${attrs}${ax}${n.hint ? ", label: hint" : ""} })`);
   }
   for (const p of r.ports) lines.push(`t.holes.push(clots.HoleSpec { node: ${p.node}, port: .${p.type}, before_local: ${p.before ?? 0} })`);
   return block([...lines, 'c.templates.push(move t)']);
@@ -121,7 +122,7 @@ function accessPlan(r,emit) {
   const lines = [`if ${r.path}.id.slot == 0 { return }`];
   if (r.suspendable) lines.push(`if ${r.path}.parked { return }`);
   const hole = p=>`clots.Hole { instance: ${r.path}.id, local: ${p.local} }`;
-  for (const {node,env,attrs,hidden,block:space,site,open,text,child:c} of r.access) {
+  for (const {node,env,attrs,hidden,block:space,site,fromContent,open,text,child:c} of r.access) {
     if (text) { lines.push(`name_text(mut names, ${r.path}.last${text})`); continue; }
     if (c) {
       const visit = `names_${c.id}(mut app, mut names${args(c)})`;
@@ -135,8 +136,9 @@ function accessPlan(r,emit) {
       const port = type=>r.ports.find(p=>p.node===node && p.type===type);
       const control = port('Bind'), disabled = port('Disabled'), mode = port('Submit');
       const canSubmit = mode ? `${r.path}.last${mode.local}` : r.nodes[node-1].submit;
+      const label = port('LabelFor');
       const attr = name=>attrs[name] ? `name_attr(app.heap, ${emit.expr(attrs[name],env,lines)})` : '""';
-      lines.push(`name_open(mut names, NameSite { port: ${hole(port('AccessName') ?? port('LabelFor'))}, ` +
+      lines.push(`name_open(mut names, NameSite { port: ${hole(port('AccessName') ?? label)}, labeled_control: ${!!label}, from_content: ${fromContent}, ` +
         `key: ${attr(control?'id':'for')}, explicit: ${attr('aria-label')}, hint: ${attr('placeholder')}, ` +
         `control: ${control?`.Some(${hole(control)})`:'.None'}${disabled ? `, disabled: ${r.path}.last${disabled.local}` : ''}` +
         `${canSubmit ? `, submitter: ${canSubmit}` : ''} })`);

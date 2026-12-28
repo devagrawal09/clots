@@ -148,8 +148,9 @@ async function withFixture(notesDir, fixtureDir, use) {
 
 async function semanticsOracle(browser, notesDir) {
   const dir = join(import.meta.dirname, 'ax-semantics');
-  const axNames = ['Toggle details', 'Manual selection', 'Private description', 'Preview quote', 'Decorative copy'];
-  const role = new Map([['StaticText', 6], ['button', 7], ['radio', 12]]);
+  const axNames = ['Toggle details', 'Manual selection', 'Private description', 'Preview quote', 'Decorative copy',
+    'Schedule', 'Preferences', 'Accept terms', 'Connection lost', 'Changes saved', 'Billing area'];
+  const role = new Map([['group', 0], ['heading', 5], ['StaticText', 6], ['button', 7], ['radio', 12]]);
   return withFixture(notesDir, dir, async url => {
     const page = await browser.newPage();
     try {
@@ -168,18 +169,39 @@ async function semanticsOracle(browser, notesDir) {
         const exposed = new Set(nodes.filter(n => !n.ignored).map(n => n.backendDOMNodeId));
         const axControls = await Promise.all(controls.nodeIds.map(async nodeId =>
           exposed.has((await cdp.send('DOM.describeNode', {nodeId})).node.backendNodeId)));
-        const axNodes = nodes.filter(n => !n.ignored && n.role.value !== 'InlineTextBox' && axNames.includes(n.name?.value))
-          .map(n => [role.get(n.role.value), n.name.value])
-          .filter(([code, name]) => code !== 6 || !nodes.some(n => !n.ignored &&
-            n.name?.value === name && n.role.value !== 'StaticText' && n.role.value !== 'InlineTextBox'));
+        const described = nodes.filter(n => !n.ignored && n.role.value !== 'InlineTextBox' && axNames.includes(n.name?.value));
+        const axNodes = described.filter(n => n.role.value !== 'StaticText' ||
+          !described.some(other => n.name.value === other.name.value && other.role.value !== 'StaticText'))
+          .map(n => {
+            if (n.name.value !== 'Billing area') return [role.get(n.role.value), n.name.value];
+            assert.equal(n.role.value, 'region');
+            return [0, n.name.value];
+          });
         assert.ok(axNodes.every(([code]) => code !== undefined), 'unexpected Chromium AX role');
+        const parentOf = (name, kind) => {
+          let parent = nodes.find(n => n.nodeId === described.find(n => n.name.value === name && n.role.value === kind)?.parentId);
+          while (parent?.ignored) parent = nodes.find(n => n.nodeId === parent.parentId);
+          assert.ok(parent, `no Chromium AX parent of ${name}`);
+          return parent;
+        };
+        const group = parentOf('Accept terms', 'button');
+        const axParents = [['Accept terms', role.get(group.role.value), group.name?.value ?? '']];
+        // Accepted difference: these announce through live regions on the
+        // web, but the current native ABI exposes ordinary accessible text.
+        for (const [name, expected] of [['Connection lost', 'alert'], ['Changes saved', 'status']]) {
+          assert.equal(parentOf(name, 'StaticText').role.value, expected);
+          axParents.push([name, 0, '']);
+        }
         const dom = await page.evaluate(() => ({
           nativeLeaves: [...document.querySelectorAll('main :is(button,p)')].map(el => el.textContent),
           buttons: [...document.querySelectorAll('main button')].map(el => ({text: el.textContent, disabled: el.disabled})),
         }));
-        frames.push({...dom, axNames, axNodes, axControls, inputs: [], pending: []});
+        frames.push({...dom, axNames, axNodes, axControls, axParents, inputs: [], pending: []});
       }
-      return {entry: join(dir, 'app.rx'), events, frames};
+      return {entry: join(dir, 'app.rx'), events, frames, acceptedDifferences: [
+        'alert/status: native exposes the visible text under the ordinary role and does not announce a live region',
+        'landmarks: native exposes the structural Group and preserves the name, without the web landmark role',
+      ]};
     } finally {
       await page.close();
     }
@@ -220,7 +242,7 @@ export async function compareAccessibility(notesDir = notesDefault, fixtureDir) 
       const semantic = await semanticsOracle(browser, notesDir);
       const {entry, ...suite} = semantic;
       await compareNativeSemantics(entry, suite);
-      suites.push({label: 'AX semantics', frames: suite.frames.map(f => f.axNodes)});
+      suites.push({label: 'AX semantics', acceptedDifferences: suite.acceptedDifferences, frames: suite.frames.map(f => f.axNodes)});
     }
     return {version: 1, chromium: browser.version(), solid: '2.0.6', suites};
   } finally {

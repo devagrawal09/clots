@@ -381,6 +381,7 @@ priv fn record_mount(mut r: Records, catalog: Catalog, mut changes: Changes, id:
             kind: s.kind, box: s.box, viewport_width_minus: s.viewport_width_minus, fixed_x: s.fixed_x, fixed_y: s.fixed_y,
             style_token: s.style_token, style_revision: changes.revision, text: label, access_name,
             role: if s.checkbox { .Some(.Switch) } else { s.role },
+            ax_role: s.ax_role, ax_presentation: s.ax_presentation,
             action: if s.checkbox || s.submit { ui.engine.Action.Press } else { s.action },
             multiline: s.multiline, flags: s.flags,
             binding: Binding { instance: id, owner },

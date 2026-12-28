@@ -1,14 +1,22 @@
 export default component Semantics() {
   source conceal := true
   source previews := 0
+  choiceRole = "radio"
   <main>
     <button onClick={() => { conceal := old => !old }}>Toggle details</button>
-    <button>Manual selection</button>
+    <button role={choiceRole}>Manual selection</button>
     <section aria-hidden={conceal ? "true" : "false"}>
       <p>Private description</p>
       <button aria-hidden="false" onClick={() => { previews := old => old + 1 }}>Preview quote</button>
     </section>
     <p aria-hidden="true">Decorative copy</p>
     <p>Previews: {previews}</p>
+    <p role="heading">Schedule</p>
+    <div role="group" aria-label="Preferences">
+      <div role="presentation"><button>Accept terms</button></div>
+    </div>
+    <div role="region" aria-label="Billing area"><p>Invoices</p></div>
+    <p role="alert">Connection lost</p>
+    <p role="status">Changes saved</p>
   </main>
 }

@@ -169,6 +169,7 @@ fn Semantics.area(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: 
 }
 
 fn ax_decorative(r: Records, c: Catalog, i: u64) -> bool {
+    if r.nodes[i].ax_role is .Some(_) { return false }
     let inst = r.nodes[i].instance
     if inst.slot == 0 || inst.slot.to_u64() > r.instances.len() { return false }
     let t = r.instances[inst.slot.to_u64()-1].template.to_u64()

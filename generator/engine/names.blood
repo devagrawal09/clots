@@ -5,6 +5,8 @@ namespace clots_app
 priv struct NameSite {
     port: clots.Hole
     control: Option<clots.Hole> = .None
+    labeled_control: bool = false
+    from_content: bool = false
     disabled: bool = false
     submitter: bool = false
     key: str = ""
@@ -35,14 +37,14 @@ priv fn name_space(value: str, trim: bool) -> str {
 }
 priv fn name_text(mut names: Names, text: str) {
     for index in names.stack {
-        if names.sites[index].hidden == names.hidden { names.sites[index].content.push(text) }
+        if names.sites[index].hidden == names.hidden && names.sites[index].from_content { names.sites[index].content.push(text) }
     }
 }
 priv fn name_open(mut names: Names, move site: NameSite) {
     site.hidden = names.hidden
     if site.control is .Some(_) {
         for index in names.stack {
-            if names.sites[index].control is .None { site.wrapped = index+1 }
+            if names.sites[index].labeled_control { site.wrapped = index+1 }
         }
     }
     names.stack.push(names.sites.len())
@@ -50,7 +52,7 @@ priv fn name_open(mut names: Names, move site: NameSite) {
 }
 priv fn resolve_names(mut t: clots.Tape, mut names: Names, prior: Names) {
     for i in 0..names.sites.len() {
-        if names.sites[i].control is .Some(_) { continue }
+        if !names.sites[i].labeled_control { continue }
         let linked = !names.sites[i].key.is_empty()
         for j in 0..names.sites.len() {
             let .Some(control) = names.sites[j].control else { continue }
@@ -66,7 +68,7 @@ priv fn resolve_names(mut t: clots.Tape, mut names: Names, prior: Names) {
     for i in 0..names.sites.len() {
         let port = names.sites[i].port
         let old = for j in 0..prior.sites.len() { if prior.sites[j].port == port { break j } } else { prior.sites.len() }
-        if names.sites[i].control is .None {
+        if names.sites[i].labeled_control {
             let target = names.sites[i].target
             if old == prior.sites.len() || prior.sites[old].target != target { t.label_for(port, target) }
         } else {

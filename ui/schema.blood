@@ -30,6 +30,8 @@ pub struct Spec {
     /// AX label override, independent of the visible label or placeholder.
     access_name: Option<Span> = .None
     role: Option<ui.engine.Role> = .None
+    ax_role: Option<ui.engine.Role> = .None
+    ax_presentation: bool = false
     action: ui.engine.Action = .Scope
     multiline: bool = false
     flags: u8 = 0
@@ -99,6 +101,8 @@ pub struct Node {
     field_revision: u64 = 0
     field_replacement: u64 = 0
     role: Option<ui.engine.Role> = .None
+    ax_role: Option<ui.engine.Role> = .None
+    ax_presentation: bool = false
     flags: u8 = 0
     action: ui.engine.Action = .Scope
     multiline: bool = false
