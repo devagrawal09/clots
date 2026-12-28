@@ -23,9 +23,8 @@ impl std.Eq for NativeStyle {
 }
 
 priv fn native_style_number(v: Value) -> f64 {
-    if v.tag is .Decimal { return v.d }
     assert v.tag is .Number
-    v.n.to_f64()
+    v.d
 }
 
 priv fn native_style_points(v: Value) -> f32 {

@@ -10,16 +10,16 @@ priv struct Request {
 priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>) {
     app.serial += 1
     app.requests.push(Request { id: app.serial, method: method.clone(), args: move args, target })
-    store(mut app.heap, offset(target, 2), number(app.serial.to_i64()))
+    store(mut app.heap, offset(target, 2), number(app.serial.to_f64()))
 }
 priv fn App.reply(mut app: App, id: u64, ok: bool, value: Value, mut t: clots.Tape) -> bool {
     for i in 0..app.requests.len() {
         if app.requests[i].id != id { continue }
         let request = app.requests.remove(i) catch { std.NotFound => { return false } }
         let target = request.target
-        if fetch(mut app.heap, offset(target, 2), false).n != id.to_i64() { return false }
+        if fetch(mut app.heap, offset(target, 2), false).d != id.to_f64() { return false }
         if ok { store(mut app.heap, offset(target, 0), value) }
-        store(mut app.heap, offset(target, 1), number(if ok { 0i64 } else { -1i64 }))
+        store(mut app.heap, offset(target, 1), number(if ok { 0.0 } else { -1.0 }))
         render(mut app, mut t)
         return true
     }

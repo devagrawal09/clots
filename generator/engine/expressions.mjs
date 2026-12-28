@@ -66,16 +66,17 @@ export function emitter(plan) {
         return value;
       }
       case 'status': {
-        const tests = e.sources.map(source => `fetch(mut app.heap, offset(${source}, 1), false).n ${e.kind === 'loading' ? '>' : '<'} 0`);
+        const tests = e.sources.map(source => `fetch(mut app.heap, offset(${source}, 1), false).d ${e.kind === 'loading' ? '>' : '<'} 0.0`);
         return emit(`flag(${tests.join(' || ') || 'false'})`);
       }
       case 'lit': {
         if (e.v == null) return emit('Value {}');
         if (typeof e.v === 'string' && e.v.isWellFormed()) return emit(`string_value(mut app.heap, ${quote(e.v)})`);
         if (typeof e.v === 'boolean') return emit(`flag(${e.v})`);
-        if (Number.isFinite(e.v) && !Number.isInteger(e.v)) return emit(`decimal(${e.v}f64)`);
-        need(Number.isSafeInteger(e.v), 'expected a safe integer');
-        return emit(`number(${e.v}i64)`);
+        need(typeof e.v === 'number', 'unsupported RX literal');
+        const bits = new DataView(new ArrayBuffer(8));
+        bits.setFloat64(0, e.v);
+        return emit(`number(std.f64.from_bits(0x${bits.getBigUint64(0).toString(16)}u64))`);
       }
       case 'tpl': {
         let s = sub({k:'lit', v:''});
@@ -102,7 +103,7 @@ export function emitter(plan) {
       case 'un': {
         const a = sub(e.e);
         need(['!', '-'].includes(e.op), `unary ${e.op}`);
-        return emit(e.op === '!' ? `flag(!truth(app.heap, ${a}))` : `decimal(-numeric(${a}))`);
+        return emit(e.op === '!' ? `flag(!truth(app.heap, ${a}))` : `number(-numeric(${a}))`);
       }
       case 'if': case 'bin': {
         const a = sub(e.c ?? e.l);
@@ -116,10 +117,10 @@ export function emitter(plan) {
         const b = sub(e.r);
         if (e.op === '+') return emit(`plus(mut app.heap, ${a}, ${b})`);
         if (['==','!=','===','!=='].includes(e.op)) return emit(`flag(${e.op.startsWith('!') ? '!' : ''}same(app.heap, ${a}, ${b}))`);
-        if (['<','<=','>','>='].includes(e.op)) return emit(`flag(compare_values(app.heap, ${a}, ${b}) ${e.op} 0)`);
-        if (['-','*','/'].includes(e.op)) return emit(`decimal(numeric(${a}) ${e.op} numeric(${b}))`);
-        need(e.op === '%', `binary ${e.op}`);
-        return emit(`number(${a}.n ${e.op} ${b}.n)`);
+        if (['<','<=','>','>='].includes(e.op)) return emit(`flag(!${a}.d.is_nan() && !${b}.d.is_nan() && compare_values(app.heap, ${a}, ${b}) ${e.op} 0)`);
+        if (['-','*'].includes(e.op)) return emit(`number(numeric(${a}) ${e.op} numeric(${b}))`);
+        need(e.op === '%' || e.op === '/', `binary ${e.op}`);
+        return emit(`number(${e.op === '%' ? 'remainder' : 'divide'}(numeric(${a}), numeric(${b})))`);
       }
       case 'call': {
         const callee = binding(e.f, env);
@@ -133,13 +134,13 @@ export function emitter(plan) {
         if (name === 'includes' && plan.types.get(seq)?.kind === 'string')
           return emit(`flag(std.text.contains(display(app.heap, ${sub(seq)}), display(app.heap, ${sub(args[0])})))`);
         if (name === 'slice' && plan.types.get(seq)?.kind === 'string') {
-          const value = sub(seq), bounds = args.map(x => `${sub(x)}.n`);
-          return emit(`slice_text(mut app.heap, ${value}, ${bounds[0] ?? '0i64'}, ${bounds[1] ?? '9007199254740991i64'})`);
+          const value = sub(seq), bounds = args.map(x => `${sub(x)}.d`);
+          return emit(`slice_text(mut app.heap, ${value}, ${bounds[0] ?? '0.0'}, ${bounds[1] ?? 'std.f64.INFINITY'})`);
         }
         need(['toSorted','map','filter','indexOf','findIndex','some','find','slice'].includes(name), `call ${name}`);
         const xs = sub(seq), len = emit(`read_size(mut app.heap, ${xs})`);
         const search = ['indexOf','findIndex','some','find'].includes(name);
-        const result = emit(search ? name === 'some' ? 'flag(false)' : name === 'find' ? 'Value {}' : 'number(-1i64)' : 'allocate(mut app.heap, .List)');
+        const result = emit(search ? name === 'some' ? 'flag(false)' : name === 'find' ? 'Value {}' : 'number(-1.0)' : 'allocate(mut app.heap, .List)');
         const i = temp(), body = [], row = letVar(body, `fetch(mut app.heap, offset(${xs}, ${i}), ${draft})`);
         let start = '0', end = len;
         if (name === 'toSorted') {
@@ -147,19 +148,19 @@ export function emitter(plan) {
           need(fn?.def, 'expected sort callback');
           const j = temp(), compare = [], prev = letVar(compare, `fetch(mut app.heap, offset(${result}, ${j}-1), false)`);
           const order = apply(fn, [prev,row], compare, draft, active);
-          compare.push(`if ${order}.n <= 0 { break }`, `${j} -= 1`);
+          compare.push(`if !(${order}.d > 0.0) { break }`, `${j} -= 1`);
           body.push(`let ${j} = ${i}`, `while ${j} > 0 ${block(compare)}`,
             `app.heap.objects[${result}.ref_id].fields.insert(${j}, Cell { value: ${row}, next: ${row} }) catch { std.NotFound => { assert false } }`);
         } else if (name === 'slice') {
-          const bounds = args.map(x => emit(`bound(${sub(x)}.n, ${len})`));
+          const bounds = args.map(x => emit(`bound(${sub(x)}.d, ${len})`));
           start = bounds[0] ?? start;
           end = bounds[1] ?? end;
           body.push(`put(mut app.heap, ${result}, 0, ${row})`);
         } else {
           const fn = binding(args[0], env);
           need(fn?.def, `expected ${name} callback`);
-          const v = apply(fn, [row, `number(${i}.to_i64())`], body, draft, active);
-          if (search) body.push(`if truth(app.heap, ${v}) { ${result} = ${name === 'some' ? 'flag(true)' : name === 'find' ? row : `number(${i}.to_i64())`}; break }`);
+          const v = apply(fn, [row, `number(${i}.to_f64())`], body, draft, active);
+          if (search) body.push(`if truth(app.heap, ${v}) { ${result} = ${name === 'some' ? 'flag(true)' : name === 'find' ? row : `number(${i}.to_f64())`}; break }`);
           else if (name === 'filter') body.push(`if truth(app.heap, ${v}) { put(mut app.heap, ${result}, 0, ${row}) }`);
           else body.push(`put(mut app.heap, ${result}, 0, ${v})`);
         }
@@ -191,7 +192,7 @@ export function emitter(plan) {
         let place = `offset(${root}, 0)`;
         for (const part of s.target.path) {
           const obj = letVar(out, `fetch(mut app.heap, ${place}, true)`);
-          place = letVar(out, typeof part === 'string' ? `member(app.heap, ${obj}, ${key(part)})` : `offset(${obj}, ${sub(part)}.n.to_u64())`);
+          place = letVar(out, typeof part === 'string' ? `member(app.heap, ${obj}, ${key(part)})` : `offset(${obj}, ${sub(part)}.d.to_u64())`);
         }
         const value = s.e.k === 'fn' ? apply(binding(s.e, env), [letVar(out, `fetch(mut app.heap, ${place}, true)`)], out, false, active) : sub(s.e);
         out.push(`stage(mut app.heap, ${place}, ${value})`);

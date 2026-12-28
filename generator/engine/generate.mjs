@@ -33,8 +33,8 @@ function emitCell(r, cell, emit) {
   const reads = `${r.path}.reads${id}`;
   const body = [];
   if (e.k === 'await') {
-    body.push(`${source} = allocate(mut app.heap, .Record)`, `put(mut app.heap, ${source}, 0, Value {})`,
-      `put(mut app.heap, ${source}, 0, number(1i64))`, `put(mut app.heap, ${source}, 0, number(0i64))`);
+    body.push(`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`, `put(mut app.heap, ${source}, 0, Value {})`,
+      `put(mut app.heap, ${source}, 0, number(1.0))`, `put(mut app.heap, ${source}, 0, number(0.0))`);
     emit.ask(e,env,source,body);
     return [`if fresh ${block(body)}`, `app.heap.roots.push(${source}.ref_id)`];
   }
@@ -46,7 +46,7 @@ function emitCell(r, cell, emit) {
     result = 'projected';
   }
   if (memo) body.push('app.heap.tracking = false', `${reads} = std.mem.replace(mut app.heap.reads, [])`);
-  body.push(`if fresh ${block([`${source} = allocate(mut app.heap, .Record)`, `put(mut app.heap, ${source}, 0, ${result})`])} else { store(mut app.heap, offset(${source}, 0), ${result}) }`);
+  body.push(`if fresh ${block([`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`, `put(mut app.heap, ${source}, 0, ${result})`])} else { store(mut app.heap, offset(${source}, 0), ${result}) }`);
   return [`if fresh${memo ? ` || changed(app.heap, ${reads})` : ''} ${block(body)}`,
     `app.heap.roots.push(${source}.ref_id)`, ...(memo ? [`for dep in ${reads} { app.heap.roots.push(dep.at.owner) }`] : [])];
 }
@@ -129,7 +129,7 @@ function handler({r, env, event, node}, index, emit) {
 
 export function generate(plan) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
-  const runtime = ['runtime.blood','styles.blood','questions.blood','values.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
+  const runtime = ['runtime.blood','styles.blood','questions.blood','values.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
   const hosts = [...new Set([...plan.hosts].flatMap(([d,bindings]) => d.names.filter(n=>bindings.has(n.alias)).map(n=>n.name)))];
   return {hosts, code: `namespace clots_app\n${runtime}
 ${stylePrelude(emit)}

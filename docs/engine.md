@@ -83,14 +83,14 @@ A host import such as `export fn count(): Promise<number>` in `api.d.rx` require
 
 ```blood
 namespace clots_app
-pub struct Host { value: i64 = 0 }
-pub fn Host.count(mut host: Host) -> Result<i64, str> {
+pub struct Host { value: f64 = 0.0 }
+pub fn Host.count(mut host: Host) -> Result<f64, str> {
     .Ok(host.value)
 }
 ```
 
 No host declarations means no adapter file. An error is `.Err(message)`.
-Generate typed request and reply variants from host signatures, e.g. `Save(Call, i64, str)` and a
+Generate typed request and reply variants from host signatures, e.g. `Save(Call, f64, str)` and a
 matching success or failure. Author handles requests and queues replies; no re-entry or list commands.
 An immediate data reply still follows the first loading frame. Ignore obsolete question versions;
 resume every live action at its own await, with captured locals, catch target and change ID.

@@ -52,14 +52,14 @@ function codecs(emit) {
     let blood;
     let lines;
     let owned = false;
-    const primitive = { number: 'i64', boolean: 'bool', string: 'str', void: '()' };
+    const primitive = { number: 'f64', boolean: 'bool', string: 'str', void: '()' };
     if (Object.hasOwn(primitive, t.kind)) {
       const known = scalars.get(`${t.kind}/${input}`);
       if (known) return known;
       blood = primitive[t.kind];
       owned = t.kind === 'string';
       const decode = {
-        number: ['assert v.tag is .Number', 'v.n'],
+        number: ['assert v.tag is .Number', 'v.d'],
         boolean: ['assert v.tag is .Flag', 'v.n != 0'],
         string: ['assert v.tag is .String', 'h.objects[v.ref_id].string.clone()'],
         void: ['assert v.tag is .Missing', '()'],

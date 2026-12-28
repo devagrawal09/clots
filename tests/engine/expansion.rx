@@ -1,0 +1,13 @@
+type Detail = { key: number, name?: string }
+export default component Expansion() {
+  source a: Detail[] := [{ key: 1 }]
+  rows key key = a.map(x => ({ ...x }))
+  <section>
+    <button onClick={() => { a := [{ key: 1, name: "ready" }] }}>Add</button>
+    {for row in rows {
+      source local := 0
+      title = row.name ?? "waiting"
+      <button onClick={() => { local := local + 1 }}>{title}:{local}</button>
+    }}
+  </section>
+}

@@ -1,0 +1,53 @@
+namespace clots_app
+
+// Blood v25 implements the IEEE division and truncating floating remainder
+// directly, including non-finite operands and signed zero.
+priv fn divide(a: f64, b: f64) -> f64 { a / b }
+priv fn remainder(a: f64, b: f64) -> f64 { a % b }
+
+priv fn display_number(x: f64) -> str {
+    if x.is_nan() { return "NaN" }
+    if !x.is_finite() { return if x < 0.0 { "-Infinity" } else { "Infinity" } }
+    if x == 0.0 { return "0" }
+
+    // The standard formatter chooses the digits. Change only their placement
+    // and the exponent spelling, so we never round an already rounded number.
+    let shortest: str = ""
+    shortest.push_f64_shortest_compact(x)
+    let exp_at = for i in 0..shortest.len { if shortest.byte(i) == 'e' { break i } } else { shortest.len }
+    if exp_at == shortest.len { return move shortest }
+
+    let sign = shortest.byte(exp_at + 1)
+    let first = exp_at + if sign == '-' || sign == '+' { 2u64 } else { 1u64 }
+    let exponent = 0i64
+    for i in first..shortest.len {
+        exponent = exponent * 10 + (shortest.byte(i) - '0').to_i64()
+    }
+    if sign == '-' { exponent = -exponent }
+    let out: str = ""
+    if exponent < -6 || exponent >= 21 {
+        for i in 0..exp_at { out.push_byte(shortest.byte(i)) }
+        out.push_byte('e')
+        if exponent >= 0 { out.push_byte('+') }
+        out.push_i64(exponent)
+        return move out
+    }
+
+    let start = if shortest.byte(0) == '-' { 1u64 } else { 0u64 }
+    if start != 0 { out.push_byte('-') }
+    let point = exponent + 1
+    let written = 0i64
+    if point <= 0 {
+        out.push("0.")
+        for _ in 0..(-point).to_u64() { out.push_byte('0') }
+    }
+    for i in start..exp_at {
+        let b = shortest.byte(i)
+        if b == '.' { continue }
+        if point > 0 && written == point { out.push_byte('.') }
+        out.push_byte(b)
+        written += 1
+    }
+    while written < point { out.push_byte('0'); written += 1 }
+    move out
+}
