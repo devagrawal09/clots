@@ -176,8 +176,8 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   // The old recording used a patched-in runtime with the previous compiler.
   // Keep its provenance and compare its semantic frame data unchanged.
   assert.deepEqual(
-    {runtime: actual.runtime, solid: actual.solid, suites: actual.suites},
-    {runtime: recorded.runtime, solid: recorded.solid, suites: recorded.suites},
+    {solid: actual.solid, suites: actual.suites},
+    {solid: recorded.solid, suites: recorded.suites},
   );
   console.log(JSON.stringify(trace, null, 2));
 }

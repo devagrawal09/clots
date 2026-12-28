@@ -9,8 +9,8 @@ CHROMIUM=/path/to/chrome-headless-shell \
 ```
 
 Run `node --conditions=browser tests/engine/effects/stores/native.mjs` with Blood configured to compare the 38 native-compatible frames to `reference.json`.
-The browser command uses the entire pin `00d07749677398fa3ca0178d0d86c01c08e9c033`
-and compares the same frames with that existing recording. The recording's
+The browser command uses the current RX pin and compares its frames with
+the existing recording. The recording's
 metadata still describes its original run: the `fdbcad92` compiler with
 just the `00d07749` runtime substituted, using Solid `2.0.6` on Chromium
 `161.0.8219.4`. No frame data was replaced for the pin update.

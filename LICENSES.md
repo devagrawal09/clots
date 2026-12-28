@@ -47,7 +47,7 @@ SOFTWARE.
 
 | What | Version | Licence |
 |---|---|---|
-| [ReactiveScript](https://github.com/solidjs/reactivescript) | `00d07749` | MIT, © 2026 Ryan Carniato |
+| [ReactiveScript](https://github.com/solidjs/reactivescript) | `09a772b7` | MIT, © 2026 Ryan Carniato |
 | `@solidjs/compiler`, with its platform binary | 2.0.0-rc.21 | MIT, © Ryan Carniato |
 | TypeScript | 6.0.3 | Apache-2.0 |
 | Solid and its universal renderer (checks) | 2.0.6 | MIT |
