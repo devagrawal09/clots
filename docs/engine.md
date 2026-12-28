@@ -137,7 +137,10 @@ pub fn Host.writeTitle(mut host: Host, title: str) -> Result<(), str> needs { st
 
 The runner provides `std.sys.Fs` and `std.sys.Clock`; omit `needs` if neither is used.
 Relative paths are resolved from the process's working directory. `read_text` checks
-UTF-8; `write` replaces the file atomically and durably. Choose a writable path, create
+UTF-8. `Fs.write` syncs a temporary file, renames it over the destination, then syncs
+its directory. A late sync failure can return an error even though the complete new
+file has already replaced the old one. Read it back before assuming a rollback.
+Choose a writable path, create
 its parent first, and decide separately what to do on first run. Don't turn a corrupt
 or unreadable file into an empty successful result. Catch I/O failures and return
 `.Err(message)` so RX can handle them; `.Ok(value)` resumes the successful path.
@@ -158,6 +161,8 @@ array, `Some` into an option, and a capitalized field name into a record. For ex
 returned from it. Build with `node --conditions=browser scripts/build-app.mjs path/to/app.rx OUT`
 (empty output directory; set `BLOOD_BIN` and `BLOOD_SRC` first). Blood checks every signature.
 
+`OUT/app check --help` lists the commands without opening a window. `press`, `hover` and
+`focus` take the exact accessible name from `tree`, not a substring of visible text.
 Run `HOME="$(mktemp -d)" OUT/app check settle tree` on a machine with an offscreen window backend to
 inspect the first settled frame without opening a visible window. `settle` waits up to
 five seconds per outstanding reply, including requests launched by earlier replies;
