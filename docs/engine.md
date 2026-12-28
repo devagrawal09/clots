@@ -92,7 +92,7 @@ pub fn Host.count(mut host: Host) -> Result<f64, str> {
 
 No host declarations means no adapter file. An error is `.Err(message)`.
 Generate typed request and reply variants from host signatures, e.g. `Save(Call, f64, str)` and a
-matching success or failure. Author handles requests and queues replies; no re-entry or list commands.
+matching success or failure; the runner owns queues and wake notifications.
 An immediate data reply still follows the first loading frame. Ignore obsolete question versions;
 resume every live action at its own await, with captured locals, catch target and change ID.
 Ordinary writes wait with the launch and its actions. Writes to a held slot and overlapping guesses
@@ -112,6 +112,8 @@ identity of a host method or a row in the UI.
 - **Refresh:** A refresh starts a new request and supersedes only the preceding answer to that same question, not any action awaiting the same method.
 - **Retry:** A failed question displays the nearest error fallback, and a retry leaves that fallback mounted until a successful answer replaces it (Notes frames 2–4).
 - **Ownership:** The host receives copied typed arguments and a request ID; the app thread consumes its success or error as another turn, never by re-entering the launching handler.
+- **Execution:** One background thread owns the single mutable `Host` and calls its plain `Result` methods in launch order, one at a time, returning replies by wake without running host code on the UI thread; the engine still accepts independent replies in any order.
+- **Closing:** Once the window closes no more handlers run, and the process gives the worker five seconds total to finish running and queued calls before exiting even if a method never returns.
 - **Suspension:** Each action runs to its next `await` and saves its own continuation, lexical bindings and catch destination, just as an RX generator yields to Solid.
 - **Delivery:** Resume by request ID exactly once in reply order, even when two invocations share arguments or the originating control no longer exists.
 - **Truth:** An ordinary write in a suspended change is held until settlement, and rejection does not undo ordinary writes made before the throw.
