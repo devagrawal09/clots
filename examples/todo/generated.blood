@@ -94,9 +94,14 @@ priv fn resolve_names(mut t: clots.Tape, mut names: Names, prior: Names) {
             if linked && names.sites[i].key != names.sites[j].key { continue }
             if !linked && names.sites[j].wrapped != i+1 { continue }
             names.sites[i].target = .Some(control)
-            let caption = names.sites[i].content.clone()
-            names.sites[j].name.push(" ")
-            names.sites[j].name.push(caption)
+            // The label's physical routing survives aria-hidden. Its
+            // accessible name, when exposed, is the field's caption.
+            if names.sites[i].hidden == 0 {
+                let explicit = names.sites[i].explicit
+                let caption = if name_space(explicit, true).is_empty() { names.sites[i].content.clone() } else { explicit.clone() }
+                names.sites[j].name.push(" ")
+                names.sites[j].name.push(caption)
+            }
             break
         }
     }
@@ -124,8 +129,9 @@ priv fn name_attr(h: Heap, value: Value) -> str {
 
 
 // An edge keeps its registration position while its owner and read survive.
-// Rank encodes the FIFO path through the dirty heap: a source write precedes
-// computed notifications, whose own heap order precedes the outgoing edge.
+// Rank starts with the flush queue, then the FIFO path through its dirty
+// heap. A source write precedes computed notifications, whose own heap
+// order precedes the outgoing edge.
 @derive(Copy)
 priv struct Link { read: Read, position: u64 }
 priv struct Observer {
@@ -160,8 +166,9 @@ priv fn creation(parent: Vec<u64>, creator: Observer, depth: u64) -> Vec<u64> {
     if creator.rank.is_empty() {
         for n in parent { rank.push(n) }
     } else {
+        rank.push(creator.rank[0])
         for i in 0..depth { rank.push(creator.height + depth - i) }
-        for n in creator.rank { rank.push(n) }
+        for i in 1..creator.rank.len() { rank.push(creator.rank[i]) }
     }
     move rank
 }
@@ -194,6 +201,36 @@ priv fn precedes(a: Vec<u64>, b: Vec<u64>) -> bool {
     }
     a.len() < b.len()
 }
+// A store setter replaces keys in place, even when RX assigns a fresh
+// object to the source. Solid replace() deletes missing old keys first,
+// then writes the replacement's own keys (array length follows indices).
+// Locate the first changed key this subscriber actually read. Unobserved
+// writes need no edge, but keep their position in the setter's sequence.
+priv fn replacement_order(h: Heap, observer: Observer, old: Value, next: Value) -> u64 {
+    let before = size(h, old)
+    let after = size(h, next)
+    let first = before + after + 1
+    for edge in observer.links {
+        let r = edge.read
+        if r.at.owner != old.ref_id { continue }
+        if r.extent {
+            if before != after && before + after < first { first = before + after }
+            continue
+        }
+        let i = r.at.index
+        let j = i
+        if old.tag is .Record {
+            let key = if i < before { h.objects[old.ref_id].fields[i].key } else { r.at.key }
+            j = member(h, next, key).index
+        }
+        if j >= after {
+            if !r.absent && i < first { first = i }
+        } else if before + j < first && (r.absent || !same_store_value(h, r.seen, h.objects[next.ref_id].fields[j].value)) {
+            first = before + j
+        }
+    }
+    first
+}
 priv fn notification(h: Heap, observer: Observer, future: bool) -> Vec<u64> {
     let first: Vec<u64> = []
     for link in observer.links {
@@ -213,17 +250,24 @@ priv fn notification(h: Heap, observer: Observer, future: bool) -> Vec<u64> {
         if !different && o.failure.ref_id == read.failure { continue }
         let rank: Vec<u64> = []
         if forecast && !o.forecast.observer.rank.is_empty() {
+            rank.push(o.forecast.observer.rank[0])
             rank.push(o.forecast.observer.height + 1)
-            for n in o.forecast.observer.rank { rank.push(n) }
+            for j in 1..o.forecast.observer.rank.len() { rank.push(o.forecast.observer.rank[j]) }
         } else if o.observer.computed && !o.observer.rank.is_empty() {
+            rank.push(o.observer.rank[0])
             rank.push(o.observer.height + 1)
-            for n in o.observer.rank { rank.push(n) }
+            for j in 1..o.observer.rank.len() { rank.push(o.observer.rank[j]) }
         } else {
-            rank.push(0)
             let index = if read.extent { read.version } else { i }
+            rank.push(if draft || index >= end { 0u64 } else { o.fields[index].queue })
+            rank.push(0)
             if index < end {
                 let cell = o.fields[index]
                 rank.push(if draft && cell.staged != 0 { cell.staged } else { cell.notified })
+                let next = if draft { cell.next } else { cell.value }
+                if o.signal && o.backed && read.seen.tag == next.tag && (next.tag is .List | .Record) {
+                    rank.push(replacement_order(h, observer, read.seen, next))
+                }
             } else { rank.push(0) }
         }
         rank.push(link.position)
@@ -231,7 +275,7 @@ priv fn notification(h: Heap, observer: Observer, future: bool) -> Vec<u64> {
     }
     move first
 }
-priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64, future: bool = false) -> Observer {
+priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64, future: bool = false, registered: u64 = 0) -> Observer {
     let next = Observer { height: height(h, reads, floor), rank: notification(h, old, future) }
     for read in reads {
         let position = 0u64
@@ -242,7 +286,7 @@ priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64, futu
                 break
             }
         }
-        if position == 0 { position = sequence(mut h) }
+        if position == 0 { position = if registered != 0 { registered } else { sequence(mut h) } }
         next.links.push(Link { read, position })
     }
     move next
@@ -265,6 +309,7 @@ priv fn observe_memo(mut h: Heap, source: Value, floor: u64) {
 priv struct Command { target: clots.Hole, op: clots.RefAction }
 priv struct Callback { site: u64 = 0, saved: Vec<Value> = [] }
 priv struct Effect {
+    registered: u64 = 0
     birth: Vec<u64> = []
     observer: Observer = Observer {}
     owner: clots.Inst
@@ -357,13 +402,12 @@ priv fn queue_effect(mut app: App, move next: Effect, floor: u64) {
     }
     if next.inputs.ref_id == 0 { return }
     if !mounted {
-        next.observer = subscribe(mut app.heap, next.observer, reads, floor)
-        if next.birth.is_empty() { next.observer.rank.push(0) }
+        next.observer = subscribe(mut app.heap, next.observer, reads, floor, false, next.registered)
+        if next.birth.is_empty() { next.observer.rank.push(0); next.observer.rank.push(0) }
         for n in next.birth { next.observer.rank.push(n) }
         next.observer.rank.push(sequence(mut app.heap))
     } else {
-        let rank: Vec<u64> = [next.observer.height + 1]
-        for n in next.observer.rank { rank.push(n) }
+        let rank = creation([], next.observer, 1)
         next.observer.rank = move rank
     }
     app.due = true
@@ -816,7 +860,7 @@ pub fn App.accept(mut app: App, id: u64, move reply: HostReply, mut t: clots.Tap
 
 // One change per launch, with union on writes to the same underlying slot.
 // Pending continuations keep their original handle, even after a union.
-priv struct Change { parent: u64 = 0, waiting: u64 = 0, action: bool = false }
+priv struct Change { parent: u64 = 0, waiting: u64 = 0, action: bool = false, passes: Vec<u64> = [] }
 priv struct Computation { output: u64, inputs: Vec<Place> = [] }
 
 priv fn begin_change(mut h: Heap) {
@@ -846,6 +890,8 @@ priv fn join_changes(mut h: Heap, left: u64, right: u64) -> u64 {
     if b == 0 || a == b { return a }
     let count = h.changes[b].waiting
     h.changes[a].action = h.changes[a].action || h.changes[b].action
+    let pending = std.mem.replace(mut h.changes[b].passes, [])
+    h.changes[a].passes.append_move(move pending)
     h.changes[b].parent = a
     h.changes[b].waiting = 0
     h.changes[a].waiting += count
@@ -884,20 +930,31 @@ priv fn watch(mut h: Heap, output: Value) {
 }
 // Only plain, changed truth creates a hold through a memo. A visible
 // optimistic preview by itself must not park unrelated user edits.
+priv fn influence(h: Heap, at: Place) -> u64 {
+    let owner = h.objects[at.owner]
+    if at.index < owner.fields.len() {
+        let c = owner.fields[at.index]
+        if c.written && !unchanged(h, c.value, c.next) { return c.change }
+    }
+    owner.influence
+}
 priv fn join_readers(mut h: Heap) {
     for i in 0..h.computations.len() {
         let group = 0u64
         for j in 0..h.computations[i].inputs.len() {
-            let at = h.computations[i].inputs[j]
-            let owner = h.objects[at.owner]
-            let input = owner.influence
-            if at.index < owner.fields.len() {
-                let c = owner.fields[at.index]
-                if c.written && !unchanged(h, c.value, c.next) { input = c.change }
-            }
+            let input = influence(h, h.computations[i].inputs[j])
             group = join_changes(mut h, group, input)
         }
+        // Solid keeps the held pass's dependencies as well as the
+        // committed tail until landing. A write to either reaches the
+        // held computation, including a branch selected only in its draft.
         let dest = h.computations[i].output
+        if h.objects[dest].forecast.active {
+            for j in 0..h.objects[dest].forecast.reads.len() {
+                let input = influence(h, h.objects[dest].forecast.reads[j].at)
+                group = join_changes(mut h, group, input)
+            }
+        }
         h.objects[dest].influence = group
     }
 }
@@ -914,8 +971,21 @@ priv fn stage(mut h: Heap, at: Place, value: Value, optimistic: bool) {
         h.objects[at.owner].added += 1
     }
     let c = h.objects[at.owner].fields[at.index]
+    // Store write$1 compares with the draft before touching the slot.
+    // setSignal instead joins an existing hold before its equality gate.
+    // Creating a missing property is a write even if its value is missing.
+    let signal = h.objects[at.owner].signal
+    if !optimistic && !c.guessed && (c.written || at.index < h.objects[at.owner].fields.len() - h.objects[at.owner].added) {
+        if signal && same(h, c.next, value) {
+            let _ = join_changes(mut h, h.current, c.change)
+            return
+        }
+        if !signal && same_store_value(h, c.next, value) { return }
+    }
     if c.staged == 0 { c.staged = sequence(mut h) }
-    c.change = join_changes(mut h, c.change, h.current)
+    if c.first_pass == 0 { c.first_pass = h.pass }
+    c.last_pass = h.pass
+    c.change = join_changes(mut h, h.current, c.change)
     if optimistic {
         c.guessed = true
         c.guess = committed(value)
@@ -935,7 +1005,19 @@ priv fn publish(mut h: Heap) {
         for j in 0..end {
             let c = h.objects[i].fields[j]
             if c.change == 0 { continue }
-            if h.changes[leader(h, c.change)].waiting != 0 {
+            // A pass that nets back to its previous value leaves no hold
+            // on this slot. An outstanding guess still needs its rollback.
+            if !c.guessed && j < visible && (if h.objects[i].signal { same(h, c.value, c.next) } else { same_store_value(h, c.value, c.next) }) {
+                store(mut h, Place { owner: i, index: j }, c.next)
+                continue
+            }
+            let group = leader(h, c.change)
+            if h.changes[group].waiting != 0 {
+                let count = h.changes[group].passes.len()
+                if c.last_pass == h.pass && (count == 0 || h.changes[group].passes[count - 1] != h.pass) {
+                    let pass = h.pass
+                    h.changes[group].passes.push(pass)
+                }
                 if c.guessed {
                     if !unchanged(h, c.value, c.guess) { c.version += 1; c.notified = c.staged; c.staged = 0 }
                     c.value = c.guess
@@ -943,9 +1025,20 @@ priv fn publish(mut h: Heap) {
                 } else if j >= visible && h.objects[i].added == 0 { h.objects[i].added = end - j }
                 continue
             }
+            // GlobalQueue.settle: this landing's own notifications run
+            // before the held queues, which append in adoption order.
+            // A re-staging within a hold keeps its first queue position.
+            let queue = 0u64
+            if c.last_pass != h.pass {
+                for k in 0..h.changes[group].passes.len() {
+                    if h.changes[group].passes[k] == c.first_pass { queue = k + 1; break }
+                }
+            }
+            h.objects[i].fields[j].queue = queue
             store(mut h, Place { owner: i, index: j }, c.next)
         }
     }
+    h.pass += 1
     h.current = 0
     for change in h.changes { if change.waiting != 0 { return } }
     h.changes.clear()
@@ -1112,6 +1205,73 @@ priv fn initial_read(mut app: App, source: Value) -> Value {
 }
 
 
+// The compiler runs one apply callback for the entire binding group. A
+// shown guess or a latest read of an unpublished answer makes it run
+// ahead; ordinary reads in that callback still use the published frame.
+priv fn dom_read_ahead(mut app: App, read: Read) -> bool {
+    let at = read.at
+    let o = app.heap.objects[at.owner]
+    if read.extent { return read.draft && o.added != 0 }
+    if at.index >= o.fields.len() { return false }
+    let cell = o.fields[at.index]
+    if cell.guessed { return true }
+    if read.latest {
+        let (value, _) = latest_value(mut app, Value { ref_id: at.owner })
+        return !same_store_value(app.heap, cell.value, value)
+    }
+    if read.draft && !same_store_value(app.heap, cell.value, cell.next) { return true }
+    if at.index == 0 && o.memo.site != 0 {
+        for i in 0..app.heap.objects[at.owner].memo_reads.len() {
+            let dep = app.heap.objects[at.owner].memo_reads[i]
+            if dom_read_ahead(mut app, dep) { return true }
+        }
+    }
+    false
+}
+
+priv fn dom_proposal(mut app: App, read: Read) -> Value {
+    if read.latest || read.draft { return Value {} }
+    let at = read.at
+    let o = app.heap.objects[at.owner]
+    if read.extent { return number(o.fields.len().to_f64()) }
+    if at.index == 0 && o.memo.site != 0 {
+        let (value, _) = latest_value(mut app, Value { ref_id: at.owner })
+        return committed(value)
+    }
+    let place = if read.absent && at.key != 0 {
+        member(app.heap, Value { ref_id: at.owner, draft: true }, at.key)
+    } else { at }
+    if place.index >= o.fields.len() { return Value {} }
+    let cell = o.fields[place.index]
+    if cell.written { cell.next } else { cell.value }
+}
+
+// Track proposal changes only for groups that read ahead. Mainline binding
+// groups keep using committed dependency versions and keep the local edit.
+priv fn dom_group_ahead(mut app: App, reads: Vec<Read>) -> bool {
+    for read in reads {
+        if dom_read_ahead(mut app, read) { return true }
+    }
+    false
+}
+priv fn dom_proposals(mut app: App, reads: Vec<Read>) -> Vec<Value> {
+    let values: Vec<Value> = []
+    if dom_group_ahead(mut app, reads) {
+        for read in reads { values.push(dom_proposal(mut app, read)) }
+    }
+    move values
+}
+priv fn dom_proposals_changed(mut app: App, reads: Vec<Read>, old: Vec<Value>) -> bool {
+    if !dom_group_ahead(mut app, reads) { return false }
+    if old.len() != reads.len() { return true }
+    for i in 0..reads.len() {
+        let next = dom_proposal(mut app, reads[i])
+        if !same_store_value(app.heap, old[i], next) { return true }
+    }
+    false
+}
+
+
 // Scalars travel by value, arrays and records by identity. A source or memo
 // owns a single slot. Its fields have independent versions for memo reads.
 @derive(Copy, Eq)
@@ -1131,6 +1291,9 @@ priv struct Cell {
     next: Value
     version: u64 = 0
     staged: u64 = 0
+    first_pass: u64 = 0
+    last_pass: u64 = 0
+    queue: u64 = 0
     notified: u64 = 0
     key: u64 = 0
     change: u64 = 0
@@ -1172,6 +1335,7 @@ priv struct Heap {
     recording: bool = false
     audience: Vec<Reader> = []
     sequence: u64 = 0
+    pass: u64 = 1
     pending_read: bool = false
     loading: bool = false
     failure: Value = Value {}
@@ -1361,9 +1525,9 @@ priv fn store(mut h: Heap, at: Place, value: Value) {
     let equal = if signal { unchanged(h, c.value, value) } else { same_store_value(h, c.value, value) }
     if !equal {
         let notified = if c.staged != 0 { c.staged } else { sequence(mut h) }
-        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value, next: value, version: c.version + 1, notified }
+        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value, next: value, version: c.version + 1, notified, queue: c.queue }
     } else {
-        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value: c.value, next: c.value, version: c.version, notified: c.notified }
+        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value: c.value, next: c.value, version: c.version, notified: c.notified, queue: c.queue }
     }
 }
 priv fn mark(mut h: Heap, i: u64) {
@@ -1498,6 +1662,22 @@ priv fn matches(h: Heap, old: Vec<Value>, next: Value) -> Vec<u64> {
                 break
             }
         }
+    }
+    move result
+}
+// First match published owners. Only unclaimed occurrences can consume a
+// prepared owner; an equal item already on screen must not steal its slot.
+priv fn match_pending(mut h: Heap, saved: Vec<Value>, xs: Value, live: Vec<u64>, missing: u64) -> Vec<u64> {
+    let result = Vec.filled<u64>(live.len(), saved.len())
+    if saved.is_empty() { return move result }
+    let rest = allocate(mut h, .List)
+    for j in 0..live.len() {
+        if live[j] == missing { let value = h.objects[xs.ref_id].fields[j].value; put(mut h, rest, 0, value) }
+    }
+    let owners = matches(h, saved, rest)
+    let k = 0u64
+    for j in 0..live.len() {
+        if live[j] == missing { result[j] = owners[k]; k += 1 }
     }
     move result
 }
@@ -1681,6 +1861,13 @@ priv fn js_string(mut h: Heap, value: Value) -> Value {
     if value.tag is .List { return join_list(mut h, value, Value {}) }
     let text = display(h, value)
     string_value(mut h, text)
+}
+// A text control's value property is set to value ?? "" and then coerced
+// by the DOM, unlike an RX text interpolation's formatting.
+priv fn field_value(mut h: Heap, value: Value) -> str {
+    if value.tag is .Missing | .Null { return "" }
+    let text = js_string(mut h, value)
+    display(h, text)
 }
 priv fn lexical_order(mut h: Heap, a: Value, b: Value) -> i64 {
     let x = js_string(mut h, a)
