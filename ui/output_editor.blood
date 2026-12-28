@@ -93,8 +93,16 @@ priv fn Editor.ended_locally(mut e: Editor, host: u64) needs { ui.WindowHost } {
     }
 }
 
-fn Editor.drop_retired_ime(mut e: Editor, r: Records, host: u64) needs { ui.WindowHost } {
-    if e.composing is .Some(owner) && !editor_live(r, owner.id) {
+fn Editor.reconcile_ime(mut e: Editor, host: u64) needs { ui.WindowHost } {
+    if e.composing is .Some(owner) {
+        // Rebinding the same slot to a different handler may discard the old
+        // editor too. A live slot alone no longer proves it owns the mark.
+        let retained = if e.pick is .Some(pick) && editor_target(owner, pick) {
+            e.area.mark is .Some(_) || e.area.cleared is .Some(_)
+        } else if e.parked_at(owner.id) is .Some(i) && editor_target(owner, e.parked[i].pick) {
+            e.parked[i].area.mark is .Some(_) || e.parked[i].area.cleared is .Some(_)
+        } else { false }
+        if retained { return }
         e.composing = .None
         e.restart_ime(host)
     }

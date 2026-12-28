@@ -82,7 +82,7 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
         let out = clots.Events {}
         assert w.event(c, limits.host, event(ui.engine.EV_KEY, ui.engine.HOST_KEY_ESCAPE), mut out) is .Ok
         hear(out, mut said)
-    } else if how >= 7 {
+    } else if how >= 7 && how <= 10 {
         let out = clots.Events {}
         if how != 9 {
             let address = if how == 10 { hole(ROOT, 2) } else { hole(A) }
@@ -108,6 +108,7 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
             2 => { t.ref_action(hole(B), .Select) }
             4 => { t.state(hole(A, 2), true) }
             5 => { t.remove(ROWS, A); t.ref_action(hole(B), .Focus) }
+            11 => { t.bind(hole(A), 2, 3); t.ref_action(hole(A), .Focus) }
             _ => { t.field(hole(A, 3), 0, "remote") }
         }
         t.commit()
@@ -145,7 +146,7 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.SystemStdio, ui.WindowHost, Probe } {
         let ok = true
-        for how in 0..11u64 { if !probe(how)? { ok = false } }
+        for how in 0..12u64 { if !probe(how)? { ok = false } }
         if ok { 0 } else { 1 }
     }
 }

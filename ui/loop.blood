@@ -86,7 +86,7 @@ priv fn sync_editor(mut w: Loop, catalog: Catalog, host: u64) -> Status needs { 
         }
     }
     let synced = w.editor.sync(host, w.r, catalog, w.p, w.input)
-    if synced is .Ok { w.editor.drop_retired_ime(w.r, host) }
+    if synced is .Ok { w.editor.reconcile_ime(host) }
     synced
 }
 
