@@ -113,6 +113,8 @@ fn controlled_field() needs { ui.WindowHost } {
     // A genuinely different app value replaces local text while focused.
     controlled_commit(mut w, "local", mut events)
     controlled_value(mut w, c, limits, 10, "remote")
+    assert w.editor.field.value == "local"
+    controlled_value(mut w, c, limits, w.editor.field.rev, "remote")
     assert w.editor.field.value == "remote" && w.editor.active
     controlled_commit(mut w, "!", mut events)
     assert w.editor.field.value == "remote!"
@@ -181,8 +183,61 @@ fn textarea_trace() needs { ui.WindowHost } {
     assert w.editor.field.value == "remote\nreplacement!"
     assert w.editor.ime(0, .None, compose, "に", w.revision, mut events)
     controlled_value(mut w, c, limits, 15, "external change")
+    assert w.editor.field.value == "remote\nreplacement!"
+    controlled_value(mut w, c, limits, w.editor.field.rev, "external change")
     assert w.editor.ime(0, .None, commit, "日", w.revision, mut events)
     assert w.editor.field.value == "external change" && w.editor.display.is_empty()
+}
+
+fn deferred_author() needs { ui.WindowHost } {
+    let limits = clots.Constraints { width: 600.0, height: 400.0 }
+    let tab = fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB, 0)
+    let undo = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 122, b: 0, mods: 1, t_ns: 0 }
+    let mark = ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, a: 3, b: 3, mods: 3, t_ns: 0 }
+    let commit = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: ui.engine.COMMIT_COMPOSED, t_ns: 0 }
+    for multiline in [false, true] {
+        let c = if multiline { textarea_catalog() } else { app_catalog() }
+        for preedit in [false, true] {
+            for answer in 0..3u64 {
+                let w = clots.Loop.new()
+                let tape = clots.Tape.new()
+                let app = App.new(0)
+                assert app.emit(mut tape) && w.turn(c, tape, limits, false) is .Ok
+                let out = clots.Events {}
+                assert w.event(c, 0, tab, mut out) is .Ok
+                controlled_value(mut w, c, limits, 9, "base")
+                controlled_commit(mut w, "a", mut out)
+                controlled_commit(mut w, "b", mut out)
+                assert w.editor.field.rev == 11 && w.editor.select(0, 3, 5)
+                if preedit { assert w.editor.ime(0, .None, mark, "に", w.revision, mut out) }
+                controlled_value(mut w, c, limits, 10, "remote")
+                assert w.editor.field.value == "baseab"
+                if answer == 0 { controlled_value(mut w, c, limits, 11, "baseab") }
+                else if answer == 1 { controlled_value(mut w, c, limits, 11, "remote") }
+                else { assert w.refresh(c, limits) is .Ok }
+                if answer == 1 {
+                    assert w.editor.field.value == "remote" && w.editor.display.is_empty()
+                    if preedit { assert w.editor.ime(0, .None, commit, "日", w.revision, mut out) }
+                    assert w.editor.field.value == "remote"
+                } else {
+                    assert w.editor.field.value == "baseab"
+                    assert w.editor.field.selection.anchor == 3 && w.editor.field.selection.caret == 5
+                    if preedit { assert std.text.from_utf8_lossy(w.editor.display.view_of()) == "basにb" }
+                    assert w.event(c, 0, undo, mut out) is .Ok && w.editor.field.value == "base"
+                }
+            }
+        }
+        let w = clots.Loop.new()
+        let tape = clots.Tape.new()
+        let app = App.new(0)
+        assert app.emit(mut tape) && w.turn(c, tape, limits, false) is .Ok
+        let out = clots.Events {}
+        assert w.event(c, 0, tab, mut out) is .Ok
+        controlled_value(mut w, c, limits, 10, "abcde")
+        controlled_commit(mut w, "f", mut out)
+        controlled_value(mut w, c, limits, 11, "abcde")
+        assert w.editor.field.value == "abcdef"
+    }
 }
 
 fn composition_owner() needs { ui.WindowHost } {
@@ -256,6 +311,7 @@ fn parity() -> u8 needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError
     controlled_field()
     textarea_trace()
     composition_owner()
+    deferred_author()
     stationary_hover()
     let c = app_catalog()
     let app = App.new(0)

@@ -119,9 +119,9 @@ the field's width, and scrolls vertically in a bounded box. A hugging field can 
 Omit the model value for a field that owns its own text. To control it, declare a `.Field` hole
 and call `Tape.field(hole, revision, text)`. A `.Field` event carries the complete committed text
 in its `value` byte span and names its `field_revision`. Echo that revision to acknowledge the
-edit. Older values cannot replace later typing. A different value at the latest edit revision
-or newer replaces local text; an echo or an unchanged app value preserves selection and undo.
-These rules apply while the field is focused, blurred, or disabled.
+edit. A field takes the app's value when that value is different from the last one it took,
+and the app has seen everything typed so far. An echo or an unchanged app value preserves
+selection and undo. These rules apply while the field is focused, blurred, or disabled.
 
 Input-method marked text is only displayed until it commits. Its choice goes to the field
 where the composition started, even if focus has already moved elsewhere.
