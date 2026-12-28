@@ -1,5 +1,5 @@
 import { elements } from "./elements.ts";
-import { checkOperations, projectOperationPrelude } from "./operations.ts";
+import { checkOperations, DOM_REFS, domKind, isCopiedEvent, isDOMCommand, isRefElement, projectOperationPrelude } from "./operations.ts";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
@@ -43,6 +43,11 @@ export declare function nativeStyle<const S extends ClotsStyle | undefined>(s: S
 export declare function styleMemo<const T>(v: T, ok: Async<T> extends true ? "MISSING_AWAIT" : true): T;
 `;
 const THEME = `declare module "clots" { export const theme: { ${THEME_FIELDS.map(n => `${n}: { r: number; g: number; b: number; a: number }`).join("; ")} }; }`;
+const NATIVE_REF = `
+// Solid JSX also accepts an element or an array here; the native ABI
+// is only a callback receiving the handle for this element.
+export declare function nativeRef<T>(f: (handle: T) => void): (handle: T) => void;
+`;
 // Keep TS's check of the authored target path, but don't infer a setter
 // from that flow-narrowed read. The type query runs beside the declaration;
 // each computed path key is checked using its type at the site.
@@ -146,9 +151,18 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
       if (token) edits.push({ start: token.getStart(), end: token.end, text: "" });
     }
     for (const [m, site] of first?.sites ?? []) if (/^[a-z]/.test(m.tag)) m.attrs.forEach((a, i) => {
-      if (a.name !== "style") return;
+      if (a.name !== "style" && a.name !== "ref") return;
       const attr = first!.attribute(site, i);
       const init = attr.initializer;
+      if (a.name === "ref") {
+        if (!isRefElement(m.tag) || !init || !ts.isJsxExpression(init) || !init.expression) {
+          throw new Error(`${p.rx}:${m.line ?? 1}: unsupported ref on <${m.tag}>: expected a callback`);
+        }
+        edits.push({ start: init.expression.getStart(), end: init.expression.getStart(),
+          text: `__.nativeRef<${DOM_REFS[m.tag].type}>(` });
+        edits.push({ start: init.expression.end, end: init.expression.end, text: ")" });
+        return;
+      }
       if (!init || !ts.isJsxExpression(init)) throw new Error(`${p.rx}:${m.line ?? 1}: native style must be an object`);
       const e = init.expression!;
       edits.push({ start: attr.name.getStart(), end: attr.name.end, text: "data-clots-style" });
@@ -167,7 +181,7 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   const projectedLines = new Map<string, number[]>();
   host.getSourceFile = (f, version, onError) => {
     if (projected.has(f)) return ts.createSourceFile(f, projected.get(f)!, version, true);
-    if (isPrelude(f)) return ts.createSourceFile(f, operationPrelude.prelude + NATIVE_STYLE + WRITE_SLOT, version, true);
+    if (isPrelude(f)) return ts.createSourceFile(f, operationPrelude.prelude + NATIVE_STYLE + NATIVE_REF + WRITE_SLOT, version, true);
     if (cache.has(f)) return cache.get(f);
     const sf = originalGetSource(f, version, onError);
     if (sf) cache.set(f, sf);
@@ -280,7 +294,8 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
       for (const site of uses) {
         for (const [name, init] of supplied(site)) {
           const t = init ? checker.getTypeAtLocation(init) : undefined;
-          if (t && isDOM(t)) throw new Error(`${entry}: dom-handle: ${name}`);
+          const dom = t && !isView(t) && domKind(checker, t);
+          if (dom && !isRefElement(dom)) throw new Error(`${entry}: dom-handle: ${name}`);
           const text = init ? typeText(checker, t!, f) : name === "children" ? "View" : "true";
           const field = fields.get(name) ?? { types: new Set(), count: 0 };
           field.types.add(text);
@@ -316,8 +331,25 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
         return `${name}${line ? `:${line}` : ""}`;
       };
       checkOperations(checker, map.expressions, (n, op, reason) => {
-        unsupported.push(`${location(n)}: unsupported operation ${op}${reason ? `: ${reason}` : ""}`);
+        const feature = op.startsWith("DOM ") ? op : `operation ${op}`;
+        unsupported.push(`${location(n)}: unsupported ${feature}${reason ? `: ${reason}` : ""}`);
       });
+      for (const apply of map.effects.values()) if (hasOwnAwait(apply.body)) {
+        unsupported.push(`${location(apply)}: unsupported await in effect`);
+      }
+      for (const [m] of map.sites) if (isRefElement(m.tag)) {
+        for (const a of m.attrs) if (a.name === "ref") {
+          const n = map.expressions.get(a.e)!;
+          const t = checker.getTypeAtLocation(n);
+          // A named action without a parameter annotation doesn't receive
+          // contextual typing from JSX. Require a lowerable callback handle.
+          const unchecked = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter;
+          if (t.flags & unchecked || t.getCallSignatures().some(sig => sig.parameters[0] &&
+            checker.getTypeOfSymbolAtLocation(sig.parameters[0], n).flags & unchecked)) {
+            unsupported.push(`${location(n)}: RX type mismatch in view attribute ref: annotate the callback handle as ${DOM_REFS[m.tag].type}`);
+          }
+        }
+      }
       for (const e of styleSites(map)) {
         const n = map.expressions.get(e)!;
         for (const message of invalidStyleWords(checker, n)) {
@@ -439,12 +471,6 @@ function isView(t: ts.Type): boolean {
   });
 }
 
-function isDOM(t: ts.Type): boolean {
-  if (isView(t)) return false;
-  if (t.isUnionOrIntersection()) return t.types.some(isDOM);
-  return !!t.getSymbol()?.declarations?.some(d => /[/\\]lib\.dom(?:\.iterable)?\.d\.ts$/.test(d.getSourceFile().fileName));
-}
-
 function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
   comps: Map<ts.Symbol | undefined, { decl: Decl; fn: ts.FunctionDeclaration }>,
   types: Map<object, Type>, imports: Decl[], source: ts.SourceFile, hosts: Map<Decl, Map<string, Type>>) {
@@ -488,12 +514,16 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
       const item = combine(present.map(x => convert(x, n)));
       return missing.length && present.length ? { kind: "optional", item } : present.length ? item : empty;
     }
+    const dom = domKind(c, t);
+    if (dom === "event") return unknown; // only its whitelisted copies may be observed
+    if (dom === "unsupported") throw new Error(`${entry}: dom-handle: ${n.getText()} (${c.typeToString(t)})`);
+    if (dom) return { kind: "handle", element: dom };
     if (c.isArrayType(t) || c.isTupleType(t)) {
       return { kind: "array", item: combine(c.getTypeArguments(t as ts.TypeReference).map(a => convert(a, n))) };
     }
     const sigs = t.getCallSignatures();
     if (sigs.length === 1) return signature(sigs[0], n);
-    if (sigs.length || !(t.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) || c.getIndexInfosOfType(t).length || isDOM(t)) return unknown;
+    if (sigs.length || !(t.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) || c.getIndexInfosOfType(t).length) return unknown;
     if (t.getConstructSignatures().length || t.getSymbol()?.declarations?.some(ts.isClassDeclaration)) return unknown;
     return record(c.getPropertiesOfType(t).map(p => [p.getName(), convert(c.getTypeOfSymbolAtLocation(p, n), n)]));
   }
@@ -501,6 +531,21 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
   for (const [key, n] of map.values) {
     const t = at(n);
     const e = key as Expr;
+    // These are observations copied into a native event at dispatch, not
+    // values the program can store or pass as DOM objects.
+    const expr = map.expressions.get(e);
+    const event = expr && !isView(t) && isCopiedEvent(c, expr);
+    if (event) {
+      types.set(key, unknown);
+      continue;
+    }
+    if (expr && isDOMCommand(c, expr)) {
+      // The native ABI deliberately omits browser-only FocusOptions.
+      const command: Type = { kind: "fn", params: [], result: empty };
+      types.set(key, t.isUnion() && t.types.some(t => !!(t.flags & ts.TypeFlags.Undefined))
+        ? { kind: "optional", item: command } : command);
+      continue;
+    }
     let type = ts.isJsxAttribute(n) ? bool : convert(t, n);
     if (map.expressions.has(e)) {
       const x = n as ts.Expression;
@@ -515,10 +560,7 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
         }
       }
       if (e.k === "fn" && e.stmts) types.set(e.body, empty); // upstream synthetic tail
-      if (isDOM(t)) {
-        if (!isCopiedEvent(x)) throw new Error(`${entry}: dom-handle: ${n.getText()}`);
-        type = unknown;
-      }
+      if (!isView(t) && domKind(c, t) === "event") throw new Error(`${entry}: dom-handle: ${n.getText()}`);
     }
     if (ts.isTypeAliasDeclaration(n) || ts.isInterfaceDeclaration(n)) {
       const symbol = c.getSymbolAtLocation(n.name);
@@ -526,7 +568,7 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
     }
     const d = key as Decl;
     if (d.k === "source") {
-      if (isDOM(t)) throw new Error(`${entry}:${d.line}: dom-handle: ${d.name}`);
+      if (domKind(c, t) === "event") throw new Error(`${entry}:${d.line}: dom-handle: ${d.name}`);
       if (type.kind === "unknown") throw new Error(`${entry}:${d.line}: unknown-type: ${d.name}`);
     }
     types.set(key, type);
@@ -537,6 +579,7 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
     types.set(target, convert(c.getTypeOfSymbolAtLocation(slot, setter), setter));
   }
   for (const [e, n] of map.expressions) if (e.k === "call" && ts.isCallExpression(n)) {
+    if (isDOMCommand(c, unwrap(n.expression))) continue;
     const sig = c.getResolvedSignature(n);
     if (sig) {
       const fn = signature(sig, n);
@@ -593,23 +636,6 @@ function isData(t: Type): boolean {
     case "record": return Object.values(t.fields).every(isData);
     default: return false;
   }
-}
-
-// These reads are observations copied into a native event at dispatch, not
-// permission to pass a DOM Event or Element through a value binding.
-function isCopiedEvent(n: ts.Expression): boolean {
-  let p = n.parent;
-  while (ts.isParenthesizedExpression(p)) p = p.parent;
-  if (ts.isPropertyAccessExpression(n) && n.name.text === "preventDefault") {
-    return ts.isCallExpression(p) && unwrap(p.expression) === n;
-  }
-  if (!ts.isPropertyAccessExpression(p)) return false;
-  if (p.name.text === "preventDefault") return ts.isCallExpression(p.parent) && p.parent.expression === p;
-  if (ts.isPropertyAccessExpression(n) && n.name.text === "currentTarget") {
-    return p.name.text === "value" || p.name.text === "checked";
-  }
-  if (p.name.text !== "currentTarget" || !ts.isPropertyAccessExpression(p.parent)) return false;
-  return p.parent.name.text === "value" || p.parent.name.text === "checked";
 }
 
 function combine(ts: Type[]): Type {
@@ -689,7 +715,7 @@ function validate(entry: string, p: Program) {
       case "import":
         if (d.from !== "clots" && !d.resolved && !d.declared) refuse("missing-host-declaration", d.from);
         break;
-      case "effect": refuse("effect"); break;
+      case "effect": d.inputs.forEach(expr); stmts(d.body); break;
       case "server": refuse("server function", d.name); break;
       case "context": refuse("context", d.name); break;
       case "provide": refuse("context provision", d.name); break;
@@ -708,7 +734,7 @@ function validate(entry: string, p: Program) {
         }
         for (const a of m.attrs) {
           if (/^[a-z]/.test(m.tag) && a.name === "title") refuse("attribute", `${m.tag}.${a.name}`);
-          if (/^[a-z]/.test(m.tag) && a.name === "ref") refuse("dom-handle", a.name);
+          if (/^[a-z]/.test(m.tag) && a.name === "ref" && !isRefElement(m.tag)) refuse("ref", m.tag);
           if (/^[a-z]/.test(m.tag) && /^on(?::)?(?:drag|drop)/i.test(a.name)) refuse("browser-drag-payload", a.name);
           if (/^[a-z]/.test(m.tag) && a.name === "style" && a.e.k === "rec") {
             for (const f of a.e.fields) if ("key" in f && !STYLE_FIELDS.has(f.key)) refuse("unknown-style-field", f.key);

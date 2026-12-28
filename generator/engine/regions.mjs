@@ -166,15 +166,21 @@ export function regions(plan) {
         if (field && !checkbox && value) port('Field',node,{parts:[{e:value}]});
         const eventName = form ? 'onSubmit' : checkbox ? 'onChange' : field ? 'onInput' : button ? 'onClick' : null;
         const eventKind = form ? 'Submit' : checkbox ? 'Checked' : field ? 'Field' : 'Activate';
+        const ref = v.attrs.find(a=>a.name === 'ref')?.e;
+        if (ref) {
+          need(button || field, `ref on ${v.tag}`);
+          r.fields.push(`bound${node}: bool = false`);
+        }
         for (const {name,e} of v.attrs) {
           if (name === 'style') port('Presentation',node,{e});
-          else if (name === 'disabled') continue;
+          else if (name === 'disabled' || name === 'ref') continue;
           else if (name === 'checked') port('Checked',node,{e});
           else if (name === 'aria-pressed') port('Selected',node,{e});
-          else if (name === eventName) port('Bind',node,{site:sites.push({r,env,event:e,node,eventKind,controlled:!!value})});
+          else if (name === eventName) port('Bind',node,{ref,site:sites.push({r,env,event:e,node,eventKind,controlled:!!value})});
           else need(['class','type','for','id','role','placeholder','value'].includes(name)
             || name.startsWith('aria-') || name.startsWith('data-'), `attribute ${name}`);
         }
+        if ((button || field) && !v.attrs.some(a=>a.name === eventName)) port('Bind',node,{ref});
       }
     }
   }

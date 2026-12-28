@@ -3,11 +3,13 @@ import type { Decl, Expr, Markup, Program, Stmt, Target } from "#rx/src/ast.ts";
 
 type Element = Extract<Markup, { k: "el" }>;
 type Component = Extract<Decl, { k: "component" }>;
+type Effect = Extract<Decl, { k: "effect" }>;
 export class ProjectionMap {
   values = new Map<object, ts.Node>();
   expressions = new Map<Expr, ts.Expression>();
   components = new Map<Component, ts.FunctionDeclaration>();
   actions = new Set<ts.FunctionDeclaration>();
+  effects = new Map<Effect, ts.ArrowFunction>();
   sites = new Map<Element, ts.JsxOpeningLikeElement>();
   writes = new Map<Target, { setter: ts.CallExpression; indices: ts.Expression[] }>();
   locations = new Map<ts.Node, string>();
@@ -52,6 +54,15 @@ export class ProjectionMap {
   // projectModules reorders declarations. Match names inside each paired lexical block,
   // then pair expressions by structure, not by projected or original source line.
   private block(ds: Decl[], nodes: readonly ts.Statement[]) {
+    // The pinned projection emits unnamed effects at the end of each lexical
+    // block, in source order, with a leading const $i for every input.
+    const effects = nodes.flatMap(n => {
+      if (!ts.isExpressionStatement(n) || !ts.isCallExpression(n.expression)) return [];
+      const f = n.expression.expression;
+      return ts.isPropertyAccessExpression(f) && ts.isIdentifier(f.expression) &&
+        f.expression.text === "__" && f.name.text === "effect" ? [n.expression] : [];
+    });
+    let nextEffect = 0;
     for (const d of ds) switch (d.k) {
       case "typedecl": {
         const t = nodes.find(s => (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) && s.name.text === d.name);
@@ -91,7 +102,24 @@ export class ProjectionMap {
         }
         break;
       }
+      case "effect": {
+        const call = effects[nextEffect++];
+        const apply = this.need(call?.arguments[0], ts.isArrowFunction, "effect");
+        const body = this.need(apply.body, ts.isBlock, "effect").statements;
+        this.effects.set(d, apply);
+        this.values.set(d, call);
+        this.locations.set(call, "effect");
+        d.inputs.forEach((input, i) => {
+          const decl = this.need(body[i], ts.isVariableStatement, `effect input $${i}`).declarationList.declarations[0];
+          if (!ts.isIdentifier(decl.name) || decl.name.text !== `$${i}`) this.mismatch(`effect input $${i}`, decl);
+          this.locations.set(decl, `effect input $${i}`);
+          this.expr(input, decl.initializer);
+        });
+        this.stmts(d.body, body.slice(d.inputs.length));
+        break;
+      }
     }
+    if (nextEffect !== effects.length) this.mismatch("effect", effects[nextEffect]);
   }
 
   private stmts(ss: Stmt[], nodes: readonly ts.Statement[]) {
@@ -340,6 +368,8 @@ export class ProjectionMap {
               if (a.name === "style" && this.attribute(open, j).name.getText(this.source) === "data-clots-style") {
                 v = this.need(v, ts.isCallExpression).arguments[0];
               }
+              if (a.name === "ref" && v && ts.isCallExpression(v) &&
+                v.expression.getText(this.source) === "__.nativeRef") v = v.arguments[0];
               this.expr(a.e, v);
             }
             // Bare boolean attributes have no TS expression; their literal type is known.

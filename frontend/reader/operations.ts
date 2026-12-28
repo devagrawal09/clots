@@ -1,5 +1,79 @@
 import ts from "typescript";
 import type { Expr } from "#rx/src/ast.ts";
+import { unwrap } from "./projection-map.ts";
+
+// These are native handle commands, not JS value operations. The DOM type
+// names are the authors' TS spellings, not a structural capability grant.
+export const DOM_REFS = {
+  input: { type: "HTMLInputElement", methods: ["focus", "blur", "select"] },
+  textarea: { type: "HTMLTextAreaElement", methods: ["focus", "blur", "select"] },
+  button: { type: "HTMLButtonElement", methods: ["focus", "blur"] },
+} as const;
+export type RefElement = keyof typeof DOM_REFS;
+export const isRefElement = (name: string): name is RefElement => Object.hasOwn(DOM_REFS, name);
+
+const domLib = (d: ts.Declaration) => /[/\\]lib\.dom(?:\.iterable)?\.d\.ts$/.test(d.getSourceFile().fileName);
+type DOM = RefElement | "event" | "unsupported";
+
+export function domKind(c: ts.TypeChecker, t: ts.Type, visited = new Set<ts.Type>()): DOM | undefined {
+  if (visited.has(t)) return;
+  visited.add(t);
+  if (t.isUnionOrIntersection()) {
+    const parts = t.types.filter(part => !(t.flags & ts.TypeFlags.Union) ||
+      !(part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void)));
+    const kinds = new Set(parts.map(part => domKind(c, part, new Set(visited))));
+    if (kinds.size === 1) return kinds.values().next().value;
+    if (t.isIntersection() && kinds.has("event") && kinds.size === 2 && kinds.has(undefined)) return "event";
+    return [...kinds].some(Boolean) ? "unsupported" : undefined;
+  }
+  const sym = t.getSymbol();
+  if (sym?.declarations?.some(d => domLib(d) && (ts.isInterfaceDeclaration(d) || ts.isTypeAliasDeclaration(d)))) {
+    const ref = (Object.keys(DOM_REFS) as RefElement[]).find(key => DOM_REFS[key].type === sym.name);
+    if (ref) return ref;
+    // Include subclasses such as MouseEvent/InputEvent. Test the declaration
+    // of the inherited Event member rather than a spelling or a user record.
+    const target = c.getPropertyOfType(t, "currentTarget");
+    if (target?.declarations?.some(d => domLib(d) && ts.isInterfaceDeclaration(d.parent) &&
+      d.parent.name.text === "Event")) return "event";
+    return "unsupported";
+  }
+  if (t.flags & ts.TypeFlags.Object && (t as ts.ObjectType).objectFlags & ts.ObjectFlags.ClassOrInterface) {
+    if (c.getBaseTypes(t as ts.InterfaceType).some(t => domKind(c, t, visited))) return "unsupported";
+  }
+}
+
+function parentExpression(n: ts.Expression): ts.Node {
+  let p = n.parent;
+  while (ts.isParenthesizedExpression(p)) p = p.parent;
+  return p;
+}
+
+function directCall(n: ts.Expression): ts.CallExpression | undefined {
+  const p = parentExpression(n);
+  return ts.isCallExpression(p) && unwrap(p.expression) === n ? p : undefined;
+}
+
+function eventTarget(c: ts.TypeChecker, n: ts.Expression): boolean {
+  return ts.isPropertyAccessExpression(n) && n.name.text === "currentTarget" &&
+    domKind(c, c.getTypeAtLocation(n.expression)) === "event";
+}
+
+export function isDOMCommand(c: ts.TypeChecker, n: ts.Expression): n is ts.PropertyAccessExpression {
+  if (!ts.isPropertyAccessExpression(n)) return false;
+  const receiver = unwrap(n.expression);
+  const dom = domKind(c, c.getTypeAtLocation(receiver));
+  return !!dom && isRefElement(dom) && !eventTarget(c, receiver) &&
+    (DOM_REFS[dom].methods as readonly string[]).includes(n.name.text) && !!directCall(n);
+}
+
+export function isCopiedEvent(c: ts.TypeChecker, n: ts.Expression): boolean {
+  const p = parentExpression(n);
+  if (!ts.isPropertyAccessExpression(p) || unwrap(p.expression) !== n) return false;
+  if (eventTarget(c, n)) return p.name.text === "value" || p.name.text === "checked";
+  if (domKind(c, c.getTypeAtLocation(n)) !== "event") return false;
+  if (p.name.text === "preventDefault") return !!directCall(p);
+  return eventTarget(c, p) && isCopiedEvent(c, p);
+}
 
 type Form = "method" | "property" | "index" | "prelude" | "global" | "binary" | "unary" | "syntax";
 type Domain = "string" | "list" | "number" | "boolean" | "record" | "value" | "optional";
@@ -139,6 +213,21 @@ export function checkOperations(c: ts.TypeChecker, nodes: Map<Expr, ts.Expressio
       }
       case "member": {
         if (!ts.isPropertyAccessExpression(n)) break;
+        const receiver = unwrap(n.expression);
+        const dom = domKind(c, at(receiver));
+        if (dom || eventTarget(c, receiver)) {
+          if (isCopiedEvent(c, receiver)) break;
+          // Let the outer observation report its actual field (rather than
+          // also reporting the intermediate `currentTarget`).
+          const parent = parentExpression(n);
+          if (eventTarget(c, n) && (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+            unwrap(parent.expression) === n) break;
+          const call = directCall(n);
+          if (isDOMCommand(c, n)) {
+            if (call?.arguments.length) refuse(n, `DOM method ${e.p}`, "takes no arguments");
+          } else refuse(n, `DOM property ${e.p}`);
+          break;
+        }
         const kind = domain(c, at(n.expression));
         if (e.opt) allowed(n, "syntax", "optional", callee.has(e) ? "?.method()" : "?.field");
         if (kind === "string" || kind === "list" || kind === "number" || kind === "boolean") {
@@ -154,6 +243,11 @@ export function checkOperations(c: ts.TypeChecker, nodes: Map<Expr, ts.Expressio
       }
       case "index": {
         if (!ts.isElementAccessExpression(n)) break;
+        if (domKind(c, at(n.expression)) || eventTarget(c, unwrap(n.expression))) {
+          const key = unwrap(n.argumentExpression);
+          refuse(n, `DOM property ${ts.isStringLiteral(key) ? key.text : key.getText()}`);
+          break;
+        }
         if (e.opt) allowed(n, "syntax", "optional", "?.[]");
         const kind = domain(c, at(n.expression));
         if (kind === "string" || kind === "list") {

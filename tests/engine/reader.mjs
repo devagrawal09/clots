@@ -202,4 +202,85 @@ rejects(() => app(`source layout := {w: "fill"}
   <div style={layout} />`), /w needs a number, "fill" or "hug", but this is a string/);
 rejects(() => app(`layout: {w: string} = {w: "fill"}
   <div style={layout} />`), /w needs a number, "fill" or "hug", but this is a string/);
+
+const effectRef = app(`
+  source created := 0
+  source applied := 0
+  source titleInput: HTMLInputElement | undefined := undefined
+  action bindTitle(input: HTMLInputElement) { titleInput := input }
+  effect (created, titleInput) {
+    if ($0 != 0 && $1) $1.focus()
+    applied := $0
+    return () => { applied := 0 }
+  }
+  effect () {}
+  <main>
+    <button onClick={() => { created := created + 1 }}>New note</button>
+    <input id="note-title" ref={bindTitle} />
+  </main>
+`);
+const effectDecl = definition(effectRef).decls.find(d => d.k === 'effect' && d.inputs.length);
+const inputHandle = {kind: 'handle', element: 'input'};
+const bindTitle = definition(effectRef).decls.find(d => d.k === 'action');
+assert.deepEqual(effectDecl.inputs.map(e => effectRef.types.get(e)), [
+  {kind: 'number'}, {kind: 'optional', item: inputHandle},
+]);
+assert.deepEqual(effectRef.types.get(effectDecl.body[0].t[0].e.f), {kind: 'fn', params: [], result: {kind: 'void'}});
+assert.deepEqual(effectRef.types.get(effectDecl.body[0].t[0].e.f.o), inputHandle);
+assert.deepEqual(effectRef.types.get(bindTitle), {kind: 'fn', params: [inputHandle], result: {kind: 'void'}});
+assert.deepEqual(effectRef.types.get(bindTitle.body[0].target), {kind: 'optional', item: inputHandle});
+assert.ok(effectRef.order.has(effectDecl));
+
+for (const [tag, type, commands] of [
+  ['input', 'HTMLInputElement', 'el.focus(); el.blur(); el.select()'],
+  ['textarea', 'HTMLTextAreaElement', 'el.focus(); el.blur(); el.select()'],
+  ['button', 'HTMLButtonElement', 'el.focus(); el.blur()'],
+]) {
+  assert.doesNotThrow(() => app(`action mounted(el: ${type}) { ${commands} }; <${tag} ref={mounted} />`));
+  assert.doesNotThrow(() => app(`<${tag} ref={el => el.focus()} />`));
+}
+assert.doesNotThrow(() => plan(`
+  component Child(p) { <button onClick={() => {p.control?.focus()}}>Focus</button> }
+  component Control(p: {bind: (el: HTMLInputElement) => void}) { <input ref={p.bind}/> }
+  export default component Root() {
+    source input: HTMLInputElement | undefined := undefined
+    action remember(el: HTMLInputElement) {input := el}
+    <main><Control bind={remember}/><Child control={input}/></main>
+  }
+`));
+assert.doesNotThrow(() => app(`source x := "text"; source val := false
+  <main>
+    <input value={x} onInput={e => {x := e.currentTarget.value}} />
+    <input type="checkbox" checked={val} onChange={e => {val := e.currentTarget.checked}} />
+    <form onSubmit={e => {e.preventDefault()}} />
+  </main>`));
+assert.doesNotThrow(() => app(`source active := true; source ran := false
+  <main>{if active { effect () { ran := true }; <p>{ran}</p> }}</main>`));
+
+for (const [expression, error] of [
+  ['el.offsetHeight', /DOM property offsetHeight/],
+  ['el["offsetHeight"]', /DOM property offsetHeight/],
+  ['el.focus', /DOM property focus/],
+  ['el.focus({preventScroll: true})', /DOM method focus.*takes no arguments/],
+  ['el.value', /DOM property value/],
+]) rejects(() => app(`action bind(el: HTMLInputElement) { ${expression} }; <input ref={bind} />`), error);
+rejects(() => app('<button ref={el => el.select()} />'), /DOM property select/);
+rejects(() => app('<input onInput={e => {e.currentTarget.focus()}} />'), /DOM property focus/);
+rejects(() => app('<input onInput={e => {let x = e.currentTarget}} />'), /DOM property currentTarget/);
+rejects(() => app('<input onInput={e => {let x = e.target}} />'), /DOM property target/);
+rejects(() => app('<div ref={x => x} />'), /unsupported ref: div/);
+rejects(() => app('<input ref={123} />'), /RX type mismatch in view attribute ref/);
+rejects(() => app('action bind(x: HTMLButtonElement) {}; <input ref={bind} />'), /view attribute ref.*HTMLInputElement/);
+rejects(() => app('action bind(x) {}; <input ref={bind} />'), /view attribute ref.*annotate.*HTMLInputElement/);
+rejects(() => app('action bind(x: unknown) {}; <input ref={bind} />'), /view attribute ref.*annotate.*HTMLInputElement/);
+rejects(() => app('action bind(x: HTMLDivElement) {}; <p/>'), /dom-handle:.*HTMLDivElement/);
+rejects(() => app('source n := 0; effect (n) { n := $0 }; <p/>'), /EFFECT_WRITES_OWN_SOURCE/);
+rejects(() => app('source n := 0; source text := ""; effect (n) { text := $0 }; <p/>'),
+  /RX type mismatch in write to text.*number.*string/);
+rejects(() => app('source n := 0; source text := ""; effect (n) { return () => {text := $0} }; <p/>'),
+  /RX type mismatch in write to text.*number.*string/);
+rejects(() => app('source n := 0; effect (n) { return $0 }; <p/>'), /RX type mismatch in effect.*number/);
+rejects(() => app('effect () { let x = $0 }; <p/>'), /Cannot find name '\$0'/);
+rejects(() => app('effect () { "a".replace("a", "b") }; <p/>'), /unsupported operation string\.replace/);
+rejects(() => app('action work() {}; effect () { await work() }; <p/>'), /unsupported await in effect/);
 console.log('RX reader: scoped writes, optional props, callback types, and RX diagnostics checked');

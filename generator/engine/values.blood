@@ -3,7 +3,7 @@ namespace clots_app
 // Scalars travel by value, arrays and records by identity. A source or memo
 // owns a single slot. Its fields have independent versions for memo reads.
 @derive(Copy, Eq)
-priv enum Tag { Missing, Null, Number, Theme, Flag, String, Record, List }
+priv enum Tag { Handle, Missing, Null, Number, Theme, Flag, String, Record, List }
 @derive(Copy, Eq)
 priv struct Value { tag: Tag = .Missing, n: i64 = 0, d: f64 = 0.0, ref_id: u64 = 0, draft: bool = false }
 @derive(Copy)
@@ -22,6 +22,7 @@ priv struct Cell {
     guess: Value = Value {}
 }
 priv struct Object {
+    target: clots.Hole = clots.Hole { instance: clots.Inst {}, local: 0 }
     string: str = ""
     units: Vec<u16> = []
     fields: Vec<Cell> = []

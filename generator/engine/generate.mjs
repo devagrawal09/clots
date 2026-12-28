@@ -92,6 +92,21 @@ function questions(r,emit) {
 }
 
 // Do not enqueue while drawing: a boundary may still dispose its body.
+function refPlan(r,emit) {
+  const lines = [`if ${r.path}.id.slot == 0 { return }`];
+  for (const p of r.ports) {
+    if (p.ref) lines.push(`if !${r.path}.bound${p.node} ${block([
+      `${r.path}.bound${p.node} = true`, 'let handle = allocate(mut app.heap, .Handle)',
+      `app.heap.objects[handle.ref_id].target = clots.Hole { instance: ${r.path}.id, local: ${p.local} }`,
+      `app.bindings.push(${emit.ref(p.ref,p.env)})`])}`);
+    const c = p.child;
+    if (c) {
+      const visit = `refs_${c.id}(mut app${args(c)})`;
+      lines.push(c.list ? `for ${c.indices.at(-1)} in 0..${c.base}.len() { ${visit} }` : visit);
+    }
+  }
+  return `priv fn refs_${r.id}(mut app: App${params(r)}) ${block(lines)}`;
+}
 function effectPlan(r, emit) {
   const lines = [`if ${r.path}.id.slot == 0 { return }`];
   for (const [index,{d,env}] of r.effects.entries()) {
@@ -145,7 +160,7 @@ function emitRegion(r, emit) {
         `t.present(${hole}, clots.Presentation { box: ${style}.box, light: ${style}.light, dark: ${style}.dark, row: ${style}.row, scroll: ${style}.scroll })`,
         `${last} = ${style}`])}`);
     }
-    if (p.type === 'Bind') update.push(`if fresh { t.bind(${hole}, ${p.site}, 0) }`);
+    if (p.type === 'Bind' && p.site) update.push(`if fresh { t.bind(${hole}, ${p.site}, 0) }`);
     if (['Checked','Disabled','Selected'].includes(p.type)) {
       const value = p.gates ? `flag(${p.gates.map(g => `truth(app.heap, ${emit.expr(g.e,g.env,update)})`).join(' || ')})`
         : emit.expr(p.e,p.env,update);
@@ -232,6 +247,8 @@ pub struct App {
     priv effects: Vec<Effect> = []
     priv live: Vec<Effect> = []
     priv due: bool = false
+    priv bindings: Vec<Callback> = []
+    priv commands: Vec<Command> = []
     priv requests: Vec<Request> = []
     priv serial: u64 = 0
     priv slots: Slots = Slots {}
@@ -260,6 +277,7 @@ pub fn App.route(mut app: App, records: clots.Records, event: clots.Routed, byte
 pub fn app_catalog() -> clots.Catalog ${block(['let c = clots.Catalog {}', ...templates.map(template), 'move c'])}
 ${templates.map(r => questions(r,emit)).join('\n')}
 ${templates.map(r => emitRegion(r,emit)).join('\n\n')}
+${templates.map(r => refPlan(r,emit)).join('\n')}
 ${templates.map(r => effectPlan(r,emit)).join('\n')}
 priv fn apply_job(mut app: App, request: Callback) -> Callback {
     let cleanup = Callback {}
@@ -276,9 +294,21 @@ priv fn render(mut app: App, mut t: clots.Tape) {
     app.heap.loading = false
     app.heap.failure = Value {}
     draw_1(mut app, mut t)
+    for command in app.commands { t.ref_action(command.target, command.op) }
+    app.commands.clear()
     t.commit()
-    effects_1(mut app)
-    keep_jobs(mut app)
+    refs_1(mut app)
+    if app.bindings.is_empty() {
+        effects_1(mut app)
+        keep_jobs(mut app)
+    } else {
+        app.due = true
+        for job in app.bindings { for value in job.saved { app.heap.roots.push(value.ref_id) } }
+        for e in app.effects {
+            app.heap.roots.push(e.inputs.ref_id)
+            for value in e.cleanup.saved { app.heap.roots.push(value.ref_id) }
+        }
+    }
     for request in app.requests {
         app.heap.roots.push(request.target.ref_id)
         for arg in request.args { app.heap.roots.push(arg.ref_id) }
