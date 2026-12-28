@@ -58,8 +58,9 @@ label for a disabled external control clears focus.
 App refs use `Tape.ref_action(bind_hole, .Focus | .Blur | .Select)`. The Bind
 hole names the live control even without a handler. Requests resolve after layout,
 including controls mounted by the same tape. Stale, hidden or disabled targets
-are ignored. Blur clears only the addressed focus; Select focuses an editable
-field and selects all of its committed text. Requests are evaluated in tape
+are ignored. Blur clears only the addressed focus; Select focuses a text
+field and selects all of its committed text, including read-only fields.
+Requests are evaluated in tape
 order but only the resulting focus is published, so Focus followed by Select
 on the same ref works without a second focus notification. Selection is retained
 if a later request puts focus elsewhere. A newly focused

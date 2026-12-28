@@ -156,6 +156,28 @@ test "clots ref events reach a window app once" {
     }
 }
 
+test "clots select focuses a read-only field without enabling edits" {
+    provide { ui.WindowHost } {
+        let c = ref_catalog()
+        c.templates[1].nodes[0].flags |= ui.READ_ONLY
+        let t = Tape.new()
+        let w = Loop.new()
+        t.begin(1)
+        t.mount(REF_ROOT, 1, 1, ui.key("root"))
+        ref_mount(mut t, REF_A, ui.key("a"))
+        t.field(ref_hole(REF_A, 2), 0, "read only")
+        t.ref_action(ref_hole(REF_A), .Select)
+        t.commit()
+        assert w.turn(c, t, REF_VIEW, false) is .Ok
+        let .Some(id) = w.r.resolve(c, ref_hole(REF_A)) else { assert false; return }
+        assert w.input.focus == id && w.ax.delta.focus_changed
+        assert !w.editor.active && w.editor.cursor.active == 0
+        assert w.editor.area.selection.anchor == 0 && w.editor.area.selection.caret == 9
+        ref_type(mut w, "ignored")
+        assert w.editor.field.value == "read only"
+    }
+}
+
 test "clots ref requests across random row moves, edits and rebuilds" {
     provide { ui.WindowHost } {
         let c = ref_catalog()

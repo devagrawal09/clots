@@ -278,7 +278,7 @@ priv fn apply_refs(mut w: Loop, catalog: Catalog) -> bool {
             reveal.clear()
         } else {
             let node = w.r.nodes[next.slot.to_u64()-1]
-            if request.action is .Select && (!(node.action is .Field) || (node.flags & ui.READ_ONLY) != 0) { continue }
+            if request.action is .Select && !(node.action is .Field) { continue }
             if request.action is .Select {
                 let seen = false
                 for selected in w.ref_selected { if selected == next { seen = true; break } }
