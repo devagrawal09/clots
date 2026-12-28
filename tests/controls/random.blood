@@ -71,10 +71,10 @@ fn wrong(s: Screen, m: Text, reported: u64) -> str {
     ""
 }
 
-fn random_edits(mut r: Report, kind: u32, seeds: u64, host: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+fn random_edits(mut r: Report, kind: u32, first: u64, seeds: u64, host: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     let shown = 0u64
     let bad = 0u64
-    for seed in 1..(seeds+1) {
+    for seed in first..(first+seeds) {
         let d = Dice { random: seed.wrapping_mul(0x9e3779b97f4a7c15u64) | 1 }
         let widths: [f32; 5] = [60.0, 92.0, 140.0, 300.0, 900.0]
         let width = widths[d.next(5)]
@@ -215,9 +215,9 @@ fn random_edits(mut r: Report, kind: u32, seeds: u64, host: u64) needs { std.sys
 }
 
 /// Tab and Shift-Tab visit every enabled control in order and always leave it in sight.
-fn random_tabs(mut r: Report, seeds: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+fn random_tabs(mut r: Report, first: u64, seeds: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     let bad = 0u64
-    for seed in 1..(seeds+1) {
+    for seed in first..(first+seeds) {
         let d = Dice { random: seed.wrapping_mul(0x9e3779b97f4a7c15u64) | 1 }
         let kinds: Vec<u32> = []
         for i in 0..(d.next(24)+2) { let _ = i; kinds.push(d.next(5).to_u32()+SINGLE) }

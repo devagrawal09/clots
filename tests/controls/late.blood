@@ -328,7 +328,7 @@ fn Late.step(mut l: Late, mut d: Dice) needs { ui.WindowHost } {
         23 => { l.did.push(" broken update"); let t = l.s.tape(); t.theme(l.s.revision % 2 == 0); l.publish(mut t, true) }
         24 => {
             // Take a field away, perhaps with an answer still waiting, and put a new one in its slot.
-            if other == i || half is .Some(_) { return }
+            if other == i || (half is .Some(h) && h == other) { return }
             l.did.push(" replace ${l.m[other].key} with a new field")
             l.keys += 1
             let old = l.s.rows[other].id
@@ -351,7 +351,7 @@ fn Late.step(mut l: Late, mut d: Dice) needs { ui.WindowHost } {
         }
         _ => {
             // The focused row is rebuilt under its own key, holding what the app has.
-            if half is .Some(_) || l.m[i].off { return }
+            if l.m[i].off { return }
             l.did.push(" rebuild the focused row")
             let old = l.s.rows[i].id
             let (revision, text) = (l.m[i].on_screen.revision, l.m[i].on_screen.text.clone())
@@ -382,11 +382,11 @@ fn Late.hear(mut l: Late, to: u64, revision: u64, text: str) {
     if l.m[to].mark is .Some(_) && l.m[to].text.value != before { l.pushed += 1 }
 }
 
-fn random_answers(mut r: Report, seeds: u64, host: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+fn random_answers(mut r: Report, first: u64, seeds: u64, host: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     let bad = 0u64
     let shown = 0u64
     let (shortcuts, pushed, older, rebuilt) = (0u64, 0u64, 0u64, 0u64)
-    for seed in 1..(seeds+1) {
+    for seed in first..(first+seeds) {
         let d = Dice { random: (seed+7_000_003).wrapping_mul(0xd1342543de82ef95u64) | 1 }
         let kinds: Vec<u32> = []
         for _ in 0..(d.next(3)+2) { kinds.push(if d.next(2) == 0 { SINGLE } else { MULTI }) }
@@ -419,10 +419,10 @@ fn random_answers(mut r: Report, seeds: u64, host: u64) needs { std.sys.Stdio, u
 }
 
 /// The same keys and clicks to a one-line field and to Blood's own `ui.TextField`.
-fn random_stock(mut r: Report, seeds: u64, host: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+fn random_stock(mut r: Report, first: u64, seeds: u64, host: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     let bad = 0u64
     let shown = 0u64
-    for seed in 1..(seeds+1) {
+    for seed in first..(first+seeds) {
         let d = Dice { random: (seed+90_001).wrapping_mul(0xd1342543de82ef95u64) | 1 }
         let s = Screen.open([SINGLE], 900.0, 40.0, true, host)
         s.enter(0)
@@ -637,6 +637,48 @@ fn late_probes(mut r: Report, kind: u32) needs { std.sys.Stdio, ui.WindowHost } 
         s.choose("日")
         r.say("a word half typed when the app writes a new value${if more { ", then typed on" } else { "" }}", kind, s.shown(), "remote日")?
     }
+
+    // Only finishing, giving up or moving the caret ends half-typed text. These do none of it.
+    for (name, code) in [("copying", 99i32), ("an unknown shortcut", 107i32)] {
+        let s = Screen.open([kind], 300.0, 60.0, true)
+        s.enter(0)
+        s.kind_in("ab")
+        s.compose("に")
+        s.key(code, CMD)
+        s.other()
+        s.fail_and_recover()
+        s.choose("日")
+        r.say("half-typed text is kept through $name and a rebuild", kind, s.shown(), "ab日")?
+    }
+    let s = Screen.open([kind], 300.0, 60.0, true)
+    s.enter(0)
+    s.kind_in("ab")
+    s.compose("に")
+    s.key(ui.engine.HOST_KEY_ESCAPE)
+    r.say("Escape gives half-typed text up", kind, s.shown(), "ab")?
+    s.compose("ほ")
+    s.choose("本")
+    r.say("the next word after Escape is kept", kind, s.shown(), "ab本")?
+
+    // A value that is skipped must not take the rest of its update with it.
+    let s = Screen.open([kind, SINGLE], 300.0, 60.0, false)
+    s.enter(0)
+    s.kind_in("a")
+    let first = s.w.editor.field.rev
+    s.kind_in("b")
+    s.write_as(0, "ab", s.w.editor.field.rev)
+    let t = s.tape()
+    t.field(hole(s.rows[0].id, 3), first, "old")
+    t.field(hole(s.rows[1].id, 3), 5, "beside")
+    s.apply(mut t)
+    r.say("the rest of an update with an older value applies", kind, "${s.shown()} ${s.spoken(1)}", "ab beside")?
+    // A field address that isn't there is still an error, and changes nothing.
+    let t = s.tape()
+    t.field(hole(s.rows[1].id, 3), 6, "changed")
+    t.field(hole(clots.Inst { slot: 99, generation: 1 }, 3), 6, "nowhere")
+    t.commit()
+    let status = s.w.turn(s.c, t, s.limits, false)
+    r.say("an update for a field that isn't there is refused whole", kind, "${status is .Invalid} ${s.spoken(1)}", "true beside")?
 
     // The Mac keeps composing after a click in the field; the first part must not appear twice.
     let s = Screen.open([kind], 300.0, 60.0, true)

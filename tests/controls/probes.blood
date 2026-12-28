@@ -320,6 +320,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         area_probes(mut r)?
         form_probes(mut r)?
         let seeds = std.num.parse_u64(std.sys.Env.arg(0) ?? "200") catch { _ => 200u64 }
+        let first = std.num.parse_u64(std.sys.Env.arg(1) ?? "1") catch { _ => 1u64 }
         let window = ui.Window.open(300.0, 300.0, "controls", .Light, .Headless { scale: .Scale1x })
         defer { window.close() }
         let hosts: Vec<u64> = [0]
@@ -327,13 +328,13 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         for host in hosts {
             for kind in [SINGLE, MULTI] {
                 caret_places(mut r, kind, host)?
-                random_edits(mut r, kind, seeds, host)?
+                random_edits(mut r, kind, first, seeds, host)?
             }
-            random_answers(mut r, seeds, host)?
+            random_answers(mut r, first, seeds, host)?
             // Without a font the two guess widths differently.
-            if host != 0 { random_stock(mut r, seeds, host)? }
+            if host != 0 { random_stock(mut r, first, seeds, host)? }
         }
-        random_tabs(mut r, seeds)?
+        random_tabs(mut r, first, seeds)?
         std.sys.Stdio.write_out("${r.run} checks, ${r.bad} wrong\n")?
         if r.bad == 0 { 0 } else { 1 }
     }
