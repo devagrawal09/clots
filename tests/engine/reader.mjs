@@ -18,6 +18,13 @@ const rejects = (read, expected) => assert.throws(read, error => {
   return true;
 });
 
+const search = app(`
+  rows = [{ id: 1 }]
+  found = indexOf(rows, row => row.id == 1)
+  <p>{found}</p>
+`);
+assert.equal(search.types.get(definition(search).decls.find(d => d.name === 'found').e).kind, 'number');
+
 const sites = plan(`
   component Badge(props) { <span>{props.caption}</span> }
   export default component Root() {

@@ -142,8 +142,7 @@ export const operations: readonly NativeOperation[] = [
   prelude("len"),
   prelude("map", undefined, `export declare function map<X extends readonly unknown[], U>(xs: X, f: ${callback} => U): U[];`),
   prelude("filter", undefined, `export declare function filter<X extends readonly unknown[]>(xs: X, f: ${callback} => unknown): X[number][];`),
-  // Pinned projectModules doesn't import this RX builtin at all.
-  prelude("indexOf", undefined, `declare function indexOf<X extends readonly unknown[]>(xs: X, f: ${callback} => unknown): number;`),
+  prelude("indexOf", undefined, `export declare function indexOf<X extends readonly unknown[]>(xs: X, f: ${callback} => unknown): number;`),
   prelude("every", notLowered),
   prelude("sum", notLowered),
   prelude("fail", notLowered),
@@ -180,7 +179,7 @@ export function projectOperationPrelude(prelude: string) {
   for (const op of operations) if (op.projection) {
     const original = new RegExp(`^export declare function ${op.name}<.*$`, "m");
     if (original.test(prelude)) prelude = prelude.replace(original, op.projection);
-    else ambient += op.projection + "\n";
+    else ambient += op.projection.replace(/^export /, "") + "\n";
   }
   return { prelude, ambient };
 }
