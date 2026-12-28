@@ -1,0 +1,67 @@
+namespace clots_app
+
+// The compiler runs one apply callback for the entire binding group. A
+// shown guess or a latest read of an unpublished answer makes it run
+// ahead; ordinary reads in that callback still use the published frame.
+priv fn dom_read_ahead(mut app: App, read: Read) -> bool {
+    let at = read.at
+    let o = app.heap.objects[at.owner]
+    if read.extent { return read.draft && o.added != 0 }
+    if at.index >= o.fields.len() { return false }
+    let cell = o.fields[at.index]
+    if cell.guessed { return true }
+    if read.latest {
+        let (value, _) = latest_value(mut app, Value { ref_id: at.owner })
+        return !same_store_value(app.heap, cell.value, value)
+    }
+    if read.draft && !same_store_value(app.heap, cell.value, cell.next) { return true }
+    if at.index == 0 && o.memo.site != 0 {
+        for i in 0..app.heap.objects[at.owner].memo_reads.len() {
+            let dep = app.heap.objects[at.owner].memo_reads[i]
+            if dom_read_ahead(mut app, dep) { return true }
+        }
+    }
+    false
+}
+
+priv fn dom_proposal(mut app: App, read: Read) -> Value {
+    if read.latest || read.draft { return Value {} }
+    let at = read.at
+    let o = app.heap.objects[at.owner]
+    if read.extent { return number(o.fields.len().to_f64()) }
+    if at.index == 0 && o.memo.site != 0 {
+        let (value, _) = latest_value(mut app, Value { ref_id: at.owner })
+        return committed(value)
+    }
+    let place = if read.absent && at.key != 0 {
+        member(app.heap, Value { ref_id: at.owner, draft: true }, at.key)
+    } else { at }
+    if place.index >= o.fields.len() { return Value {} }
+    let cell = o.fields[place.index]
+    if cell.written { cell.next } else { cell.value }
+}
+
+// Track proposal changes only for groups that read ahead. Mainline binding
+// groups keep using committed dependency versions and keep the local edit.
+priv fn dom_group_ahead(mut app: App, reads: Vec<Read>) -> bool {
+    for read in reads {
+        if dom_read_ahead(mut app, read) { return true }
+    }
+    false
+}
+priv fn dom_proposals(mut app: App, reads: Vec<Read>) -> Vec<Value> {
+    let values: Vec<Value> = []
+    if dom_group_ahead(mut app, reads) {
+        for read in reads { values.push(dom_proposal(mut app, read)) }
+    }
+    move values
+}
+priv fn dom_proposals_changed(mut app: App, reads: Vec<Read>, old: Vec<Value>) -> bool {
+    if !dom_group_ahead(mut app, reads) { return false }
+    if old.len() != reads.len() { return true }
+    for i in 0..reads.len() {
+        let next = dom_proposal(mut app, reads[i])
+        if !same_store_value(app.heap, old[i], next) { return true }
+    }
+    false
+}

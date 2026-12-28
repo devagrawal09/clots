@@ -206,13 +206,17 @@ function emitRegion(r, emit) {
   }
   for (const group of r.domGroups) if (group.owned) {
     const seen = `${path}.props${group.id}`, reads = ['app.heap.tracking = true'];
+    const proposals = `${path}.propsDraft${group.id}`;
     for (const {e,env} of group.reads) reads.push(`let _ = ${emit.expr(e,env,reads)}`);
-    reads.push('app.heap.tracking = false', `${seen} = std.mem.replace(mut app.heap.reads, [])`);
+    reads.push('app.heap.tracking = false', `${seen} = std.mem.replace(mut app.heap.reads, [])`,
+      `${proposals} = dom_proposals(mut app, ${seen})`);
     const propUpdate = `dom_props_${group.id}`;
     update.push(`let ${propUpdate} = fresh`,
       `for dep in ${seen} { if latest_input_changed(mut app, dep, false) { ${propUpdate} = true; break } }`,
+      `if !${propUpdate} { ${propUpdate} = dom_proposals_changed(mut app, ${seen}, ${proposals}) }`,
       `if ${propUpdate} ${block(reads)}`,
-      `for dep in ${seen} { root_read(mut app.heap, dep) }`);
+      `for dep in ${seen} { root_read(mut app.heap, dep) }`,
+      `for value in ${proposals} { app.heap.roots.push(value.ref_id) }`);
   }
   const release = r.observers.flatMap(({site},i)=>site ?
     [`retire_effect(mut app, ${path}.id, ${site}, removal, ${i+1})`] : []);
@@ -326,7 +330,8 @@ function emitRegion(r, emit) {
     }
   }
   update.push(...legends(r.ports.length));
-  return [`priv struct Region${id} ${block(['id: clots.Inst = clots.Inst {}', 'floor: u64 = 0', 'registration: u64 = 0', 'birth: Vec<u64> = []', ...r.fields])}`,
+  const drafts = r.domGroups.filter(group => group.owned).map(group => `propsDraft${group.id}: Vec<Value> = []`);
+  return [`priv struct Region${id} ${block(['id: clots.Inst = clots.Inst {}', 'floor: u64 = 0', 'registration: u64 = 0', 'birth: Vec<u64> = []', ...r.fields, ...drafts])}`,
     `priv fn draw_${id}(mut app: App, mut t: clots.Tape${params(r)}) ${block(update)}`,
     `priv fn release_${id}(mut app: App, removal: Vec<u64>${params(r)}) ${block([...release,
       `app.slots.retired.push(${path}.id.slot)`, `${path} = Region${id} {}`])}`].join('\n');
@@ -380,7 +385,7 @@ function submitPlans(templates, sites, emit) {
 
 export function generate(plan) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
-  const runtime = ['runtime.blood','names.blood','effects.blood','styles.blood','questions.blood','changes.blood','latest.blood','values.blood','text.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
+  const runtime = ['runtime.blood','names.blood','effects.blood','styles.blood','questions.blood','changes.blood','latest.blood','dom-bindings.blood','values.blood','text.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
   const styles = stylePrelude(emit);
   const {hosts, code:hostCode} = hostPrelude(plan,emit);
   const mailbox = hosts.length ? readFileSync(new URL('mailbox.blood',import.meta.url),'utf8').replace(/^namespace clots_app\n/, '') : '';

@@ -1,0 +1,33 @@
+import { storeNote } from "./api"
+
+export default component Pad() {
+  source note := "Seed"
+  source busy = false
+  source shape := 0
+  source pulse := false
+  action publish() {
+    optimistic busy := true
+    note := ""
+    try { await storeNote() } catch (error) { }
+  }
+  action quietPublish() {
+    note := ""
+    try { await storeNote() } catch (error) { }
+  }
+  action justGuess() {
+    optimistic busy := true
+    try { await storeNote() } catch (error) { }
+  }
+  <main>
+    <input aria-label="Draft"
+      class={shape == 0 ? (busy ? "busy" : "idle") : shape == 1 ? (latest note) :
+        shape == 2 ? (pulse ? "a" : "b") : ((latest pulse) ? "q" : "r")}
+      value={note} onInput={e => { note := e.currentTarget.value }} />
+    <button onClick={() => { publish() }}>Save with guess</button>
+    <button onClick={() => { quietPublish() }}>Save without guess</button>
+    <button onClick={() => { shape := n => (n + 1) % 4 }}>Next binding</button>
+    <button onClick={() => { pulse := p => !p }}>Pulse</button>
+    <button onClick={() => { justGuess() }}>Guess without holding value</button>
+    <p>Note: {note}; busy: {busy ? "yes" : "no"}</p>
+  </main>
+}

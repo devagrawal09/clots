@@ -1,9 +1,9 @@
 // Record real DOM behavior first, then replay the same steps through the Blood window loop.
 // node --conditions=browser tests/engine/form-rules/check.mjs [browser|native] [case]
 import assert from 'node:assert/strict';
-import {copyFile, mkdir, mkdtemp, rm, symlink, writeFile} from 'node:fs/promises';
+import {copyFile, cp, mkdir, mkdtemp, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {chromium} from '../../../examples/notes/node_modules/playwright/index.mjs';
 import {generate} from '../../../scripts/blood.mjs';
@@ -14,6 +14,7 @@ const click = button => ({kind:'click', button});
 const input = (input, value) => ({kind:'input', input, value});
 const change = (input, checked) => ({kind:'change', input, checked});
 const enter = index => ({kind:'key', target:{kind:'input', index}, key:'Enter'});
+const reply = request => ({kind:'reply', request, ok:true});
 const scenarios = {
   'bound-submitter': [click(0), enter(0)],
   'per-instance': [
@@ -26,6 +27,13 @@ const scenarios = {
   'unadmitted-button-type': [click(0), click(1), click(2)],
   'optional-value': [click(0), click(0)],
   'unadmitted-null-value': [],
+  'held-typing': [
+    input(0,'abc'), click(0), input(0,'x'), input(0,'xy'), reply(1),
+    click(2), input(0,'abc'), click(1), input(0,'x'), input(0,'xy'), reply(2),
+    click(2), input(0,'abc'), click(1), input(0,'x'), click(3), input(0,'xy'), reply(3),
+    click(2), input(0,'abc'), click(0), input(0,'x'), reply(4),
+    click(2), input(0,'abc'), click(4), input(0,'x'), reply(5),
+  ],
   submit: [click(0), enter(0), enter(1), enter(2), click(3), enter(0), click(1), click(3),
     click(4), click(0), enter(0), click(4), click(5), click(0)],
   'submit-effect': [click(0), click(0)],
@@ -55,26 +63,30 @@ const scenarios = {
   ],
 };
 const refusals = {
-  'unadmitted-null-value': /view attribute value: Type 'null'.*view attribute value: Type 'null'/s,
-  'unadmitted-button-type': /view attribute type: Type 'null'.*view attribute type: Type '""'.*view attribute type: Type '"other"'/s,
   'reset-button': /clots: button type: reset$/,
   'reset-constant': /clots: button type: reset$/,
   'reset-dynamic': /clots: dynamic button type \(can be reset\)$/,
+  'unadmitted-button-type': /view attribute type: Type 'null'.*view attribute type: Type '""'.*view attribute type: Type '"other"'/s,
+  'unadmitted-null-value': /view attribute value: Type 'null'.*view attribute value: Type 'null'/s,
 };
 
 async function record(browser, entry, events) {
   const stage = await mkdtemp(join(tmpdir(), 'clots-form-browser-'));
+  const hosted = events.some(event => event.kind === 'reply');
   let server;
   try {
     const app = join(stage, 'examples', 'fixture');
     await mkdir(app, {recursive:true});
+    if (hosted) await cp(dirname(entry),app,{recursive:true});
+    else await Promise.all([
+      copyFile(entry, join(app, 'app.rx')),
+      writeFile(join(app, 'host.mjs'), 'export const memoryHost = () => ({api:{}});'),
+    ]);
     await Promise.all([
       symlink(join(root, 'frontend'), join(stage, 'frontend')),
       symlink(join(root, 'examples/notes/node_modules'), join(app, 'node_modules')),
       copyFile(join(root, 'examples/notes/web.mjs'), join(app, 'web.mjs')),
-      copyFile(entry, join(app, 'app.rx')),
       writeFile(join(app, 'style.css'), ''),
-      writeFile(join(app, 'host.mjs'), 'export const memoryHost = () => ({api:{}});'),
     ]);
     const {serveNotes} = await import(pathToFileURL(join(app, 'web.mjs')));
     server = await serveNotes();
@@ -92,9 +104,14 @@ async function record(browser, entry, events) {
         if (event.kind === 'key') await inputs.nth(event.target.index).press(event.key);
         if (event.kind === 'input') await inputs.nth(event.input).fill(event.value);
         if (event.kind === 'change') await inputs.nth(event.input).setChecked(event.checked);
-        frames.push(await page.evaluate(async () => {
+        if (event.kind === 'reply') await page.evaluate(id => window.notesTest.host.reply(id), event.request);
+        frames.push(await page.evaluate(async hosted => {
           await new Promise(resolve => requestAnimationFrame(resolve));
           window.notesTest.flush();
+          if (hosted) {
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            window.notesTest.flush();
+          }
           if (window.notesTest.error()) throw Error(window.notesTest.error());
           const text = el => el.textContent.replace(/\s+/g, ' ').trim();
           const active = document.activeElement;
@@ -111,9 +128,9 @@ async function record(browser, entry, events) {
             })),
             ...(active.selectionStart != null ? {selection:[active.selectionStart,active.selectionEnd]} : {}),
             focus,
-            pending: [],
+            pending: window.notesTest.host.pending?.() ?? [],
           };
-        }));
+        }, hosted));
         assert.deepEqual(errors, []);
       }
       return frames;
