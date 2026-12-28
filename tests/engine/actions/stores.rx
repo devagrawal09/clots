@@ -1,0 +1,30 @@
+import { sample } from "./api"
+export default component StoreReads() {
+  source rows := [{ n: 1 }, { n: 2 }]
+  source table := { item: { n: 3 } }
+  source tick := 0
+  first = rows[0]
+  same = table.item
+  action hold() {
+    rows[0].n := 9
+    table.item.n := 11
+    try { let result = await sample(0, 1) } catch (e) {}
+  }
+  <main>
+    <button onClick={() => { hold() }}>Hold</button>
+    <button onClick={() => { tick := tick + 1 }}>Tick</button>
+    <button onClick={() => { rows := old => [old[1], old[0]] }}>Swap</button>
+    <p>tick={tick};same={first == rows[0]};other={first == rows[1]};nested={table.item == same}</p>
+    <p>rows={rows[0].n};record={table.item.n}</p>
+    <p>list pending={pending? rows};record pending={pending? table}</p>
+    <p>latest list={(latest rows)[0].n};record={(latest table).item.n}</p>
+    <p>latest leaf={latest rows[0].n};nested={latest table.item.n}</p>
+  </main>
+}
+
+// stores.json records Chromium 161.0.8219.4 on Solid 2.0.6. Both runs used
+// the pinned RX compiler and the same Notes web build, with this file as
+// app.rx and an API that resolves sample(0, 1) to 10 only at the reply step.
+// Run mount, Hold, Tick, reply, Swap. Read main p text after two animation
+// frames and flushes. The second run used ref/compile/rt-web.ts (and its
+// imports prims-solid.ts and holds.ts) from 00d07749. No change of compiler.
