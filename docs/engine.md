@@ -135,6 +135,11 @@ array, `Some` into an option, and a capitalized field name into a record. For ex
 returned from it. Build with `node --conditions=browser scripts/build-app.mjs path/to/app.rx OUT`
 (empty output directory; set `BLOOD_BIN` and `BLOOD_SRC` first). Blood checks every signature.
 
+Run `OUT/app check settle tree` on a machine with an offscreen window backend to
+inspect the first settled frame without opening a visible window. `settle` waits up to
+five seconds per outstanding reply, including requests launched by earlier replies;
+put it after a save to inspect the outcome. A plain `tree` never waits for a slow host.
+
 One background thread creates a single `Host` for the window and runs one call at a time
 in launch order: a second save starts only after the first method returns, even if its
 caller has already left the screen. No mutex, thread, queue, or wake code belongs in

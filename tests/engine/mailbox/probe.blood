@@ -105,11 +105,13 @@ priv fn probe() needs { std.sys.Fs, std.sys.Threads, std.sys.Clock, std.sys.Stdi
     assert wait_wake(wake)
     for revision in 2u64..5u64 {
         assert auto.more_window()
+        assert auto.wait_window() is .Some(true)
         assert auto.emit_window(mut fresh)
         assert next.turn(catalog, fresh, limits, false) is .Ok
         assert next.r.revision == revision
     }
     assert has_text(next.r, "Apples 8") && has_text(next.r, "Oranges 3") && has_text(next.r, "Lemons unavailable")
+    assert auto.wait_window() is .None
     assert !auto.more_window()
     assert !auto.emit_window(mut fresh)
     clots.detach_probe_wake(wake)

@@ -137,6 +137,12 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
         let .Some(command) = std.sys.Env.arg(at) else { break }
         at += 1
         match command {
+            "settle" => {
+                while app.wait_window() is .Some(ready) {
+                    if !ready { return window_error("host reply timed out")? }
+                    if !emit_window(mut w, mut app, false) { return window_error("could not update window")? }
+                }
+            }
             "size" | "resize" => {
                 let .Some(width) = check_dimension(at) else { return window_error("resize needs a width from 10 to 4096")? }
                 let .Some(height) = check_dimension(at+1) else { return window_error("resize needs a height from 10 to 4096")? }
