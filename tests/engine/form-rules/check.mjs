@@ -21,6 +21,7 @@ const scenarios = {
     input(2,'East draft'), input(3,'West draft'), click(1), click(2), click(3),
   ],
   legends: [click(0), click(1), click(0), click(1)],
+  'legend-sources': [click(0), click(0), click(1), click(2), click(2)],
   submit: [click(0), enter(0), enter(1), enter(2), click(3), enter(0), click(1), click(3),
     click(4), click(0), enter(0), click(4), click(5), click(0)],
   'submit-effect': [click(0), click(0)],
