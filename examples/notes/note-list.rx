@@ -1,0 +1,42 @@
+import { Draft, Note } from "./types.rx"
+
+fn withGuess(note: Note, guess: Draft | undefined): Note =>
+  guess ? { ...note, title: guess.title, body: guess.body } : note
+
+export component NoteList(props: {
+  notes: Note[]
+  guesses: Draft[]
+  folder: number
+  selected: number
+  onSelect: (id: number) => void
+  onPin: (id: number, pinned: boolean) => void
+}) {
+  source search := ""
+  query = search.trim().toLowerCase()
+  inFolder = props.notes.filter(note => note.folderId == props.folder)
+  previews = inFolder.map(note => withGuess(note, props.guesses.find(g => g.id == note.id)))
+  matches = previews.filter(note => note.title.toLowerCase().includes(query) || note.body.toLowerCase().includes(query))
+  rows key id = matches.toSorted((a, b) => a.pinned == b.pinned ? b.updated - a.updated : a.pinned ? -1 : 1)
+
+  <section class="note-list">
+    <h2>Notes</h2>
+    <input aria-label="Search notes" placeholder="Search notes" value={search}
+      onInput={e => { search := e.currentTarget.value }} />
+    {if rows.length == 0 {
+      <p class="muted">{inFolder.length == 0 ? "This folder is empty." : "No matching notes."}</p>
+    }}
+    <ul class="notes scroller">
+      {for note in rows {
+        <li class={props.selected == note.id ? "note selected" : "note"} data-note={note.id}>
+          <button class="note-link" aria-pressed={props.selected == note.id}
+            onClick={() => { props.onSelect(note.id) }}>
+            <strong>{note.title || "Untitled"}</strong>
+            <span class="preview">{note.body.slice(0, 56)}</span>
+          </button>
+          <input type="checkbox" aria-label={"Pin " + (note.title || "Untitled")} checked={note.pinned}
+            onChange={e => { props.onPin(note.id, e.currentTarget.checked) }} />
+        </li>
+      }}
+    </ul>
+  </section>
+}

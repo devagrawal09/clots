@@ -1,0 +1,2 @@
+export pure fn loadNotes(): Promise<{ id: number; folderId: number; title: string; body: string; pinned: boolean; updated: number }[]>
+export fn saveNote(id: number, title: string, body: string): Promise<number>

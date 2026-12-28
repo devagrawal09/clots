@@ -1,0 +1,50 @@
+import { Draft, Note } from "./types.rx"
+
+export component Editor(props: {
+  note: Note | undefined
+  draft: Draft | undefined
+  saving: boolean
+  message: string
+  confirming: boolean
+  onDraft: (id: number, title: string, body: string) => void
+  onSave: (id: number, title: string, body: string) => void
+  onConfirm: (open: boolean) => void
+  onDelete: (id: number) => void
+}) {
+  title = props.draft ? props.draft.title : props.note ? props.note.title : ""
+  body = props.draft ? props.draft.body : props.note ? props.note.body : ""
+  dirty = props.note ? title != props.note.title || body != props.note.body : false
+
+  <section class="editor">
+    <h2>Editor</h2>
+    {if props.note {
+      <form class="edit-form" onSubmit={e => {
+        e.preventDefault()
+        if (props.note && dirty && !props.saving) props.onSave(props.note.id, title, body)
+      }}>
+        <label for="note-title">Title</label>
+        <input id="note-title" value={title} onInput={e => {
+          if (props.note) props.onDraft(props.note.id, e.currentTarget.value, body)
+        }} />
+        <label for="note-body">Body</label>
+        <textarea id="note-body" value={body} onInput={e => {
+          if (props.note) props.onDraft(props.note.id, title, e.currentTarget.value)
+        }} />
+        <div class="edit-buttons">
+          <button type="submit" disabled={!dirty || props.saving}>Save</button>
+          <button type="button" onClick={() => { props.onConfirm(true) }}>Delete</button>
+        </div>
+        <p class="message" role="status">{props.saving ? "Saving" : props.message}</p>
+        {if props.confirming {
+          <div class="confirmation">
+            <p>Delete this note?</p>
+            <button type="button" onClick={() => { if (props.note) props.onDelete(props.note.id) }}>Confirm delete</button>
+            <button type="button" onClick={() => { props.onConfirm(false) }}>Cancel</button>
+          </div>
+        }}
+      </form>
+    } else {
+      <p class="muted">Select a note to start editing.</p>
+    }}
+  </section>
+}
