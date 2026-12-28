@@ -30,7 +30,12 @@ type ClotsStyle = {
   font?: number | { size: number; face: number };
 };
 type ClotsUnknownStyleKeys<S> = S extends unknown ? Exclude<keyof S, keyof ClotsStyle> : never;
-export declare function nativeStyle<S extends ClotsStyle>(s: S & Record<ClotsUnknownStyleKeys<S>, never>): S;
+// An RX memo can widen an enum literal to string. Keep literal diagnostics on
+// direct objects and check a computed string against the enum when applied.
+type ClotsStyleCheck<S> = { [K in keyof S]: K extends keyof ClotsStyle
+  ? string extends S[K] ? Extract<ClotsStyle[K], string> extends never ? ClotsStyle[K] : ClotsStyle[K] | string
+  : ClotsStyle[K] : never };
+export declare function nativeStyle<const S extends object>(s: S & ClotsStyleCheck<S> & Record<ClotsUnknownStyleKeys<S>, never>): S;
 `;
 const THEME = `declare module "clots" { export const theme: { ${THEME_FIELDS.map(n => `${n}: { r: number; g: number; b: number; a: number }`).join("; ")} }; }`;
 const options: ts.CompilerOptions = {

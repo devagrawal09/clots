@@ -72,6 +72,18 @@ light/dark theme, name unknown fields in errors. No CSS, JSON sheet or invented 
 Fields keep native revisions, selection, IME and undo until a controlled update. Checkbox change supplies
 checked. Submit button or single-line Enter dispatches submit unless canceled; textarea Enter inserts a line.
 
+A host import such as `export fn count(): Promise<number>` in `api.d.rx` requires
+`host.blood` beside the entry. The runner owns one `Host` and calls its typed methods:
+
+```blood
+namespace clots_app
+pub struct Host { value: i64 = 0 }
+pub fn Host.count(mut host: Host) -> Result<i64, str> {
+    .Ok(host.value)
+}
+```
+
+No host declarations means no adapter file. An error is `.Err(message)`.
 Generate typed request and reply variants from host signatures, e.g. `Save(Call, i64, str)` and a
 matching success or failure. Author handles requests and queues replies; no re-entry or list commands.
 An immediate data reply still follows the first loading frame. Ignore obsolete question versions;

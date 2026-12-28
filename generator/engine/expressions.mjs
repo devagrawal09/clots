@@ -192,7 +192,7 @@ export function emitter(plan) {
     const args = call.args.map(a=>expr(a,env,out));
     out.push(`ask(mut app, ${target}, ${quote(host)}, [${args.join(', ')}])`);
   }
-  return {expr, key, fields, ask, invoke(e, env, out) {
+  return {expr, key, ask, invoke(e, env, out) {
     const fn = binding(e, env);
     need(fn?.def, 'expected event callback');
     apply(fn, [], out, false, new Set());

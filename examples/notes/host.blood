@@ -1,0 +1,49 @@
+namespace clots_app
+
+// This instance belongs to the host runner, not the view or any request.
+pub struct Host {
+    priv notes: Vec<LoadNotesResultItem> = []
+    priv clock: i64 = 5
+}
+
+priv fn seed() -> Vec<LoadNotesResultItem> {
+    [
+        LoadNotesResultItem { id: 11, folderId: 1, title: "Packing list",
+            body: "Notebook, charger, and a warm layer.", pinned: false, updated: 3 },
+        LoadNotesResultItem { id: 12, folderId: 1, title: "Weekend plans",
+            body: "Visit the market.\nBring a basket.", pinned: true, updated: 1 },
+        LoadNotesResultItem { id: 13, folderId: 1, title: "House plants",
+            body: "Water the fern on Friday.", pinned: false, updated: 2 },
+        LoadNotesResultItem { id: 21, folderId: 2, title: "Garden ideas",
+            body: "Try herbs in the kitchen window.", pinned: false, updated: 4 },
+        LoadNotesResultItem { id: 22, folderId: 2, title: "Reading corner",
+            body: "Find a small lamp with a warm bulb.", pinned: false, updated: 5 },
+    ]
+}
+
+priv fn init_notes(mut host: Host) {
+    if host.notes.is_empty() { host.notes = seed() }
+}
+
+pub fn Host.loadNotes(mut host: Host) -> Result<Vec<LoadNotesResultItem>, str> {
+    init_notes(mut host)
+    let notes: Vec<LoadNotesResultItem> = []
+    for n in host.notes {
+        notes.push(LoadNotesResultItem { id: n.id, folderId: n.folderId, title: n.title.clone(),
+            body: n.body.clone(), pinned: n.pinned, updated: n.updated })
+    }
+    .Ok(move notes)
+}
+
+pub fn Host.saveNote(mut host: Host, id: i64, title: str, body: str) -> Result<i64, str> {
+    init_notes(mut host)
+    host.clock += 1
+    for i in 0..host.notes.len() {
+        if host.notes[i].id == id {
+            host.notes[i].title = title.clone()
+            host.notes[i].body = body.clone()
+            host.notes[i].updated = host.clock
+        }
+    }
+    .Ok(host.clock)
+}

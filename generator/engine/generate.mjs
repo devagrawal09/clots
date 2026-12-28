@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
-import {block, emitter, quote} from './expressions.mjs';
+import {block, emitter} from './expressions.mjs';
 import {styleCode, stylePrelude} from './styles.mjs';
+import {hostPrelude} from './hosts.mjs';
 import {regions} from './regions.mjs';
 
 // Presentation is separate from instance lifetime and expression lowering.
@@ -129,10 +130,13 @@ function handler({r, env, event, node}, index, emit) {
 export function generate(plan) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
   const runtime = ['runtime.blood','styles.blood','questions.blood','values.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
-  return {code: `namespace clots_app\n${runtime}
+  const hosts = [...new Set([...plan.hosts].flatMap(([d,bindings]) => d.names.filter(n=>bindings.has(n.alias)).map(n=>n.name)))];
+  return {hosts, code: `namespace clots_app\n${runtime}
 ${stylePrelude(emit)}
+${hostPrelude(plan,emit)}
 pub struct App {
     priv root: Region1 = Region1 {}
+    priv host: Host = Host {}
     priv requests: Vec<Request> = []
     priv serial: u64 = 0
     priv slots: Slots = Slots {}
@@ -143,7 +147,11 @@ pub struct App {
 pub fn App.new() -> App { App {} }
 pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     if app.revision == 0 { app.start(mut t); return true }
-    if app.pending.sealed_revision() == 0 { return false }
+    if app.pending.sealed_revision() == 0 {
+        if app.requests.is_empty() { return false }
+        let id = app.requests[0].id
+        return app.answer(id, mut t)
+    }
     t = std.mem.replace(mut app.pending, clots.Tape.new())
     true
 }
@@ -182,6 +190,5 @@ pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut
     render(mut app, mut t)
     true
 }
-priv fn field_key(name: str) -> u64 ${block([...emit.fields].map(([name,id])=>`if name == ${quote(name)} { return ${id} }`).concat('0'))}
 `};
 }

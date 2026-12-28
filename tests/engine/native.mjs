@@ -10,51 +10,10 @@ import {spawnSync} from 'node:child_process';
 import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, join, resolve} from 'node:path';
-import {build, checkSetup, generate, packageFile, read, workspace} from '../../scripts/blood.mjs';
+import {build, checkSetup, generate, packageFile, read, workspace, writeHost} from '../../scripts/blood.mjs';
 
 const appName = 'clots_app';
 const utf8 = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
-
-function bloodString(value) {
-  assert.ok(value.isWellFormed(), 'host strings must contain valid Unicode');
-  return `"${value.replace(/["\\$\x00-\x1f\x7f\u2028\u2029]/gu, c =>
-    c === '$' ? '$$' : `\\u{${c.codePointAt(0).toString(16)}}`)}"`;
-}
-
-// Encode a host's JSON value into the declared generated App heap ABI.
-// Compile data construction only; expected frames never enter the Blood build.
-function encode(value, out, next) {
-  const bind = expr => {
-    const name = `wire_${next.id++}`;
-    out.push(`let ${name} = ${expr}`);
-    return name;
-  };
-  if (typeof value === 'boolean') return bind(`flag(${value})`);
-  if (typeof value === 'number') {
-    assert.ok(Number.isSafeInteger(value), 'M2 host numbers must be safe integers');
-    return bind(`number(${value}i64)`);
-  }
-  if (typeof value === 'string') return bind(`string_value(mut app.heap, ${bloodString(value)})`);
-  if (Array.isArray(value)) {
-    const list = bind('allocate(mut app.heap, .List)');
-    for (const item of value) {
-      const encoded = encode(item, out, next);
-      out.push(`put(mut app.heap, ${list}, 0, ${encoded})`);
-    }
-    return list;
-  }
-  if (value && Object.getPrototypeOf(value) === Object.prototype) {
-    const record = bind('allocate(mut app.heap, .Record)');
-    for (const [name, item] of Object.entries(value)) {
-      const key = bind(`field_key(${bloodString(name)})`);
-      out.push(`assert ${key} != 0`);
-      const encoded = encode(item, out, next);
-      out.push(`put(mut app.heap, ${record}, ${key}, ${encoded})`);
-    }
-    return record;
-  }
-  throw Error(`unsupported M2 host value: ${JSON.stringify(value)}`);
-}
 
 const uint = n => Number.isSafeInteger(n) && n >= 0;
 
@@ -69,9 +28,7 @@ export function nativeTrace(events) {
       lines = [`if ${i} >= buttons.len() { return false }`, `app.click(records, buttons[${i}], mut t)`];
     } else if (event.kind === 'reply' && event.ok === true) {
       assert.ok(uint(event.request) && event.request !== 0, `invalid request id at step ${step}`);
-      lines = [];
-      const value = encode(event.value, lines, {id: 0});
-      lines.push(`app.reply(${event.request}u64, true, ${value}, mut t)`);
+      lines = [`app.answer(${event.request}u64, mut t)`];
     } else throw Error(`unsupported M2 event at step ${step}: ${event.kind}`);
     return `        ${step} => {\n${lines.map(line => `            ${line}`).join('\n')}\n        }`;
   });
@@ -137,7 +94,8 @@ function expectedFrame(frame) {
   };
 }
 
-export function compareNative(code, suite, label = 'headless native') {
+export function compareNative({code,hosts}, suite, entry) {
+  const label = basename(entry);
   const {events, frames} = suite;
   const trace = nativeTrace(events);
   assert.equal(frames.length, events.length);
@@ -148,9 +106,8 @@ export function compareNative(code, suite, label = 'headless native') {
     workspace(out);
     const app = join(out, 'apps', appName), binary = join(out, 'native-parity');
     mkdirSync(app);
+    writeHost(app, entry, hosts);
     writeFileSync(join(app, 'package.blood'), packageFile(appName));
-    // Blood does not expose private methods to dot lookup from another
-    // file. Keep the tiny event adapter beside App.reply, in clots_app.
     writeFileSync(join(app, 'generated.blood'), `${code}\n${trace}`);
     copyFileSync(join(import.meta.dirname, 'native-main.blood'), join(app, 'main.blood'));
     build(out, appName, binary);
@@ -184,8 +141,8 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const suite = oracle.suites?.find(suite => suite.milestone === 'm2') ?? oracle;
   assert.equal(suite.milestone, 'm2', 'expected a Solid M2 suite');
   checkSetup();
-  const {code} = await generate(entry);
+  const program = await generate(entry);
   const label = basename(entry);
-  const frames = compareNative(code, suite, label);
+  const frames = compareNative(program, suite, entry);
   console.log(`${label}: ${frames.length} frames match Solid M2 (leaves, controls, pending requests)`);
 }

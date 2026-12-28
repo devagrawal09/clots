@@ -34,12 +34,271 @@ priv fn text(mut t: clots.Tape, hole: clots.Hole, mut last: str, move value: str
 }
 
 
+@derive(Copy)
+priv struct NativeStyle {
+    box: ui.Box = ui.Box {}
+    light: ui.Style = ui.Style {}
+    dark: ui.Style = ui.Style {}
+    row: bool = false
+    scroll: bool = false
+}
+
+priv fn same_style(a: NativeStyle, b: NativeStyle) -> bool {
+    let x = a.box
+    let y = b.box
+    x.style == y.style && x.w == y.w && x.h == y.h && x.gap == y.gap &&
+        x.min_w == y.min_w && x.max_w == y.max_w && x.min_h == y.min_h && x.max_h == y.max_h &&
+        x.align == y.align && x.justify == y.justify && x.snap == y.snap && x.pad == y.pad &&
+        a.light == b.light && a.dark == b.dark && a.row == b.row && a.scroll == b.scroll
+}
+
+impl std.Eq for NativeStyle {
+    fn eq(a: Self, b: Self) -> bool { same_style(a, b) }
+}
+
+priv fn native_style_number(v: Value) -> f64 {
+    if v.tag is .Decimal { return v.d }
+    assert v.tag is .Number
+    v.n.to_f64()
+}
+
+priv fn native_style_points(v: Value) -> f32 {
+    ui.nonneg_f32(native_style_number(v).to_f32())
+}
+
+priv fn native_style_member(mut h: Heap, v: Value, key: u64) -> Value {
+    let at = member(h, v, key)
+    fetch(mut h, at, false)
+}
+
+priv fn native_style_axis(h: Heap, v: Value) -> ui.Sizing {
+    if !(v.tag is .String) { return ui.Sizing.fixed(native_style_points(v)) }
+    let word = display(h, v)
+    if word == "fill" { return .Fill }
+    assert word == "hug"
+    .Hug
+}
+
+priv fn native_style_align(h: Heap, v: Value) -> ui.Align {
+    assert v.tag is .String
+    match display(h, v) {
+        "start" => .Start
+        "center" => .Center
+        "end" => .End
+        "baseline" => .Baseline
+        _ => { assert false; .Start }
+    }
+}
+
+priv fn native_style_justify(h: Heap, v: Value) -> ui.Justify {
+    assert v.tag is .String
+    match display(h, v) {
+        "start" => .Start
+        "center" => .Center
+        "end" => .End
+        "space-between" => .SpaceBetween
+        "space-around" => .SpaceAround
+        "space-evenly" => .SpaceEvenly
+        _ => { assert false; .Start }
+    }
+}
+
+priv fn native_style_row(h: Heap, v: Value) -> bool {
+    assert v.tag is .String
+    let word = display(h, v)
+    assert word == "row" || word == "col"
+    word == "row"
+}
+
+priv fn native_style_scroll(v: Value) -> bool {
+    assert v.tag is .Flag
+    v.n != 0
+}
+
+priv fn native_style_pad(mut h: Heap, v: Value) -> ui.Insets {
+    if !(v.tag is .Record) { return ui.Insets.all(native_style_points(v)) }
+    let left = native_style_points(native_style_member(mut h, v, STYLE_LEFT))
+    let top = native_style_points(native_style_member(mut h, v, STYLE_TOP))
+    let right = native_style_points(native_style_member(mut h, v, STYLE_RIGHT))
+    let bottom = native_style_points(native_style_member(mut h, v, STYLE_BOTTOM))
+    ui.Insets { left, top, right, bottom }
+}
+
+priv fn native_style_font(mut h: Heap, v: Value) -> ui.Font {
+    if !(v.tag is .Record) { return ui.Font { size_pt: native_style_points(v) } }
+    let size = native_style_points(native_style_member(mut h, v, STYLE_SIZE))
+    let face = native_style_number(native_style_member(mut h, v, STYLE_FACE))
+    assert face >= 0.0 && face <= 255.0 && std.f64.trunc(face) == face
+    ui.Font.sized(size, face.to_u8())
+}
+
+// Channel tokens preserve both palettes inside ordinary records. Spreading or
+// aliasing a color needs no special expression lowering and keeps each token.
+priv fn theme_record(mut h: Heap, slot: i64) -> Value {
+    let color = allocate(mut h, .Record)
+    let n = slot * 4
+    put(mut h, color, STYLE_R, Value { tag: .Theme, n })
+    put(mut h, color, STYLE_G, Value { tag: .Theme, n: n + 1 })
+    put(mut h, color, STYLE_B, Value { tag: .Theme, n: n + 2 })
+    put(mut h, color, STYLE_A, Value { tag: .Theme, n: n + 3 })
+    color
+}
+
+priv fn native_style_channel(v: Value, palette: ui.Theme) -> f32 {
+    if !(v.tag is .Theme) { return ui.clamp01(native_style_number(v).to_f32()) }
+    let c = theme_color(palette, v.n / 4)
+    match v.n % 4 {
+        0 => c.r
+        1 => c.g
+        2 => c.b
+        _ => c.a
+    }
+}
+
+priv fn native_style_color(mut h: Heap, v: Value, light: ui.Theme, dark: ui.Theme) -> (ui.Color, ui.Color) {
+    assert v.tag is .Record
+    // ui.Color's native channels are linear sRGB with straight alpha.
+    let r = native_style_member(mut h, v, STYLE_R)
+    let g = native_style_member(mut h, v, STYLE_G)
+    let b = native_style_member(mut h, v, STYLE_B)
+    let a = native_style_member(mut h, v, STYLE_A)
+    (
+        ui.Color { r: native_style_channel(r, light), g: native_style_channel(g, light),
+            b: native_style_channel(b, light), a: native_style_channel(a, light) },
+        ui.Color { r: native_style_channel(r, dark), g: native_style_channel(g, dark),
+            b: native_style_channel(b, dark), a: native_style_channel(a, dark) }
+    )
+}
+
+priv fn native_style(mut h: Heap, src: Value, box: ui.Box) -> NativeStyle {
+    assert src.tag is .Record
+    let light = ui.Theme.light()
+    let dark = ui.Theme.dark()
+    let result = NativeStyle { box }
+    for i in 0..size(h, src) {
+        let at = offset(src, i)
+        let val = fetch(mut h, at, false)
+        if val.tag is .Missing { continue }
+        match h.objects[src.ref_id].fields[i].key {
+            STYLE_W => result.box.w = native_style_axis(h, val)
+            STYLE_H => result.box.h = native_style_axis(h, val)
+            STYLE_GAP => result.box.gap = native_style_points(val)
+            STYLE_MIN_W => result.box.min_w = native_style_points(val)
+            STYLE_MIN_H => result.box.min_h = native_style_points(val)
+            STYLE_MAX_W => result.box.max_w = native_style_points(val)
+            STYLE_MAX_H => result.box.max_h = native_style_points(val)
+            STYLE_ALIGN => result.box.align = native_style_align(h, val)
+            STYLE_JUSTIFY => result.box.justify = native_style_justify(h, val)
+            STYLE_PAD => result.box.pad = native_style_pad(mut h, val)
+            STYLE_DIRECTION => result.row = native_style_row(h, val)
+            STYLE_SCROLL => result.scroll = native_style_scroll(val)
+            STYLE_RADIUS => {
+                let f = native_style_points(val)
+                result.light.radius = f
+                result.dark.radius = f
+            }
+            STYLE_BORDER_WIDTH => {
+                let f = native_style_points(val)
+                result.light.border_w = f
+                result.dark.border_w = f
+            }
+            STYLE_FONT => {
+                let f = native_style_font(mut h, val)
+                result.light.font = f
+                result.dark.font = f
+            }
+            STYLE_OPACITY => {
+                result.light.opacity = native_style_channel(val, light)
+                result.dark.opacity = native_style_channel(val, dark)
+            }
+            STYLE_BG => {
+                let (l, d) = native_style_color(mut h, val, light, dark)
+                result.light.bg = .Some(l)
+                result.dark.bg = .Some(d)
+            }
+            STYLE_HOVER_BG => {
+                let (l, d) = native_style_color(mut h, val, light, dark)
+                result.light.hover_bg = .Some(l)
+                result.dark.hover_bg = .Some(d)
+            }
+            STYLE_PRESSED_BG => {
+                let (l, d) = native_style_color(mut h, val, light, dark)
+                result.light.pressed_bg = .Some(l)
+                result.dark.pressed_bg = .Some(d)
+            }
+            STYLE_BORDER => {
+                let (l, d) = native_style_color(mut h, val, light, dark)
+                result.light.border = .Some(l)
+                result.dark.border = .Some(d)
+            }
+            STYLE_COLOR => {
+                let (l, d) = native_style_color(mut h, val, light, dark)
+                result.light.color = .Some(l)
+                result.dark.color = .Some(d)
+            }
+            _ => assert false
+        }
+    }
+    result
+}
+
+// Text uses its declaring element's face and ink, not a second copy of the
+// container's border, padding or background.
+priv fn typography(s: NativeStyle) -> NativeStyle {
+    NativeStyle {
+        box: ui.Box { w: .Fill, h: .Hug },
+        light: ui.Style { color: s.light.color, font: s.light.font },
+        dark: ui.Style { color: s.dark.color, font: s.dark.font }
+    }
+}
+
+
+// The host owns I/O. Requests survive a frame; a reply is another turn.
+priv struct Request {
+    id: u64
+    method: str
+    args: Vec<Value>
+    target: Value
+}
+priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>) {
+    app.serial += 1
+    app.requests.push(Request { id: app.serial, method: method.clone(), args: move args, target })
+    store(mut app.heap, offset(target, 2), number(app.serial.to_i64()))
+}
+priv fn App.reply(mut app: App, id: u64, ok: bool, value: Value, mut t: clots.Tape) -> bool {
+    for i in 0..app.requests.len() {
+        if app.requests[i].id != id { continue }
+        let request = app.requests.remove(i) catch { std.NotFound => { return false } }
+        let target = request.target
+        if fetch(mut app.heap, offset(target, 2), false).n != id.to_i64() { return false }
+        if ok { store(mut app.heap, offset(target, 0), value) }
+        store(mut app.heap, offset(target, 1), number(if ok { 0i64 } else { -1i64 }))
+        render(mut app, mut t)
+        return true
+    }
+    false
+}
+
+// Host execution is outside RX evaluation. Convert at each end; the request
+// and response payloads never refer to the expression arena.
+pub fn App.answer(mut app: App, id: u64, mut t: clots.Tape) -> bool {
+    for i in 0..app.requests.len() {
+        if app.requests[i].id != id { continue }
+        let call = to_call(mut app.heap, app.requests[i])
+        let reply = run_host(mut app.host, move call)
+        let (ok, value) = from_reply(mut app.heap, move reply)
+        return app.reply(id, ok, value, mut t)
+    }
+    false
+}
+
+
 // Scalars travel by value, arrays and records by identity. A source or memo
 // owns a single slot. Its fields have independent versions for memo reads.
 @derive(Copy, Eq)
-priv enum Tag { Missing, Number, Flag, String, Record, List }
+priv enum Tag { Missing, Number, Decimal, Theme, Flag, String, Record, List }
 @derive(Copy, Eq)
-priv struct Value { tag: Tag = .Missing, n: i64 = 0, ref_id: u64 = 0 }
+priv struct Value { tag: Tag = .Missing, n: i64 = 0, d: f64 = 0.0, ref_id: u64 = 0 }
 @derive(Copy)
 priv struct Place { owner: u64, index: u64 }
 @derive(Copy)
@@ -69,6 +328,11 @@ priv fn number(n: i64) -> Value {
     assert n >= -9007199254740991i64 && n <= 9007199254740991i64
     Value { tag: .Number, n }
 }
+priv fn decimal(d: f64) -> Value {
+    if d >= -9007199254740991.0 && d <= 9007199254740991.0 && std.f64.trunc(d) == d { return number(d.to_i64()) }
+    Value { tag: .Decimal, d }
+}
+priv fn numeric(v: Value) -> f64 { if v.tag is .Decimal { v.d } else { v.n.to_f64() } }
 priv fn flag(b: bool) -> Value { Value { tag: .Flag, n: if b { 1i64 } else { 0i64 } } }
 priv fn string_value(mut h: Heap, s: str) -> Value {
     let v = allocate(mut h, .String)
@@ -79,6 +343,7 @@ priv fn display(h: Heap, v: Value) -> str {
     match v.tag {
         .String => h.objects[v.ref_id].string.clone()
         .Number => "${v.n}"
+        .Decimal => "${v.d}"
         .Flag => if v.n == 0 { "false" } else { "true" }
         .Missing => ""
         _ => "[object Object]"
@@ -87,6 +352,7 @@ priv fn display(h: Heap, v: Value) -> str {
 priv fn truth(h: Heap, v: Value) -> bool {
     match v.tag {
         .String => h.objects[v.ref_id].string.len != 0
+        .Decimal => v.d != 0.0
         .Number | .Flag => v.n != 0
         .Missing => false
         _ => true
@@ -100,7 +366,7 @@ priv fn plus(mut h: Heap, a: Value, b: Value) -> Value {
         let s = "${display(h, a)}${display(h, b)}"
         return string_value(mut h, s)
     }
-    number(a.n + b.n)
+    decimal(numeric(a) + numeric(b))
 }
 priv fn size(h: Heap, v: Value) -> u64 { h.objects[v.ref_id].fields.len() }
 priv fn offset(v: Value, i: u64) -> Place { Place { owner: v.ref_id, index: i } }
@@ -180,24 +446,42 @@ priv fn bound(n: i64, len: u64) -> u64 {
 }
 
 // Only an explicit projection key reconciles fresh records by field.
-priv fn project(mut h: Heap, old: Value, next: Value, key: u64) {
+priv fn project(mut h: Heap, old: Value, next: Value, key: u64) -> Value {
+    // The projection owns the copies it updates. An element returned by
+    // filter/sort may still be visible through the caller's original source.
+    let result = allocate(mut h, .List)
+    let used = Vec.filled<bool>(size(h, old), false)
     for i in 0..size(h, next) {
-        let row = h.objects[next.ref_id].fields[i].value
+        let row = fetch(mut h, offset(next, i), false)
         let id = member(h, row, key)
-        let k = h.objects[id.owner].fields[id.index].value
+        let k = fetch(mut h, id, false)
+        let copy = Value {}
         for j in 0..size(h, old) {
+            if used[j] { continue }
             let prev = h.objects[old.ref_id].fields[j].value
             let pk = member(h, prev, key)
             if !same(h, k, h.objects[pk.owner].fields[pk.index].value) { continue }
-            for f in 0..size(h, row) {
-                let c = h.objects[row.ref_id].fields[f]
-                let dst = member(h, prev, c.key)
-                store(mut h, dst, c.value)
-            }
-            store(mut h, offset(next, i), prev)
+            copy = prev
+            used[j] = true
             break
         }
+        if copy.tag is .Missing { copy = allocate(mut h, .Record) }
+        for j in 0..size(h, copy) {
+            let name = h.objects[copy.ref_id].fields[j].key
+            let src = member(h, row, name)
+            let val = fetch(mut h, src, false)
+            store(mut h, offset(copy, j), val)
+        }
+        for j in 0..size(h, row) {
+            let name = h.objects[row.ref_id].fields[j].key
+            if member(h, copy, name).index == size(h, copy) {
+                let val = fetch(mut h, offset(row, j), false)
+                put(mut h, copy, name, val)
+            }
+        }
+        put(mut h, result, 0, copy)
     }
+    result
 }
 
 // Match equal ends first, then remaining occurrences left-to-right.
@@ -237,7 +521,10 @@ priv fn to_text(mut h: Heap, v: Value) -> Value {
     string_value(mut h, s)
 }
 priv fn compare_values(h: Heap, a: Value, b: Value) -> i64 {
-    if !(a.tag is .String) { return a.n - b.n }
+    if !(a.tag is .String) {
+        if numeric(a) < numeric(b) { return -1 }
+        return if numeric(a) > numeric(b) { 1 } else { 0 }
+    }
     let left = std.utf16.utf8_to_utf16(h.objects[a.ref_id].string)
     let right = std.utf16.utf8_to_utf16(h.objects[b.ref_id].string)
     for i in 0..left.len() {
@@ -246,6 +533,24 @@ priv fn compare_values(h: Heap, a: Value, b: Value) -> i64 {
         if left[i] > right[i] { return 1 }
     }
     if left.len() == right.len() { 0 } else { -1 }
+}
+
+priv fn lower_text(mut h: Heap, value: Value) -> Value {
+    let input = display(h, value)
+    let at = 0u64
+    let result: str = ""
+    while at < input.len {
+        let ch = input.decode_char(at)
+        result.push_char(std.text.lower_char(ch.c))
+        at += ch.len
+    }
+    string_value(mut h, result)
+}
+priv fn slice_text(mut h: Heap, value: Value, start: i64, end: i64) -> Value {
+    let units = std.utf16.utf8_to_utf16(h.objects[value.ref_id].string)
+    let lo = bound(start, units.len())
+    let hi = std.num.max(lo, bound(end, units.len()))
+    string_value(mut h, std.utf16.utf16_to_utf8_lossy(units.view_of()[lo..hi]))
 }
 
 
@@ -347,8 +652,99 @@ pub fn reconcile(mut tape: clots.Tape, range: clots.Hole, old: Vec<clots.Inst>, 
     }
 }
 
+priv const STYLE_W: u64 = 1u64
+priv const STYLE_H: u64 = 2u64
+priv const STYLE_GAP: u64 = 3u64
+priv const STYLE_ALIGN: u64 = 4u64
+priv const STYLE_JUSTIFY: u64 = 5u64
+priv const STYLE_PAD: u64 = 6u64
+priv const STYLE_MIN_W: u64 = 7u64
+priv const STYLE_MIN_H: u64 = 8u64
+priv const STYLE_MAX_W: u64 = 9u64
+priv const STYLE_MAX_H: u64 = 10u64
+priv const STYLE_DIRECTION: u64 = 11u64
+priv const STYLE_SCROLL: u64 = 12u64
+priv const STYLE_BG: u64 = 13u64
+priv const STYLE_HOVER_BG: u64 = 14u64
+priv const STYLE_PRESSED_BG: u64 = 15u64
+priv const STYLE_BORDER: u64 = 16u64
+priv const STYLE_BORDER_WIDTH: u64 = 17u64
+priv const STYLE_RADIUS: u64 = 18u64
+priv const STYLE_COLOR: u64 = 19u64
+priv const STYLE_FONT: u64 = 20u64
+priv const STYLE_OPACITY: u64 = 21u64
+priv const STYLE_LEFT: u64 = 22u64
+priv const STYLE_TOP: u64 = 23u64
+priv const STYLE_RIGHT: u64 = 24u64
+priv const STYLE_BOTTOM: u64 = 25u64
+priv const STYLE_R: u64 = 26u64
+priv const STYLE_G: u64 = 27u64
+priv const STYLE_B: u64 = 28u64
+priv const STYLE_A: u64 = 29u64
+priv const STYLE_SIZE: u64 = 30u64
+priv const STYLE_FACE: u64 = 31u64
+priv fn theme_values(mut h: Heap) -> Value {
+    let palette = allocate(mut h, .Record)
+    let c0 = theme_record(mut h, 0i64)
+    put(mut h, palette, 13u64, c0)
+    let c1 = theme_record(mut h, 1i64)
+    put(mut h, palette, 32u64, c1)
+    let c2 = theme_record(mut h, 2i64)
+    put(mut h, palette, 16u64, c2)
+    let c3 = theme_record(mut h, 3i64)
+    put(mut h, palette, 33u64, c3)
+    let c4 = theme_record(mut h, 4i64)
+    put(mut h, palette, 34u64, c4)
+    let c5 = theme_record(mut h, 5i64)
+    put(mut h, palette, 35u64, c5)
+    let c6 = theme_record(mut h, 6i64)
+    put(mut h, palette, 36u64, c6)
+    palette
+}
+priv fn theme_color(palette: ui.Theme, slot: i64) -> ui.Color {
+    match slot {
+        0 => palette.bg
+        1 => palette.surface
+        2 => palette.border
+        3 => palette.text
+        4 => palette.muted
+        5 => palette.subtle
+        6 => palette.accent
+        _ => { assert false; ui.Color.clear() }
+    }
+}
+pub struct Host {}
+
+pub enum HostCall {
+    InvalidHostCall(str)
+}
+
+pub enum HostReply {
+    InvalidHostCall(str)
+}
+
+priv fn to_call(mut h: Heap, req: Request) -> HostCall {
+    match req.method {
+        _ => .InvalidHostCall("unknown host method ${req.method}")
+    }
+}
+
+pub fn run_host(mut host: Host, move call: HostCall) -> HostReply {
+    match move call {
+        .InvalidHostCall(error) => .InvalidHostCall(move error)
+    }
+}
+
+priv fn from_reply(mut h: Heap, move reply: HostReply) -> (bool, Value) {
+    match move reply {
+        .InvalidHostCall(error) => (false, string_value(mut h, error))
+    }
+}
 pub struct App {
     priv root: Region1 = Region1 {}
+    priv host: Host = Host {}
+    priv requests: Vec<Request> = []
+    priv serial: u64 = 0
     priv slots: Slots = Slots {}
     priv heap: Heap = Heap {}
     priv pending: clots.Tape = clots.Tape.new()
@@ -357,7 +753,11 @@ pub struct App {
 pub fn App.new() -> App { App {} }
 pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     if app.revision == 0 { app.start(mut t); return true }
-    if app.pending.sealed_revision() == 0 { return false }
+    if app.pending.sealed_revision() == 0 {
+        if app.requests.is_empty() { return false }
+        let id = app.requests[0].id
+        return app.answer(id, mut t)
+    }
     t = std.mem.replace(mut app.pending, clots.Tape.new())
     true
 }
@@ -424,29 +824,29 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
         let v2 = allocate(mut app.heap, .List)
         let v3 = allocate(mut app.heap, .Record)
         let v4 = number(1i64)
-        put(mut app.heap, v3, 2, v4)
+        put(mut app.heap, v3, 38, v4)
         let v5 = string_value(mut app.heap, "Buy milk")
-        put(mut app.heap, v3, 3, v5)
+        put(mut app.heap, v3, 39, v5)
         let v6 = flag(false)
-        put(mut app.heap, v3, 4, v6)
+        put(mut app.heap, v3, 40, v6)
         put(mut app.heap, v2, 0, v3)
         let v7 = allocate(mut app.heap, .Record)
         let v8 = number(2i64)
-        put(mut app.heap, v7, 2, v8)
+        put(mut app.heap, v7, 38, v8)
         let v9 = string_value(mut app.heap, "Water the plants")
-        put(mut app.heap, v7, 3, v9)
+        put(mut app.heap, v7, 39, v9)
         let v10 = flag(true)
-        put(mut app.heap, v7, 4, v10)
+        put(mut app.heap, v7, 40, v10)
         put(mut app.heap, v2, 0, v7)
         let v11 = allocate(mut app.heap, .Record)
         let v12 = number(3i64)
-        put(mut app.heap, v11, 2, v12)
+        put(mut app.heap, v11, 38, v12)
         let v13 = string_value(mut app.heap, "Call the bank")
-        put(mut app.heap, v11, 3, v13)
+        put(mut app.heap, v11, 39, v13)
         let v14 = flag(false)
-        put(mut app.heap, v11, 4, v14)
+        put(mut app.heap, v11, 40, v14)
         put(mut app.heap, v2, 0, v11)
-        put(mut app.heap, v1, 1, v2)
+        put(mut app.heap, v1, 37, v2)
         if fresh {
             app.root.s1 = allocate(mut app.heap, .Record)
             put(mut app.heap, app.root.s1, 0, v1)
@@ -456,7 +856,7 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
     if fresh || changed(app.heap, app.root.reads2) {
         app.heap.tracking = true
         let v15 = fetch(mut app.heap, offset(app.root.s1, 0), false)
-        let v16 = member(app.heap, v15, 1)
+        let v16 = member(app.heap, v15, 37)
         let v17 = fetch(mut app.heap, v16, false)
         app.heap.tracking = false
         app.root.reads2 = std.mem.replace(mut app.heap.reads, [])
@@ -507,11 +907,11 @@ priv fn draw_2(mut app: App, mut t: clots.Tape, i2: u64) {
     let fresh = app.root.child2[i2].id.slot == 0
     if fresh { app.root.child2[i2].id = mount(mut app.slots, mut t, 2) }
     let id = app.root.child2[i2].id
-    let v19 = member(app.heap, app.root.child2[i2].item, 3)
+    let v19 = member(app.heap, app.root.child2[i2].item, 39)
     let v20 = fetch(mut app.heap, v19, false)
     let value = "${display(app.heap, v20)}"
     text(mut t, clots.Hole { instance: id, local: 1 }, mut app.root.child2[i2].last1, move value, fresh)
-    let v21 = member(app.heap, app.root.child2[i2].item, 4)
+    let v21 = member(app.heap, app.root.child2[i2].item, 40)
     let v22 = fetch(mut app.heap, v21, false)
     let v25 = if truth(app.heap, v22) {
         let v23 = string_value(mut app.heap, "Undo")
@@ -537,6 +937,10 @@ priv fn render(mut app: App, mut t: clots.Tape) {
     t.begin(app.revision)
     draw_1(mut app, mut t)
     t.commit()
+    for request in app.requests {
+        app.heap.roots.push(request.target.ref_id)
+        for arg in request.args { app.heap.roots.push(arg.ref_id) }
+    }
     collect(mut app.heap)
     app.slots.free.append_move(std.mem.replace(mut app.slots.retired, []))
 }
@@ -559,26 +963,26 @@ pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut
         if app.root.child2[i2].id != n.instance { return false }
         while true {
             let v27 = fetch(mut app.heap, offset(app.root.s1, 0), true)
-            let v28 = member(app.heap, v27, 1)
+            let v28 = member(app.heap, v27, 37)
             let v29 = fetch(mut app.heap, v28, true)
             let v30 = fetch(mut app.heap, offset(app.root.s1, 0), false)
-            let v31 = member(app.heap, v30, 1)
+            let v31 = member(app.heap, v30, 37)
             let v32 = fetch(mut app.heap, v31, false)
             let v33 = size(app.heap, v32)
             let v34 = number(-1i64)
             for v35 in 0..v33 {
                 let v36 = fetch(mut app.heap, offset(v32, v35), false)
-                let v37 = member(app.heap, v36, 2)
+                let v37 = member(app.heap, v36, 38)
                 let v38 = fetch(mut app.heap, v37, false)
-                let v39 = member(app.heap, app.root.child2[i2].item, 2)
+                let v39 = member(app.heap, app.root.child2[i2].item, 38)
                 let v40 = fetch(mut app.heap, v39, false)
                 let v41 = flag(same(app.heap, v38, v40))
                 if truth(app.heap, v41) { v34 = number(v35.to_i64()); break }
             }
             let v42 = offset(v29, v34.n.to_u64())
             let v43 = fetch(mut app.heap, v42, true)
-            let v44 = member(app.heap, v43, 4)
-            let v45 = member(app.heap, app.root.child2[i2].item, 4)
+            let v44 = member(app.heap, v43, 40)
+            let v45 = member(app.heap, app.root.child2[i2].item, 40)
             let v46 = fetch(mut app.heap, v45, false)
             let v47 = flag(!truth(app.heap, v46))
             stage(mut app.heap, v44, v47)
@@ -594,17 +998,17 @@ pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut
         if app.root.child2[i2].id != n.instance { return false }
         while true {
             let v48 = fetch(mut app.heap, offset(app.root.s1, 0), true)
-            let v49 = member(app.heap, v48, 1)
+            let v49 = member(app.heap, v48, 37)
             let v50 = fetch(mut app.heap, offset(app.root.s1, 0), false)
-            let v51 = member(app.heap, v50, 1)
+            let v51 = member(app.heap, v50, 37)
             let v52 = fetch(mut app.heap, v51, false)
             let v53 = size(app.heap, v52)
             let v54 = allocate(mut app.heap, .List)
             for v55 in 0..v53 {
                 let v56 = fetch(mut app.heap, offset(v52, v55), false)
-                let v57 = member(app.heap, v56, 2)
+                let v57 = member(app.heap, v56, 38)
                 let v58 = fetch(mut app.heap, v57, false)
-                let v59 = member(app.heap, app.root.child2[i2].item, 2)
+                let v59 = member(app.heap, app.root.child2[i2].item, 38)
                 let v60 = fetch(mut app.heap, v59, false)
                 let v61 = flag(!same(app.heap, v58, v60))
                 if truth(app.heap, v61) { put(mut app.heap, v54, 0, v56) }

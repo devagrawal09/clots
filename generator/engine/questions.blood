@@ -25,3 +25,16 @@ priv fn App.reply(mut app: App, id: u64, ok: bool, value: Value, mut t: clots.Ta
     }
     false
 }
+
+// Host execution is outside RX evaluation. Convert at each end; the request
+// and response payloads never refer to the expression arena.
+pub fn App.answer(mut app: App, id: u64, mut t: clots.Tape) -> bool {
+    for i in 0..app.requests.len() {
+        if app.requests[i].id != id { continue }
+        let call = to_call(mut app.heap, app.requests[i])
+        let reply = run_host(mut app.host, move call)
+        let (ok, value) = from_reply(mut app.heap, move reply)
+        return app.reply(id, ok, value, mut t)
+    }
+    false
+}

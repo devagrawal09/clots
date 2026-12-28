@@ -1,7 +1,7 @@
 // Shared by the scripts here: read a component, generate its Blood, and build a Blood program.
 import {execFileSync, spawnSync} from 'node:child_process';
 import {cpSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
-import {join, resolve} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 
 export const root = resolve(import.meta.dirname, '..');
 export const read = file => readFileSync(file, 'utf8');
@@ -22,6 +22,15 @@ export async function plan(entry) {
 export async function generate(entry) {
   const generator = await import('../generator/engine/generate.mjs');
   return generator.generate(await plan(entry));
+}
+
+/** The author supplies only ordinary, typed Host methods. Blood checks the
+ * exact signatures against the generated calls, including return types. */
+export function writeHost(app, entry, names) {
+  if (!names.length) return;
+  const source = join(dirname(resolve(entry)), 'host.blood');
+  if (!existsSync(source)) throw Error(`missing ${source} implementing ${names.map(n=>`Host.${n}`).join(', ')}`);
+  writeFileSync(join(app, 'host.blood'), read(source));
 }
 
 /** Prepare a new Blood workspace in `out`: Blood's own packages plus the clots library. */

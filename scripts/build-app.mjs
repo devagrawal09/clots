@@ -9,17 +9,17 @@
 // --print only writes the generated Blood to stdout. It needs scripts/setup.sh but not Blood.
 import {copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {build, checkSetup, generate, packageFile, root, workspace} from './blood.mjs';
+import {build, checkSetup, generate, packageFile, root, workspace, writeHost} from './blood.mjs';
 
 const [input, output] = process.argv.slice(2);
 const fail = message => { console.error(`build-app: ${message}`); process.exit(1); };
 if (!input?.endsWith('.rx') || !output) fail('usage: build-app.mjs APP.rx OUT|--print');
 const print = output === '--print', out = resolve(output);
-let code;
+let code, hosts;
 try {
   checkSetup({blood: !print});
   if (!print && existsSync(out) && readdirSync(out).length) throw Error(`${out} is not empty`);
-  ({code} = await generate(input));
+  ({code, hosts} = await generate(input));
 } catch (error) {
   fail(`${input}: ${error.message}`);
 }
@@ -31,6 +31,7 @@ try {
   workspace(out);
   const app = join(out, 'apps/clots_app');
   mkdirSync(app);
+  writeHost(app, input, hosts);
   writeFileSync(join(app, 'generated.blood'), code);
   copyFileSync(join(root, 'examples/window/main.blood'), join(app, 'main.blood'));
   writeFileSync(join(app, 'package.blood'), packageFile('clots_app'));
