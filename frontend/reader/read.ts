@@ -540,7 +540,7 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
     // These are observations copied into a native event at dispatch, not
     // values the program can store or pass as DOM objects.
     const expr = map.expressions.get(e);
-    if (t.isUnion() || t.isStringLiteral()) {
+    if (t.isUnion() || t.isStringLiteral() || t.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.BooleanLiteral)) {
       const choices = t.isUnion() ? t.types : [t];
       const keywords: (string | undefined)[] = [];
       for (const choice of choices) {

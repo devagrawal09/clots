@@ -1,6 +1,6 @@
 type Mode = "submit" | "button"
 
-component Wrapped(props: {kind?: Mode | "reset"; onPress: () => void; caption: string}) {
+component Wrapped(props: {kind?: Mode | "reset" | false; onPress: () => void; caption: string}) {
   <button type={props.kind} onClick={props.onPress}>{props.caption}</button>
 }
 
@@ -14,6 +14,7 @@ export default component Desk() {
   source sent := 0
   source constantSent := 0
   source flipOnPress := false
+  source removed: false := false
   standard = "submit"
   action trackClick() {
     clicked := clicked + 1
@@ -33,6 +34,7 @@ export default component Desk() {
       <Wrapped kind={mode} caption="Same signal, wider prop" onPress={trackClick} />
       <Wrapped caption="Missing type prop" onPress={trackClick} />
       <Wrapped kind="submit" caption="Wrapped literal" onPress={trackClick} />
+      <Wrapped kind={removed} caption="Removed type" onPress={trackClick} />
     </form>
     <p>{"Static submissions: " + constantSent}</p>
     <button type="button" onClick={() => { mode := mode == "submit" ? "button" : "submit" }}>Change type</button>
