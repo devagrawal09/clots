@@ -1,7 +1,7 @@
 import { settle } from "./api"
 
 export default component Fare() {
-  source passengers := 1
+  source passengers = 1
   source unitPrice := 10
   source retained := false
   subtotal = passengers * unitPrice
@@ -19,10 +19,15 @@ export default component Fare() {
       retained := observed == (latest bill)
     } catch (error) { retained := false }
   }
+  action previewSeats(count: number) {
+    optimistic passengers := count
+    try { await settle(count); passengers := count } catch (error) { passengers := 3 }
+  }
 
   <main>
     <button onClick={() => { reserve(3) }}>Reserve seats</button>
     <button onClick={() => { remember() }}>Remember quote</button>
+    <button onClick={() => { previewSeats(5) }}>Preview seats</button>
     <p>Passengers: {passengers}/{latest passengers}</p>
     <p>Subtotal: {subtotal}/{latest subtotal}</p>
     <p>Total: {total}/{latest total}</p>

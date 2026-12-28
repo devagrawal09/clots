@@ -54,9 +54,11 @@ priv fn forecast_changed(mut app: App, i: u64, preview: bool) -> bool {
 priv fn latest_value(mut app: App, source: Value) -> (Value, Value) {
     let i = source.ref_id
     if i == 0 { return (Value {}, Value {}) }
-    if app.heap.objects[i].memo.site == 0 {
+    let cell = app.heap.objects[i].fields[0]
+    if app.heap.objects[i].memo.site == 0 || cell.written || cell.guessed {
         let o = app.heap.objects[i]
-        return (Value { draft: true, ..o.fields[0].next }, o.failure)
+        let value = if cell.guessed { cell.guess } else { cell.next }
+        return (Value { draft: true, ..value }, o.failure)
     }
     if !forecast_changed(mut app, i, false) {
         app.heap.objects[i].forecast.active = false
@@ -93,7 +95,9 @@ priv fn latest_value(mut app: App, source: Value) -> (Value, Value) {
 priv fn adopt_latest(mut h: Heap, source: Value) {
     if h.current == 0 || source.ref_id == 0 { return }
     let i = source.ref_id
-    if h.objects[i].memo.site == 0 {
+    let cell = h.objects[i].fields[0]
+    if cell.guessed { return }
+    if h.objects[i].memo.site == 0 || cell.written {
         adopt_place(mut h, offset(source, 0))
         return
     }
@@ -108,6 +112,7 @@ priv fn adopt_latest(mut h: Heap, source: Value) {
 priv fn latest_source(mut app: App, source: Value) -> Value {
     let (value, failure) = latest_value(mut app, source)
     let o = app.heap.objects[source.ref_id]
+    let backed = o.backed
     if failure.ref_id != 0 && app.heap.failure.ref_id == 0 { app.heap.failure = failure }
     if app.heap.tracking && source.ref_id != 0 {
         app.heap.reads.push(Read { at: offset(source, 0), version: o.fields[0].version,
@@ -117,6 +122,7 @@ priv fn latest_source(mut app: App, source: Value) -> Value {
         app.heap.loading = app.heap.loading || o.loading
         adopt_latest(mut app.heap, source)
     }
+    if backed && (value.tag is .List | .Record) { app.heap.objects[value.ref_id].backed = true }
     value
 }
 
