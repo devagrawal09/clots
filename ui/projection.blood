@@ -40,18 +40,10 @@ pub struct Projection {
     clips: Vec<Clip> = []
     scrolls: Vec<Scroll> = []
     visible: Vec<Handle> = []
+    // The input API still checks this field. Projection no longer creates spans.
     has_spans: bool = false
-    span_mode: bool = false
-    span_catalog: bool = false
-    spans: Vec<ProjectSpan> = []
-    span_rows: Vec<ProjectSpanRow> = []
-    span_templates: Vec<bool> = []
-    span_solid_styles: Vec<bool> = []
-    span_proofs: Map<u64, ProjectSpanProof> = Map.new<u64, ProjectSpanProof>()
-    span_keys: Map<u64, Handle> = Map.new<u64, Handle>()
     changed: Vec<Handle> = []
     tabs: Vec<Handle> = []
-    ax_ranges: Vec<Handle> = []
     nodes_projected: u64 = 0
     clips_rebuilt: u64 = 0
     hit_tests: u64 = 0
@@ -68,7 +60,6 @@ pub struct Projection {
     frames: Vec<ProjectMemo> = []
     free_frames: Vec<u32> = []
     scroll_free_templates: Vec<bool> = []
-    contained_templates: Vec<bool> = []
     styles: Vec<ui.Style> = []
     style_tokens: Vec<u32> = []
     theme_geometry: Vec<bool> = []
@@ -176,7 +167,6 @@ struct ProjectCache {
     memo: u32 = 0
     mark: u8 = 0
     changed_at: u64 = 0
-    range_at: u64 = 0
     pass: u64 = 0
     sequence: u64 = 0
     tab_blocked: bool = false
@@ -240,7 +230,7 @@ struct ProjectBound {
 }
 
 @derive(Copy)
-struct ProjectEntry { id: Handle, tier: u8, z: i32, sequence: u64, span: u32 = 0 }
+struct ProjectEntry { id: Handle, tier: u8, z: i32, sequence: u64 }
 
 @derive(Copy)
 struct ProjectHit {
@@ -490,4 +480,34 @@ pub fn Projection.resolve_geometry(p: Projection, r: Records, layout: Layout, id
 pub fn Projection.resolve_pose(p: Projection, r: Records, layout: Layout, id: Handle) -> Option<Pose> {
     let .Some((pose, _)) = p.resolve_geometry(r, layout, id) else { return .None }
     .Some(pose)
+}
+
+// The layout-based entry points and route signatures are kept for callers.
+fn project_pick_layout_counted(p: Projection, r: Records, l: Layout, lane: ui.authority.Lane,
+    x: f32, y: f32) -> (Option<Pick>, u64) {
+    p.pick_counted(r, lane, x, y)
+}
+
+fn project_displayed_layout(p: Projection, r: Records, l: Layout, key: u64) -> Option<Pick> {
+    project_displayed(p, r, key)
+}
+
+fn project_tab_layout(p: Projection, r: Records, l: Layout, id: Handle, reverse: bool) -> Option<Pick> {
+    project_tab(p, r, id, reverse)
+}
+
+pub fn Projection.project_indexed(mut p: Projection, r: Records, c: Catalog, l: Layout,
+    changes: Changes, mut input: Interaction) -> Status {
+    p.project(r, c, l, changes, mut input)
+}
+
+pub fn Projection.pick_layout(p: Projection, r: Records, l: Layout, lane: ui.authority.Lane,
+    x: f32, y: f32) -> Option<Pick> {
+    let (pick, _) = p.pick_counted(r, lane, x, y)
+    pick
+}
+
+pub fn Projection.route_layout(p: Projection, r: Records, l: Layout, mut input: Interaction,
+    event: ui.engine.HostEvent, mut out: Events) -> Status {
+    project_route(p, r, l, mut input, event, mut out)
 }

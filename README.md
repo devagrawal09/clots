@@ -172,9 +172,8 @@ todo.rx ──▶ checked plan ──▶ generated Blood ──▶ clots UI libr
    compares each result with the value it last sent, and writes only the differences to a *tape*:
    a short list of edits such as "mount this row", "set this text", "remove that row".
 4. **Apply them.** The library keeps a record of every element between updates. It applies the
-   tape and then brings four things up to date, each only where the edits reach: layout, drawing,
-   hit-testing (which element is under the pointer), and the accessibility tree that screen readers
-   use.
+   tape and updates layout, drawing, hit-testing (which element is under the pointer), and the
+   accessibility tree that screen readers use.
 5. **Show the frame.** The finished frame goes to Blood's window. clots reuses Blood's window, its
    drawing backend, its text and its bridge to the system's accessibility API.
 
@@ -190,7 +189,8 @@ destroyed and rebuilt, and it keeps its focus and hover state.
   subscriptions. For example, when a calculation reads a different signal, the graph updates
   which changes will make it run again.
 - **The UI library keeps the screen between updates.** It applies edits to existing elements and
-  updates their layout, drawing commands, hit-testing data and accessibility nodes.
+  may compare elements beyond those edited. When drawing changes, it walks the whole projected
+  scene and rewrites only the draw data that differs.
 - **Templates are fixed up front.** The structure of a row is decided when the code is generated.
   At run time only the holes are filled in.
 - **Long lists can be virtualized.** The library can build only the rows on screen and keep the

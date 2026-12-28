@@ -39,7 +39,7 @@ pub fn Loop.needs_delivery(w: Loop) -> bool { w.pending != 0 }
 /// An editor can outlive its visible row (tab focus, capture or a pending
 /// composition after blur). Refresh just the matching pose, not the list.
 priv fn sync_editor(mut w: Loop, catalog: Catalog, host: u64) -> Status needs { ui.WindowHost } {
-    // A pointer or Tab can focus a compressed field between publications.
+    // A pointer or Tab can focus a field between publications.
     // Resolve that field against the displayed revision before the editor
     // consumes the first click or a composition arriving in the same turn.
     let focus = w.input.focus

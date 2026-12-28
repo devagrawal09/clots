@@ -80,7 +80,7 @@ fn field_trace(mode: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys
         assert w.turn(c, t, clots.Constraints { width: 120.0, height: 96.0 }, false) is .Ok
         if model.removed {
             assert w.editor.id.slot == 0 && w.editor.cursor.active == 0 && w.editor.display.is_empty()
-        } else { assert w.p.has_spans }
+        }
         let _ = scene.step_with(model, mut shell, ui.OutlineText {}, field_draw)
         let stock = std.bytes.Bytes.new()
         let kept = std.bytes.Bytes.new()

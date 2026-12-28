@@ -33,9 +33,9 @@ Before that it runs `examples/tracker/pending.blood`, which presses buttons and 
 is pending, and checks what is on screen after each action. The expected text is written in the
 check. There is no hand-written version to compare with.
 
-The list check does the same for four small lists. It compares layout, projection, and drawing work
-for changes in lists of 100 and 10,000 rows. It also checks exactly which accessibility records each
-update sends.
+The list check does the same for four small lists. It compares layout and projection work and the
+amount of draw data rewritten for lists of 100 and 10,000 rows. It also checks exactly which
+accessibility records each update sends.
 
 The library check makes random edits and input on one kept screen. After every turn it compares the
 drawing, hit tests and accessibility tree with a screen built from nothing in the same state, and

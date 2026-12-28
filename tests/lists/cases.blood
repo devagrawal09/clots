@@ -211,7 +211,7 @@ fn report_work(e: clots.Loop, prefix: str, n: u64, step: str, geometry: bool) ne
     let bounds: u8 = if geometry { 1 } else { 0 }
     std.sys.Stdio.write_out("${prefix}work $n $step ${e.layout.measured} ${e.layout.placed} ${e.layout.moved.len()} ${e.p.nodes_visited} ${e.p.nodes_projected}\n")?
     std.sys.Stdio.write_out("${prefix}ax $n $step ${e.ax.rebuilt} ${e.ax.delta.nodes.len()} ${e.ax.delta.removed.len()} ${e.ax.delta.bytes.len()} $bounds\n")?
-    std.sys.Stdio.write_out("${prefix}span $n $step ${e.layout.indexed_runs} ${e.layout.fallback_runs} ${e.paint.span_expanded} ${e.paint.span_resolved}\n")?
+    std.sys.Stdio.write_out("${prefix}span $n $step ${e.layout.indexed_runs} ${e.layout.fallback_runs}\n")?
     std.sys.Stdio.write_out("${prefix}paint $n $step ${e.fb.quads.len()} ${e.fb.runs.len()} ${e.fb.text.len()} ${e.paint.repacked} ${e.paint.rewritten} ${e.paint.poses_visited}\n")?
 }
 

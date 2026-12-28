@@ -16,7 +16,7 @@ const NOTICE: u32 = 10
 const LIST_STYLE: u32 = 11
 const CAPTION_STYLE: u32 = 12
 const LEAD_STYLE: u32 = 13
-// Rows of this template have no parts that can change size, so the library can keep them as one run.
+// A row with fixed-height children alongside the other row templates.
 const PLAIN_ROW: u32 = 5
 
 const STYLES: u64 = 11
@@ -64,8 +64,8 @@ struct FreshRun {
     notice: clots.Inst = clots.Inst {}
     host: Map<u64, str> = Map.new<u64, str>()
     did: str = ""
-    // How often accessibility and drawing took their short way, and how often rows were one run.
-    short: [u64; 3] = [0, 0, 0]
+    // How often accessibility and drawing could keep their previous records.
+    short: [u64; 2] = [0, 0]
 }
 
 fn screen_hole(local: u32) -> clots.Hole { clots.Hole { instance: ROOT, local } }
@@ -390,7 +390,6 @@ fn FreshRun.compare(mut f: FreshRun, c: clots.Catalog) -> str needs { ui.WindowH
     let known = f.receive()
     if f.w.ax.rebuilt < f.s.rows.len() { f.short[0] += 1 }
     if f.w.paint.poses_visited == 0 { f.short[1] += 1 }
-    if f.w.p.has_spans { f.short[2] += 1 }
     let b = f.built(c)
     let want = clots.AxPacket {}
     b.ax.pack_full(mut want)
@@ -452,7 +451,7 @@ fn FreshRun.interrupt(mut f: FreshRun, c: clots.Catalog, phase: u64) needs { ui.
     }
 }
 
-fn fresh_run(seed: u64, turns: u64, mut short: [u64; 3], mut interrupted: [u64; 8])
+fn fresh_run(seed: u64, turns: u64, mut short: [u64; 2], mut interrupted: [u64; 8])
     -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     let shape = seed % 3
     let c = fresh_catalog(shape)
@@ -505,16 +504,16 @@ fn fresh_run(seed: u64, turns: u64, mut short: [u64; 3], mut interrupted: [u64; 
             return false
         }
     }
-    for i in 0..3u64 { short[i] += f.short[i] }
+    for i in 0..2u64 { short[i] += f.short[i] }
     true
 }
 
 fn fresh_screens(seeds: u64, turns: u64) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     let bad = 0u64
-    let short: [u64; 3] = [0, 0, 0]
+    let short: [u64; 2] = [0, 0]
     let interrupted: [u64; 8] = [0; 8]
     for seed in 1..(seeds+1) { if !fresh_run(seed, turns, mut short, mut interrupted)? { bad += 1 } }
-    std.sys.Stdio.write_out("kept screens against new ones: $seeds runs of $turns turns, $bad wrong; short accessibility ${short[0]}, short drawing ${short[1]}, rows as a run ${short[2]}\n")?
+    std.sys.Stdio.write_out("kept screens against new ones: $seeds runs of $turns turns, $bad wrong; short accessibility ${short[0]}, short drawing ${short[1]}\n")?
     for count in interrupted { if count == 0 { return false } }
-    bad == 0 && short[0] != 0 && short[1] != 0 && short[2] != 0
+    bad == 0 && short[0] != 0 && short[1] != 0
 }
