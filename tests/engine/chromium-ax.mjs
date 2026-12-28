@@ -45,6 +45,7 @@ async function act(page, event) {
   const input = page.locator(inputSelector);
   switch (event.kind) {
     case 'mount': return;
+    case 'label': return page.locator('main label').nth(event.label).click({position:{x:4,y:4}});
     case 'click': return button.nth(event.button).click();
     case 'input': return input.nth(event.input).fill(event.value);
     case 'change': return input.nth(event.input).setChecked(event.checked);
@@ -90,6 +91,14 @@ export async function compareBrowserAX(browser, url, suite, label) {
         const want = suite.frames[index];
         assert.deepEqual(pending, want.pending.map(r => [r.request, r.type, ...r.args]), 'pending host requests');
         assert.deepEqual(frame, expected(want), 'Chromium AX vs Solid');
+        if (event.kind === 'label' || event.kind === 'input' || event.kind === 'change') {
+          const obs = await page.locator(inputSelector).evaluateAll(fields => ({
+            focus: fields.indexOf(document.activeElement),
+            values: fields.map(el => el.type === 'checkbox' ? el.checked : el.value),
+          }));
+          assert.deepEqual(obs.values,want.inputs.map(el => el.type === 'checkbox' ? el.checked : el.value));
+          assert.equal(obs.focus,want.focus?.kind === 'input' ? want.focus.index : -1);
+        }
         frames.push(frame);
       } catch (cause) {
         throw Error(`${label} ${suite.milestone} AX frame ${index}: ${JSON.stringify(event)}`, {cause});

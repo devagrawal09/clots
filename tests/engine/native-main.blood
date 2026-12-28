@@ -52,6 +52,36 @@ fn native_control(mut app: App, mut w: clots.Loop, c: clots.Catalog, id: clots.H
     code != 0
 }
 
+fn find_labels(r: clots.Records, c: clots.Catalog, id: clots.Handle, mut matches: Vec<clots.Handle>) {
+    let n = r.nodes[id.slot.to_u64()-1]
+    let inst = r.instances[n.instance.slot.to_u64()-1]
+    for port in c.templates[inst.template.to_u64()-1].holes {
+        if port.node == n.local && port.port is .LabelFor { matches.push(id) }
+    }
+    let child = n.first
+    while child.slot != 0 {
+        find_labels(r, c, child, mut matches)
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+}
+fn native_label(mut app: App, mut w: clots.Loop, c: clots.Catalog, index: u64, mut t: clots.Tape) -> bool needs { ui.WindowHost } {
+    let labels: Vec<clots.Handle> = []
+    for root in w.r.instances[w.r.root.slot.to_u64()-1].roots { find_labels(w.r,c,root,mut labels) }
+    let .Some(pose) = w.p.resolve_pose(w.r,w.layout,labels[index]) else { return false }
+    let a = ((pose.presented.x + 4.0)*16.0).to_i32()
+    let b = ((pose.presented.y + 4.0)*16.0).to_i32()
+    let events = clots.Events {}
+    for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+        assert w.event(c, 0, ui.engine.HostEvent { kind, a, b, mods:0, t_ns:w.revision*1_000_000_000 }, mut events) is .Ok
+    }
+    for event in events.items {
+        if event.kind is .Focus | .Blur | .Scroll { continue }
+        if !app.route(w.r, event, events.bytes) { return false }
+        return app.emit(mut t)
+    }
+    true
+}
+
 fn native_focus(mut line: std.bytes.Bytes, controls: Vec<clots.Handle>, focus: clots.Handle, kind: str) {
     for i in 0..controls.len() {
         if controls[i] == focus {

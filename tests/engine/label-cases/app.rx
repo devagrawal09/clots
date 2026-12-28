@@ -1,0 +1,24 @@
+export default component Links() {
+  source visible := false
+  source caption := false
+  source marked := false
+  source edited := ""
+  source rows := [{key:"a"}, {key:"b"}]
+  <main>
+    <button onClick={() => { visible := !visible }}>Toggle field</button>
+    <button onClick={() => { caption := !caption }}>Toggle label</button>
+    <button onClick={() => { rows := old => [old[1],old[0]] }}>Move rows</button>
+    <label for="late">Late field</label>
+    {if visible { <input id="late" value={edited} onInput={e => { edited := e.target.value }} /> }}
+    <input id="early" placeholder="Early field" />
+    {if caption { <label for="early">Changed name</label> }}
+    <label>Wrapped<input type="checkbox" checked={marked} onChange={e => { marked := e.target.checked }} /></label>
+    {for row in rows {
+      <div>
+        <label for={row.key}>Field {row.key}</label>
+        <input id={row.key} />
+      </div>
+    }}
+    <p>{marked ? "yes" : "no"}</p>
+  </main>
+}

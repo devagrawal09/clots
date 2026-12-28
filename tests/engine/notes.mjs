@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {setImmediate} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
-import {compileSolid} from './solid.mjs';
+import {compileSolid, visible} from './solid.mjs';
 import {axLayoutRules, axNameReader} from './ax-names.mjs';
 
 const defaultDir = resolve(import.meta.dirname, '../../examples/notes');
@@ -50,13 +50,10 @@ const rawText = node => node.kind === 'text' ? node.text : node.children.map(raw
 
 // Native flattens a button's text subtree to a single label. Keep that
 // projection apart from the individual leaves used by the browser recording.
-function* nativeLeaves(node) {
-  if (node.kind === 'text' || isButton(node)) {
-    const text = rawText(node);
-    if (folded(text)) yield text;
-  } else {
-    for (const child of node.children) yield* nativeLeaves(child);
-  }
+function nativeLeaves(node) {
+  const leaves = [];
+  visible(node,leaves,[]);
+  return leaves.filter(text=>folded(text));
 }
 const submitButton = node => isButton(node) && (node.props.type ?? 'submit') === 'submit';
 
@@ -137,6 +134,13 @@ function positional(previous, authored) {
 
 function dispatch(previous, event) {
   const {kind, button, input, target, value, checked, key} = event;
+  if (kind === 'label') {
+    const label = previous.live.filter(n=>n.tag==='label')[event.label];
+    const control = label.props.for ? previous.live.find(n=>n.props.id===label.props.for) : [...walk(label)].find(isInput);
+    assert.ok(control && !disabled(control));
+    if (isCheckbox(control)) fire(control,'onChange',{checked:!control.props.checked});
+    return control;
+  }
   const node = kind === 'key'
     ? (target.kind === 'button' ? previous.buttons : previous.inputs)[target.index]
     : kind === 'click' ? previous.buttons[button] : previous.inputs[input];

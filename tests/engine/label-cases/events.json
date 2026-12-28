@@ -1,0 +1,16 @@
+[
+  {"kind":"mount"},
+  {"kind":"click","button":0},
+  {"kind":"label","label":0},
+  {"kind":"input","input":0,"value":"kept"},
+  {"kind":"click","button":1},
+  {"kind":"label","label":1},
+  {"kind":"label","label":2},
+  {"kind":"label","label":3},
+  {"kind":"click","button":2},
+  {"kind":"label","label":4},
+  {"kind":"click","button":0},
+  {"kind":"click","button":1},
+  {"kind":"click","button":0},
+  {"kind":"label","label":0}
+]

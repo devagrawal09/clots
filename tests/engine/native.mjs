@@ -20,7 +20,10 @@ export function nativeTrace(events) {
   const arms = events.map((event, step) => {
     let lines;
     if (step === 0) lines = ['app.start(mut t)', 'true'];
-    else if (['click','input','change','key'].includes(event.kind)) {
+    else if (event.kind==='label') {
+      assert.ok(uint(event.label));
+      lines = [`native_label(mut app, mut w, catalog, ${event.label}, mut t)`];
+    } else if (['click','input','change','key'].includes(event.kind)) {
       const key = event.kind === 'key';
       const type = key ? event.target.kind : event.kind === 'click' ? 'button' : 'input';
       const index = key ? event.target.index : event[type];
