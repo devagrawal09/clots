@@ -4,7 +4,7 @@ export default component Semantics() {
   manual = true
   choiceRole = manual ? "radio" : "button"
   <main>
-    <button onClick={() => { conceal := old => !old }}>Toggle details</button>
+    <button aria-pressed={conceal ? "false" : "true"} onClick={() => { conceal := old => !old }}>Toggle details</button>
     <button role={choiceRole}>Manual selection</button>
     <section aria-hidden={conceal ? "true" : "false"}>
       <p>Private description</p>

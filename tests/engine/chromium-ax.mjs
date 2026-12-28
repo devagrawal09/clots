@@ -180,6 +180,10 @@ async function semanticsOracle(browser, notesDir) {
             return [0, n.name.value];
           });
         assert.ok(axNodes.every(([code]) => code !== undefined), 'unexpected Chromium AX role');
+        const toggle = described.find(n => n.role.value === 'button' && n.name.value === 'Toggle details');
+        const webPressed = String(toggle?.properties.find(p => p.name === 'pressed')?.value.value);
+        assert.ok(['true', 'false'].includes(webPressed), 'missing Chromium pressed state');
+        const pressed = [{name: 'Toggle details', webPressed, nativeSelected: webPressed === 'true'}];
         const parentOf = (name, kind) => {
           let parent = nodes.find(n => n.nodeId === described.find(n => n.name.value === name && n.role.value === kind)?.parentId);
           while (parent?.ignored) parent = nodes.find(n => n.nodeId === parent.parentId);
@@ -198,11 +202,12 @@ async function semanticsOracle(browser, notesDir) {
           nativeLeaves: [...document.querySelectorAll('main :is(button,p)')].map(el => el.textContent),
           buttons: [...document.querySelectorAll('main button')].map(el => ({text: el.textContent, disabled: el.disabled})),
         }));
-        frames.push({...dom, axNames, axNodes, axControls, axParents, inputs: [], pending: []});
+        frames.push({...dom, axNames, axNodes, axControls, axParents, pressed, inputs: [], pending: []});
       }
       return {entry: join(dir, 'app.rx'), events, frames, acceptedDifferences: [
         'alert/status: native exposes the visible text under the ordinary role and does not announce a live region',
         'landmarks: native exposes the structural Group and preserves the name, without the web landmark role',
+        'aria-pressed: native carries the boolean as selected, not as a pressed or mixed state',
       ]};
     } finally {
       await page.close();
@@ -244,7 +249,8 @@ export async function compareAccessibility(notesDir = notesDefault, fixtureDir) 
       const semantic = await semanticsOracle(browser, notesDir);
       const {entry, ...suite} = semantic;
       await compareNativeSemantics(entry, suite);
-      suites.push({label: 'AX semantics', acceptedDifferences: suite.acceptedDifferences, frames: suite.frames.map(f => f.axNodes)});
+      suites.push({label: 'AX semantics', acceptedDifferences: suite.acceptedDifferences,
+        frames: suite.frames.map(({axNodes, pressed}) => ({axNodes, pressed}))});
     }
     return {version: 1, chromium: browser.version(), solid: '2.0.6', suites};
   } finally {

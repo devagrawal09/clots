@@ -223,7 +223,7 @@ fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, std.sys.Env, ui.
                 let at = n.label_at.to_u64()
                 let parent: Option<ui.engine.A11yNode> = for p in ax.nodes { if p.id == n.parent { break .Some(p) } } else { .None }
                 let parent_role = if parent is .Some(p) { p.role } else { 255u8 }
-                line.push_str("X ${n.role} ${parent_role} ")
+                line.push_str("X ${n.role} ${n.flags} ${parent_role} ")
                 native_hex(mut line, ax.bytes.view_of()[at..at+n.label_len.to_u64()])
                 line.push_byte(32)
                 if parent is .Some(p) {

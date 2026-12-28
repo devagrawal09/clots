@@ -91,10 +91,11 @@ export function nativeFrames(stdout) {
       else if ((m = /^L (\d+:\d+)$/u.exec(row))) frame.rows.push(m[1]);
       else if ((m = /^D ([01])$/u.exec(row))) frame.dark = m[1] === '1';
       else if (/^S (?:row|col) /u.test(row)) (frame.styles ??= []).push(decodeStyle(row.slice(2).split(' ')));
-      else if ((m = /^X (\d+) (\d+) ([a-f0-9]+) ([a-f0-9]*)$/u.exec(row))) {
-        const name = unhex(m[3]);
+      else if ((m = /^X (\d+) (\d+) (\d+) ([a-f0-9]+) ([a-f0-9]*)$/u.exec(row))) {
+        const name = unhex(m[4]);
         (frame.axNodes ??= []).push([Number(m[1]), name]);
-        (frame.axParents ??= []).push([name, Number(m[2]), unhex(m[4])]);
+        (frame.axFlags ??= []).push([name, Number(m[2])]);
+        (frame.axParents ??= []).push([name, Number(m[3]), unhex(m[5])]);
       }
       else if ((m = /^A (\d+:\d+) (.*)$/u.exec(row))) {
         if (!identities.has(m[1])) identities.set(m[1],identities.size + 1);
@@ -193,6 +194,11 @@ export function compareReplay(binary, suite, entry, mode) {
         const parents = frames[i].axParents;
         assert.deepEqual(parents.map(([name]) => frame.axParents?.find(p => p[0] === name)), parents,
           `${context}: AX parent roles and names`);
+      }
+      for (const {name, nativeSelected} of frames[i].pressed ?? []) {
+        const flags = frame.axFlags?.find(a => a[0] === name)?.[1];
+        assert.equal(typeof flags, 'number', `${context}: ${name} missing native AX flags`);
+        assert.equal(Boolean(flags & 4), nativeSelected, `${context}: ${name} native selected bit`);
       }
       if (frames[i].nodes) assert.deepEqual(frame.nodes,frames[i].nodes,`${context}: retained control identity`);
       const controls = frames[i].buttons.concat(frames[i].inputs);

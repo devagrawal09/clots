@@ -2,7 +2,7 @@ import {attributeKeywords, elements} from '../../frontend/reader/elements.ts';
 import {binding, need} from './expressions.mjs';
 import {domPropPlan} from './dom-props.mjs';
 import {attributeValues} from './attribute-values.mjs';
-import {authoredRole} from './ax-roles.mjs';
+import {authoredRole, checkAria} from './ax-roles.mjs';
 
 // One region per lifetime. Components expand in the region that owns them.
 export function regions(plan) {
@@ -185,6 +185,7 @@ export function regions(plan) {
         const textual = ['inline','text'].includes(element.kind);
         const attrs = Object.fromEntries(v.attrs.map(a=>[a.name,a.e]));
         const role = authoredRole(v.tag, element.kind, attrs, env, r.nodes[parent-1]);
+        checkAria(v.tag, attrs, env, button, role);
         const namedHeading = !role && element.role === 'Heading' && !!attrs['aria-label'];
         const node = r.nodes.push({parent,kind,style,styleEnv:env,form,checkbox,multiline,submit,dynamicSubmit,hint:hint?.v,
           role:textual && !namedHeading ? 'Group' : element.role,
@@ -260,7 +261,7 @@ export function regions(plan) {
           else if (name === 'aria-pressed') port('Selected',node,{e});
           else if (name === eventName) port('Bind',node,{ref,site:sites.push({r,env,event:e,node,eventKind,childDefault})});
           else need(['class','type','for','id','role','placeholder','value'].includes(name)
-            || name.startsWith('aria-') || name.startsWith('data-'), `attribute ${name}`);
+            || name === 'aria-label' || name === 'aria-hidden' || name.startsWith('data-'), `attribute ${name}`);
         }
         if (field && !event) port('Bind',node,{ref,site:sites.push({r,env,node,eventKind,childDefault})});
         else if ((button || field) && !event) port('Bind',node,{ref});

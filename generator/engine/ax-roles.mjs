@@ -14,6 +14,19 @@ const globalAria = new Set(['aria-atomic', 'aria-braillelabel', 'aria-braillerol
   'aria-dropeffect', 'aria-errormessage', 'aria-flowto', 'aria-grabbed', 'aria-hidden', 'aria-keyshortcuts',
   'aria-label', 'aria-labelledby', 'aria-live', 'aria-owns', 'aria-relevant', 'aria-roledescription']);
 
+export function checkAria(tag, attrs, env, button, role) {
+  for (const name of Object.keys(attrs)) {
+    if (!name.startsWith('aria-') || ['aria-hidden', 'aria-label', 'aria-pressed'].includes(name)) continue;
+    need(false, `${name} on <${tag}>: its state or relationship is not implemented natively`);
+  }
+  if (!attrs['aria-pressed']) return;
+  need(button && (!role?.native || role.native === 'Button'),
+    `aria-pressed on <${tag}> is implemented only on native buttons with the button role`);
+  const states = values(attrs['aria-pressed'], env);
+  need(states?.every(value => [true, false, 'true', 'false', null, undefined].includes(value)),
+    `aria-pressed on <${tag}> requires true, false or omission; mixed is not implemented natively`);
+}
+
 export function authoredRole(tag, kind, attrs, env, parent) {
   const e = attrs.role;
   if (!e) return;

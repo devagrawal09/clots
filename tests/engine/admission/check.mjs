@@ -30,4 +30,12 @@ const dynamic = `export default component Demo() {
   <main><div role={choice ? "button" : "radio"} /></main>
 }`;
 assert.throws(() => generate(plan(dynamic)), /dynamic role on <div>/);
-console.log(`${checks.length + 5} admission cases passed`);
+const aria = {'aria-expanded': 'true', 'aria-checked': 'false', 'aria-live': 'polite',
+  'aria-describedby': 'description', 'aria-labelledby': 'caption', 'aria-controls': 'details'};
+for (const [name, value] of Object.entries(aria)) {
+  assert.throws(() => generate(plan(view(`<button ${name}="${value}">Open</button>`))),
+    new RegExp(`${name}.*state or relationship is not implemented natively`));
+}
+assert.throws(() => generate(plan(view('<button aria-pressed="mixed">Toggle</button>'))), /aria-pressed.*mixed is not implemented natively/);
+assert.throws(() => generate(plan(view('<div aria-pressed="true">Toggle</div>'))), /aria-pressed.*only on native buttons/);
+console.log(`${checks.length + 7 + Object.keys(aria).length} admission cases passed`);
