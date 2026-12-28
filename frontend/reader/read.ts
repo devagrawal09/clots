@@ -1,3 +1,4 @@
+import { elements } from "./elements.ts";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
@@ -38,6 +39,29 @@ type ClotsStyleCheck<S> = { [K in keyof S]: K extends keyof ClotsStyle
 export declare function nativeStyle<const S extends object>(s: S & ClotsStyleCheck<S> & Record<ClotsUnknownStyleKeys<S>, never>): S;
 `;
 const THEME = `declare module "clots" { export const theme: { ${THEME_FIELDS.map(n => `${n}: { r: number; g: number; b: number; a: number }`).join("; ")} }; }`;
+// Keep TS's check of the authored target path, but don't infer a setter
+// from that flow-narrowed read. The type query runs beside the declaration;
+// each computed path key is checked using its type at the site.
+const WRITE_SLOT = `
+type SlotKey<T, K> = K extends keyof T ? K : K extends \`\${infer I extends number}\` ? I & keyof T : never;
+type SlotKeys<T, K> = T extends unknown ? SlotKey<T, K> : never;
+type ValidKeys<T, K> = K extends unknown ? [SlotKeys<T, K>] extends [never] ? never : K : never;
+type SlotCases<T, K, Rest extends readonly PropertyKey[]> = T extends unknown
+  ? SlotKey<T, K> extends infer I
+    ? I extends keyof T ? (v: WriteSlot<T[I], Rest>) => void : never
+    : never
+  : never;
+type WriteSlot<T, P extends readonly PropertyKey[]> =
+  P extends readonly [infer K extends PropertyKey, ...infer Rest extends PropertyKey[]]
+    ? [K] extends [ValidKeys<NonNullable<T>, K>]
+      ? [SlotCases<NonNullable<T>, K, Rest>] extends [never] ? never
+        : SlotCases<NonNullable<T>, K, Rest> extends (v: infer V) => void ? V : never
+      : never
+    : T;
+type SlotSetter<T> = ((v: T | ((previous: T) => T)) => void) & { readonly __rxSlot: T };
+export declare function writeSlot<T>(): <const P extends readonly PropertyKey[]>(target: unknown, ...path: P) =>
+  SlotSetter<WriteSlot<T, P>>;
+`;
 const options: ts.CompilerOptions = {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
   jsx: ts.JsxEmit.Preserve, jsxImportSource: "@solidjs/web", allowImportingTsExtensions: true,
@@ -47,6 +71,7 @@ const options: ts.CompilerOptions = {
 const unknown: Type = { kind: "unknown" };
 const bool: Type = { kind: "boolean" };
 const empty: Type = { kind: "void" };
+type Edit = { start: number; end: number; text: string };
 
 function record(entries: Iterable<readonly [string, Type]>): Type {
   return { kind: "record", fields: Object.fromEntries(entries) };
@@ -79,13 +104,32 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   const pathOf = (p: string) => join(virtualRoot, resolve("/", p).slice(1));
   const isPrelude = (f: string) => f.startsWith(virtualRoot + "/") && f.endsWith("/__prelude.ts");
   const supplement = join(virtualRoot, "__clots_prelude.d.ts");
-  type Edit = { start: number; end: number; text: string };
   const modules = new Map<string, { p: Projected; first?: ProjectionMap; edits: Edit[] }>();
   for (const p of projectModules(set)) {
     const path = pathOf(p.path);
     const ast = set.programs.get(p.rx);
-    const first = ast ? new ProjectionMap(ts.createSourceFile(path, p.code, ts.ScriptTarget.ES2022, true), ast) : undefined;
+    const sf = ts.createSourceFile(path, p.code, ts.ScriptTarget.ES2022, true);
+    const first = ast ? new ProjectionMap(sf, ast, p.rx, p.lines) : undefined;
     const edits: Edit[] = [];
+    let slotPrefix = "__clots_slot_";
+    while (p.code.includes(slotPrefix)) slotPrefix += "_";
+    for (const [key, name] of first?.values ?? []) {
+      if ((key as Decl).k !== "source" || !ts.isIdentifier(name)) continue;
+      // TS narrows `typeof x` at the write site too. Query its type before
+      // entering any later guard, using an alias in the same lexical scope.
+      const end = name.parent.parent.parent.end;
+      edits.push({ start: end, end, text: ` type ${slotPrefix}${name.text} = typeof ${name.text};` });
+    }
+    for (const [target, { setter, indices }] of first?.writes ?? []) {
+      let i = 0;
+      const keys = target.path.map(k => typeof k === "string" ? JSON.stringify(k) : indices[i++].getText(sf));
+      edits.push({ start: setter.expression.getStart(sf), end: setter.expression.end,
+        text: `__.writeSlot<${slotPrefix}${target.name}>()` });
+      if (keys.length) {
+        const end = setter.arguments[0].end;
+        edits.push({ start: end, end, text: ", " + keys.join(", ") });
+      }
+    }
     for (const action of first?.actions ?? []) {
       if (action.body && hasOwnAwait(action.body)) continue;
       // The direct result is the operative type of a non-suspending RX action.
@@ -110,9 +154,10 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   const originalGetSource = host.getSourceFile.bind(host);
   const cache = new Map<string, ts.SourceFile>();
   const projected = new Map<string, string>([[supplement, indexOf + " " + THEME]]);
+  const projectedLines = new Map<string, number[]>();
   host.getSourceFile = (f, version, onError) => {
     if (projected.has(f)) return ts.createSourceFile(f, projected.get(f)!, version, true);
-    if (isPrelude(f)) return ts.createSourceFile(f, PRELUDE + NATIVE_STYLE, version, true);
+    if (isPrelude(f)) return ts.createSourceFile(f, PRELUDE + NATIVE_STYLE + WRITE_SLOT, version, true);
     if (cache.has(f)) return cache.get(f);
     const sf = originalGetSource(f, version, onError);
     if (sf) cache.set(f, sf);
@@ -132,7 +177,6 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
     }
     return ts.resolveModuleName(literal.text, from, opts, host, undefined, redirect);
   });
-  // Keep projection line numbers stable: annotations stay on the same line.
   for (let i = 0; ; i++) {
     for (const [path, { p, first, edits }] of modules) {
       const patches = edits.slice();
@@ -141,26 +185,26 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
         const type = n.parameters[0].type;
         if (annotation && type) patches.push({ start: type.getStart(), end: type.end, text: annotation });
       }
-      projected.set(path, patches.sort((a, b) => b.start - a.start).reduce(
-        (s, p) => s.slice(0, p.start) + p.text + s.slice(p.end), p.code,
-      ));
+      const edited = applyEdits(p, patches);
+      projected.set(path, edited.code);
+      projectedLines.set(path, edited.lines);
     }
     const program = ts.createProgram([...projected.keys()], options, host);
     const checker = program.getTypeChecker();
     const maps = new Map<string, ProjectionMap>();
     for (const [path, { p, first }] of modules) if (first) {
-      maps.set(p.rx, new ProjectionMap(program.getSourceFile(path)!, set.programs.get(p.rx)!));
+      maps.set(p.rx, new ProjectionMap(program.getSourceFile(path)!, set.programs.get(p.rx)!, p.rx, projectedLines.get(path)!));
     }
-    const components = new Map<ts.Symbol | undefined, Decl>();
+    const components = new Map<ts.Symbol | undefined, { decl: Decl; fn: ts.FunctionDeclaration }>();
     const owners = new Map<ts.Node, Decl>();
     for (const map of maps.values()) for (const [d, f] of map.components) {
-      components.set(checker.getSymbolAtLocation(f.name!), d);
+      components.set(checker.getSymbolAtLocation(f.name!), { decl: d, fn: f });
       owners.set(f, d);
     }
     const sites = new Map<Decl, ts.JsxOpeningLikeElement[]>();
     const calls = new Map<Decl, Set<Decl>>();
     for (const map of maps.values()) for (const site of map.sites.values()) {
-      const d = components.get(resolvedSymbol(checker, site.tagName));
+      const d = components.get(resolvedSymbol(checker, site.tagName))?.decl;
       if (!d) continue;
       const list = sites.get(d) ?? [];
       list.push(site);
@@ -216,8 +260,20 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
     const diagnostics = ts.getPreEmitDiagnostics(program);
     if (diagnostics.length) throw new Error(diagnostics.map(d => {
       const project = d.file && modules.get(d.file.fileName)?.p;
-      const line = project && d.file && d.start !== undefined ? project.lines[d.file.getLineAndCharacterOfPosition(d.start).line] : undefined;
-      return `${project?.rx ?? entry}${line ? `:${line}` : ""}: TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`;
+      if (!project || !d.file || d.start === undefined) return `${entry}: cannot type-check RX types`;
+      const at = d.start;
+      const line = projectedLines.get(d.file.fileName)?.[d.file.getLineAndCharacterOfPosition(at).line];
+      const feature = [...(maps.get(project.rx)?.locations ?? [])]
+        .filter(([n]) => n.getStart() <= at && n.end >= at)
+        .sort(([a], [b]) => a.getWidth() - b.getWidth())[0]?.[1] ?? "type declaration";
+      const message = ts.flattenDiagnosticMessageText(d.messageText, " ")
+        .replace(/import\(["'][^"']+["']\)\./g, "")
+        .replaceAll(virtualRoot, "")
+        .replace(/\.rx\.tsx\b/g, ".rx")
+        .replace(/(['"])[^'"]*(?:__prelude\.ts|[/\\]node_modules[/\\])[^'"]*\1/g, "RX type library")
+        .replace(/\b__clots_slot_+([\w$]+)\b/g, "$1")
+        .replace(/\b(?:WriteSlot|SlotSetter|ClotsStyleCheck|ClotsUnknownStyleKeys)\b/g, "declared type");
+      return `${project.rx}${line ? `:${line}` : ""}: RX type mismatch in ${feature}: ${message}`;
     }).join("\n"));
     const types = new Map<object, Type>();
     const order = new Map<object, number>();
@@ -230,6 +286,20 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
     }
     return { entry, modules: set.programs, types, order, hosts };
   }
+}
+
+function applyEdits(p: Projected, edits: Edit[]): Pick<Projected, "code" | "lines"> {
+  let code = p.code;
+  const lines = p.lines.slice();
+  for (const e of edits.sort((a, b) => b.start - a.start)) {
+    const startLine = code.slice(0, e.start).split("\n").length - 1;
+    const oldBreaks = code.slice(e.start, e.end).split("\n").length - 1;
+    const newBreaks = e.text.split("\n").length - 1;
+    if (oldBreaks || newBreaks) lines.splice(startLine + 1, oldBreaks,
+      ...Array<number>(newBreaks).fill(lines[startLine]));
+    code = code.slice(0, e.start) + e.text + code.slice(e.end);
+  }
+  return { code, lines };
 }
 
 function hasOwnAwait(n: ts.Node): boolean {
@@ -287,7 +357,8 @@ function isDOM(t: ts.Type): boolean {
   return !!t.getSymbol()?.declarations?.some(d => /[/\\]lib\.dom(?:\.iterable)?\.d\.ts$/.test(d.getSourceFile().fileName));
 }
 
-function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker, comps: Map<ts.Symbol | undefined, Decl>,
+function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
+  comps: Map<ts.Symbol | undefined, { decl: Decl; fn: ts.FunctionDeclaration }>,
   types: Map<object, Type>, imports: Decl[], source: ts.SourceFile, hosts: Map<Decl, Map<string, Type>>) {
   const active = new Set<ts.Type>();
   const cache = new Map<ts.Type, Type>();
@@ -366,8 +437,16 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker, comp
       if (symbol) type = convert(c.getDeclaredTypeOfSymbol(symbol), n);
     }
     const d = key as Decl;
-    if (d.k === "source" && type.kind === "unknown") throw new Error(`${entry}:${d.line}: unknown-type: ${d.name}`);
+    if (d.k === "source") {
+      if (isDOM(t)) throw new Error(`${entry}:${d.line}: dom-handle: ${d.name}`);
+      if (type.kind === "unknown") throw new Error(`${entry}:${d.line}: unknown-type: ${d.name}`);
+    }
     types.set(key, type);
+  }
+  for (const [target, { setter }] of map.writes) {
+    const slot = c.getPropertyOfType(at(setter), "__rxSlot");
+    if (!slot) throw new Error(`${entry}: write-target-type: ${target.name}`);
+    types.set(target, convert(c.getTypeOfSymbolAtLocation(slot, setter), setter));
   }
   for (const [e, n] of map.expressions) if (e.k === "call" && ts.isCallExpression(n)) {
     const sig = c.getResolvedSignature(n);
@@ -378,9 +457,19 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker, comp
       types.set(e.f, callee?.kind === "optional" ? { kind: "optional", item: fn } : fn);
     }
   }
-  for (const [e, site] of map.sites) if (comps.has(resolvedSymbol(c, site.tagName))) {
-    types.set(e, record([...supplied(site)].map(([name, init]) =>
-      [name, init ? convert(at(unwrap(init)), init) : name === "children" ? unknown : bool])));
+  for (const [e, site] of map.sites) {
+    const component = comps.get(resolvedSymbol(c, site.tagName));
+    if (!component) continue;
+    const fields = new Map<string, Type>([...supplied(site)].map(([name, init]) =>
+      [name, init ? convert(at(unwrap(init)), init) : name === "children" ? unknown : bool]));
+    if (component.decl.k === "component" && component.decl.propsType) {
+      const param = component.fn.parameters[0].name;
+      for (const p of c.getPropertiesOfType(at(param))) {
+        if (!(p.flags & ts.SymbolFlags.Optional) || fields.has(p.getName())) continue;
+        fields.set(p.getName(), convert(c.getTypeOfSymbolAtLocation(p, param), param));
+      }
+    }
+    types.set(e, record(fields));
   }
 
   for (const d of imports) {
@@ -477,7 +566,11 @@ function validate(entry: string, p: Program) {
       case "arr": e.items.forEach(expr); break;
       case "rec": e.fields.forEach(f => expr("spread" in f ? f.spread : f.v)); break;
       case "fn": if (e.stmts) stmts(e.stmts); else expr(e.body); break;
-      default: refuse(e.k);
+      case "pre": refuse("previous-instant read (pre)", e.name); break;
+      case "use": refuse("context read (use)", e.name); break;
+      case "draft": refuse("draft block"); break;
+      case "stylemap": refuse("CSS style map"); break;
+      case "serverfn": refuse("anonymous server function"); break;
     }
   };
   const stmts = (ss: Stmt[]) => ss.forEach(s => {
@@ -508,7 +601,11 @@ function validate(entry: string, p: Program) {
       case "import":
         if (d.from !== "clots" && !d.resolved && !d.declared) refuse("missing-host-declaration", d.from);
         break;
-      default: refuse(d.k, "name" in d ? d.name : undefined);
+      case "effect": refuse("effect"); break;
+      case "server": refuse("server function", d.name); break;
+      case "context": refuse("context", d.name); break;
+      case "provide": refuse("context provision", d.name); break;
+      case "error": refuse("error class", d.name); break;
     }
   });
   const view = (ms: Markup[]): void => ms.forEach(m => {
@@ -517,6 +614,7 @@ function validate(entry: string, p: Program) {
       case "text": break;
       case "read": expr(m.e); break;
       case "el":
+        if (/^[a-z]/.test(m.tag) && !elements.has(m.tag)) refuse("unknown-element", m.tag);
         for (const a of m.attrs) {
           if (/^[a-z]/.test(m.tag) && a.name === "ref") refuse("dom-handle", a.name);
           if (/^[a-z]/.test(m.tag) && /^on(?::)?(?:drag|drop)/i.test(a.name)) refuse("browser-drag-payload", a.name);
@@ -530,7 +628,8 @@ function validate(entry: string, p: Program) {
       case "mfor": expr(m.xs); decls(m.decls); view(m.body); break;
       case "loading": if (m.on) expr(m.on); view(m.fallback); decls(m.decls); view(m.body); break;
       case "errored": view(m.fallback); decls(m.decls); view(m.body); break;
-      default: refuse(m.k);
+      case "portal": refuse("portal"); break;
+      case "style": refuse("CSS style element"); break;
     }
   });
   decls(p.decls); view(p.view);

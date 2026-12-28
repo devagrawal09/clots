@@ -39,6 +39,7 @@ const fixtures = new Map([
   [list('groups'), turns([], [[0, ['Group: Oak', 'Group: Maple', 'Group: Elm']]])],
   [list('warehouse'), turns([1, 2, 5, 1], [[3, ['Figs', 'Hold', 'Units 12']]])],
   [local('expansion'), turns([1, 0, 1], [[1, ['waiting:1']], [2, ['ready:1']], [3, ['ready:2']]])],
+  [local('narrow'), turns([0, 1], [[1, ['closed', 'hello']], [2, ['closed', 'empty']]])],
   [local('numbers'), turns([0, 0], [[0, ['NaN', 'Infinity', '-Infinity', '9007199254740992', '1e+21', '1e-7', '0.000001', 'nan']],
     [1, ['0.30000000000000004']], [2, ['9007199254740994']]])],
   [local('words'), turns([0], [[0, ['n: 2', 'Hello you, world!', 'r', 'rl']], [1, ['n: 3', 'Hello you, 🦊hi!', 'h', '�h']]])],

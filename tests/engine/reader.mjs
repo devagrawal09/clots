@@ -1,37 +1,158 @@
-// Run with node --conditions=browser tests/engine/reader.mjs
+// Run with node --conditions=browser tests/engine/reader.mjs.
+// Reader tests inspect typed RX directly, independently of the generator.
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readPlan} from '../../frontend/reader/read.ts';
-import {generate} from '../../generator/engine/generate.mjs';
 
 const entry = join(import.meta.dirname, 'inline.rx');
-const plan = source => readPlan(entry, () => source);
-const result = plan(`
+const plan = source => readPlan(entry, path => {
+  if (path === entry) return source;
+  throw Object.assign(Error(path), {code: 'ENOENT'});
+});
+const app = body => plan(`export default component Root() {\n${body}\n}`);
+const definition = result => result.modules.get(entry).decls.find(d => d.isDefault);
+const button = (result, index = 0) => definition(result).view[index].attrs[0].e.stmts;
+const rejects = (read, expected) => assert.throws(read, error => {
+  assert.match(error.message, expected);
+  assert.doesNotMatch(error.message, /\bTS\d+\b|__clots_projection|rx-projection-mismatch|__clots_slot_/);
+  return true;
+});
+
+const sites = plan(`
   component Badge(props) { <span>{props.caption}</span> }
   export default component Root() {
     <div><Badge caption={1}/><Badge caption={"Second"}/></div>
   }
 `);
-const sites = result.modules.get(entry).decls[1].view[0].children;
-assert.deepEqual(sites.map(site => result.types.get(site).fields.caption.kind), ['number','string']);
-assert.doesNotThrow(() => generate(result));
-assert.throws(() => plan(`
+assert.deepEqual(definition(sites).view[0].children.map(site => sites.types.get(site).fields.caption.kind), ['number', 'string']);
+const optional = plan(`
+  type Props = { caption?: string; onPick?: () => void }
+  component Badge(props: Props) {
+    <button onClick={() => { if (props.onPick) props.onPick() }}>{props.caption ?? "empty"}</button>
+  }
+  export default component Root() {
+    <div><Badge/><Badge caption={"Second"}/></div>
+  }
+`);
+const [omitted, supplied] = definition(optional).view[0].children;
+assert.deepEqual(omitted.attrs, []);
+assert.deepEqual(optional.types.get(omitted).fields.caption, {kind: 'optional', item: {kind: 'string'}});
+assert.equal(optional.types.get(omitted).fields.onPick.item.kind, 'fn');
+assert.deepEqual(optional.types.get(supplied).fields.caption, {kind: 'string'});
+rejects(() => plan(`
+  component Badge(props: { caption: string }) { <span>{props.caption}</span> }
+  export default component Root() { <Badge/> }
+`), /RX type mismatch in view <Badge>.*caption/);
+rejects(() => plan(`
+  component Badge(props: { caption?: string }) { <span>{props.caption}</span> }
+  export default component Root() { <Badge caption={1}/> }
+`), /RX type mismatch in view (?:<Badge>|attribute caption).*number.*string/);
+rejects(() => plan(`
   component Again() { <Again/> }
   export default component Root() { <Again/> }
 `), /recursive-component: Again/);
-assert.throws(() => plan(`
-  export default component Root() { source count: number := "bad"; <span>{count}</span> }
-`), /TS\d+/);
-assert.throws(() => plan(`
-  export default component Root() { source data: any := 1; <span>{data}</span> }
-`), /unknown-type: data/);
-console.log('RX types: site bindings, recursion, mismatched and unknown sources checked');
+
+const guarded = app(`
+  source open := true
+  source current: { title: string } | null := null
+  source rows: { pin: boolean | null }[] := [{ pin: null }]
+  source missing: string | undefined := undefined
+  <button onClick={() => {
+    if (open) { open := old => !old }
+    if (current != null) {
+      let prior = current
+      current := null
+    }
+    if (rows[0].pin != null) rows[0].pin := null
+    if (missing != undefined) missing := undefined
+  }}>Edit</button>
+  <button onClick={() => { if (open) open := false }}>Close</button>
+`);
+const [flip, clear, indexed, reset] = button(guarded);
+const [remember, clearNow] = clear.t;
+assert.deepEqual(guarded.types.get(flip.t[0].target), {kind: 'boolean'});
+assert.deepEqual(guarded.types.get(button(guarded, 1)[0].t[0].target), {kind: 'boolean'});
+assert.equal(guarded.types.get(remember.e).kind, 'record', 'reads still narrow inside the guard');
+assert.deepEqual(guarded.types.get(clearNow.target), {kind: 'optional', item: {
+  kind: 'record', fields: {title: {kind: 'string'}},
+}});
+assert.deepEqual(guarded.types.get(indexed.t[0].target), {kind: 'optional', item: {kind: 'boolean'}});
+assert.deepEqual(guarded.types.get(reset.t[0].target), {kind: 'optional', item: {kind: 'string'}});
+rejects(() => app(`
+  source open := true
+  <button onClick={() => { if (open) open := 7 }}>X</button>
+`), /RX type mismatch in write to open.*boolean/);
+rejects(() => app(`
+  source current: { title: string } | null := null
+  <button onClick={() => { current.title := "untouched" }}>X</button>
+`), /RX type mismatch in write to current.*possibly 'null'/);
+rejects(() => app(`
+  source current: { title: string } | null := null
+  <button onClick={() => { if (current != null) current.title := false }}>X</button>
+`), /RX type mismatch in write to current.*string/);
+rejects(() => app(`
+  source rows: { pin: boolean }[] := [{ pin: true }]
+  <button onClick={() => { rows["notAnIndex"].pin := true }}>X</button>
+`), /RX type mismatch in write to rows/);
+rejects(() => app(`
+  source pair := { count: 1, done: true }
+  <button onClick={() => {
+    let key: "count" | "done" = pair.done ? "count" : "done"
+    pair[key] := false
+  }}>X</button>
+`), /RX type mismatch in write to pair/);
+
+const callback = app(`
+  source rows := [1, 2, 3]
+  source first := peek rows[0]
+  <button onClick={() => {
+    rows := old => {
+      return filter(old, x => { if (x == 2) return false; return true }).map(x => { let y = x + 1; return y }).toSorted((a, b) => { return b - a })
+    }
+  }}>Transform</button>
+  <span>{first}</span>
+`);
+const seed = definition(callback).decls[1].init;
+assert.equal(seed.k, 'peek');
+assert.deepEqual(callback.types.get(seed), {kind: 'number'});
+assert.deepEqual(callback.types.get(seed.e), {kind: 'number'});
+const sorting = button(callback)[0].e.stmts[0].e;
+const comparator = sorting.args[0], mapper = sorting.f.o.args[0], predicate = sorting.f.o.f.o.args[1];
+const num = {kind: 'number'};
+assert.deepEqual(callback.types.get(comparator), {kind: 'fn', params: [num, num], result: num});
+assert.deepEqual(callback.types.get(mapper.stmts[1].e), num);
+assert.equal(callback.types.get(predicate).result.kind, 'boolean');
+rejects(() => app(`
+  source rows := [1, 2, 3]
+  <button onClick={() => { rows := old => { return old.map(x => { return "wrong" }) } }}>X</button>
+`), /RX type mismatch in write to rows.*string\[\].*number\[\]/);
+rejects(() => app(`
+  source rows := [1, 2, 3]
+  <button onClick={() => { rows := old => old.toSorted((a,b) => { return "wrong" }) }}>X</button>
+`), /RX type mismatch in call to toSorted.*string.*number/);
+rejects(() => app(`
+  source rows := [1, 2, 3]
+  mapped = map(rows, x => { return x + 1 })
+  <span>{mapped.length}</span>
+`), /REACTIVE_WRITE_IN_OWNED_SCOPE.*statement-bodied closure/);
+
+rejects(() => app(`source count: number := "bad"\n<span>{count}</span>`), /RX type mismatch in source initializer count.*number/);
+rejects(() => app(`source count := 3\nsource copied: string := peek count\n<span>{copied}</span>`),
+  /RX type mismatch in source initializer copied.*number.*string/);
+rejects(() => app(`source data: any := 1\n<span>{data}</span>`), /unknown-type: data/);
+rejects(() => app(`source node: HTMLElement | null := null\n<span>title</span>`), /dom-handle: node/);
+rejects(() => app(`<span>{eval("1")}</span>`), /unsupported runtime-eval: eval/);
+rejects(() => app(`<div onDrag={() => {}}/>`), /unsupported browser-drag-payload: onDrag/);
+rejects(() => app(`source count := 0\nprev = pre count\n<span>{prev}</span>`), /unsupported previous-instant read \(pre\): count/);
+
 const styled = body => plan(`import { theme as colors } from "clots"
   export default component Root() { source n := 0; action bump() { n := n + 1 }
     <div style={{ ${body} }} />
   }`);
-assert.doesNotThrow(() => generate(styled('direction: "row", h: "fill", bg: colors.surface')));
-assert.throws(() => styled('colour: colors.surface'), /unknown-style-field: colour/);
-assert.throws(() => styled('color: colors.surfac'), /TS\d+.*surfac/);
-assert.throws(() => styled('gap: bump()'), /ACTION_CALLED_IN_OWNED_SCOPE.*bump/);
-assert.throws(() => plan(`export default component Root() { <div style={{ bg: theme.surface }} /> }`), /theme/);
+assert.doesNotThrow(() => styled('direction: "row", h: "fill", bg: colors.surface'));
+rejects(() => styled('colour: colors.surface'), /unknown-style-field: colour/);
+rejects(() => styled('color: colors.surfac'), /RX type mismatch in view attribute style.*surfac/);
+rejects(() => styled('gap: bump()'), /ACTION_CALLED_IN_OWNED_SCOPE.*bump/);
+rejects(() => app(`<div style={{ bg: theme.surface }} />`), /theme/);
+console.log('RX reader: scoped writes, optional props, callback types, and RX diagnostics checked');
+rejects(() => app("<wibble/>"), /unknown-element.*wibble/);
