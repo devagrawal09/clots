@@ -55,33 +55,45 @@ priv fn precedes(a: Vec<u64>, b: Vec<u64>) -> bool {
     }
     a.len() < b.len()
 }
-priv fn notification(h: Heap, observer: Observer) -> Vec<u64> {
+priv fn notification(h: Heap, observer: Observer, future: bool) -> Vec<u64> {
     let first: Vec<u64> = []
     for link in observer.links {
         let read = link.read
         let o = h.objects[read.at.owner]
         let i = read.at.index
-        let end = o.fields.len() - o.added
+        let draft = future || read.draft
+        let end = o.fields.len() - if draft { 0u64 } else { o.added }
+        let forecast = draft && i == 0 && o.forecast.active
         let different = if read.extent { end != read.version }
             else if read.absent { i < end }
-            else { i >= end || o.fields[i].version != read.version }
+            else if i >= end { true }
+            else if draft {
+                let value = if forecast { o.forecast.value } else { o.fields[i].next }
+                if o.signal { !unchanged(h, value, read.seen) } else { !same_store_value(h, value, read.seen) }
+            } else { o.fields[i].version != read.version }
         if !different && o.failure.ref_id == read.failure { continue }
         let rank: Vec<u64> = []
-        if o.observer.computed && !o.observer.rank.is_empty() {
+        if forecast && !o.forecast.observer.rank.is_empty() {
+            rank.push(o.forecast.observer.height + 1)
+            for n in o.forecast.observer.rank { rank.push(n) }
+        } else if o.observer.computed && !o.observer.rank.is_empty() {
             rank.push(o.observer.height + 1)
             for n in o.observer.rank { rank.push(n) }
         } else {
             rank.push(0)
             let index = if read.extent { read.version } else { i }
-            rank.push(if index < end { o.fields[index].notified } else { 0 })
+            if index < end {
+                let cell = o.fields[index]
+                rank.push(if draft && cell.staged != 0 { cell.staged } else { cell.notified })
+            } else { rank.push(0) }
         }
         rank.push(link.position)
         if first.is_empty() || precedes(rank, first) { first = move rank }
     }
     move first
 }
-priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64) -> Observer {
-    let next = Observer { height: height(h, reads, floor), rank: notification(h, old) }
+priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64, future: bool = false) -> Observer {
+    let next = Observer { height: height(h, reads, floor), rank: notification(h, old, future) }
     for read in reads {
         let position = 0u64
         for link in old.links {

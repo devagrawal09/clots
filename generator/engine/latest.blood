@@ -4,6 +4,7 @@ namespace clots_app
 // Speculation uses the draft of its actual inputs and never edits the
 // published memo or a published keyed projection.
 priv struct Forecast {
+    observer: Observer = Observer {}
     valid: bool = false
     active: bool = false
     value: Value = Value {}
@@ -75,7 +76,14 @@ priv fn latest_value(mut app: App, source: Value) -> (Value, Value) {
         app.heap.tracking = outside_tracking
         app.heap.failure = outside_failure
         app.heap.objects[i].memo = move callback
-        app.heap.objects[i].forecast = Forecast { valid: true, value, failure, reads: move reads }
+        // Publishes and previews have separate observations but share the
+        // original edge positions until their actual reads diverge.
+        let first = !app.heap.objects[i].forecast.valid
+        let old = if first { std.mem.replace(mut app.heap.objects[i].observer, Observer {}) }
+            else { std.mem.replace(mut app.heap.objects[i].forecast.observer, Observer {}) }
+        let observer = subscribe(mut app.heap, old, reads, old.height, true)
+        if first { app.heap.objects[i].observer = move old }
+        app.heap.objects[i].forecast = Forecast { valid: true, value, failure, reads: move reads, observer: move observer }
     }
     app.heap.objects[i].forecast.active = true
     let f = app.heap.objects[i].forecast
