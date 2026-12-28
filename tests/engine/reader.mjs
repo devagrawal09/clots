@@ -62,6 +62,16 @@ rejects(() => plan(`
 `), /component-valued prop: Icon/);
 rejects(() => app(`rest = {id: "here"}\n<div {...rest}/>`), /attribute spread: div/);
 rejects(() => app(`value = {a: 1, b: 2}\n{a, ...rest} = value\n<p>{rest.b}</p>`), /object rest destructuring/);
+const declared = (name, declaration, body) => readPlan(entry, path => {
+  if (path === entry) return `import { ${name} } from "./host"
+    export default component Root() { ${body} }`;
+  if (path === join(import.meta.dirname, 'host.d.rx')) return declaration;
+  throw Object.assign(Error(path), {code: 'ENOENT'});
+});
+rejects(() => declared('Badge', 'export component Badge(props: {}) fails()', '<Badge />'),
+  /JavaScript component import: Badge/);
+rejects(() => declared('derive', 'export pure fn derive(ref input: number): number',
+  'source input := 0\n value = derive(input)\n <p>{value}</p>'), /JavaScript reactive host import: derive/);
 
 const legacy = `export default component Root() {
   source count = 0

@@ -121,6 +121,9 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
         if (item?.kind === "comp" || (item?.kind === "fn" && item.shape === "comp")) {
           throw new Error(`${entry}:${d.line}: unsupported JavaScript component import: ${name}`);
         }
+        if (item?.kind === "fn" && item.instantiates) {
+          throw new Error(`${entry}:${d.line}: unsupported JavaScript reactive host import: ${name}`);
+        }
       }
     }
   }

@@ -5,7 +5,7 @@ pinned RX language and a TypeScript projection before generating Blood. A checke
 may still use an operation the native generator does not implement.
 
 - Components expand at their call sites. Recursive components are refused by name.
-- Component-valued props (`<props.icon />` or a destructured `<Icon />`), attribute spreads, and object-rest destructuring are refused by name.
+- Component-valued props (`<props.icon />` or a destructured `<Icon />`), attribute spreads, and object-rest destructuring are refused by name. `.d.rx` JavaScript components and reactive/instantiating host imports also have no native equivalent.
 - RX requires expression `catch` to follow `await`. Native code implements action `try`/`catch`, but not a fallback answer on a standing question (`answer = await load() catch (e) => fallback`).
 - The native window is tested on macOS. The hostless tests run a real retained UI loop, not a
   browser, and do not verify system fonts, window appearance or text input methods.
