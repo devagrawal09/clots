@@ -138,8 +138,8 @@ list. Screen readers then see only the rows that are built, so the policy has to
 ## Speed, later
 
 - Skip drawing work for unchanged parts of any scene, without assuming a row shape. The single
-  label check used to count 4 visits at both 100 and 10,000 rows. It now counts 1,618 and
-  160,018 in the Board fixture and 2,118 and 210,018 in Warehouse. The check on how many bytes
+  label check used to count 4 visits at both 100 and 10,000 rows. It now counts 1,010 and
+  100,010 in the Board fixture and 1,310 and 130,010 in Warehouse. The check on how many bytes
   are rewritten still applies.
 - Keep projected output and hit indexes by subtree, so scrolling a pane does not walk an
   unrelated unclipped list and still accounts for overlap, overflow and hover.
