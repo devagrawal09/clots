@@ -16,11 +16,14 @@ function template(r) {
       Pressable: 'kind: .Col { align: .Start }, role: .Some(.Button), action: .Press, box: ui.Box { w: .Fill, h: .Hug }',
       Col: `kind: .Col { align: .Start }, role: .Some(.${n.role ?? 'Group'}), box: ui.Box { w: .Fill, h: .Hug }`,
       Text: `kind: .Text, role: .Some(.${n.role ?? 'Label'}), box: ui.Box.fixed(180.0, 24.0)`,
-      Field: 'kind: .Button, action: .Field, box: ui.Box.fixed(180.0, 32.0)',
+      Check: 'kind: .Button, checkbox: true, box: ui.Box.fixed(20.0, 20.0)',
+      Field: 'kind: .Button, role: .Some(.TextField), action: .Field, box: ui.Box.fixed(180.0, 32.0)',
       Button: 'kind: .Button, role: .Some(.Button), action: .Press, box: ui.Box.fixed(180.0, 32.0)',
     }[n.kind];
+    const attrs = ['form','submit','multiline'].filter(k=>n[k]).map(k=>`, ${k}: true`).join('');
+    if (n.hint) lines.push(`let hint = name_span(mut t, ${quote(n.hint)})`);
     lines.push(`let name = name_span(mut t, "n${i + 1}")`,
-      `t.nodes.push(clots.Spec { name, parent_local: ${n.parent}, ${shape} })`);
+      `t.nodes.push(clots.Spec { name, parent_local: ${n.parent}, ${shape}${attrs}${n.hint ? ", label: hint" : ""} })`);
   }
   for (const p of r.ports) lines.push(`t.holes.push(clots.HoleSpec { node: ${p.node}, port: .${p.type}, before_local: ${p.before ?? 0} })`);
   return block([...lines, 'c.templates.push(move t)']);
@@ -104,7 +107,11 @@ function emitRegion(r, emit) {
       }
       const kind = r.nodes[p.node-1].kind, last = `${path}.last${p.local}`;
       const box = ['Col','Text','Pressable'].includes(kind) ? 'ui.Box { w: .Fill, h: .Hug }' : 'ui.Box.fixed(180.0, 32.0)';
-      const style = styleCode(p,emit,update,box);
+      const style = p.heights ? `wrapper_${p.local}` : styleCode(p,emit,update,box);
+      if (p.heights) update.push(`let ${style} = NativeStyle { box: ui.Box { w: .Fill, h: if ${p.heights.join(' || ')} { .Fill } else { .Hug } } }`);
+      if (kind === 'Pressable' || kind === 'Button') update.push(
+        `${style}.light = control_surface(${style}.light, ui.Theme.light().text)`,
+        `${style}.dark = control_surface(${style}.dark, ui.Theme.dark().text)`);
       if (p.typography) update.push(`${style} = typography(${style})`);
       update.push(`if fresh || !same_style(${style}, ${last}) ${block([
         `t.present(${hole}, clots.Presentation { box: ${style}.box, light: ${style}.light, dark: ${style}.dark, row: ${style}.row, scroll: ${style}.scroll })`,
@@ -127,7 +134,7 @@ function emitRegion(r, emit) {
 
       const last = `${path}.last${p.local}`;
       update.push(`let value = ${block(body)}`, p.type === 'Field'
-        ? `if fresh || value != ${last} { t.field(${hole}, app.revision, value); ${last} = move value }`
+        ? `if fresh || ${path}.ack${p.node} || value != ${last} { t.field(${hole}, ${path}.seen${p.node}, value); ${path}.ack${p.node} = false; ${last} = move value }`
         : `text(mut t, ${hole}, mut ${last}, move value, fresh)`);
     }
     if (p.type === 'Show') {
@@ -164,14 +171,18 @@ function emitRegion(r, emit) {
       `app.slots.retired.push(${path}.id.slot)`, `${path} = Region${id} {}`])}`].join('\n');
 }
 
-function handler({r, env, event, node}, index, emit) {
-  const lines = [`if n.local != ${node} { return false }`];
+function handler({r, env, event, node, eventKind, controlled}, index, emit) {
+  const lines = [`if n.local != ${node} || !(event.kind is .${eventKind}) { return false }`];
   for (let a = r; a.parent; a = a.parent) {
     lines.push('let .Some(h) = records.instances[owner.slot.to_u64() - 1].range else { return false }');
     if (a.list) lines.push('let .Some(at) = records.rank(h, owner) else { return false }', `let i${a.id} = at.rank`);
     lines.push('owner = h.instance');
   }
   lines.push(`if ${r.path}.id != n.instance { return false }`);
+  if (eventKind === 'Field' && controlled) {
+    lines.push(`if event.field_revision <= ${r.path}.seen${node} { return false }`,
+      `${r.path}.seen${node} = event.field_revision`, `${r.path}.ack${node} = true`);
+  }
   lines.push('begin_change(mut app.heap)');
   emit.invoke(event,env,lines);
   return `${index + 1} => ${block(lines)}`;
@@ -205,14 +216,8 @@ pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     true
 }
 pub fn App.route(mut app: App, records: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
-    if !(event.kind is .Activate) || event.revision != records.revision { return false }
-    let target = event.target
-    if target.action != 1 || target.id.slot == 0 || target.id.slot.to_u64() > records.nodes.len() { return false }
-    let n = records.nodes[target.id.slot.to_u64()-1]
-    if n.key.bits != target.key || n.binding.site != target.binding.site || n.binding.owner != target.binding.owner
-        || n.binding.instance != target.binding.instance || n.binding.occurrence != target.binding.occurrence { return false }
     let t = clots.Tape.new()
-    if !app.click(records, event.target.id, mut t) { return false }
+    if !app.dispatch(records, event, bytes, mut t) { return false }
     app.pending = move t
     true
 }
@@ -240,15 +245,17 @@ pub fn App.start(mut app: App, mut t: clots.Tape) {
     render(mut app, mut t)
 }
 pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut t: clots.Tape) -> bool {
-    if records.revision != app.revision || target.slot == 0 || target.slot.to_u64() > records.nodes.len() { return false }
-    let n = records.nodes[target.slot.to_u64() - 1]
-    if n.id != target || !(n.action is .Press) || (n.flags & ui.DISABLED) != 0 { return false }
-    let parent = n.parent
-    while parent.slot != 0 {
-        let ancestor = records.nodes[parent.slot.to_u64()-1]
-        if (ancestor.flags & ui.DISABLED) != 0 { return false }
-        parent = ancestor.parent
-    }
+    if target.slot == 0 || target.slot.to_u64() > records.nodes.len() { return false }
+    let n = records.nodes[target.slot.to_u64()-1]
+    let pick = clots.Pick { id: target, key: n.key.bits, action: 1, binding: n.binding }
+    app.dispatch(records, clots.Routed { revision: records.revision, kind: .Activate, target: pick }, [], mut t)
+}
+priv fn App.dispatch(mut app: App, records: clots.Records, event: clots.Routed, bytes: Vec<u8>, mut t: clots.Tape) -> bool {
+    if event.revision != app.revision || records.revision != app.revision { return false }
+    if event.value.at > bytes.len() || event.value.len > bytes.len() - event.value.at { return false }
+    let projection = clots.Projection { revision: records.revision }
+    if !projection.admits(records, event) { return false }
+    let n = records.nodes[event.target.id.slot.to_u64()-1]
     let owner = n.instance
     match n.binding.site ${block([...sites.map((s,i) => handler(s,i,emit)), '_ => return false'])}
     reconsider_1(mut app)

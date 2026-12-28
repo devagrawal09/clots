@@ -1,0 +1,20 @@
+export default component Names() {
+  source tail := "isit"
+  <main>
+    <button onClick={() => { tail := "iew" }}>plan<b>sV</b>{tail}</button>
+    <button><span>Left</span><span>Right</span></button>
+    <button class="row" style={{ direction: "row" }}><span>Left</span><span>Right</span></button>
+    <button><div>Alpha<div>Beta</div>Gamma</div><div>Delta</div></button>
+    <button>Left<span/>Right</button>
+    <button>Left<div/>Right</button>
+    <button><span class="inline-box" style={{ w: "hug" }}>Left</span><span>Right</span></button>
+    <button aria-label="  Override   label  "><div>Visual title</div><div>Visual preview</div></button>
+    <button aria-label="   "><span>Fallback</span></button>
+    <button>A<span aria-hidden="true">skip</span>B</button>
+    <label for="linked">Linked label</label><input id="linked" placeholder="Hint" />
+    <label for="override">Ignored label</label><textarea id="override" aria-label="Explicit field" />
+    <label>Wrapped checkbox<input type="checkbox" /></label>
+    <input placeholder="Placeholder fallback" />
+    <input type="checkbox" aria-label="Pin this" checked />
+  </main>
+}

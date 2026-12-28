@@ -79,7 +79,7 @@ light/dark theme, name unknown fields in errors. No CSS, JSON sheet or invented 
 <div style={{ scroll: true, h: "fill" }}> ... </div>
 ```
 
-**Planned for the reviewed controls merge.** Fields keep native revisions, selection, IME and undo until a controlled update. Checkbox change supplies
+Fields keep native revisions, selection, IME and undo until a controlled update. Checkbox change supplies
 checked. Submit button or single-line Enter dispatches submit unless canceled; textarea Enter inserts a line.
 
 ### Writing a native host
@@ -223,10 +223,11 @@ required by RX for its map to fresh records. After M5 restore the 100 vs 10,000 
 it is deliberately not a gate while the app walks from the root.
 
 The [mutation checks](../tests/engine/mutations.md) list the distinguishing frames and rejected
-events. On a build with the reviewed controls runtime, use `node --conditions=browser tests/engine/notes.mjs all > notes.json` and
+events. Use `node --conditions=browser tests/engine/notes.mjs all > notes.json` and
 `node --conditions=browser tests/engine/native.mjs examples/notes/app.rx notes.json`. The former
-replays the 18-, 50- and 54-step Solid traces. Until that merge the main generator refuses fields,
-checkboxes and submit, including entries that would use those controls only after loading.
+records the 18-, 50- and 54-step Solid traces. The latter replays the first against the native
+loop. Append `m3` for the editing trace or `m4` for the full saving and failure trace.
+`tests/engine/chromium-ax.mjs` separately checks the Solid control names against Chromium.
 
 ## Milestones
 

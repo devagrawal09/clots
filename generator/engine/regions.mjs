@@ -59,6 +59,7 @@ export function regions(plan) {
       r.ports.push({type, node, local, env, ...data});
       if (['Disabled','Selected','Checked'].includes(type)) r.fields.push(`last${local}: bool = false`);
       if (type === 'Presentation') r.fields.push(`last${local}: NativeStyle = NativeStyle {}`);
+      if (type === 'Field') r.fields.push(`seen${node}: u64 = 0`, `ack${node}: bool = false`);
       if (type === 'Text' || type === 'Field') r.fields.push(`last${local}: str = ""`);
     };
     // Keep adjacent text and expression runs on one native line. Plain inline
@@ -124,14 +125,16 @@ export function regions(plan) {
         need(element, `unknown-element ${v.tag}`);
         const button = element.kind === 'button', field = element.kind === 'field';
         const checkbox = field && v.attrs.some(a=>a.name === 'type' && a.e.v === 'checkbox');
-        need(!field, `unsupported control: ${checkbox ? 'checkbox' : v.tag}`);
-        need(!v.attrs.some(a => a.name === 'onSubmit'), 'unsupported control: onSubmit');
-        need(!button || !v.attrs.some(a => a.name === 'type' && a.e.v === 'submit'), 'unsupported control: submit');
+        const form = v.tag === 'form';
+        const submit = button && v.attrs.some(a=>a.name === 'type' && a.e.v === 'submit');
+        const multiline = v.tag === 'textarea';
+        const hint = v.attrs.find(a=>a.name === 'placeholder')?.e;
+        if (hint) need(hint.k === 'lit' && typeof hint.v === 'string','dynamic placeholder');
         const composite = button && v.children.some(x=>x.k === 'el');
-        const kind = v.tag === 'hr' ? 'Rule' : v.tag === 'br' ? 'Break' : composite ? 'Pressable' : button ? 'Button' : field ? 'Field' : 'Col';
+        const kind = v.tag === 'hr' ? 'Rule' : v.tag === 'br' ? 'Break' : composite ? 'Pressable' : button ? 'Button' : checkbox ? 'Check' : field ? 'Field' : 'Col';
         const style = v.attrs.find(a => a.name === 'style')?.e;
         const textual = ['inline','text'].includes(element.kind);
-        const node = r.nodes.push({parent,kind,style,styleEnv:env,role:textual ? 'Group' : element.role,
+        const node = r.nodes.push({parent,kind,style,styleEnv:env,form,checkbox,multiline,submit,hint:hint?.v,role:textual ? 'Group' : element.role,
           textRole:textual ? element.role : 'Label'});
         if (kind === 'Rule' && !style) port('Presentation',node,{rule:true});
         // A disabled fieldset gates its controls, not its first legend.
@@ -158,14 +161,17 @@ export function regions(plan) {
             walk(r,node,v.children.slice(first+1),env,stack,own);
           }
         } else if (!field) walk(r, node, v.children, env, stack, gates);
-        if (field && !checkbox) port('Field',node,{parts:[{e:v.attrs.find(a=>a.name === 'value')?.e ?? {k:'lit',v:''}}]});
+        const value = v.attrs.find(a=>a.name === 'value')?.e;
+        if (field && !checkbox && value) port('Field',node,{parts:[{e:value}]});
+        const eventName = form ? 'onSubmit' : checkbox ? 'onChange' : field ? 'onInput' : button ? 'onClick' : null;
+        const eventKind = form ? 'Submit' : checkbox ? 'Checked' : field ? 'Field' : 'Activate';
         for (const {name,e} of v.attrs) {
           if (name === 'style') port('Presentation',node,{e});
           else if (name === 'disabled') continue;
           else if (name === 'checked') port('Checked',node,{e});
           else if (name === 'aria-pressed') port('Selected',node,{e});
-          else if (button && name === 'onClick') port('Bind',node,{site:sites.push({r,env,event:e,node})});
-          else need(['class','type','for','id','role','placeholder','value','onInput','onChange','onSubmit'].includes(name)
+          else if (name === eventName) port('Bind',node,{site:sites.push({r,env,event:e,node,eventKind,controlled:!!value})});
+          else need(['class','type','for','id','role','placeholder','value'].includes(name)
             || name.startsWith('aria-') || name.startsWith('data-'), `attribute ${name}`);
         }
       }
@@ -175,5 +181,19 @@ export function regions(plan) {
   walk(root, 1, program.view, module(plan.entry), []);
   for (const r of templates) for (const p of r.ports) if (p.child)
     p.before = r.nodes.findIndex((n,i) => i >= p.after && n.parent === p.node) + 1;
+  // A lifetime wrapper is not an authored layout box. Pass through the
+  // fill requirement of its top-level children (including nested shows).
+  for (const r of templates.toReversed()) {
+    if (!r.parent || r.list) continue;
+    const heights = r.ports.filter(p => p.type === 'Presentation' && r.nodes[p.node-1].parent === 1)
+      .map(p => `${r.path}.last${p.local}.box.h is .Fill`);
+    for (const p of r.ports) if (p.type === 'Show' && p.node === 1 && p.child.wrapper)
+      heights.push(`${p.child.path}.last${p.child.wrapper}.box.h is .Fill`);
+    if (!heights.length) continue;
+    const local = r.ports.length + 1;
+    r.wrapper = local;
+    r.ports.push({type:'Presentation',node:1,local,heights});
+    r.fields.push(`last${local}: NativeStyle = NativeStyle {}`);
+  }
   return {templates,sites};
 }

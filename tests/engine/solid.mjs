@@ -262,7 +262,13 @@ export async function traceFrames(file, clicks, palette, dark) {
           rows.push([depth++, rowIds.get(node)]);
         }
         if (node.props && Object.hasOwn(node.props, probeStyle)) {
-          styles.push(structuredClone(node.props[probeStyle]));
+          const style = structuredClone(node.props[probeStyle] ?? {});
+          if (node.tag === 'button' && style.bg == null) {
+            style.bg = {r:0, g:0, b:0, a:0};
+            style.pressedBg ??= style.hoverBg ?? {...palette.text, a:.11};
+            style.hoverBg ??= {...palette.text, a:.06};
+          }
+          styles.push(style);
         } else if (node.tag === 'hr') styles.push({w:'fill',h:1,bg:palette.border});
         for (const child of node.children ?? []) walk(child, depth);
       }

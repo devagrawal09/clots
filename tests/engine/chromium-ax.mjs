@@ -1,0 +1,149 @@
+// CHROMIUM=/path/to/chrome-headless-shell node --conditions=browser \
+//   tests/engine/chromium-ax.mjs [notes-dir] [ax-fixture-dir] > ax.json
+import assert from 'node:assert/strict';
+import {copyFile, cp, mkdir, mkdtemp, rm, symlink} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {basename, join, resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {controlsOracle, notesOracles} from './notes.mjs';
+
+const notesDefault = resolve(import.meta.dirname, '../../examples/notes');
+const fixtureDefault = join(import.meta.dirname, 'ax-cases');
+const buttonSelector = 'main button';
+const inputSelector = 'main input, main textarea';
+const from = file => import(pathToFileURL(file).href);
+
+export async function chromiumControls(cdp) {
+  const {root} = await cdp.send('DOM.getDocument', {depth: 0});
+  const [buttons, inputs, {nodes}] = await Promise.all([
+    cdp.send('DOM.querySelectorAll', {nodeId: root.nodeId, selector: buttonSelector}),
+    cdp.send('DOM.querySelectorAll', {nodeId: root.nodeId, selector: inputSelector}),
+    cdp.send('Accessibility.getFullAXTree'),
+  ]);
+  const byDomNode = new Map(nodes.filter(n => !n.ignored && n.backendDOMNodeId !== undefined)
+    .map(n => [n.backendDOMNodeId, n]));
+  const readControls = ids => Promise.all(ids.map(async nodeId => {
+    const {node} = await cdp.send('DOM.describeNode', {nodeId});
+    const ax = byDomNode.get(node.backendNodeId);
+    assert.ok(ax, `${node.localName} missing from Chromium's AX tree`);
+    return {role: ax.role.value, accessibleName: ax.name?.value ?? ''};
+  }));
+  return {buttons: await readControls(buttons.nodeIds), inputs: await readControls(inputs.nodeIds)};
+}
+
+async function settle(page) {
+  await page.evaluate(async () => {
+    for (let i = 0; i < 2; i++) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      window.notesTest.flush();
+    }
+  });
+}
+
+async function act(page, event) {
+  const button = page.locator(buttonSelector);
+  const input = page.locator(inputSelector);
+  switch (event.kind) {
+    case 'mount': return;
+    case 'click': return button.nth(event.button).click();
+    case 'input': return input.nth(event.input).fill(event.value);
+    case 'change': return input.nth(event.input).setChecked(event.checked);
+    case 'key': return (event.target.kind === 'button' ? button : input)
+      .nth(event.target.index).press(event.key);
+    case 'reply': return page.evaluate(({request, ok}) => window.notesTest.host.reply(request, ok), event);
+    default: throw Error(`Unsupported AX replay event: ${event.kind}`);
+  }
+}
+
+function expected(frame) {
+  return {
+    buttons: frame.buttons.map(({accessibleName}) => ({role: 'button', accessibleName})),
+    inputs: frame.inputs.map(({type, accessibleName}) =>
+      ({role: type === 'checkbox' ? 'checkbox' : 'textbox', accessibleName})),
+  };
+}
+
+export async function compareBrowserAX(browser, url, suite, label) {
+  const page = await browser.newPage({viewport: {width: 900, height: 600}, colorScheme: 'light'});
+  page.setDefaultTimeout(4000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error));
+  try {
+    await page.goto(`${url}/?test`);
+    await page.waitForFunction(() => window.notesTest);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Accessibility.enable');
+    const frames = [];
+    for (const [index, event] of suite.events.entries()) {
+      try {
+        await act(page, event);
+        await settle(page);
+        const frame = await chromiumControls(cdp);
+        const {pending, error} = await page.evaluate(() =>
+          ({pending: window.notesTest.host.pending(), error: window.notesTest.error()}));
+        assert.equal(error, undefined);
+        assert.deepEqual(errors, []);
+        const want = suite.frames[index];
+        assert.deepEqual(pending, want.pending.map(r => [r.request, r.type, ...r.args]), 'pending host requests');
+        assert.deepEqual(frame, expected(want), 'Chromium AX vs Solid');
+        frames.push(frame);
+      } catch (cause) {
+        throw Error(`${label} ${suite.milestone} AX frame ${index}: ${JSON.stringify(event)}`, {cause});
+      }
+    }
+    return {label, milestone: suite.milestone, frames};
+  } finally {
+    await page.close();
+  }
+}
+
+// Exercise the exact Notes browser builder for the small fixture too. Stage
+// the fixture with that entry point; reuse the compiler and pinned packages.
+async function withFixture(notesDir, fixtureDir, use) {
+  const stage = await mkdtemp(join(tmpdir(), 'clots-ax-'));
+  let server;
+  try {
+    const app = join(stage, 'examples', 'fixture');
+    await mkdir(app, {recursive: true});
+    await cp(fixtureDir, app, {recursive: true, filter: file => basename(file) !== 'node_modules'});
+    await Promise.all([
+      symlink(resolve(notesDir, '../../frontend'), join(stage, 'frontend')),
+      symlink(join(notesDir, 'node_modules'), join(app, 'node_modules')),
+      copyFile(join(notesDir, 'web.mjs'), join(app, 'web.mjs')),
+    ]);
+    const {serveNotes} = await from(join(app, 'web.mjs'));
+    server = await serveNotes(join(stage, 'frontend/upstream/ref'));
+    return await use(server.url);
+  } finally {
+    server?.close();
+    await rm(stage, {recursive: true, force: true});
+  }
+}
+
+export async function compareAccessibility(notesDir = notesDefault, fixtureDir = fixtureDefault) {
+  notesDir = resolve(notesDir);
+  fixtureDir = resolve(fixtureDir);
+  const notes = await notesOracles(notesDir);
+  const fixture = await controlsOracle(fixtureDir);
+  const {chromium} = await from(join(notesDir, 'node_modules/playwright/index.mjs'));
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM});
+  let server;
+  try {
+    const {serveNotes} = await from(join(notesDir, 'web.mjs'));
+    server = await serveNotes();
+    const suites = [];
+    for (const suite of notes.suites) suites.push(await compareBrowserAX(browser, server.url, suite, 'Notes'));
+    suites.push(await withFixture(notesDir, fixtureDir, url =>
+      compareBrowserAX(browser, url, fixture.suites[0], 'AX cases')));
+    return {version: 1, chromium: browser.version(), solid: '2.0.6', suites};
+  } finally {
+    server?.close();
+    await browser.close();
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
+  const [notesDir, fixtureDir, ...extra] = process.argv.slice(2);
+  assert.ok(!extra.length, 'usage: chromium-ax.mjs [notes-dir] [ax-fixture-dir]');
+  console.log(JSON.stringify(await compareAccessibility(notesDir, fixtureDir), null, 2));
+}

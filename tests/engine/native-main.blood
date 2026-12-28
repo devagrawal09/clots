@@ -15,24 +15,61 @@ fn native_bit(mut line: std.bytes.Bytes, flag: bool) {
     line.push_byte(if flag { 49 } else { 48 })
 }
 
-// Both checks and text fields use Action.Field in the hostless M2 catalog.
-// Only a text field has a Field (value) port, even when its value is empty.
-fn native_is_text_field(r: clots.Records, catalog: clots.Catalog, n: clots.Node) -> bool {
-    let inst = r.instances[n.instance.slot.to_u64() - 1]
-    assert inst.id == n.instance
-    let t = catalog.templates[inst.template.to_u64() - 1]
-    for h in t.holes {
-        if h.node == n.local && h.port is .Field { return true }
+// Address controls from the preceding retained frame, then use the same
+// focus, activation, key and editor paths as a native host.
+fn native_control(mut app: App, mut w: clots.Loop, c: clots.Catalog, id: clots.Handle,
+    code: i32, value: Option<str>, mut t: clots.Tape) -> bool needs { ui.WindowHost } {
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let a = (key & 0xFFFFFFFFu64).to_u32().to_i32()
+    let b = (key >> 32).to_u32().to_i32()
+    let now = w.revision * 1_000_000_000
+    let events = clots.Events {}
+    if code == 0 {
+        let focus = ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_FOCUS, a, b, t_ns: now }
+        assert w.event(c, 0, focus, mut events) is .Ok
     }
-    false
+    assert w.input.focus == id
+    if value is .Some(text) {
+        assert w.editor.select(0, 0, w.editor.field.value.len)
+        if text.is_empty() {
+            let ev = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: ui.engine.HOST_KEY_BACKSPACE, b: 0, t_ns: now+1 }
+            assert w.event(c, 0, ev, mut events) is .Ok
+        } else {
+            let ev = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0, a: 0, b: 0, t_ns: now+1 }
+            assert w.editor.ime(0, .None, ev, text, w.revision, mut events)
+        }
+    } else {
+        let ev = if code == 0 {
+            ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_PRESS, a, b, t_ns: now+1 }
+        } else { ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: code, b: 0, t_ns: now+1 } }
+        assert w.event(c, 0, ev, mut events) is .Ok
+    }
+    for event in events.items {
+        if event.kind is .Focus | .Blur | .Scroll { continue }
+        if !app.route(w.r, event, events.bytes) { return false }
+        return app.emit(mut t)
+    }
+    code != 0
+}
+
+fn native_focus(mut line: std.bytes.Bytes, controls: Vec<clots.Handle>, focus: clots.Handle, kind: str) {
+    for i in 0..controls.len() {
+        if controls[i] == focus {
+            line.push_str("F ")
+            line.push_str(kind)
+            line.push_byte(32)
+            line.push_u64(i)
+            line.push_byte(10)
+        }
+    }
 }
 
 fn native_visit(r: clots.Records, catalog: clots.Catalog, id: clots.Handle,
-    mut buttons: Vec<clots.Handle>, mut line: std.bytes.Bytes) {
+    mut buttons: Vec<clots.Handle>, mut inputs: Vec<clots.Handle>, mut line: std.bytes.Bytes) {
     let n = r.nodes[id.slot.to_u64() - 1]
     assert n.id == id
     let disabled = (n.flags & ui.DISABLED) != 0
-    if n.action is .Press {
+    if n.action is .Press && !n.checkbox {
         buttons.push(id)
         line.push_str("B ")
         native_bit(mut line, disabled)
@@ -40,9 +77,10 @@ fn native_visit(r: clots.Records, catalog: clots.Catalog, id: clots.Handle,
         native_text(mut line, r, n.text)
         line.push_byte(10)
         return
-    } else if n.action is .Field {
+    } else if n.action is .Field || n.checkbox {
+        inputs.push(id)
         assert n.kind is .Button
-        if native_is_text_field(r, catalog, n) {
+        if !n.checkbox {
             line.push_str("I ")
             native_bit(mut line, disabled)
             line.push_byte(32)
@@ -61,7 +99,7 @@ fn native_visit(r: clots.Records, catalog: clots.Catalog, id: clots.Handle,
     }
     let child = n.first
     while child.slot != 0 {
-        native_visit(r, catalog, child, mut buttons, mut line)
+        native_visit(r, catalog, child, mut buttons, mut inputs, mut line)
         child = r.nodes[child.slot.to_u64() - 1].next
     }
 }
@@ -73,10 +111,11 @@ fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, ui.WindowHost } 
     let catalog = app_catalog()
     let limits = clots.Constraints { width: 900.0, height: 600.0, host: 0 }
     let buttons: Vec<clots.Handle> = []
+    let inputs: Vec<clots.Handle> = []
     for step in 0..native_steps() {
         std.sys.Stdio.write_out("frame $step\n")?
         t = clots.Tape.new()
-        assert native_step(step, mut delivery, mut app, engine.r, buttons, mut t)
+        assert native_step(step, mut delivery, mut app, mut engine, catalog, buttons, inputs, mut t)
         if t.sealed_revision() != 0 {
             assert t.sealed_revision() == engine.revision + 1
             assert engine.turn(catalog, t, limits, false) is .Ok
@@ -84,9 +123,12 @@ fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, ui.WindowHost } 
         assert engine.ready()
         delivery.launch(mut app)
         buttons.clear()
+        inputs.clear()
         let line = std.bytes.Bytes.new()
         let root = engine.r.instances[engine.r.root.slot.to_u64() - 1]
-        for id in root.roots { native_visit(engine.r, catalog, id, mut buttons, mut line) }
+        for id in root.roots { native_visit(engine.r, catalog, id, mut buttons, mut inputs, mut line) }
+        native_focus(mut line, buttons, engine.input.focus, "button")
+        native_focus(mut line, inputs, engine.input.focus, "input")
         for request in app.requests {
             line.push_str("R ")
             line.push_u64(request.id)
