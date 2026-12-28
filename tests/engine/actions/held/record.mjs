@@ -17,9 +17,10 @@ const {chromium} = require('playwright');
 const ref = resolve(here, '../../../../frontend/upstream/ref');
 
 export const scenarios = {
-  'signed': ['Hold', 'Plain', 'Record', [1]],
-  'same-write': ['One', 'Two', [1], [2]],
+  'copies': ['Book A', 'Book D', 'Book B', 'Book C', 'Swap', [3], [2], [4], [1]],
   'same-path': ['One', 'Two', [1], [2]],
+  'same-write': ['One', 'Two', [1], [2]],
+  'signed': ['Hold', 'Plain', 'Record', [1]],
   'equal': ['Check', 'Charge', [1], 'Verify', 'Fill', [2], 'Revert', 'Raise', [3]],
   'mixed-text': ['Flip', 'Flip'],
   'overlap-order': ['Tax first', 'Price first',

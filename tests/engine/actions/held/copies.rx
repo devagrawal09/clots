@@ -1,0 +1,19 @@
+import { settle } from "./api"
+component Shelf(props: { id: string }) {
+  source count := 0
+  action reserve() {
+    count := n => n + 1
+    try { await settle(1) } catch (error) { count := 0 }
+  }
+  <button onClick={() => { reserve() }}>Book {props.id}</button>
+  <p>{props.id}: {count} / {latest count}</p>
+}
+export default component Library() {
+  source aisles := ["C", "D"]
+  <main>
+    <button onClick={() => { aisles := ["D", "C"] }}>Swap</button>
+    <Shelf id="A" />
+    <Shelf id="B" />
+    {for aisle in aisles { <Shelf id={aisle} /> }}
+  </main>
+}

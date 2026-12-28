@@ -148,6 +148,10 @@ export function assertEffects({suites}) {
     'disposing an ancestor unwinds registrations, not the moved screen order');
   assert.deepEqual(appended(named('unwind:clear')), ['O123', '', '-2-1-3', 'o'],
     'clearing a retained list instead unwinds the creator’s removal stack');
+  const copies = named('copies');
+  assert.deepEqual(copies.map(f => f.focus), [null, input(2), input(2), button(2), input(4), button(3), input(4)]);
+  assert.deepEqual(copies[3].inputs.map(el => el.value), ['A2','A1','B2','local','C2','C1','D2','D1']);
+  assert.equal(copies[5].outputs.journal, 'D2D1C2C1B2B1A2A1');
   assert.deepEqual(appended(named('reveal')), ['ML', 'ML234', 'ML', 'ML123'],
     'earlier source and length effects run before owners born from the filtered list');
   assert.deepEqual(appended(named('twins')), ['AC', 'acBD', 'bdAC'],
