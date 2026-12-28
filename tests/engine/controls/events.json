@@ -12,6 +12,7 @@
   {"kind":"input","input":2,"value":"one\n\n two\nthird"},
   {"kind":"key","target":{"kind":"input","index":2},"key":"Tab"},
   {"kind":"reply","request":1,"ok":true},
+  {"kind":"input","input":2,"value":"one\n\n two\nthird\n"},
   {"kind":"key","target":{"kind":"input","index":2},"key":"Tab"},
   {"kind":"input","input":4,"value":"Oak stays later"},
   {"kind":"input","input":8,"value":"O"},
