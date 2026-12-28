@@ -188,6 +188,7 @@ export function emitter(plan) {
           return emit('Value {}');
         }
         const callee = binding(e.f, env);
+        need(!callee?.host, `synchronous imported host call: ${callee?.host}; use await`);
         // The reader checks optional calls at their definition, including
         // guards. There is no callback body to expand at an omitted site.
         if (callee?.omitted) return emit('Value {}');

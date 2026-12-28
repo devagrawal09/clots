@@ -1,0 +1,1 @@
+export fn emit(message: string): string

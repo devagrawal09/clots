@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {chromium} from '../../../examples/notes/node_modules/playwright/index.mjs';
 import {withFixture} from '../effects/chromium.mjs';
 import {inputTypes, probes} from './cases.mjs';
@@ -33,4 +34,15 @@ try {
     console.log(name,await main.innerHTML());
     await page.close();
   },source);
+  const sync = file => readFileSync(new URL(`./sync-host/${file}`,import.meta.url),'utf8');
+  await withFixture('sync-host', async url => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(url + '/?test');
+      await page.waitForFunction(()=>window.notesTest);
+      await page.getByRole('button',{name:'Announce'}).click();
+      await page.waitForFunction(()=>document.querySelector('main p').textContent === 'Sent: Hall opens');
+      console.log('sync-host',await page.locator('main p').textContent());
+    } finally { await page.close(); }
+  },sync('app.rx'),{api:sync('api.d.rx'),host:sync('host.mjs')});
 } finally { await browser.close(); }

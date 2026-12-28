@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readPlan} from '../../../frontend/reader/read.ts';
+import {generate} from '../../../scripts/blood.mjs';
 import {view, inputTypes, probes, styles} from './cases.mjs';
 const plan = source => readPlan(join(import.meta.dirname,'app.rx'),()=>source);
 const checks = [
@@ -17,4 +18,6 @@ for (const [source,pattern] of checks) {
   } catch (error) { failures.push(`${source}: ${error.message}`); }
 }
 assert.deepEqual(failures,[]);
-console.log(`${checks.length} admission cases passed`);
+await assert.rejects(() => generate(join(import.meta.dirname,'sync-host','app.rx')),
+  /synchronous imported host call: emit; use await/);
+console.log(`${checks.length + 1} admission cases passed`);
