@@ -132,7 +132,7 @@ struct ProjectOwner { key: u64, role: u32 }
 pub struct Pick { id: Handle, key: u64, action: u32, binding: Binding }
 
 @derive(Copy)
-pub enum EventKind { Activate, Field, Scroll, Focus, Blur }
+pub enum EventKind { Activate, Field, Scroll, Focus, Blur, Checked, Submit }
 
 pub struct Routed {
     revision: u64
@@ -142,6 +142,8 @@ pub struct Routed {
     field_revision: u64 = 0
     offset: f32 = 0.0
     offset_units: i64 = -1
+    /// Proposed next value for Checked. The Records value changes only on a tape.
+    checked: bool = false
 }
 
 pub struct Events { items: Vec<Routed> = [], bytes: Vec<u8> = [] }
@@ -278,8 +280,16 @@ fn project_control(n: Node) -> bool {
     !project_scroll(n) && (n.kind is .Button || n.action is .Press | .Field)
 }
 
+// Keep the stock Action numbers available to callers of Pick.
+const CHECKBOX_ACTION: u32 = 5
+const SUBMIT_ACTION: u32 = 6
+const FORM_ACTION: u32 = 7
+
 fn project_action(n: Node) -> u32 {
-    if project_scroll(n) { 3 }
+    if n.checkbox { CHECKBOX_ACTION }
+    else if n.submit { SUBMIT_ACTION }
+    else if n.form { FORM_ACTION }
+    else if project_scroll(n) { 3 }
     else if n.action is .Field || (n.action is .Scope && n.kind is .Button) { 2 }
     else { 1 }
 }
@@ -292,7 +302,7 @@ fn project_pick_live(r: Records, target: Pick) -> bool {
     if !project_live(r, target.id) { return false }
     let n = r.nodes[target.id.slot.to_u64()-1]
     if n.key.bits != target.key || project_action(n) != target.action
-        || !(project_scroll(n) || project_control(n)) || !project_bound(r, n.binding, target.binding) { return false }
+        || !(n.form || project_scroll(n) || project_control(n)) || !project_bound(r, n.binding, target.binding) { return false }
     if n.instance.slot != 0 && !project_instance(r, n.instance) { return false }
     let cur = target.id
     while project_live(r, cur) {
@@ -312,7 +322,10 @@ pub fn Projection.admits(p: Projection, r: Records, event: Routed) -> bool {
         .Activate => t.action == 1 && t.binding.site != 0
         .Field => t.action == 2 && t.binding.site != 0
         .Scroll => t.action == 3
-        .Focus | .Blur => t.action == 1 || t.action == 2
+        .Focus | .Blur => t.action == 1 || t.action == 2 || t.action == CHECKBOX_ACTION || t.action == SUBMIT_ACTION
+        .Checked => t.action == CHECKBOX_ACTION && t.binding.site != 0
+            && event.checked == ((r.nodes[t.id.slot.to_u64()-1].flags & ui.CHECKED) == 0)
+        .Submit => t.action == FORM_ACTION && t.binding.site != 0
     }
 }
 
@@ -423,8 +436,10 @@ fn project_frame(p: Projection, n: Node, st: ui.Style, base: ProjectContext,
     let z = if enters || (base.tier == 0 && n.z != 0) { n.z } else { base.z }
     let container = !(n.kind is .Text | .Button | .Spacer | .Icon | .Surface { slot: _ })
     let blocks = own_tier >= 2 && container && (n.blocks_input || (st.overlay && st.blocks_input))
-    let alpha = base.alpha * st.opacity_window.apply(project_opacity(st, state, focus))
     let disabled = base.disabled || (n.flags & ui.DISABLED) != 0
+    // Like a stock disabled kit button: dim the whole subtree exactly once.
+    let dim = if disabled && !base.disabled { 0.45 } else { 1.0 }
+    let alpha = base.alpha * st.opacity_window.apply(project_opacity(st, state, focus)) * dim
     let child = ProjectContext {
         target, transform: Transform { dx: at.x - target.x, dy: at.y - target.y },
         clip: base.clip, clip_id: base.clip_id, scroll: base.scroll, tier, z, alpha, disabled

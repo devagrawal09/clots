@@ -34,6 +34,18 @@ number of the hole:
 An instance is a slot number and a generation. When a slot is used again its generation goes up, so
 an old event cannot reach a new row.
 
+For a checkbox, set `Spec.checkbox` on a `.Button` and bind it with `Port.Bind`.
+Set its initial `ui.CHECKED` flag or update it through `Tape.state` and `Port.Checked`.
+Activating it reports `.Checked` with the proposed `event.checked`; it does not change the
+displayed state until a tape accepts that value. Its accessibility role is `Switch`, like
+`ui.kit.checkbox`.
+
+Set `Spec.form` on a container and bind its submit handler with `Port.Bind`. A `.Button` with
+`Spec.submit`, or Enter from an editable single-line field, reports one `.Submit` to the nearest
+form's binding. An unbound inner form does not submit an outer form.
+`Tape.state` with `Port.Disabled` (or the initial `ui.DISABLED` flag) dims the element and its
+descendants and removes them from focus and input routing while preserving their accessibility nodes.
+
 `Loop.turn` returns one of three results:
 
 - **`Ok`**: the frame is published.

@@ -145,7 +145,8 @@ fn Paint.backdrop(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection
                     up
                 }
             }
-            let fill = paint_fill(output_style(r, c, i), paint_state(pose), kind is .Button, pal, a.window_chrome)
+            let fill = paint_fill(output_style(r, c, i), paint_state(pose), kind is .Button && !r.nodes[i].checkbox,
+                pal, a.window_chrome)
             if fill.a * pose.alpha >= 0.5 { return .Some(luminance(fill)) }
         }
         h = r.nodes[i].parent
@@ -255,13 +256,15 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
     let layer = pose.overlay
     let kind = r.nodes[i].kind
     let button = kind is .Button
+    let checkbox = r.nodes[i].checkbox
     let field = r.nodes[i].action is .Field
     let active = field && e.id == pose.id
     let clip = inherited.rect
     let radii = inherited.radii
     let body = !(kind is .Text | .Spacer | .Icon | .Surface { slot: _ })
     if body && box.w > 0.0 && box.h > 0.0 {
-        let fill = paint_fill(st, state, button, pal, a.window_chrome)
+        let ring = ring && !checkbox
+        let fill = paint_fill(st, state, button && !checkbox, pal, a.window_chrome)
         let width = ui.nonneg_f32(st.border_w)
         let border = paint_color(state, st.border, st.hover_border, st.pressed_border,
             if width > 0.0 { pal.border } else { ui.Color.clear() })
@@ -300,6 +303,38 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
             if painted {
                 a.surface(SurfaceRecipe { local, fill, stroke: border, width, corners,
                     blur: st.shadow_blur, dy: st.shadow_dy, shadow: st.shadow_alpha }, at, mut fb)
+            }
+        }
+    }
+    if checkbox {
+        let side = std.num.min<f32>(16.0, std.num.min<f32>(box.w, box.h))
+        let indicator = ui.Rect.new(box.x, box.y + (box.h - side) * 0.5, side, side)
+        let reach = if ring { indicator.inset(-3.5) } else { indicator }
+        if side > 0.0 && paint_touches(reach, clip, 1.5) {
+            let checked = (r.nodes[i].flags & ui.CHECKED) != 0
+            if reach.y < a.ink_bottom { a.vertical = false }
+            let b = if pose.alpha > 0.0 { band.place(reach, clip, false) } else { band.number }
+            let flags = ui.engine.quad_flags_for_band(b, layer)
+            let local = ui.Rect.new(0.0, 0.0, side, side)
+            let at = Placement { x: indicator.x, y: indicator.y, clip, slot: a.slot(clip, radii, false),
+                flags, alpha: pose.alpha }
+            if ring {
+                a.surface(SurfaceRecipe { local: local.inset(-3.5), fill: ui.Color.clear(),
+                    stroke: ui.Color { a: 0.8, ..pal.text }, width: 1.5,
+                    corners: ui.CornerRadii.new(7.5, 7.5, 7.5, 7.5) }, at, mut fb)
+            }
+            a.surface(SurfaceRecipe { local, fill: if checked { pal.accent } else { pal.bg },
+                stroke: if checked { ui.Color.clear() } else { pal.subtle.with_alpha(0.8) },
+                width: if checked { 0.0 } else { 1.5 }, corners: ui.CornerRadii.new(4.0, 4.0, 4.0, 4.0) }, at, mut fb)
+            if checked {
+                fb.glyph_layers |= if layer { 2u8 } else { 1u8 }
+                a.ink_bottom = std.num.max<f32>(a.ink_bottom, indicator.bottom())
+                let b = if pose.alpha > 0.0 { band.place(indicator, clip, true) } else { band.number }
+                let slot = a.slot(clip, radii, b != 0)
+                a.glyph(GlyphRecipe { local, size: side * (11.0 / 16.0), face: ui.FACE_MEDIUM,
+                    align: 1u8 | ui.engine.RUN_ON_DARK | (if layer { 128u8 } else { 0u8 }),
+                    ink: ui.Color.from_rgb(0xffffffu32, 1.0), slide: 0.0 },
+                    Placement { slot, flags: b, ..at }, std.bytes.of_str("✓"), mut fb)
             }
         }
     }
