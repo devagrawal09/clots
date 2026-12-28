@@ -1,4 +1,5 @@
 // Replay the browser's actual event stream against the retained native loop.
+import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {generate} from '../../../scripts/blood.mjs';
@@ -13,6 +14,22 @@ for (const {name,events,frames} of trace.suites) {
   const expected = frames.map(frame => ({...frame, pending: [], nativeLeaves: [
     ...frame.buttons.map(b=>b.text), ...Object.values(frame.outputs), ...frame.rows.map(row=>`Row ${row.id}`),
   ].filter(s=>s.trim())}));
-  compareNative(await generate(entry), {events,frames:expected}, entry);
+  const actual = compareNative(await generate(entry), {events,frames:expected}, entry);
+  const nodes = new Map(), live = new Set();
+  for (const [i,{inputs,buttons,focus}] of frames.entries()) {
+    for (const [j,input] of inputs.entries()) {
+      const id = actual[i].nodes[buttons.length+j];
+      if (!nodes.has(input.node)) {
+        assert.ok(!live.has(id), `reused disposed input at frame ${i}`);
+        nodes.set(input.node,id); live.add(id);
+      }
+      assert.equal(id,nodes.get(input.node),`input identity at frame ${i}`);
+      if (focus?.kind==='input' && focus.index===j) {
+        const bytes = pos=>Buffer.byteLength(input.value.slice(0,pos));
+        assert.deepEqual(actual[i].selection,[bytes(input.selection.start),bytes(input.selection.end)],
+          `focused input selection at frame ${i}`);
+      }
+    }
+  }
   console.log(`${name}: ${frames.length} settled native frames match Chromium ${trace.chromium}`);
 }

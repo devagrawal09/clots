@@ -1,0 +1,75 @@
+namespace clots_app
+
+// Resolve names over this frame's entire live tree. A label can precede,
+// follow or wrap its control and either can live in a moving row.
+priv struct NameSite {
+    port: clots.Hole
+    control: Option<clots.Hole> = .None
+    key: str = ""
+    explicit: str = ""
+    hint: str = ""
+    content: str = ""
+    wrapped: u64 = 0
+    target: Option<clots.Hole> = .None
+    name: str = ""
+}
+priv struct Names { sites: Vec<NameSite> = [], stack: Vec<u64> = [], hidden: u64 = 0 }
+priv fn name_space(value: str, trim: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    let gap = false
+    for b in std.bytes.of_str(value) {
+        if b == 32 || b == 9 || b == 10 || b == 12 || b == 13 { gap = true; continue }
+        if gap && (!trim || out.len() != 0) { out.push_byte(32) }
+        gap = false
+        out.push_byte(b)
+    }
+    if gap && !trim { out.push_byte(32) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+priv fn name_text(mut names: Names, text: str) {
+    if names.hidden != 0 { return }
+    for index in names.stack { names.sites[index].content.push(text) }
+}
+priv fn name_open(mut names: Names, move site: NameSite) {
+    if site.control is .Some(_) {
+        for index in names.stack {
+            if names.sites[index].control is .None { site.wrapped = index+1 }
+        }
+    }
+    names.stack.push(names.sites.len())
+    names.sites.push(move site)
+}
+priv fn resolve_names(mut t: clots.Tape, mut names: Names, prior: Names) {
+    for i in 0..names.sites.len() {
+        if names.sites[i].control is .Some(_) { continue }
+        let linked = !names.sites[i].key.is_empty()
+        for j in 0..names.sites.len() {
+            let .Some(control) = names.sites[j].control else { continue }
+            if linked && names.sites[i].key != names.sites[j].key { continue }
+            if !linked && names.sites[j].wrapped != i+1 { continue }
+            names.sites[i].target = .Some(control)
+            let caption = names.sites[i].content.clone()
+            names.sites[j].name.push(" ")
+            names.sites[j].name.push(caption)
+            break
+        }
+    }
+    for i in 0..names.sites.len() {
+        let port = names.sites[i].port
+        let old = for j in 0..prior.sites.len() { if prior.sites[j].port == port { break j } } else { prior.sites.len() }
+        if names.sites[i].control is .None {
+            let target = names.sites[i].target
+            if old == prior.sites.len() || prior.sites[old].target != target { t.label_for(port, target) }
+        } else {
+            let name = name_space(names.sites[i].name, true)
+            if !name_space(names.sites[i].explicit, true).is_empty() { name = name_space(names.sites[i].explicit, false) }
+            if name.is_empty() { name = name_space(names.sites[i].content, true) }
+            if name.is_empty() { name = name_space(names.sites[i].hint, false) }
+            if old == prior.sites.len() || prior.sites[old].name != name { t.access_name(port, .Some(name.clone())) }
+            names.sites[i].name = move name
+        }
+    }
+}
+priv fn name_attr(h: Heap, value: Value) -> str {
+    if value.tag is .Missing | .Null { "" } else { display(h, value) }
+}

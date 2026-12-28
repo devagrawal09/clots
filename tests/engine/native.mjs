@@ -75,13 +75,19 @@ function addLeaf(frame, text) {
 export function nativeFrames(stdout) {
   const blocks = stdout.split('\n\n');
   assert.equal(blocks.pop(), '', 'missing native frame terminator');
+  const identities = new Map();
   return blocks.map((block, i) => {
     const [head, ...rows] = block.split('\n');
     assert.equal(head, `frame ${i}`, 'unexpected native frame header');
-    const frame = {focus:null, leaves: [], buttons: [], inputs: [], pending: []};
+    const frame = {names:[], nodes:[], focus:null, leaves: [], buttons: [], inputs: [], pending: []};
     for (const row of rows) {
       let m;
       if ((m = /^F (button|input) (\d+)$/u.exec(row))) frame.focus = {kind:m[1], index:Number(m[2])};
+      else if ((m = /^A (\d+:\d+) (.*)$/u.exec(row))) {
+        if (!identities.has(m[1])) identities.set(m[1],identities.size + 1);
+        frame.nodes.push(identities.get(m[1]));
+        frame.names.push(m[2] === '-' ? null : unhex(m[2]));
+      } else if ((m = /^S (\d+) (\d+)$/u.exec(row))) frame.selection = [+m[1],+m[2]].sort((a,b)=>a-b);
       else if ((m = /^T (.*)$/u.exec(row))) addLeaf(frame, unhex(m[1]));
       else if ((m = /^B ([01]) (.*)$/u.exec(row))) {
         const text = unhex(m[2]);
@@ -145,6 +151,10 @@ export function compareNative({code,hosts}, suite, entry) {
     assert.ok(actual.length <= expected.length, `${label}: too many native frames`);
     for (const [i, frame] of actual.entries()) {
       const context = `${label} frame ${i} (recorded step ${frames[i].recordedStep ?? '?'}, ${events[i].kind})`;
+      const controls = frames[i].buttons.concat(frames[i].inputs);
+      if (controls.some(c=>c.accessibleName != null)) {
+        assert.deepEqual(frame.names, controls.map(c=>c.accessibleName), `${context}: AX names`);
+      }
       for (const channel of ['leaves', 'buttons', 'inputs', 'pending', ...(expected[i].focus === undefined ? [] : ['focus'])]) {
         assert.deepEqual(frame[channel], expected[i][channel], `${context}: ${channel}`);
       }

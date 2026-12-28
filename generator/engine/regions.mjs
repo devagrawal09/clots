@@ -9,7 +9,7 @@ export function regions(plan) {
     const base = parent ? `${parent.path}.child${id}` : 'app.root';
     const path = list ? `${base}[i${id}]` : base;
     const indices = [...(parent?.indices ?? []), ...(list ? [`i${id}`] : [])];
-    const r = {id, path, indices, parent, list, base, nodes: [], ports: [], fields: [], cells: [], effects: []};
+    const r = {id, path, indices, parent, list, base, nodes: [], ports: [], fields: [], cells: [], effects: [], access: []};
     templates.push(r);
     if (parent) parent.fields.push(`child${id}: ${list ? `Vec<Region${id}> = []` : `Region${id} = Region${id} {}`}`);
     if (list) r.fields.push('item: Value = Value {}');
@@ -58,6 +58,8 @@ export function regions(plan) {
     const port = (type, node, data) => {
       const local = r.ports.length + 1;
       r.ports.push({type, node, local, env, ...data});
+      if (data.child) r.access.push({child:data.child});
+      if (type === 'Text' && r.nodes[node-1].kind !== 'Pressable') r.access.push({text:local});
       if (['Disabled','Selected','Checked'].includes(type)) r.fields.push(`last${local}: bool = false`);
       if (type === 'Presentation') r.fields.push(`last${local}: NativeStyle = NativeStyle {}`);
       if (type === 'Field') r.fields.push(`seen${node}: u64 = 0`, `ack${node}: bool = false`);
@@ -137,6 +139,12 @@ export function regions(plan) {
         const textual = ['inline','text'].includes(element.kind);
         const node = r.nodes.push({parent,kind,style,styleEnv:env,form,checkbox,multiline,submit,hint:hint?.v,role:textual ? 'Group' : element.role,
           textRole:textual ? element.role : 'Label'});
+        const attrs = Object.fromEntries(v.attrs.map(a=>[a.name,a.e]));
+        const hidden = attrs['aria-hidden'];
+        const block = element.kind !== 'inline' || !!style || !!r.nodes[parent-1].style;
+        const site = button || field || v.tag === 'label';
+        if (site) port(v.tag === 'label' ? 'LabelFor' : 'AccessName',node,{});
+        r.access.push({node,attrs,env,hidden,block,site,open:true});
         if (kind === 'Rule' && !style) port('Presentation',node,{rule:true});
         // A disabled fieldset gates its controls, not its first legend.
         // Keep the declaring scope even when a component supplies children.
@@ -181,6 +189,7 @@ export function regions(plan) {
             || name.startsWith('aria-') || name.startsWith('data-'), `attribute ${name}`);
         }
         if ((button || field) && !v.attrs.some(a=>a.name === eventName)) port('Bind',node,{ref});
+        r.access.push({node,hidden,block,site,open:false});
       }
     }
   }

@@ -104,6 +104,19 @@ fn native_visit(r: clots.Records, catalog: clots.Catalog, id: clots.Handle,
     }
 }
 
+fn native_ax(mut line: std.bytes.Bytes, r: clots.Records, ax: clots.AxPacket, id: clots.Handle) {
+    let key = r.nodes[id.slot.to_u64()-1].key.bits
+    line.push_str("A ${id.slot}:${id.generation} ")
+    for n in ax.nodes {
+        if n.id != key { continue }
+        let at = n.label_at.to_u64()
+        native_hex(mut line, ax.bytes.view_of()[at..at+n.label_len.to_u64()])
+        line.push_byte(10)
+        return
+    }
+    line.push_str("-\n")
+}
+
 fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     let app = App {}
     let engine = clots.Loop.new()
@@ -144,6 +157,14 @@ fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, ui.WindowHost } 
         for id in root.roots { native_visit(engine.r, catalog, id, mut buttons, mut inputs, mut line) }
         native_focus(mut line, buttons, engine.input.focus, "button")
         native_focus(mut line, inputs, engine.input.focus, "input")
+        let ax = clots.AxPacket {}
+        engine.ax.pack_full(mut ax)
+        for id in buttons { native_ax(mut line, engine.r, ax, id) }
+        for id in inputs { native_ax(mut line, engine.r, ax, id) }
+        if engine.editor.active {
+            let s = engine.editor.field.selection
+            line.push_str("S ${s.anchor} ${s.caret}\n")
+        }
         for request in app.requests {
             line.push_str("R ")
             line.push_u64(request.id)
