@@ -9,6 +9,7 @@
 | `examples/window/` | The small window program that `build-app.mjs` puts around a generated app |
 | `examples/tracker/` | An issue tracker, twice: generated from RX, and written by hand with Blood's own toolkit in `stock/` |
 | `tests/lists/` | Four small lists, checked against hand-written versions |
+| `tests/ui/` | Small checks that call the UI library directly |
 | `scripts/` | Setup, build, and the tracker check |
 
 ## Checks
@@ -20,6 +21,7 @@ argument is a new directory for the build. No window opens and nothing is timed.
 node --conditions=browser scripts/check-tracker.mjs build/tracker
 node --conditions=browser tests/lists/check.mjs build/lists
 node --conditions=browser tests/window/check.mjs build/window
+node tests/ui/check.mjs build/ui
 ```
 
 The tracker check runs the same steps through the generated tracker and the hand-written one, and
@@ -31,10 +33,15 @@ Before that it runs `examples/tracker/pending.blood`, which presses buttons and 
 is pending, and checks what is on screen after each action. The expected text is written in the
 check. There is no hand-written version to compare with.
 
-The list check does the same for four small lists. It also counts the work done for one change in a
-list of 100 rows and of 10,000 rows, and fails if the counts grow with the list.
+The list check does the same for four small lists. It compares layout, projection, and drawing work
+for changes in lists of 100 and 10,000 rows. It also checks exactly which accessibility records each
+update sends.
 
-Both also run once with a deliberate mistake, to show that they would notice one.
+The library check makes random edits and input on one kept screen. After every turn it compares the
+drawing, hit tests and accessibility tree with a screen built from nothing in the same state, and
+checks that the updates sent to the host add up to the same tree.
+
+The tracker and list checks also run once with a deliberate mistake, to show that they would notice one.
 
 The window check compares wheel offsets with stock UI for independent and nested scroll areas.
 It then uses the ready-made window offscreen to check resize, focus, text edits, themes, and PNG

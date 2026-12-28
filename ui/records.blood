@@ -1011,6 +1011,7 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
     changes.revision = revision
     changes.full = false
     changes.theme_changed = false
+    changes.ax_content_only = true
     changes.dirty.clear()
     changes.retired.clear()
     changes.removed_keys.clear()
@@ -1020,6 +1021,11 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
     while call_at < tape.calls.len() {
         let c = tape.calls[call_at]
         call_at += 1
+        // Only opt in known edits to one record's payload. All other
+        // commands need the full accessibility comparison.
+        if !(c is .Begin { .. } | .Commit | .Text { .. } | .Field { .. }) {
+            changes.ax_content_only = false
+        }
         if !pending.children.is_empty()
             && (c is .Remove { .. } || c is .MoveBefore { .. } || c is .Show { .. }
                 || c is .Theme { .. } || c is .Commit) {
