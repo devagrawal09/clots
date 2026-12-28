@@ -151,6 +151,7 @@ export function compareNative({code,hosts}, suite, entry) {
     assert.ok(actual.length <= expected.length, `${label}: too many native frames`);
     for (const [i, frame] of actual.entries()) {
       const context = `${label} frame ${i} (recorded step ${frames[i].recordedStep ?? '?'}, ${events[i].kind})`;
+      if (frames[i].nodes) assert.deepEqual(frame.nodes,frames[i].nodes,`${context}: retained control identity`);
       const controls = frames[i].buttons.concat(frames[i].inputs);
       if (controls.some(c=>c.accessibleName != null)) {
         assert.deepEqual(frame.names, controls.map(c=>c.accessibleName), `${context}: AX names`);

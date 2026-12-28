@@ -194,6 +194,10 @@ function snapshot(root, focused, identities, axRules) {
   const parts = [];
   const rows = [];
   const accessibleName = axNameReader(main, axRules);
+  const nodes = [...view.buttons,...view.inputs].map(node=>{
+    if (!identities.controls.has(node)) identities.controls.set(node,++identities.control);
+    return identities.controls.get(node);
+  });
   function visit(node, depth) {
     const indent = '  '.repeat(depth);
     if (node.kind === 'text') {
@@ -237,7 +241,7 @@ function snapshot(root, focused, identities, axRules) {
     view, focused, tree: parts.join('\n'),
     frame: {
       leaves: textNodes(main).map(node => node.text), nativeLeaves: [...nativeLeaves(main)],
-      buttons, clickable: buttons.filter(button => button.clickable).map(button => button.index),
+      buttons, nodes, clickable: buttons.filter(button => button.clickable).map(button => button.index),
       inputs, focus: focused ? nativeTarget(view, focused) : null, rows,
     },
   };
@@ -265,7 +269,7 @@ async function settle(app) {
 async function replay(compiled, memoryHost, turns, milestone, axRules) {
   const wire = observedHost(memoryHost);
   const app = compiled.mount({api: wire.api});
-  const identities = {nodes: new WeakMap(), next: 1};
+  const identities = {nodes: new WeakMap(), next: 1, controls:new WeakMap(), control:0};
   const events = [], frames = [];
   let previous, focused, requestCount = 0;
   try {
