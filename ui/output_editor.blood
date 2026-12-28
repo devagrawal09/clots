@@ -425,7 +425,18 @@ pub fn Editor.sync(mut e: Editor, host: u64, r: Records, catalog: Catalog, p: Pr
     e.revision = p.revision
     e.focused = focused && (node.flags & ui.READ_ONLY) == 0
     let active = e.focused && !e.window_blurred
-    if !active && e.active { e.area.dragging = false; e.area.defer_mark(); e.area.last_group = .Separate }
+    if !active && e.active {
+        e.area.dragging = false
+        e.area.defer_mark()
+        e.area.last_group = .Separate
+        // Disabling the control clears its selection, but not the range
+        // the input method owns. A later commit can still replace that range.
+        if !project_pick_live(r, pick) {
+            let caret = e.area.selection.caret
+            e.area.place(caret, caret)
+            e.unclamped_selection = .None
+        }
+    }
     e.active = active
     let style = output_style(r, catalog, i)
     e.outer = pose.presented

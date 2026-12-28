@@ -294,6 +294,8 @@ fn long_typing_group() needs { ui.WindowHost } {
 fn cancelled_composition_groups_undo() needs { ui.WindowHost } {
     for multiline in [false, true] {
         let c = if multiline { textarea_catalog() } else { app_catalog() }
+        c.templates[0].holes.push(clots.HoleSpec { node: 2, port: .Disabled })
+        let disabled = clots.Hole { instance: ROOT, local: 3 }
         let limits = clots.Constraints { width: 600.0, height: 400.0 }
         let app = App.new(0)
         let tape = clots.Tape.new()
@@ -320,6 +322,21 @@ fn cancelled_composition_groups_undo() needs { ui.WindowHost } {
         assert w.event(c, 0, empty_redo, mut out) is .Ok
         assert w.editor.ime(0, .None, cancel, "日", w.revision, mut out)
         assert w.editor.field.value == "ax日"
+        assert w.editor.select(0, 0, 1)
+        assert w.editor.ime(0, .None, preedit, "に", w.revision, mut out)
+        tape.begin(w.revision+1)
+        tape.state(disabled, true)
+        tape.commit()
+        assert w.turn(c, tape, limits, false) is .Ok
+        assert w.editor.ime(0, .None, cancel, "世", w.revision, mut out)
+        assert w.editor.field.value == "世x日"
+        tape.begin(w.revision+1)
+        tape.state(disabled, false)
+        tape.commit()
+        assert w.turn(c, tape, limits, false) is .Ok
+        assert w.event(c, 0, fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB, 0), mut out) is .Ok
+        assert w.event(c, 0, undo, mut out) is .Ok && w.editor.field.value == "ax日"
+        assert w.editor.field.selection.anchor == 1 && w.editor.field.selection.caret == 1
     }
 }
 
