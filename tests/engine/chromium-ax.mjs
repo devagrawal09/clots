@@ -176,12 +176,14 @@ async function semanticsOracle(browser, notesDir) {
         const axControls = [...buttonAX, ...inputAX].map(Boolean);
         const axFieldNames = inputAX.map(n => n?.name?.value ?? '');
         const described = nodes.filter(n => !n.ignored && n.role.value !== 'InlineTextBox' && axNames.includes(n.name?.value));
+        const projections = [];
         const axNodes = described.filter(n => n.role.value !== 'StaticText' ||
           !described.some(other => n.name.value === other.name.value && other.role.value !== 'StaticText'))
           .map(n => {
             const expected = landmark.get(n.name.value);
             if (!expected) return [role.get(n.role.value), n.name.value];
             assert.equal(n.role.value, expected);
+            projections.push({name: n.name.value, chromiumRole: n.role.value, nativeRole: 'Group'});
             return [0, n.name.value];
           });
         assert.ok(axNodes.every(([code]) => code !== undefined), 'unexpected Chromium AX role');
@@ -200,7 +202,9 @@ async function semanticsOracle(browser, notesDir) {
         // Accepted difference: these announce through live regions on the
         // web, but the current native ABI exposes ordinary accessible text.
         for (const [name, expected] of [['Connection lost', 'alert'], ['Changes saved', 'status']]) {
-          assert.equal(parentOf(name, 'StaticText').role.value, expected);
+          const chromiumRole = parentOf(name, 'StaticText').role.value;
+          assert.equal(chromiumRole, expected);
+          projections.push({name, chromiumRole, nativeRole: 'Group', nativeLiveRegion: false});
           axParents.push([name, 0, '']);
         }
         const dom = await page.evaluate(() => ({
@@ -208,7 +212,7 @@ async function semanticsOracle(browser, notesDir) {
           buttons: [...document.querySelectorAll('main button')].map(el => ({text: el.textContent, disabled: el.disabled})),
           inputs: [...document.querySelectorAll('main input')].map(el => ({type: el.type, value: el.value, disabled: el.disabled})),
         }));
-        frames.push({...dom, axNames, axNodes, axControls, axFieldNames, axParents, pressed, pending: []});
+        frames.push({...dom, axNames, axNodes, axControls, axFieldNames, axParents, projections, pressed, pending: []});
       }
       return {entry: join(dir, 'app.rx'), events, frames, acceptedDifferences: [
         'alert/status: native exposes the visible text under the ordinary role and does not announce a live region',
@@ -256,7 +260,7 @@ export async function compareAccessibility(notesDir = notesDefault, fixtureDir) 
       const {entry, ...suite} = semantic;
       await compareNativeSemantics(entry, suite);
       suites.push({label: 'AX semantics', acceptedDifferences: suite.acceptedDifferences,
-        frames: suite.frames.map(({axNodes, pressed}) => ({axNodes, pressed}))});
+        frames: suite.frames.map(({axNodes, projections, pressed}) => ({axNodes, projections, pressed}))});
     }
     return {version: 1, chromium: browser.version(), solid: '2.0.6', suites};
   } finally {
