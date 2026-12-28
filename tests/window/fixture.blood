@@ -17,6 +17,7 @@ pub struct App {
 }
 
 pub fn App.new(seed: u64) -> App { App { forms: seed == 1 } }
+pub fn App.more(a: App) -> bool { false }
 
 pub fn App.emit(mut a: App, mut t: clots.Tape) -> bool {
     if !a.dirty { return false }
