@@ -19,6 +19,11 @@ pub struct Loop {
     priv rebuilding: bool = false
     priv pending: u64 = 0
     priv pending_host: u64 = 0
+    // Receiver state is independent of the working accessibility tree.
+    // A failed native call may have consumed entries, so retain the union
+    // of possible IDs until it acknowledges the removals.
+    priv ax_host: u64 = 0
+    priv ax_sent: Map<u64, bool> = Map.new<u64, bool>()
 }
 
 pub fn Loop.new() -> Loop {
@@ -111,16 +116,39 @@ pub fn Loop.recover(mut w: Loop, catalog: Catalog, limits: Constraints) -> Statu
     w.editor = Editor.new()
     w.paint = Paint { window_chrome: w.paint.window_chrome }
     w.fb.clear()
-    // Keep the semantics receiver's previous native IDs so a full diff
-    // removes nodes that are no longer visible.
+    w.ax = Semantics { receiver: w.ax.receiver }
     w.changes = Changes { revision: w.r.revision, full: true }
     w.rebuilding = true
     let solved = solve_current(mut w, catalog, limits)
     if !(solved is .Ok) { return solved }
-    present_current(mut w, catalog, limits, true)
+    present_current(mut w, catalog, limits, true, true)
 }
 
-priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, force: bool)
+priv fn complete_access(ax: Semantics, sent: Map<u64, bool>) -> AxPacket {
+    let packet = AxPacket {}
+    ax.pack_full(mut packet)
+    let live = Map.with_capacity<u64, bool>(packet.nodes.len())
+    for node in packet.nodes { live.insert(node.id, true) }
+    for id in sent.keys_view() {
+        if !(live.get_cloned(id) is .Some(_)) { packet.removed.push(id) }
+    }
+    move packet
+}
+
+priv fn send_frame_access(mut sent: Map<u64, bool>, host: u64, packet: AxPacket, cursor: ui.ImeCursor)
+    -> bool needs { ui.WindowHost } {
+    if host != 0 && !deliver_access(host, packet) {
+        for node in packet.nodes { sent.insert(node.id, true) }
+        return false
+    }
+    for id in packet.removed { let _ = sent.remove(id) }
+    for node in packet.nodes { sent.insert(node.id, true) }
+    if host == 0 { return true }
+    let one: [ui.ImeCursor; 1] = [cursor]
+    ui.WindowHost.set_ime_cursor(host, one) == 1
+}
+
+priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, force: bool, full_access: bool = false)
     -> Status needs { ui.WindowHost } {
     w.rebuilding = true
     let projected = w.p.project_indexed(w.r, catalog, w.layout, w.changes, mut w.input)
@@ -134,8 +162,14 @@ priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, forc
     w.rebuilding = false
     w.pending = w.r.revision
     w.pending_host = limits.host
+    let changed_host = w.ax_host != limits.host
+    if changed_host {
+        w.ax_host = limits.host
+        w.ax_sent.clear()
+    }
+    if full_access || changed_host { w.ax.delta = complete_access(w.ax, w.ax_sent) }
+    if !send_frame_access(mut w.ax_sent, limits.host, w.ax.delta, w.editor.cursor) { return .Rebuild }
     if limits.host != 0 {
-        if !deliver(limits.host, w.ax.delta, w.editor.cursor) { return .Rebuild }
         if force || w.paint.changed || w.revision == 0 {
             if !submit(limits.host, w.fb, ui.PRESENT_SYNC_TX) { return .Rebuild }
         }
@@ -153,11 +187,8 @@ priv fn publish(mut w: Loop) {
 /// A host retry never invokes a handler, consumes input or reapplies a tape.
 pub fn Loop.retry(mut w: Loop) -> Status needs { ui.WindowHost } {
     if w.pending == 0 || w.pending_host == 0 { return .Invalid }
-    let packet = AxPacket {}
-    w.ax.pack_full(mut packet)
-    for key in w.ax.delta.removed { packet.removed.push(key) }
-    packet.focus_changed = true
-    if !deliver(w.pending_host, packet, w.editor.cursor) { return .Rebuild }
+    let packet = complete_access(w.ax, w.ax_sent)
+    if !send_frame_access(mut w.ax_sent, w.pending_host, packet, w.editor.cursor) { return .Rebuild }
     if !submit(w.pending_host, w.fb, ui.PRESENT_SYNC_TX) { return .Rebuild }
     publish(mut w)
     .Ok

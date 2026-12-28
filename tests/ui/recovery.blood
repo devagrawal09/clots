@@ -1,0 +1,49 @@
+namespace ui_checks
+
+fn recover_loses_removals() needs { ui.WindowHost } {
+    let c = fresh_catalog(1)
+    let w = clots.Loop.new()
+    let s = FreshScreen { shape: 1, plain: true }
+    for i in 0..2u64 {
+        s.rows.push(FreshRow { key: i+1, id: clots.Inst { slot: i.to_u32()+2, generation: 1 },
+            template: PLAIN_ROW, text: "row", label: "Open" })
+    }
+    let t = clots.Tape.new()
+    t.begin(1)
+    mount_screen(mut t, s, [s.rows[0].id, s.rows[1].id], NONE)
+    t.commit()
+    assert w.turn(c, t, VIEW, false) is .Ok
+    t.begin(2)
+    t.remove(screen_hole(LIST_ROWS), s.rows[0].id)
+    t.commit()
+    // The records change, then a later phase fails: nothing reaches the host.
+    assert w.measure(c, t, VIEW) is .Ok
+    assert w.recover(c, VIEW) is .Ok
+    // The host still holds the removed row's three records.
+    assert w.ax.delta.removed.len() == 3
+}
+
+fn refused_delivery_keeps_the_prepared_frame() needs { ui.WindowHost } {
+    let c = fresh_catalog(1)
+    let w = clots.Loop.new()
+    let s = FreshScreen { shape: 1, plain: true }
+    let t = clots.Tape.new()
+    t.begin(1)
+    mount_screen(mut t, s, [], NONE)
+    t.text(screen_hole(CAPTION_TEXT), "prepared caption")
+    t.commit()
+    let missing = clots.Constraints { host: std.u64.MAX, ..VIEW }
+    assert w.turn(c, t, missing, false) is .Rebuild
+    assert w.needs_delivery() && w.revision == 0 && w.r.revision == 1
+    assert w.retry() is .Rebuild
+    assert w.needs_delivery() && w.revision == 0 && w.r.revision == 1
+    let packet = clots.AxPacket {}
+    w.ax.pack_full(mut packet)
+    let found = false
+    for node in packet.nodes {
+        let at = node.label_at.to_u64()
+        let end = at+node.label_len.to_u64()
+        if std.bytes.eq(packet.bytes.view_of()[at..end], "prepared caption") { found = true }
+    }
+    assert found
+}
