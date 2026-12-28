@@ -112,6 +112,10 @@ test('value.<', 'p.s < p.t', p => p.s < p.t);
 test('value.<=', 'p.s <= p.t', p => p.s <= p.t);
 test('value.>', 'p.s > p.t', p => p.s > p.t);
 test('value.>=', 'p.s >= p.t', p => p.s >= p.t);
+// Indexing an empty string at zero has the static element type string,
+// but its runtime value is missing and unordered on either side.
+test('value.<=', 'p.s[0] <= p.t', p => p.s[0] <= p.t);
+test('value.>=', 'p.t >= p.s[0]', p => p.t >= p.s[0]);
 test('value.&&', 'p.n && p.end', p => p.n && p.end, true);
 test('value.||', 'p.n || p.end', p => p.n || p.end, true);
 test('value.not', '!p.n', p => !p.n);
