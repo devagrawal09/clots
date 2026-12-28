@@ -63,9 +63,10 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         recover_loses_removals()
         refused_delivery_keeps_the_prepared_frame()
         let probes = form_probes()?
-        let _ = form_hints()?
-        let _ = form_selection()?
+        let hints = form_hints()?
+        let selections = form_selection()?
         let forms = form_requests(990001, 200, 80)?
-        if fresh_screens(90, 60)? && probes == 0 && forms { 0 } else { 1 }
+        let new_seed = form_requests(20261228, 200, 80)?
+        if fresh_screens(90, 60)? && probes == 0 && hints && selections && forms && new_seed { 0 } else { 1 }
     }
 }

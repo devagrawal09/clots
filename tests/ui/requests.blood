@@ -478,6 +478,11 @@ fn Form.place(mut f: Form, i: u64) -> (ui.Id, u32) {
 
 fn Form.is_control(f: Form, i: u64) -> bool { f.lines[i].kind != TITLE }
 
+fn Form.wraps_disabled_own_control(f: Form, i: u64) -> bool {
+    let row = f.lines[i]
+    row.kind == AROUND && row.off && row.to == row.key
+}
+
 fn form_run(seed: u64, turns: u64, mut seen: [u64; 17]) -> bool needs { std.sys.Stdio, ui.WindowHost, TestHost } fails { std.sys.IoError } {
     let f = Form.open([BOX, TICK, PUSH, TITLE, AROUND, BOX, TITLE, BOX])
     f.random = seed.wrapping_mul(0x9e3779b97f4a7c15u64) | 1
@@ -506,8 +511,6 @@ fn form_run(seed: u64, turns: u64, mut seen: [u64; 17]) -> bool needs { std.sys.
                 let key = f.add(mut t, kind, side)
                 wishes.push(Wish { key, instance, action })
             }
-            // A new value on a remounted field puts the caret at the start, as before this branch.
-            let touched: Vec<u64> = []
             for edit in edits {
                 let n = f.lines.len()
                 let i = if n == 0 { 0u64 } else { f.next(n) }
@@ -522,11 +525,6 @@ fn form_run(seed: u64, turns: u64, mut seen: [u64; 17]) -> bool needs { std.sys.
                 f.did.push("@${f.lines[i].key}")
                 let plain = f.lines[i].kind != TITLE && f.lines[i].kind != AROUND
                 let busy = !f.half.is_empty() && f.lines[i].key == f.focus
-                if edit >= 10 {
-                    let again = for k in touched { if k == f.lines[i].key { break true } } else { false }
-                    if again { continue }
-                    touched.push(f.lines[i].key)
-                }
                 match edit {
                     2 => {
                         let s = f.lines.remove(i) catch { std.NotFound => { assert false; return false } }
@@ -619,13 +617,16 @@ fn form_run(seed: u64, turns: u64, mut seen: [u64; 17]) -> bool needs { std.sys.
             let (to, up) = f.place(j)
             if down == 0 || up == 0 || f.spot(from) is .None || f.spot(to) is .None { continue }
             // Pressing a control focuses it. The rest of this probe is about labels and the button inside.
-            if down == 3 || f.lines[i].hidden || f.lines[j].hidden { continue }
+            let inert_wrap = f.wraps_disabled_own_control(i) && down != 2
+            if (down == 3 && !inert_wrap) || f.lines[i].hidden || f.lines[j].hidden { continue }
             f.did.push(" press$down@${f.lines[i].key} release$up@${f.lines[j].key}")
             let half = f.half.clone()
             let before = f.focus
             let want = ""
             let inner = f.lines[i].key
-            if down == 2 {
+            if inert_wrap {
+                if before != 0 { want.push(" blur$before"); f.focus = 0 }
+            } else if down == 2 {
                 if !f.lines[i].inner_off {
                     // Its events carry the row's key, like those of the checkbox.
                     if before != 0 { want.push(" blur$before") }
@@ -687,7 +688,9 @@ fn form_run(seed: u64, turns: u64, mut seen: [u64; 17]) -> bool needs { std.sys.
             let before = f.focus
             let half = f.half.clone()
             let on = if f.at(to) is .Some(k) { !f.lines[k].off } else { false }
-            if drag_off { }
+            if f.wraps_disabled_own_control(i) {
+                if before != 0 { want.push(" blur$before"); f.focus = 0 }
+            } else if drag_off { }
             else if on {
                 let .Some(k) = f.at(to) else { assert false; return false }
                 if before != to {
