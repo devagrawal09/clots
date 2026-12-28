@@ -1,0 +1,8 @@
+namespace clots_app
+
+pub struct Host {}
+
+pub fn Host.delay(mut host: Host) -> Result<(), str> needs { std.sys.Clock } {
+    std.time.sleep(std.time.millis(8000))
+    .Ok(())
+}

@@ -1,0 +1,1 @@
+export fn delay(): Promise<void>
