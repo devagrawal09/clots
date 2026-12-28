@@ -142,19 +142,6 @@ pub const SCROLL: u32 = 32
 @derive(Copy)
 pub struct Dirty { node: Handle, mask: u32 }
 
-@derive(Copy)
-pub enum SpliceKind { Insert, Move, Remove }
-
-@derive(Copy)
-pub struct Splice {
-    kind: SpliceKind
-    parent: Handle
-    root: Handle
-    before: Handle
-    /// Number of contiguous instances, not the number of roots or nodes.
-    rows: u64 = 1
-}
-
 pub struct Changes {
     revision: u64 = 0
     full: bool = false
@@ -163,7 +150,6 @@ pub struct Changes {
     dirty: Vec<Dirty> = []
     retired: Vec<Handle> = []
     removed_keys: Vec<u64> = []
-    splices: Vec<Splice> = []
     ref_actions: Vec<RefRequest> = []
 }
 
