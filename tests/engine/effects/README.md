@@ -1,0 +1,63 @@
+# RX effects and typed refs: Chromium reference
+
+```sh
+sh scripts/setup.sh
+npm ci --prefix examples/notes
+CHROMIUM=/path/to/chrome-headless-shell \
+  node --conditions=browser tests/engine/effects/chromium.mjs > effects.json
+```
+
+Use the same Chromium executable as the Notes recording. If `CHROMIUM` is
+unset the runner uses Playwright's installed Chromium. The runner stages the
+fixtures in a temp directory and uses the existing Notes DOM builder, the
+pinned RX compiler, and Solid 2.0.6. It never invokes the native generator.
+
+`events.json` has the same positional `mount`/`click`/`input` event shape as the
+native replay harness. The JSON output pairs each event with a settled frame.
+`focus` is `null` or `{kind, index}` in current DOM button/input order. Each
+input has its ID, type, effective disabled state, value, and selection
+`{start, end, direction}` (UTF-16 offsets). `outputs` records the visible RX
+journal and other source-derived text. `node` is a browser-side identity
+number, allocated on first observation, independent of the authored `id`.
+For native comparison, compare the identity relationships, not these numbers.
+There are no host requests.
+
+## What the assertions cover
+
+- `lifecycle.rx`: `$0`/`$1` are the settled input pair. Changing both inputs
+  runs each effect once and exposes a direct source write in that frame.
+  Neither a write to an apply-only read nor a same-value input write re-runs
+  the effect. The journal checks apply and cleanup order, original arguments
+  captured by cleanup, and `effect ()` mount/unmount behavior. The turn that
+  changes an input **and** removes the child runs its cleanup, not the new
+  apply. Moving equal-input rows preserves their owners; removing a row runs
+  only its cleanup.
+- `focus.rx`: an existing input can be focused or selected; two effects can
+  focus/select and then blur it in one turn. An input event can blur its own
+  field, or hand focus from the draft textarea to the title without losing
+  either the draft's DOM value or its source value. A typed textarea ref
+  can later select that preserved draft. A field can be mounted,
+  focused and selected from one click. An effect owned by a removed branch
+  must not focus a still-live field after disposal. A detached handle retains
+  no focus power even after its old DOM ID comes back, and a disabled field
+  cannot steal focus. A moved row focuses its original DOM node at the new
+  index and keeps its edited value.
+
+Here “no-op” on disabled and detached handles refers to focus and blur.
+Chromium will set a range on such a DOM object when calling `select()`,
+without giving it focus. The fixtures check selection on live, enabled fields.
+
+The pinned syntax uses `effect (a, b) { ... }`, with `$0` and `$1` in apply and
+`return () => { ... }` for cleanup. Apply-only reads do not add dependencies;
+direct writes to an input source (also through an input equation) are rejected
+by the RX checker. A source initializer that snapshots a reactive prop needs
+`peek(props.id)`. `ref={bind}` uses an action with an `HTMLInputElement`
+parameter and a source typed `HTMLInputElement | undefined`; the DOM ref is
+not called with `undefined` on removal. Both handles in the remount test are
+deliberately retained so a stale native slot cannot silently become a new
+target.
+
+The logged ordering is the observed pinned Solid order, not a claim of global
+lexical order across owners. On mount the root effects precede the conditional
+child and rows; in the tested update the row effects precede the child's next
+apply.
