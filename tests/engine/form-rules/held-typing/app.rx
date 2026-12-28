@@ -19,10 +19,9 @@ export default component Pad() {
     try { await storeNote() } catch (error) { }
   }
   <main>
-    <input aria-label="Draft"
-      class={shape == 0 ? (busy ? "busy" : "idle") : shape == 1 ? (latest note) :
-        shape == 2 ? (pulse ? "a" : "b") : ((latest pulse) ? "q" : "r")}
-      value={note} onInput={e => { note := e.currentTarget.value }} />
+    <span class={shape == 0 ? (busy ? "busy" : "idle") : shape == 1 ? (latest note) :
+        shape == 2 ? (pulse ? "a" : "b") : ((latest pulse) ? "q" : "r")} />
+    <input aria-label="Draft" value={note} onInput={e => { note := e.currentTarget.value }} />
     <button onClick={() => { publish() }}>Save with guess</button>
     <button onClick={() => { quietPublish() }}>Save without guess</button>
     <button onClick={() => { shape := n => (n + 1) % 4 }}>Next binding</button>

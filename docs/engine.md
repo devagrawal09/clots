@@ -92,11 +92,12 @@ The current button type controls activation, including changes made by the click
 Reset is refused by name, as is a dynamic type whose checked domain does not rule out reset.
 A textarea's plain or interpolated children supply its default while pristine; an explicit value takes priority.
 Use a text expression rather than nested markup or control flow as a textarea child.
+A text control’s `value` is a DOM property, not interpolated RX text: missing means an empty field, and other admitted values use JavaScript string conversion. The pinned view types reject literal `null` on `value`, and `null`, `""` and unknown button type strings on `type`. An omitted or `undefined` type and the legacy `menu` spelling default to submit.
 
 A checkbox toggles even with no handler, and a handler that leaves the model unchanged does not by itself undo the toggle. A text field without an input handler can keep a local edit until the app writes its value again.
 
 An `onInput` handler does not exclude a field from its template's binding group. After an edit the local draft and the app's accepted value can differ.
-When any dynamic non-event prop in a JSX template reruns, every dynamic `value` and `checked` in that template is put back to the app's value.
+When any attribute in a compiler binding group reruns, every dynamic `value` and `checked` in that group is assigned again from its expression. A plain field read uses the published value even while a newer value is held. A visible guess or a `latest` read ahead of publication can rerun the group when a held input changes.
 The pinned Solid compiler determines the groups. The generator reads its DOM
 binding effects and source maps, not the rendered screen; unplaceable field
 props are refused by name. This grouping can change with the compiler. The
@@ -255,7 +256,8 @@ An immediate data reply still follows the first loading frame. Ignore obsolete q
 resume every live action at its own await, with captured locals, catch target and change ID.
 An untracked `latest` read joins held truth only inside an already open transaction (for example, after launching an action); a plain click or submit that copies it to an unrelated source publishes immediately.
 Traversing a held path for a nested write joins the change; ordinary writes in the joined group stay hidden until its last wait ends.
-Overlapping writes to the same slot join too; unrelated changes proceed.
+Overlapping changes to the same slot join too; unrelated changes proceed. A write equal to the published value starts no hold. The pinned signal setter joins an existing hold before testing equality; an individual store property compares the draft first, so two actions assigning that property the same value can settle separately.
+While a memo has a staged branch, its new reads and previous published dependencies coexist until landing. A write reaching either joins the hold; ordinary reads still see the published value, while a functional updater receives the draft.
 `latest` reads a memo's held inputs without replacing the published memo.
 Repeated reads share the result, including record identity when the same inputs commit.
 
