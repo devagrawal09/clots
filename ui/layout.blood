@@ -48,15 +48,6 @@ pub struct Layout {
 
 pub fn Layout.new() -> Layout { Layout {} }
 
-/// Sufficient proof only: positive ordered root, with every descendant's
-/// vertical target interval inside it. Does not bound paint, transforms,
-/// shadows or horizontal overflow. Query only against the solved revision.
-pub fn Layout.row_contained(layout: Layout, id: Handle) -> bool {
-    if !layout.ready || id.slot == 0 || id.slot.to_u64() > layout.cells.len() { return false }
-    let i = li(id.slot)
-    layout.boxes[i].id == id && layout.cells[i].row && layout.cells[i].within && layout.cells[i].target.h > 0.0
-}
-
 /// Resolve a local box including its current ordered-range prefix, without
 /// rewriting later rows on prepend. Call after applying height changes.
 pub fn Layout.rect(layout: Layout, r: Records, id: Handle) -> ui.Rect {
@@ -142,7 +133,6 @@ struct LayoutCell {
     origin_y: f32 = 0.0
     fold_y: f32 = 0.0
     ordered_below: bool = false
-    within: bool = false
     heap: u32 = 0
     position: u32 = 0
     run: u32 = 0
@@ -429,19 +419,12 @@ priv fn finish_boxes(mut l: Layout, r: Records, i: u64) -> bool {
         l.cells[i].assigned_base = base_at(l, r, i, next.h, true)
     }
     let all = (arrange && !l.cells[i].sparse) || l.cells[i].distribute
-    // A sparse revisit can invalidate a certificate but cannot restore one
-    // without checking the omitted children. Coincident origins preserve the
-    // proof across arbitrary prefix changes, including fractional rounding.
-    let within = r.nodes[i].first.slot == 0 || ((all || l.cells[i].within)
-        && (r.nodes[i].kind is .Row(.Start) | .Stack) && ui.nonneg_f32(l.cells[i].pad.top) == 0.0)
     let s = layout_first(l, r, i, all)
     while s != 0 {
         let j = li(s)
         s = layout_next(l, r, j, all)
         if !finish_boxes(mut l, r, j) { return false }
-        within = within && l.cells[j].within && l.cells[j].target.h <= next.h
     }
-    l.cells[i].within = within
     finish_cell(mut l, i)
     true
 }

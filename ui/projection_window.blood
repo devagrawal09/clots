@@ -307,9 +307,8 @@ fn project_moved_owner(p: Projection, r: Records, n: Node) -> Handle {
     if project_live(r, root) { root } else { n.id }
 }
 
-fn project_note_moved(mut p: Projection, r: Records, l: Layout, id: Handle) {
+fn project_note_moved(mut p: Projection, r: Records, id: Handle) {
     let n = r.nodes[id.slot.to_u64()-1]
-    if project_repair_contained(mut p, r, l, n, true) { return }
     let owner = project_moved_owner(p, r, n)
     let column = owner.slot.to_u64()-1
     let state = project_owners(mut p, r, owner)
@@ -329,14 +328,6 @@ fn project_envelope(mut p: Projection, r: Records, l: Layout, id: Handle, cold: 
     if p.owners[ix].summarized_at == p.turn_stamp { return p.owners[ix].envelope }
     let n = r.nodes[ix]
     let b = l.boxes[ix].local
-    if project_contained_scroll(p, r, l, n) is .Some(_) || project_layout_contained(r, l, n) {
-        // The parent is a Scroll: its own rectangle seals all descendant
-        // contributions to outer runs. The row itself contributes no
-        // overflow beyond its indexed layout height.
-        project_note_row(mut p, r, l, n)
-        project_clear_row_bound(mut p, id)
-        return ProjectEnvelope { lo: b.y.to_f64(), hi: b.y.to_f64()+b.h.to_f64() }
-    }
     p.bounds_visited += 1
     let out = ProjectEnvelope { lo: 0.0, hi: b.h.to_f64() }
     let seal = n.clip_children || n.kind is .Scroll | .List { at: _ }
@@ -1030,14 +1021,12 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
     if restyle { project_restyle(mut p, r, catalog, full) }
     if full {
         p.scroll_free_templates.clear()
-        p.contained_templates.clear()
         for t in catalog.templates {
             let free = true
             for s in t.nodes {
                 if s.kind is .Scroll { free = false; break }
             }
             p.scroll_free_templates.push(free)
-            p.contained_templates.push(project_contained_template(catalog, t))
         }
         let si: u64 = 0
         while si < p.scrolls.len() {
@@ -1074,7 +1063,7 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
         if !project_live(r, id) { continue }
         project_changed(mut p, id)
         project_span_touch(mut p, r, layout, r.nodes[id.slot.to_u64()-1])
-        project_note_moved(mut p, r, layout, id)
+        project_note_moved(mut p, r, id)
     }
     for h in layout.heights {
         if full { break }
@@ -1084,10 +1073,8 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
                 let parent = r.nodes[root.slot.to_u64()-1].parent
                 project_note_row(mut p, r, layout, r.nodes[root.slot.to_u64()-1], .Some(h.height))
                 project_span_note(mut p, r, layout, r.nodes[root.slot.to_u64()-1])
-                if !project_repair_contained(mut p, r, layout, r.nodes[root.slot.to_u64()-1], true) {
-                    project_queue_bounds(mut p, r, root)
-                    project_queue_scroll(mut p, r, parent, false)
-                }
+                project_queue_bounds(mut p, r, root)
+                project_queue_scroll(mut p, r, parent, false)
             }
         }
     }
@@ -1108,11 +1095,9 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
             if r.orders.len() != 0 && (project_order_root(r, n) || p.row_flags[ix].flags != 0 || p.row_flags[ix].bounded) {
                 project_note_row(mut p, r, layout, n)
             }
-            if !project_repair_contained(mut p, r, layout, n, true) {
-                let owner = project_moved_owner(p, r, n)
-                project_queue_bounds(mut p, r, owner)
-            }
-        } else if (d.mask & ROUTES) != 0 && !project_repair_contained(mut p, r, layout, n, false) {
+            let owner = project_moved_owner(p, r, n)
+            project_queue_bounds(mut p, r, owner)
+        } else if (d.mask & ROUTES) != 0 {
             let owner = project_moved_owner(p, r, n)
             project_queue_bounds(mut p, r, owner)
         }

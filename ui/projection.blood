@@ -67,7 +67,6 @@ pub struct Projection {
     frames: Vec<ProjectMemo> = []
     free_frames: Vec<u32> = []
     scroll_free_templates: Vec<bool> = []
-    contained_templates: Vec<bool> = []
     styles: Vec<ui.Style> = []
     style_tokens: Vec<u32> = []
     theme_geometry: Vec<bool> = []
