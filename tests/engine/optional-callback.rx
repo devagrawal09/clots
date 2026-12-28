@@ -1,0 +1,11 @@
+component Choice(props: {onPick?: () => void; name: string}) {
+  <button onClick={() => { if (props.onPick) props.onPick() }}>{props.name}</button>
+}
+export default component App() {
+  source n := 0
+  <main>
+    <Choice name="pass" />
+    <Choice name="pick" onPick={() => { n := n + 1 }} />
+    <span>{n}</span>
+  </main>
+}

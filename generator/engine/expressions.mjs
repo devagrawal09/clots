@@ -10,7 +10,7 @@ export function binding(e, env) {
   if (e.k === 'id') return env.get(e.name);
   if (e.k === 'member') {
     const props = binding(e.o, env)?.props;
-    if (props) return props.get(e.p) ?? {expr:{k:'lit',v:undefined},env};
+    if (props) return props.get(e.p) ?? {omitted:true,expr:{k:'lit',v:undefined},env};
   }
   if (e.k === 'fn') return {def: e, env};
 }
@@ -56,6 +56,8 @@ export function emitter(plan) {
     if (b?.source) return emit(`fetch(mut app.heap, offset(${b.source}, 0), ${draft})`);
     if (b?.value) return b.value;
     if (b?.expr) return expr(b.expr, b.env, out, draft, active);
+    // A checked callback prop can itself be the condition of a guard.
+    if (b?.def && ['fn','action'].includes(b.def.k)) return emit('flag(true)');
     if (b?.palette) return emit('theme_values(mut app.heap)');
     switch (e.k) {
       case 'peek': {
@@ -125,6 +127,9 @@ export function emitter(plan) {
       }
       case 'call': {
         const callee = binding(e.f, env);
+        // The reader checks optional calls at their definition, including
+        // guards. There is no callback body to expand at an omitted site.
+        if (callee?.omitted) return emit('Value {}');
         if (callee?.def) return apply(callee, e.args.map(x => sub(x)), out, draft, active);
         const method = e.f.k === 'member', name = method ? e.f.p : e.f.name;
         const [seq, ...args] = method ? [e.f.o,...e.args] : e.args;

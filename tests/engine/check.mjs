@@ -44,6 +44,7 @@ const fixtures = new Map([
     [1, ['0.30000000000000004']], [2, ['9007199254740994']]])],
   [local('words'), turns([0], [[0, ['n: 2', 'Hello you, world!', 'r', 'rl']], [1, ['n: 3', 'Hello you, 🦊hi!', 'h', '�h', 'pair:🦊:🦊']]])],
   [local('truth'), turns([0], [[0, ['zero', 'blank', '0', '8', 'leftundefinedright', 'absent', 'b', 'c']], [1, ['nz', 'full']]])],
+  [local('optional-callback'), turns([0, 1], [[1, ['pass', 'pick', '0']], [2, ['pass', 'pick', '1']]])],
   [local('missing'), turns([0], [[1, ['?:x:x!', 'set:x:x!']]])],
   [local('keys'), turns([1, 3, 3, 0, 2], [[4, ['x:1', 'y:0', 'z:2']], [5, ['x:1', 'y:1', 'z:2']]])],
   [local('growth'), [0, 1].map(button => ({name: button ? 'copy' : 'path', clicks: [button, button],
