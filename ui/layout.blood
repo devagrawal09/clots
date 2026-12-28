@@ -220,6 +220,12 @@ priv fn prepare_cell(mut l: Layout, r: Records, c: Catalog, i: u64) -> bool {
     l.cells[i].max_w = b.max_w
     l.cells[i].max_h = b.max_h
     l.cells[i].pad = if b.pad.specified { b.pad } else { st.pad }
+    if r.nodes[i].checkbox {
+        // Leave the stock indicator's 16 points plus its 8-point label gap.
+        let pad = if l.cells[i].pad.specified { l.cells[i].pad }
+            else { ui.Insets { top: 6.0, right: 8.0, bottom: 6.0 } }
+        l.cells[i].pad = ui.Insets { left: std.num.max<f32>(24.0, pad.left), ..pad }
+    }
     l.cells[i].border = ui.nonneg_f32(st.border_w)
     l.cells[i].font = ui.Font { face: ui.engine.effective_face(st.font, st), ..st.font }
     l.cells[i].trim = st.text_trim == ui.TextTrim.Cap

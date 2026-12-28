@@ -1,48 +1,235 @@
 namespace clots
 
-/// Multiline presentation for the same field lifecycle as `ui.TextField`.
-/// `Document` owns edits and history; rows only describe the displayed text.
+struct EditorMark {
+    replace: ui.doc.Selection
+    text: str
+    clause: ui.doc.Selection
+}
+
+@derive(Copy, Eq)
+enum EditGroup { Separate, Typing, Backspace, Delete }
+
+struct UndoFrame {
+    value: str
+    selection: ui.doc.Selection
+}
+
+struct UndoStack {
+    frames: Vec<UndoFrame> = []
+    bytes: u64 = 0
+}
+
+fn UndoStack.push(mut b: UndoStack, move value: str, selection: ui.doc.Selection) {
+    let size = value.len
+    if size > 1_048_576 {
+        b.frames.clear()
+        b.bytes = 0
+        return
+    }
+    while b.frames.len() >= 64 || b.bytes + size > 1_048_576 {
+        let first = b.frames.remove(0) catch { std.NotFound => return }
+        b.bytes -= first.value.len
+    }
+    b.bytes += size
+    b.frames.push(UndoFrame { value: move value, selection })
+}
+
+fn UndoStack.take(mut b: UndoStack) -> Option<UndoFrame> {
+    let last = b.frames.pop() catch { std.NotFound => return .None }
+    b.bytes -= last.value.len
+    .Some(move last)
+}
+
+fn editor_document(value: str) -> ui.doc.Document {
+    // Document is the sole text writer. Editor undo needs grouped value
+    // and selection snapshots, which Document's splice history can't store.
+    ui.doc.Document.new(value.clone(), ui.doc.HistoryLimit { edits: 0, bytes: 0 })
+}
+
+/// One editor session owns selection, grouped undo, and presentation over a Document.
 struct EditorArea {
-    doc: ui.doc.Document = ui.doc.Document.new("", ui.doc.HistoryLimit {})
+    doc: ui.doc.Document = editor_document("")
     rows: EditorLines = EditorLines {}
     selection: ui.doc.Selection = ui.doc.Selection {}
     affinity: Option<u64> = .None
     preferred_x: Option<f32> = .None
     dragging: bool = false
+    click_x: f32 = 0.0
+    click_y: f32 = 0.0
+    click_ns: u64 = 0
+    clicks: u32 = 0
+    drag_origin: ui.doc.Selection = ui.doc.Selection {}
     scroll: f32 = 0.0
     reveal: bool = true
     size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    mark: Option<EditorMark> = .None
+    // AppKit may clear the mark immediately before delivering its commit.
+    cleared: Option<EditorMark> = .None
+    finish_pending: bool = false
+    reject_composed: bool = false
+    undo: UndoStack = UndoStack {}
+    redo: UndoStack = UndoStack {}
+    last_group: EditGroup = .Separate
+    last_edit_ns: u64 = 0
 }
 
 fn ordered_selection(s: ui.doc.Selection) -> (u64, u64) {
     (std.num.min(s.anchor, s.caret), std.num.max(s.anchor, s.caret))
 }
 
+fn rebase_editor_mark(mark: Option<EditorMark>, end: ui.doc.Selection) -> Option<EditorMark> {
+    if mark is .Some(m) { .Some(EditorMark { replace: end, text: m.text.clone(), clause: m.clause }) }
+    else { .None }
+}
+
 fn EditorArea.set(mut a: EditorArea, value: str) {
     let len = value.len
-    a = EditorArea { doc: ui.doc.Document.new(move value.clone(), ui.doc.HistoryLimit {}),
-        selection: ui.doc.Selection { anchor: len, caret: len } }
+    let end = ui.doc.Selection { anchor: len, caret: len }
+    // The app changed the committed value, not the host's composition.
+    // Its old replacement range no longer exists; continue after the new value.
+    let mark = rebase_editor_mark(a.mark, end)
+    let cleared = rebase_editor_mark(a.cleared, end)
+    let reject_composed = a.reject_composed
+    let finish_pending = a.finish_pending
+    a = EditorArea { doc: editor_document(value),
+        selection: end, mark: move mark, cleared: move cleared, reject_composed, finish_pending }
+}
+
+fn EditorArea.dismiss(mut a: EditorArea) {
+    if a.mark is .Some(_) || a.cleared is .Some(_) { a.reject_composed = true }
+    a.mark = .None
+    a.cleared = .None
+    a.finish_pending = false
+}
+
+fn EditorArea.defer_mark(mut a: EditorArea) {
+    if a.mark is .Some(_) {
+        a.cleared = std.mem.replace(mut a.mark, Option<EditorMark>.None)
+    }
+    if a.cleared is .Some(_) { a.finish_pending = true }
 }
 
 fn EditorArea.select(mut a: EditorArea, anchor: u64, caret: u64) {
+    a.dismiss()
+    a.place(anchor, caret)
+}
+
+fn EditorArea.place(mut a: EditorArea, anchor: u64, caret: u64) {
     a.selection = ui.doc.Selection { anchor: ui.doc.boundary(a.doc.text(), anchor, .Before),
         caret: ui.doc.boundary(a.doc.text(), caret, .Before) }
     a.affinity = .None
     a.preferred_x = .None
     a.reveal = true
+    a.last_group = .Separate
 }
 
-fn EditorArea.apply(mut a: EditorArea, move edit: ui.doc.Edit) -> ui.FieldAction {
+fn EditorArea.edit(mut a: EditorArea, selection: ui.doc.Selection, text: str,
+    kind: EditGroup = .Separate, now: u64 = 0) -> ui.FieldAction {
+    let before = a.selection
+    let (lo, hi) = ordered_selection(selection)
+    let (start, end) = ordered_selection(before)
+    let merge = kind != .Separate && a.last_group == kind && start == end
+        && now >= a.last_edit_ns && now-a.last_edit_ns <= 750_000_000
+    if a.doc.text()[lo..hi] == text {
+        if lo != hi { a.select(hi, hi) }
+        return .Handled
+    }
+    let old = if merge { "" } else { a.doc.to_str() }
     let base = a.doc.rev()
-    let .Some(delta) = a.doc.apply(base, edit) else { return .Handled }
-    let byte = delta.at+delta.inserted_len
+    let .Some(delta) = a.doc.apply(base, .Replace { selection, text: text.clone() }) else { return .Handled }
+    let byte = ui.doc.boundary(a.doc.text(), delta.at+delta.inserted_len, .After)
     a.select(byte, byte)
+    a.clicks = 0
+    a.dragging = false
+    if !merge { a.undo.push(move old, before) }
+    a.redo = UndoStack {}
+    a.last_group = kind
+    a.last_edit_ns = now
     .Changed
 }
 
-fn EditorArea.replace(mut a: EditorArea, value: str) -> ui.FieldAction {
+fn EditorArea.travel(mut a: EditorArea, redo: bool) -> ui.FieldAction {
+    a.last_group = .Separate
+    a.clicks = 0
+    a.dragging = false
+    let saved = if redo { a.redo.take() } else { a.undo.take() }
+    let .Some(frame) = move saved else { return .Handled }
+    let current = a.doc.to_str()
+    let before = a.selection
+    if redo { a.undo.push(move current, before) } else { a.redo.push(move current, before) }
+    let all = ui.doc.Selection { anchor: 0, caret: a.doc.len() }
+    let _ = a.doc.apply(a.doc.rev(), .Replace { selection: all, text: move frame.value })
+    a.select(frame.selection.anchor, frame.selection.caret)
+    .Changed
+}
+
+fn EditorArea.replace(mut a: EditorArea, value: str, multiline: bool) -> ui.FieldAction {
     let selection = a.selection
-    a.apply(.Replace { selection, text: editor_text(value, true) })
+    let clean = editor_text(value, multiline)
+    a.edit(selection, clean)
+}
+
+fn EditorArea.mark_text(mut a: EditorArea, value: str, start: u64, end: u64, clear: bool, multiline: bool) {
+    if clear {
+        if a.mark is .Some(_) {
+            a.cleared = std.mem.replace(mut a.mark, Option<EditorMark>.None)
+            a.last_group = .Separate
+        }
+    } else {
+        let range = if a.mark is .Some(m) { m.replace } else { a.selection }
+        let text = editor_text(value, multiline)
+        let lo = ui.doc.boundary(value, start, .Before)
+        let hi = ui.doc.boundary(value, end, .Before)
+        let clause = ui.doc.Selection {
+            anchor: editor_text(value[..lo], multiline).len, caret: editor_text(value[..hi], multiline).len
+        }
+        a.mark = .Some(EditorMark { replace: range, text: move text, clause })
+        a.cleared = .None
+        a.reject_composed = false
+        a.finish_pending = false
+        a.reveal = true
+    }
+}
+
+fn EditorArea.commit_text(mut a: EditorArea, value: str, composed: bool, multiline: bool, now: u64) -> ui.FieldAction {
+    if composed || a.mark is .Some(_) || a.cleared is .Some(_) { a.last_group = .Separate }
+    if composed && a.reject_composed { return .Handled }
+    let range = if composed {
+        if a.mark is .Some(m) { m.replace }
+        else if a.cleared is .Some(m) { m.replace } else { a.selection }
+    } else { a.selection }
+    a.mark = .None
+    a.cleared = .None
+    a.reject_composed = false
+    a.finish_pending = false
+    let text = editor_text(value, multiline)
+    if text.len == 0 { return .Handled }
+    let group = if !composed && text.next_grapheme(0) == text.len { EditGroup.Typing } else { EditGroup.Separate }
+    a.edit(range, text, group, now)
+}
+
+fn EditorArea.display_text(a: EditorArea) -> str {
+    let value = a.doc.text()
+    let .Some(m) = a.mark else { return value.to_owned() }
+    let (lo, hi) = ordered_selection(m.replace)
+    let text = value[..lo].clone()
+    text.push(m.text)
+    text.push(value[hi..])
+    move text
+}
+
+fn EditorArea.display_selection(a: EditorArea) -> ui.doc.Selection {
+    let .Some(m) = a.mark else { return a.selection }
+    let (lo, _) = ordered_selection(m.replace)
+    ui.doc.Selection { anchor: lo+m.clause.anchor, caret: lo+m.clause.caret }
+}
+
+fn EditorArea.document_byte(a: EditorArea, byte: u64) -> u64 {
+    let .Some(m) = a.mark else { return byte }
+    let (lo, hi) = ordered_selection(m.replace)
+    if byte <= lo { return byte }
+    if byte <= lo+m.text.len { return lo }
+    hi+byte-lo-m.text.len
 }
 
 fn EditorArea.max_scroll(a: EditorArea, h: f32) -> f32 {
@@ -59,25 +246,55 @@ fn EditorArea.wheel(mut a: EditorArea, h: f32, dy: f32) -> bool {
 
 fn EditorArea.row(a: EditorArea) -> u64 { editor_row(a.rows, a.selection.caret, a.affinity) }
 
-fn EditorArea.point(mut a: EditorArea, viewport: ui.Rect, x: f32, y: f32, extend: bool) {
-    if a.rows.rows.is_empty() { return }
+fn EditorArea.point(a: EditorArea, viewport: ui.Rect, x: f32, y: f32) -> (u64, u64) {
     let line = (ui.nonneg_f32(y-viewport.y+a.scroll) / a.rows.height).to_u64()
     let j = std.num.min(a.rows.rows.len()-1, line)
-    let byte = editor_hit_line(a.rows.rows[j], x-viewport.x)
-    let anchor = if extend { a.selection.anchor } else { byte }
-    a.select(anchor, byte)
-    a.affinity = .Some(j)
+    (j, editor_hit_line(a.rows.rows[j], x-viewport.x))
 }
 
-fn EditorArea.pointer(mut a: EditorArea, viewport: ui.Rect, ev: ui.engine.HostEvent) -> bool {
+fn EditorArea.pointer(mut a: EditorArea, viewport: ui.Rect, ev: ui.engine.HostEvent, multiline: bool) -> bool {
+    if a.rows.rows.is_empty() { return false }
     let x = ev.a.to_f32()/16.0
     let y = ev.b.to_f32()/16.0
     if ev.kind == ui.engine.EV_DOWN {
+        let extend = ui.engine.mac_mods(ev.mods).shift
+        let again = !extend && a.clicks != 0 && ev.t_ns > a.click_ns && ev.t_ns-a.click_ns <= 450_000_000
+            && std.f32.abs(x-a.click_x) <= 4.0 && (!multiline || std.f32.abs(y-a.click_y) <= 4.0)
+        a.clicks = if again { a.clicks % 3 + 1 } else { 1 }
+        a.click_x = x
+        a.click_y = y
+        a.click_ns = ev.t_ns
         a.dragging = true
-        a.point(viewport, x, y, ui.engine.mac_mods(ev.mods).shift)
-    } else if a.dragging && (ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_UP) {
-        a.point(viewport, x, y, true)
-        if ev.kind == ui.engine.EV_UP { a.dragging = false }
+        let (row, byte) = a.point(viewport, x, y)
+        let line = a.rows.rows[row]
+        let text = a.doc.text()
+        let caret = a.document_byte(byte)
+        let (lo, hi) = if a.clicks == 2 {
+            let inside = if caret > 0 && a.mark is .None && editor_ordered(line)
+                && editor_x(line, byte) > x-viewport.x { text.prev_grapheme(caret) } else { caret }
+            ui.edit_run(text, 0, text.len, inside)
+        } else if a.clicks == 3 { (a.document_byte(line.start), a.document_byte(line.end)) }
+        else { (if extend { a.selection.anchor } else { caret }, caret) }
+        a.place(lo, hi)
+        a.drag_origin = a.selection
+        a.affinity = .Some(row)
+        a.defer_mark()
+    } else if a.dragging && ev.kind == ui.engine.EV_UP { a.dragging = false }
+    else if a.dragging && ev.kind == ui.engine.EV_MOVE {
+        let (row, byte) = a.point(viewport, x, y)
+        let caret = a.document_byte(byte)
+        let (lo, hi) = ordered_selection(a.drag_origin)
+        if a.clicks == 2 {
+            let text = a.doc.text()
+            if caret < lo {
+                let (word, _) = ui.edit_run(text, 0, text.len, caret)
+                a.place(hi, word)
+            } else if caret > hi {
+                let (_, word) = ui.edit_run(text, 0, text.len, text.prev_grapheme(caret))
+                a.place(lo, word)
+            } else { a.place(lo, hi) }
+        } else if a.clicks != 3 { a.place(a.drag_origin.anchor, caret) }
+        a.affinity = .Some(row)
     } else { return false }
     true
 }
@@ -103,12 +320,12 @@ fn EditorArea.vertical(mut a: EditorArea, rows: i64, extend: bool) {
     a.preferred_x = .Some(goal)
 }
 
-fn EditorArea.key(mut a: EditorArea, host: u64, ev: ui.engine.HostEvent, viewport: ui.Rect)
+fn EditorArea.key(mut a: EditorArea, host: u64, ev: ui.engine.HostEvent, viewport: ui.Rect, multiline: bool)
     -> ui.FieldAction needs { ui.WindowHost } {
     let mods = ui.engine.mac_mods(ev.mods)
     if ev.kind == ui.engine.EV_TEXT && !mods.cmd && !mods.ctrl && ev.b >= 32 && ev.b != 127 &&
         ev.b <= 0x10ffff && (ev.b < 0xd800 || ev.b > 0xdfff) {
-        return a.replace(std.text.from_scalar(ev.b.to_u32()))
+        return a.commit_text(std.text.from_scalar(ev.b.to_u32()), false, multiline, ev.t_ns)
     }
     if ev.kind != ui.engine.EV_KEY { return .Pass }
     let key = ui.engine.mac_key(ev.a)
@@ -125,32 +342,36 @@ fn EditorArea.key(mut a: EditorArea, host: u64, ev: ui.engine.HostEvent, viewpor
         }
         .Delete { unit, right } => {
             let selection = if lo != hi { sel } else { ui.doc.Selection { anchor: sel.caret, caret: a.step(unit, right) } }
-            a.apply(.Replace { selection, text: "" })
+            let group = if lo == hi && unit is .Grapheme { if right { EditGroup.Delete } else { EditGroup.Backspace } }
+                else { EditGroup.Separate }
+            a.edit(selection, "", group, ev.t_ns)
         }
         .SelectAll => { let len = a.doc.len(); a.select(0, len); .Handled }
         .Copy | .Cut => {
             let text = a.doc.text()
-            if lo == hi || !ui.engine.host_clipboard_write(host, text[lo..hi]) { return .Handled }
-            if ui.edit_key(key, mods) is .Cut { a.replace("") } else { .Handled }
+            if lo == hi { return if ui.edit_key(key, mods) is .Copy { .Pass } else { .Handled } }
+            if !ui.engine.host_clipboard_write(host, text[lo..hi]) { return .Handled }
+            if ui.edit_key(key, mods) is .Cut { a.replace("", multiline) } else { .Handled }
         }
         .Paste => {
             let .Some(text) = ui.engine.host_clipboard_read(host) else { return .Handled }
-            a.replace(text)
+            if editor_text(text, multiline).is_empty() { return .Handled }
+            a.replace(text, multiline)
         }
-        .Undo => a.apply(.Undo)
-        .Redo => a.apply(.Redo)
+        .Undo => a.travel(false)
+        .Redo => a.travel(true)
         .Pass => {
+            if key is .Space && !mods.cmd && !mods.ctrl { return a.commit_text(" ", false, multiline, ev.t_ns) }
             if !mods.cmd && !mods.ctrl && !mods.opt {
-                if key is .Enter { return a.replace("\n") }
-                if key is .Space { return a.replace(" ") }
-                if key is .Up | .Down | .PageUp | .PageDown {
+                if key is .Enter && multiline { return a.replace("\n", multiline) }
+                if multiline && (key is .Up | .Down | .PageUp | .PageDown) {
                     let page = std.num.max<f32>(1.0, viewport.h/a.rows.height).to_i64()
                     let by = match key { .Up => -1i64, .Down => 1i64, .PageUp => -page, _ => page }
                     a.vertical(by, mods.shift)
                     return .Handled
                 }
             }
-            if mods.cmd && !mods.ctrl && !mods.opt && (key is .Up | .Down) {
+            if multiline && mods.cmd && !mods.ctrl && !mods.opt && (key is .Up | .Down) {
                 let byte = if key is .Up { 0 } else { a.doc.len() }
                 a.select(if mods.shift { sel.anchor } else { byte }, byte)
                 return .Handled
@@ -160,59 +381,124 @@ fn EditorArea.key(mut a: EditorArea, host: u64, ev: ui.engine.HostEvent, viewpor
     }
 }
 
-fn editor_area_chrome(mut e: Editor, host: u64) needs { ui.WindowHost } {
+/// Tinted rectangles must not overlap at the edges of bidirectional runs.
+fn editor_span(mut e: Editor, line: EditorLine, lo: u64, hi: u64, x: f32, y: f32,
+    height: f32, ink: ui.Color, round_up: bool = false) {
+    if lo >= hi || lo >= line.end || hi <= line.start { return }
+    let asc = true
+    let desc = true
+    for j in 1..line.offsets.len() {
+        if line.offsets[j-1] > line.offsets[j] { asc = false }
+        if line.offsets[j-1] < line.offsets[j] { desc = false }
+    }
+    if asc || desc {
+        let a = editor_x(line, lo, round_up)
+        let b = editor_x(line, hi, round_up)
+        editor_mark(mut e, x+std.num.min(a,b), y, std.f32.abs(a-b), height, ink)
+        return
+    }
+    let spans: Vec<(f32, f32)> = []
+    for j in 1..line.stops.len() {
+        let byte = line.start+line.stops[j-1]
+        if byte >= lo && byte < hi {
+            let (a,b) = (line.offsets[j-1], line.offsets[j])
+            spans.push((std.num.min(a,b), std.num.max(a,b)))
+        }
+    }
+    spans.sort_by(|a: (f32, f32), b: (f32, f32)| -> std.Ordering {
+        if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal }
+    })
+    if spans.is_empty() { return }
+    let (left, right) = spans[0]
+    for i in 1..spans.len() {
+        let (a,b) = spans[i]
+        if a > right {
+            editor_mark(mut e, x+left, y, right-left, height, ink)
+            left = a
+            right = b
+        } else { right = std.num.max(right, b) }
+    }
+    editor_mark(mut e, x+left, y, right-left, height, ink)
+}
+
+fn editor_chrome(mut e: Editor, host: u64) needs { ui.WindowHost } {
     let tr = e.viewport
     let size = ui.Size { w: tr.w, h: tr.h }
     let resized = e.area.size != size
-    // The single-line stock bridge and AX packet share these presentation
-    // fields. The multiline document, not this mirror, owns text history.
     e.field.selection = ui.FieldSelection { anchor: e.area.selection.anchor, caret: e.area.selection.caret }
-    let text = e.area.doc.text()
-    e.area.rows = editor_lines(text, tr.w, e.text_font, host)
+    let marked = e.area.mark is .Some(_)
+    let outline = !e.multiline && host == 0 && !marked
+    let text = e.area.display_text()
+    let selection = e.area.display_selection()
+    let saved = e.unclamped_selection ?? e.field.selection
+    let displayed_selection = if outline { ui.doc.Selection { anchor: saved.anchor, caret: saved.caret } } else { selection }
+    e.area.rows = editor_lines(text, tr.w, e.text_font, host, !e.multiline, marked)
     e.area.size = size
-    let row = e.area.row()
-    let height = e.area.rows.height
+    let row = editor_row(e.area.rows, displayed_selection.caret,
+        if e.area.mark is .Some(_) { .None } else { e.area.affinity })
+    let height = if e.multiline { e.area.rows.height } else { tr.h }
     let line_top = row.to_f32()*height
-    if e.active && (e.area.reveal || resized) {
+    if e.multiline && e.active && (e.area.reveal || resized) {
         if line_top < e.area.scroll { e.area.scroll = line_top }
         if line_top+height > e.area.scroll+tr.h { e.area.scroll = line_top+height-tr.h }
     }
     if e.active { e.area.reveal = false }
-    let max_scroll = e.area.max_scroll(tr.h)
+    let max_scroll = if e.multiline { e.area.max_scroll(tr.h) } else { 0.0 }
     e.area.scroll = std.num.min(max_scroll, ui.nonneg_f32(e.area.scroll))
     e.display.clear()
+    if marked { e.display.push_str(text) }
     e.marks.clear()
     e.slide = 0.0
     e.min_w = 0.0
+    e.align_x = 0.0
     e.cursor = ui.ImeCursor.inactive()
+    let caret = editor_x(e.area.rows.rows[row], displayed_selection.caret, outline)
+    if !e.multiline {
+        // Match stock's one-line text viewport, including its trailing space
+        // for the caret and the native glyph run's truncation allowance.
+        let width = e.area.rows.rows[0].ink
+        let room = tr.w - 1.5
+        let margin = std.num.min<f32>(room * 0.2, 14.0)
+        if e.active && room > 0.0 && width > room {
+            e.slide = -std.num.max<f32>(0.0, std.num.min<f32>(caret - room + margin, width - room))
+        }
+        if width > tr.w || e.slide < 0.0 { e.min_w = std.num.max(width + 4.0, tr.w - e.slide + 4.0) }
+        else if e.align is .Center { e.align_x = std.num.max(0.0, tr.w-width)*0.5 }
+        else if e.align is .Right { e.align_x = std.num.max(0.0, tr.w-width) }
+    }
     if !e.active || tr.w <= 0.0 || tr.h <= 0.0 { return }
-    let (lo, hi) = ordered_selection(e.area.selection)
-    let ox = tr.x-e.outer.x
+    let (lo, hi) = ordered_selection(displayed_selection)
+    let (marked_lo, marked_hi) = if e.area.mark is .Some(m) {
+        let (start, _) = ordered_selection(m.replace)
+        (start, start+m.text.len)
+    } else { (0u64, 0u64) }
+    let ox = tr.x-e.outer.x+e.align_x
     let oy = tr.y-e.outer.y-e.area.scroll
+    let slide = e.slide
     for i in 0..e.area.rows.rows.len() {
         let y = i.to_f32()*height
         if y+height <= e.area.scroll || y >= e.area.scroll+tr.h { continue }
         let line = e.area.rows.rows[i]
         if lo != hi && lo <= line.end && hi > line.start {
             let mark = ui.Color.srgb(88u8, 132u8, 255u8, 0.32)
-            for j in 1..line.stops.len() {
-                let byte = line.start+line.stops[j-1]
-                if byte >= lo && byte < hi {
-                    let a = line.offsets[j-1]
-                    let b = line.offsets[j]
-                    editor_mark(mut e, ox+std.num.min(a,b), oy+y, std.f32.abs(a-b), height, mark)
-                }
-            }
-            if hi > line.end && line.end < text.len && text.byte(line.end) == 10u8 {
+            editor_span(mut e, line, lo, hi, ox+slide, oy+y, height, mark, outline)
+            if e.multiline && hi > line.end && line.end < text.len && text.byte(line.end) == 10u8 {
                 editor_mark(mut e, ox+editor_x(line, line.end), oy+y, 4.0, height, mark)
             }
         }
+        if marked_lo != marked_hi && marked_lo < line.end && marked_hi > line.start {
+            let h = std.num.min(1.5, height)
+            editor_span(mut e, line, marked_lo, marked_hi, ox+slide, oy+y+height-h, h, e.ink)
+        }
     }
-    let caret = editor_x(e.area.rows.rows[row], e.area.selection.caret)
-    let x = std.num.min(ui.nonneg_f32(tr.w-1.5), caret)
+    let x = if e.multiline { tr.x+std.num.min(ui.nonneg_f32(tr.w-1.5), ui.nonneg_f32(caret)) }
+        else { e.outer.x+std.num.max(0.0, std.num.min(e.outer.w-1.5, ox+(caret+e.slide))) }
     let y = line_top - e.area.scroll
-    if lo == hi { editor_mark(mut e, ox+x, tr.y-e.outer.y+y, 1.5, height, e.ink) }
-    let cursor = ui.Rect.new(tr.x+x, tr.y+std.num.min(ui.nonneg_f32(tr.h-height), ui.nonneg_f32(y)), 1.5,
+    if lo == hi || !marked { editor_mark(mut e, x-e.outer.x, tr.y-e.outer.y+y, 1.5, height, e.ink) }
+    let cursor = ui.Rect.new(x, tr.y+std.num.min(ui.nonneg_f32(tr.h-height), ui.nonneg_f32(y)), 1.5,
         std.num.min(tr.h, height))
-    e.cursor = ui.ImeCursor.at(cursor, ui.edit_utf16(text, 0, text.len, lo), ui.edit_utf16(text, 0, text.len, hi))
+    let committed = e.area.doc.text()
+    let (sel_lo, sel_hi) = ordered_selection(e.area.selection)
+    e.cursor = ui.ImeCursor.at(cursor, ui.edit_utf16(committed, 0, committed.len, sel_lo),
+        ui.edit_utf16(committed, 0, committed.len, sel_hi))
 }

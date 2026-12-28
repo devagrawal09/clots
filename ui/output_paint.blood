@@ -51,8 +51,8 @@ struct PaintTurn {
 }
 
 pub struct Paint {
-    // The ready-made host supplies state colors when a control's catalog
-    // specifies only a base color. Raw scenes keep their explicit styles.
+    // The ready-made host supplies state colors and a default focus ring.
+    // Raw scenes keep their explicit styles.
     window_chrome: bool = false
     changed: bool = false
     repacked: u64 = 0
@@ -114,7 +114,8 @@ fn Paint.backdrop(mut a: Paint, r: Records, c: Catalog, p: Projection, start: Ha
         if !(kind is .Text | .Spacer | .Icon | .Surface { slot: _ }) {
             a.poses_visited += 1
             let pose = p.poses[i]
-            let fill = paint_fill(output_style(r, c, i), paint_state(pose), kind is .Button, pal, a.window_chrome)
+            let fill = paint_fill(output_style(r, c, i), paint_state(pose), kind is .Button && !r.nodes[i].checkbox,
+                pal, a.window_chrome)
             if fill.a * pose.alpha >= 0.5 { return .Some(luminance(fill)) }
         }
         h = r.nodes[i].parent
@@ -184,8 +185,9 @@ fn Paint.glyph(mut a: Paint, recipe: GlyphRecipe, at: Placement, bytes: [u8], mu
     a.rewritten += 64
 }
 
-fn paint_anchor(r: Records, c: Catalog, p: Projection, mut visits: u64) -> Handle {
+fn paint_anchor(r: Records, c: Catalog, p: Projection, mut visits: u64) -> (Handle, Handle) {
     let focus = ui.Id.none()
+    let focused = Handle {}
     let count = p.visible.len()
     for j in 0..count {
         visits += 1
@@ -201,6 +203,7 @@ fn paint_anchor(r: Records, c: Catalog, p: Projection, mut visits: u64) -> Handl
             if !(cut.w > 0.0 && cut.h > 0.0) { continue }
         }
         focus = r.nodes[i].key
+        focused = h
         break
     }
     let anchor = Handle {}
@@ -213,24 +216,27 @@ fn paint_anchor(r: Records, c: Catalog, p: Projection, mut visits: u64) -> Handl
             if output_style(r, c, i).focus_for == focus && alpha > 0.0 { anchor = h }
         }
     }
-    anchor
+    (focused, anchor)
 }
 
 fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e: Editor, i: u64, pose: Pose, inherited: Clip,
-    pal: ui.Theme, ring: bool, mut band: InkBand, mut fb: ui.engine.FrameBuffers) -> bool needs { ui.WindowHost } {
+    pal: ui.Theme, ring: bool, mut band: InkBand, mut fb: ui.engine.FrameBuffers, fallback_ring: bool = false)
+    -> bool needs { ui.WindowHost } {
     let st = output_style(r, c, i)
     let box = pose.presented
     let state = paint_state(pose)
     let layer = pose.overlay
     let kind = r.nodes[i].kind
     let button = kind is .Button
+    let checkbox = r.nodes[i].checkbox
     let field = r.nodes[i].action is .Field
     let active = field && e.id == pose.id
     let clip = inherited.rect
     let radii = inherited.radii
     let body = !(kind is .Text | .Spacer | .Icon | .Surface { slot: _ })
     if body && box.w > 0.0 && box.h > 0.0 {
-        let fill = paint_fill(st, state, button, pal, a.window_chrome)
+        let ring = ring && !checkbox
+        let fill = paint_fill(st, state, button && !checkbox, pal, a.window_chrome)
         let width = ui.nonneg_f32(st.border_w)
         let border = paint_color(state, st.border, st.hover_border, st.pressed_border,
             if width > 0.0 { pal.border } else { ui.Color.clear() })
@@ -271,13 +277,60 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
             }
         }
     }
+    if fallback_ring && !checkbox && box.w > 0.0 && box.h > 0.0 && paint_touches(box, clip, 1.5) {
+        // Keep unstyled controls visible even when they fill a scrollport
+        // edge, where a ring drawn outside the control could be fully cut.
+        let inset = std.num.min<f32>(2.0, std.num.min<f32>(box.w, box.h) * 0.25)
+        let reach = box.inset(inset)
+        let b = band.place(reach, clip, false)
+        let flags = ui.engine.quad_flags_for_band(b, layer)
+        let fill = paint_fill(st, state, button, pal, a.window_chrome)
+        let stroke = if fill.a >= 0.95 {
+            ui.Color.from_rgb(if luminance(fill) > 0.179 { 0x000000u32 } else { 0xffffffu32 }, 1.0)
+        } else { pal.text }
+        let corners = ui.CornerRadii.from_array(ui.engine.resolve_corner_radii(st, box))
+        a.surface(SurfaceRecipe { local: ui.Rect.new(0.0, 0.0, box.w, box.h).inset(inset), fill: ui.Color.clear(),
+            stroke, width: 1.5, corners: ui.CornerRadii.new(ui.nonneg_f32(corners.tl-inset),
+                ui.nonneg_f32(corners.tr-inset), ui.nonneg_f32(corners.br-inset), ui.nonneg_f32(corners.bl-inset)) },
+            Placement { x: box.x, y: box.y, clip, slot: a.slot(clip, radii, false), flags, alpha: pose.alpha }, mut fb)
+    }
+    if checkbox {
+        let side = std.num.min<f32>(16.0, std.num.min<f32>(box.w, box.h))
+        let indicator = ui.Rect.new(box.x, box.y + (box.h - side) * 0.5, side, side)
+        let ring = ring || fallback_ring
+        let reach = if ring { indicator.inset(-3.5) } else { indicator }
+        if side > 0.0 && paint_touches(reach, clip, 1.5) {
+            let checked = (r.nodes[i].flags & ui.CHECKED) != 0
+                let b = if pose.alpha > 0.0 { band.place(reach, clip, false) } else { band.number }
+            let flags = ui.engine.quad_flags_for_band(b, layer)
+            let local = ui.Rect.new(0.0, 0.0, side, side)
+            let at = Placement { x: indicator.x, y: indicator.y, clip, slot: a.slot(clip, radii, false),
+                flags, alpha: pose.alpha }
+            if ring {
+                a.surface(SurfaceRecipe { local: local.inset(-3.5), fill: ui.Color.clear(),
+                    stroke: ui.Color { a: 0.8, ..pal.text }, width: 1.5,
+                    corners: ui.CornerRadii.new(7.5, 7.5, 7.5, 7.5) }, at, mut fb)
+            }
+            a.surface(SurfaceRecipe { local, fill: if checked { pal.accent } else { pal.bg },
+                stroke: if checked { ui.Color.clear() } else { pal.subtle.with_alpha(0.8) },
+                width: if checked { 0.0 } else { 1.5 }, corners: ui.CornerRadii.new(4.0, 4.0, 4.0, 4.0) }, at, mut fb)
+            if checked {
+                fb.glyph_layers |= if layer { 2u8 } else { 1u8 }
+                let b = if pose.alpha > 0.0 { band.place(indicator, clip, true) } else { band.number }
+                let slot = a.slot(clip, radii, b != 0)
+                a.glyph(GlyphRecipe { local, size: side * (11.0 / 16.0), face: ui.FACE_MEDIUM,
+                    align: 1u8 | ui.engine.RUN_ON_DARK | (if layer { 128u8 } else { 0u8 }),
+                    ink: ui.Color.from_rgb(0xffffffu32, 1.0), slide: 0.0 },
+                    Placement { slot, flags: b, ..at }, std.bytes.of_str("✓"), mut fb)
+            }
+        }
+    }
     if !(button || kind is .Text) { return true }
     let text = r.nodes[i].text
     let value = r.nodes[i].value
     if !output_string(r, text) || !output_string(r, value) { return false }
     if field && !active && output_len(r, value) > 0 { text = value }
     let composed = active && e.display.len() > 0
-    let editing = active && e.field.value.len > 0
     let text_pad = output_layout_pad(l, r, i, st.pad)
     let tr = if button { ui.engine.button_text_rect(box, text_pad) } else { output_inset(box, text_pad) }
     let (own, own_r) = if field {
@@ -287,56 +340,56 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
         ui.engine.clip_rounded_to(own, own_r, tr, [0.0, 0.0, 0.0, 0.0])
     } else { (clip, radii.to_array()) }
     let f = st.font
-    if field && r.nodes[i].multiline {
+    if field {
+        let multiline = r.nodes[i].multiline
         let font = ui.Font { face: ui.engine.effective_face(f, st), ..f }
         let ink = paint_color(state, st.color, st.hover_color, st.pressed_color, pal.text)
         let .Some(base) = a.backdrop(r, c, p, pose.id, pal) else { return false }
-        let flags = (if layer { 128u8 } else { 0u8 }) | (if luminance(ink) < base { ui.engine.RUN_ON_LIGHT } else { ui.engine.RUN_ON_DARK })
-        let area_clip = ui.engine.clip_to(rc, tr)
-        if active {
-            a.area_lines(e.field.value, e.area.rows, e.area.scroll, pose, tr, area_clip, rr, font, ink, flags, mut band, mut fb)
-        } else {
-            let sid = if output_len(r, value) == 0 { text } else { value }
-            let shown = if sid.slot == 0 { "" } else { std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1].bytes.view_of()) }
-            let scroll = 0.0
-            for saved in e.parked {
-                if saved.multiline && saved.pick.id == pose.id && saved.model_stamp == value {
-                    shown = saved.field.value.clone()
-                    scroll = saved.area.scroll
-                    break
-                }
-            }
-            let lines = editor_lines(shown, tr.w, font, l.limits.host)
-            a.area_lines(shown, lines, scroll, pose, tr, area_clip, rr, font, ink, flags, mut band, mut fb)
+        let min_w = if active { e.min_w }
+            else if output_len(r, value) != 0 && i < l.cells.len() && l.cells[i].line > tr.w { l.cells[i].line+4.0 }
+            else { 0.0 }
+        let stretch = !multiline && min_w > tr.w
+        let align: u8 = if multiline || stretch { 0 } else { match st.text_align ?? f.align { .Left => 0, .Center => 1, .Right => 2 } }
+        let flags = align | (if layer { 128u8 } else { 0u8 }) |
+            (if luminance(ink) < base { ui.engine.RUN_ON_LIGHT } else { ui.engine.RUN_ON_DARK })
+        let label = r.nodes[i].text
+        let cached = e.cached_value(pose.id)
+        let shown = if composed { std.text.from_utf8_lossy(e.display.view_of()) }
+            else if cached is .Some(typed) {
+                if !typed.is_empty() { typed.clone() }
+                else if label.slot != 0 { std.text.from_utf8_lossy(r.strings[label.slot.to_u64()-1].bytes.view_of()) }
+                else { "" }
+            } else if text.slot == 0 { "" }
+                else { std.text.from_utf8_lossy(r.strings[text.slot.to_u64()-1].bytes.view_of()) }
+        let scroll = if active { e.area.scroll } else { 0.0 }
+        if !active && multiline {
+            if e.parked_at(pose.id) is .Some(old) { scroll = e.parked[old].area.scroll }
         }
-    } else if (composed || editing || output_len(r, text) != 0) && f.effective_pt() > 0.0 &&
+        if !shown.is_empty() && f.effective_pt() > 0.0 &&
+            (multiline || paint_touches(box, clip, 16.0*f.effective_scale())) {
+            let lines = if !multiline { EditorLines {} }
+                else if active && (composed || !e.field.value.is_empty()) { e.area.rows }
+                else { editor_lines(shown, tr.w, font, l.limits.host) }
+            a.field_lines(shown, lines, scroll, pose, ui.Rect { w: if stretch { min_w } else { tr.w }, ..tr },
+                if multiline { ui.engine.clip_to(rc, tr) } else { rc }, rr, font, ink, flags,
+                multiline, if active { e.slide } else { 0.0 }, mut band, mut fb)
+        }
+    } else if output_len(r, text) != 0 && f.effective_pt() > 0.0 &&
         paint_touches(if button { box } else { tr }, clip, 16.0 * f.effective_scale()) {
         fb.glyph_layers |= if layer { 2u8 } else { 1u8 }
         let ink = paint_color(state, st.color, st.hover_color, st.pressed_color, pal.text)
         let .Some(base) = a.backdrop(r, c, p, if button { pose.id } else { r.nodes[i].parent }, pal) else { return false }
         let align: u8 = match st.text_align ?? f.align { .Left => 0, .Center => 1, .Right => 2 }
-        // Stock emits a TextSlide for every field, including unfocused
-        // values wider than their viewport. Recycling the previous editor
-        // must not change the run width for the same unedited field.
-        let min_w = if active { e.min_w }
-            else if field && output_len(r, value) != 0 && i < l.cells.len() && l.cells[i].line > tr.w {
-                l.cells[i].line + 4.0
-            } else { 0.0 }
-        let wide = min_w > tr.w
-        if wide { align = 0 }
         align |= if luminance(ink) < base { ui.engine.RUN_ON_LIGHT } else { ui.engine.RUN_ON_DARK }
         if layer { align |= 128 }
-        if !field && st.text_trim is .Cap { align |= ui.engine.RUN_TRIM_CAP }
-        let slide = if active { e.slide } else { 0.0 }
-        let line = ui.Rect { w: if wide { min_w } else { tr.w }, ..tr }
-        let b = if ink.a * pose.alpha * 255.0 >= 0.5 { band.place(line.offset(slide, 0.0), rc, true) } else { band.number }
+        if st.text_trim is .Cap { align |= ui.engine.RUN_TRIM_CAP }
+        let line = tr
+        let b = if ink.a * pose.alpha * 255.0 >= 0.5 { band.place(line, rc, true) } else { band.number }
         let slot = a.slot(rc, ui.CornerRadii.from_array(rr), b != 0)
         let recipe = GlyphRecipe { local: line.offset(-box.x, -box.y), size: f.effective_pt(),
-            face: ui.engine.effective_face(f, st), align, ink, slide }
+            face: ui.engine.effective_face(f, st), align, ink, slide: 0.0 }
         let at = Placement { x: box.x, y: box.y, clip: rc, slot, flags: b, alpha: pose.alpha }
-        if composed { a.glyph(recipe, at, e.display.view_of(), mut fb) }
-        else if editing { a.glyph(recipe, at, std.bytes.of_str(e.field.value), mut fb) }
-        else { a.glyph(recipe, at, r.strings[text.slot.to_u64() - 1].bytes.view_of(), mut fb) }
+        a.glyph(recipe, at, r.strings[text.slot.to_u64() - 1].bytes.view_of(), mut fb)
     }
     if active {
         for m in e.marks {
@@ -353,25 +406,29 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
     true
 }
 
-fn Paint.area_lines(mut a: Paint, text: str, lines: EditorLines, want_scroll: f32, pose: Pose, viewport: ui.Rect,
-    clip: ui.Rect, radii: [f32; 4], font: ui.Font, ink: ui.Color, flags: u8, mut band: InkBand,
+fn Paint.field_lines(mut a: Paint, text: str, lines: EditorLines, want_scroll: f32, pose: Pose, viewport: ui.Rect,
+    clip: ui.Rect, radii: [f32; 4], font: ui.Font, ink: ui.Color, flags: u8, multiline: bool, slide: f32, mut band: InkBand,
     mut fb: ui.engine.FrameBuffers) {
-    let height = lines.height
-    let scroll = std.num.min(want_scroll, ui.nonneg_f32(lines.rows.len().to_f32()*height-viewport.h))
-    for i in 0..lines.rows.len() {
-        let row = lines.rows[i]
+    let height = if multiline { lines.height } else { viewport.h }
+    let scroll = if multiline { std.num.min(want_scroll, ui.nonneg_f32(lines.rows.len().to_f32()*height-viewport.h)) } else { 0.0 }
+    let count = if multiline { lines.rows.len() } else { 1u64 }
+    for i in 0..count {
         let y = i.to_f32()*height-scroll
-        if y >= viewport.h { break }
-        if y+height <= 0.0 || row.end == row.start { continue }
-        let line = ui.Rect.new(viewport.x, viewport.y+y, editor_line_width(row, viewport.w), height)
-        let b = if ink.a*pose.alpha > 0.0 { band.place(line, clip, true) } else { band.number }
+        if multiline && y >= viewport.h { break }
+        let (start, end, width) = if multiline {
+            let row = lines.rows[i]
+            (row.start, row.end, editor_line_width(row, viewport.w))
+        } else { (0u64, text.len, viewport.w) }
+        if (multiline && y+height <= 0.0) || end == start { continue }
+        let line = ui.Rect.new(viewport.x, viewport.y+y, width, height)
+        let b = if ink.a*pose.alpha*255.0 >= 0.5 { band.place(line.offset(slide, 0.0), clip, true) } else { band.number }
         let slot = a.slot(clip, ui.CornerRadii.from_array(radii), b != 0)
         let box = pose.presented
         let recipe = GlyphRecipe { local: line.offset(-box.x, -box.y), ink,
-            face: font.face, size: font.effective_pt(), align: flags, slide: 0.0 }
+            face: font.face, size: font.effective_pt(), align: flags, slide }
         fb.glyph_layers |= if pose.overlay { 2u8 } else { 1u8 }
         a.glyph(recipe, Placement { x: box.x, y: box.y, clip, slot, flags: b, alpha: pose.alpha },
-            text[row.start..row.end], mut fb)
+            text[start..end], mut fb)
     }
 }
 
@@ -413,7 +470,7 @@ pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout
     let overlay = InkBand {}
     let pal = if r.dark { ui.Theme.dark() } else { ui.Theme.light() }
     a.edited = editor.id.slot != 0
-    let anchor = paint_anchor(r, catalog, p, mut a.poses_visited)
+    let (focused, anchor) = paint_anchor(r, catalog, p, mut a.poses_visited)
     fb.glyph_layers = 0
     let count = p.visible.len()
     let empty = Clip { parent: 0, rect: ui.Rect.zero(), radii: ui.CornerRadii {} }
@@ -425,9 +482,10 @@ pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout
         let pose = p.poses[i]
         if pose.id != id || pose.clip.to_u64() > p.clips.len() { return .Rebuild }
         let clip = if pose.clip == 0 { empty } else { p.clips[pose.clip.to_u64()-1] }
+        let fallback = a.window_chrome && anchor.slot == 0 && id == focused
         if pose.overlay {
-            if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut overlay, mut fb) { return .Rebuild }
-        } else if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut base, mut fb) { return .Rebuild }
+            if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut overlay, mut fb, fallback) { return .Rebuild }
+        } else if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut base, mut fb, fallback) { return .Rebuild }
     }
     for k in 0..a.clips.len() {
         let cr = a.clips[k]

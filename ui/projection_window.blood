@@ -936,7 +936,6 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
     p.pending_scrolls.clear()
     p.scroll_shape_changed = false
     p.hover_lag = Handle {}
-    input.focus_rebound_from = Handle {}
     let full = !p.ready || changes.full
     let restyle = full || changes.theme_changed
     let window = r.window.ranges.len() != 0
@@ -1120,7 +1119,7 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
     }
     input.pending_scroll.clear()
     input.dirty.clear()
-    project_rebind_input(mut input, p, r, changes)
+    project_rebind_input(mut input, r, changes)
     p.eph = project_input_state(input)
     project_collect(mut p, r, layout)
     project_repair(mut input, p, r, layout)

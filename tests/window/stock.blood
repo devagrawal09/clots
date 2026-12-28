@@ -2,8 +2,8 @@ namespace clots_app
 
 const STOCK_ROOT: ui.Id = ui.key("root")
 
-enum Msg { Edit { change: ui.FieldChange } }
-struct Stock { field: ui.TextField = ui.TextField {} }
+enum Msg { Edit { change: ui.FieldChange }, Press }
+struct Stock { field: ui.TextField = ui.TextField {}, button_rows: bool = false }
 
 fn stock_draw(s: Stock, mut v: ui.View<Msg>) {
     let styles = fixture_styles(ui.Theme.light())
@@ -23,7 +23,9 @@ fn stock_draw(s: Stock, mut v: ui.View<Msg>) {
                                 for j in 0..12 { v.text_box("nested-${j}", "Nested ${j+1}", .Fill, .Fixed(24.0), ink) }
                             }
                         }
-                        v.text_box("${name}-${i}", "${name} ${i+1}", .Fill, .Fixed(28.0), ink)
+                        if s.button_rows && name == "right" {
+                            v.button_box("${name}-${i}", "${name} ${i+1}", .Fill, .Fixed(28.0), ink, .Press)
+                        } else { v.text_box("${name}-${i}", "${name} ${i+1}", .Fill, .Fixed(28.0), ink) }
                     }
                 }
             }
@@ -32,7 +34,10 @@ fn stock_draw(s: Stock, mut v: ui.View<Msg>) {
 }
 
 fn stock_edit(mut s: Stock, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    match move msg { .Edit { change } => { let _ = s.field.apply_change(change) } }
+    match move msg {
+        .Edit { change } => { let _ = s.field.apply_change(change) }
+        .Press => {}
+    }
     move cmds
 }
 
@@ -101,12 +106,15 @@ fn controlled_field() needs { ui.WindowHost } {
     assert w.editor.field.selection.caret == 3
     // An echo after caret movement still must not disturb selection or undo.
     controlled_value(mut w, c, limits, 9, "é👩‍💻")
+    assert w.recover(c, limits) is .Ok
     assert w.editor.field.selection.caret == 3
     assert w.event(c, 0, ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 122, b: 0, mods: 1, t_ns: 0 }, mut events) is .Ok
     assert w.editor.field.value.is_empty()
     // A genuinely different app value replaces local text while focused.
     controlled_commit(mut w, "local", mut events)
     controlled_value(mut w, c, limits, 10, "remote")
+    assert w.editor.field.value == "local"
+    controlled_value(mut w, c, limits, w.editor.field.rev, "remote")
     assert w.editor.field.value == "remote" && w.editor.active
     controlled_commit(mut w, "!", mut events)
     assert w.editor.field.value == "remote!"
@@ -156,11 +164,269 @@ fn textarea_trace() needs { ui.WindowHost } {
     assert w.editor.field.value == "remote\nreplacement"
     controlled_commit(mut w, "!", mut events)
     assert w.editor.field.value == "remote\nreplacement!"
+    assert w.editor.select(0, 0, 6)
+    let compose = ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, a: 3, b: 3, mods: 3, t_ns: 0 }
+    let commit = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: ui.engine.COMMIT_COMPOSED, t_ns: 0 }
+    let clear = fixture_event(ui.engine.EV_PREEDIT, 0, 0)
+    let count = events.items.len()
+    assert w.editor.ime(0, .None, compose, "に", w.revision, mut events)
+    assert events.items.len() == count && w.editor.field.value == "remote\nreplacement!"
+    assert std.text.from_utf8_lossy(w.editor.display.view_of()) == "に\nreplacement!"
+    assert w.editor.cursor.sel_start == 0 && w.editor.cursor.sel_end == 6
+    controlled_value(mut w, c, limits, 14, "remote\nreplacement")
+    assert w.recover(c, limits) is .Ok
+    assert std.text.from_utf8_lossy(w.editor.display.view_of()) == "に\nreplacement!"
+    assert w.editor.ime(0, .None, clear, "", w.revision, mut events)
+    assert w.editor.ime(0, .None, commit, "日本", w.revision, mut events)
+    assert events.items.len() == count+1 && w.editor.field.value == "日本\nreplacement!"
+    assert w.event(c, 0, ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 122, b: 0, mods: 1, t_ns: 0 }, mut events) is .Ok
+    assert w.editor.field.value == "remote\nreplacement!"
+    assert w.editor.ime(0, .None, compose, "に", w.revision, mut events)
+    controlled_value(mut w, c, limits, 15, "external change")
+    assert w.editor.field.value == "remote\nreplacement!"
+    controlled_value(mut w, c, limits, w.editor.field.rev, "external change")
+    assert w.editor.ime(0, .None, commit, "日", w.revision, mut events)
+    assert w.editor.field.value == "external change日" && w.editor.display.is_empty()
+}
+
+fn deferred_author() needs { ui.WindowHost } {
+    let limits = clots.Constraints { width: 600.0, height: 400.0 }
+    let tab = fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB, 0)
+    let undo = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 122, b: 0, mods: 1, t_ns: 0 }
+    let mark = ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, a: 3, b: 3, mods: 3, t_ns: 0 }
+    let commit = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: ui.engine.COMMIT_COMPOSED, t_ns: 0 }
+    for multiline in [false, true] {
+        let c = if multiline { textarea_catalog() } else { app_catalog() }
+        for preedit in [false, true] {
+            for answer in 0..3u64 {
+                let w = clots.Loop.new()
+                let tape = clots.Tape.new()
+                let app = App.new(0)
+                assert app.emit(mut tape) && w.turn(c, tape, limits, false) is .Ok
+                let out = clots.Events {}
+                assert w.event(c, 0, tab, mut out) is .Ok
+                controlled_value(mut w, c, limits, 9, "base")
+                controlled_commit(mut w, "a", mut out)
+                controlled_commit(mut w, "b", mut out)
+                assert w.editor.field.rev == 11 && w.editor.select(0, 3, 5)
+                if preedit { assert w.editor.ime(0, .None, mark, "に", w.revision, mut out) }
+                controlled_value(mut w, c, limits, 10, "remote")
+                assert w.editor.field.value == "baseab"
+                if answer == 0 { controlled_value(mut w, c, limits, 11, "baseab") }
+                else if answer == 1 { controlled_value(mut w, c, limits, 11, "remote") }
+                else { assert w.refresh(c, limits) is .Ok }
+                if answer == 1 {
+                    assert w.editor.field.value == "remote"
+                    if preedit { assert std.text.from_utf8_lossy(w.editor.display.view_of()) == "remoteに" }
+                    if preedit { assert w.editor.ime(0, .None, commit, "日", w.revision, mut out) }
+                    assert w.editor.field.value == (if preedit { "remote日" } else { "remote" })
+                } else {
+                    assert w.editor.field.value == "baseab"
+                    assert w.editor.field.selection.anchor == 3 && w.editor.field.selection.caret == 5
+                    if preedit { assert std.text.from_utf8_lossy(w.editor.display.view_of()) == "basにb" }
+                    assert w.event(c, 0, undo, mut out) is .Ok && w.editor.field.value == "base"
+                }
+            }
+        }
+        let w = clots.Loop.new()
+        let tape = clots.Tape.new()
+        let app = App.new(0)
+        assert app.emit(mut tape) && w.turn(c, tape, limits, false) is .Ok
+        let out = clots.Events {}
+        assert w.event(c, 0, tab, mut out) is .Ok
+        controlled_value(mut w, c, limits, 10, "abcde")
+        controlled_commit(mut w, "f", mut out)
+        controlled_value(mut w, c, limits, 11, "abcde")
+        assert w.editor.field.value == "abcdef"
+    }
+}
+
+fn composition_owner() needs { ui.WindowHost } {
+    let c = textarea_catalog()
+    let t = std.mem.replace(mut c.templates[0], clots.Template {})
+    let _ = node(mut t, 1, "other-field", .Button, fixture_box(32.0), 4, "Other field", .Some(.TextField), .Field)
+    c.templates[0] = move t
+    let tape = clots.Tape.new()
+    let app = App.new(0)
+    let w = clots.Loop.new()
+    let limits = clots.Constraints { width: 600.0, height: 400.0 }
+    assert app.emit(mut tape) && w.turn(c, tape, limits, false) is .Ok
+    let out = clots.Events {}
+    let tab = fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB, 0)
+    assert w.event(c, 0, tab, mut out) is .Ok
+    let original = w.input.focus
+    controlled_commit(mut w, "ab", mut out)
+    let mark = ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, a: 3, b: 3, mods: 3, t_ns: 0 }
+    assert w.editor.ime(0, .None, mark, "に", w.revision, mut out)
+    assert w.event(c, 0, tab, mut out) is .Ok
+    assert w.input.focus != original && w.editor.field.value.is_empty()
+    let committed = clots.Events {}
+    let commit = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: ui.engine.COMMIT_COMPOSED, t_ns: 0 }
+    assert w.editor.ime(0, .None, commit, "日", w.revision, mut committed)
+    assert committed.items.len() == 1 && committed.items[0].target.id == original
+    assert std.text.from_utf8_lossy(committed.bytes.view_of()) == "ab日"
+    assert w.editor.ime(0, .None, commit, "日", w.revision, mut committed)
+    assert committed.items.len() == 1 && w.editor.field.value.is_empty()
+}
+
+fn long_typing_group() needs { ui.WindowHost } {
+    for multiline in [false, true] {
+        let c = if multiline { textarea_catalog() } else { app_catalog() }
+        let limits = clots.Constraints { width: 600.0, height: 400.0 }
+        let app = App.new(0)
+        let tape = clots.Tape.new()
+        let w = clots.Loop.new()
+        assert app.emit(mut tape) && w.turn(c, tape, limits, false) is .Ok
+        let out = clots.Events {}
+        assert w.event(c, 0, fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB, 0), mut out) is .Ok
+        controlled_commit(mut w, "pasted header", mut out)
+        for i in 1..601u64 {
+            let text = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: 0, t_ns: i*1_000_000 }
+            assert w.editor.ime(0, .None, text, "x", w.revision, mut out)
+        }
+        assert w.editor.field.value.len == 613
+        let undo = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 122, b: 0, mods: 1, t_ns: 0 }
+        assert w.event(c, 0, undo, mut out) is .Ok && w.editor.field.value == "pasted header"
+        assert w.event(c, 0, undo, mut out) is .Ok && w.editor.field.value.is_empty()
+    }
+}
+
+fn cancelled_composition_groups_undo() needs { ui.WindowHost } {
+    for multiline in [false, true] {
+        let c = if multiline { textarea_catalog() } else { app_catalog() }
+        let limits = clots.Constraints { width: 600.0, height: 400.0 }
+        let app = App.new(0)
+        let tape = clots.Tape.new()
+        let w = clots.Loop.new()
+        assert app.emit(mut tape) && w.turn(c, tape, limits, false) is .Ok
+        let out = clots.Events {}
+        assert w.event(c, 0, fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB, 0), mut out) is .Ok
+        let a = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, a: 0, b: 97, mods: 0, t_ns: 10_000_000 }
+        assert w.event(c, 0, a, mut out) is .Ok
+        let preedit = ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, a: 3, b: 3, mods: 3, t_ns: 20_000_000 }
+        assert w.editor.ime(0, .None, preedit, "に", w.revision, mut out)
+        let clear = ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, a: 0, b: 0, mods: 0, t_ns: 30_000_000 }
+        assert w.editor.ime(0, .None, clear, "", w.revision, mut out)
+        let cancel = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: ui.engine.COMMIT_COMPOSED, t_ns: 40_000_000 }
+        assert w.editor.ime(0, .None, cancel, "", w.revision, mut out)
+        let b = ui.engine.HostEvent { b: 98, t_ns: 50_000_000, ..a }
+        assert w.event(c, 0, b, mut out) is .Ok && w.editor.field.value == "ab"
+        let undo = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 122, b: 0, mods: 1, t_ns: 60_000_000 }
+        assert w.event(c, 0, undo, mut out) is .Ok && w.editor.field.value == "a"
+        let x = ui.engine.HostEvent { b: 120, t_ns: 70_000_000, ..a }
+        assert w.event(c, 0, x, mut out) is .Ok
+        assert w.editor.ime(0, .None, preedit, "に", w.revision, mut out)
+        let empty_redo = ui.engine.HostEvent { mods: 3, t_ns: 90_000_000, ..undo }
+        assert w.event(c, 0, empty_redo, mut out) is .Ok
+        assert w.editor.ime(0, .None, cancel, "日", w.revision, mut out)
+        assert w.editor.field.value == "ax日"
+    }
+}
+
+fn rtl_double_click() needs { ui.WindowHost } {
+    let sh = ui.Window.open(600.0, 400.0, "word selection", .Light, .Headless { scale: .Scale1x })
+    assert sh.is_open()
+    defer { sh.close() }
+    let host = sh.host_handle()
+    let limits = clots.Constraints { width: 600.0, height: 400.0, host }
+    let c = app_catalog()
+    let app = App.new(0)
+    let tape = clots.Tape.new()
+    let w = clots.Loop.new()
+    assert app.emit(mut tape) && w.turn(c, tape, limits, false) is .Ok
+    let out = clots.Events {}
+    assert w.event(c, host, fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB, 0), mut out) is .Ok
+    let words = "אחד שני three"
+    assert w.editor.ime(host, .None, fixture_event(ui.engine.EV_COMMIT, 0, 0), words, w.revision, mut out)
+    let stock = ui.TextField {}
+    stock.set(words)
+    let viewport = w.editor.viewport
+    stock.layout(host, ui.FieldFont { size: 13.0, face: ui.FACE_REGULAR }, viewport.w)
+    assert !stock.line.ordered
+    let found = false
+    for px in 0..(stock.line.width.to_u64()*16) {
+        let a = (viewport.x*16.0).to_i32()+px.to_i32()
+        let x = a.to_f32()/16.0-viewport.x
+        let at = stock.hit(x)
+        let beyond = false
+        for i in 0..stock.line.bytes.len() {
+            if stock.line.bytes[i] == at { beyond = stock.line.x[i] > x; break }
+        }
+        if at == 0 || !beyond { continue }
+        let (lo, hi) = ui.edit_run(words, 0, words.len, at)
+        let (before, after) = ui.edit_run(words, 0, words.len, words.prev_grapheme(at))
+        if lo == before && hi == after { continue }
+        for click in 1..3u64 {
+            let down = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, a,
+                b: ((viewport.y+8.0)*16.0).to_i32(), mods: 0, t_ns: click*100_000_000 }
+            let _ = stock.pointer_event(viewport, down)
+            assert w.event(c, host, down, mut out) is .Ok
+            let up = ui.engine.HostEvent { kind: ui.engine.EV_UP, ..down }
+            let _ = stock.pointer_event(viewport, up)
+            assert w.event(c, host, up, mut out) is .Ok
+            if click == 1 {
+                let home = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: ui.engine.HOST_KEY_HOME,
+                    b: 0, mods: 0, t_ns: 150_000_000 }
+                let _ = stock.key(home)
+                assert w.event(c, host, home, mut out) is .Ok
+            }
+        }
+        assert w.editor.field.selection.anchor == stock.selection.anchor
+        assert w.editor.field.selection.caret == stock.selection.caret
+        found = true
+        break
+    }
+    assert found
+}
+
+fn stationary_hover() needs { ui.WindowHost } {
+    let c = app_catalog()
+    let t = std.mem.replace(mut c.templates[0], clots.Template {})
+    for i in 0..t.nodes.len() {
+        let name = t.nodes[i].name
+        if std.text.from_utf8_lossy(t.bytes.view_of()[name.at..(name.at+name.len)]).starts_with("right-") {
+            t.nodes[i].kind = .Button
+            t.nodes[i].action = .Press
+        }
+    }
+    c.templates[0] = move t
+    let limits = clots.Constraints { width: 600.0, height: 400.0 }
+    let app = App.new(0)
+    let tape = clots.Tape.new()
+    let w = clots.Loop.new()
+    assert app.emit(mut tape) && w.turn(c, tape, limits, false) is .Ok
+    let scene = ui.Scene.open<Msg>(128, limits.width, limits.height)
+    scene.prefer(.Instant)
+    let stock = Stock { button_rows: true }
+    let shell = ui.Window.headless(.Light)
+    let _ = scene.step_with(stock, mut shell, ui.OutlineText {}, stock_draw)
+    let right = STOCK_ROOT.child("deck").child("right")
+    let events = clots.Events {}
+    let move_pointer = fixture_event(ui.engine.EV_MOVE, 360*16, 43*16)
+    assert w.event(c, 0, move_pointer, mut events) is .Ok
+    assert w.refresh(c, limits) is .Ok
+    stock_offsets(mut scene, mut stock, mut shell, move_pointer)
+    assert scene.hovered() == right.child("right-0")
+    assert w.r.nodes[w.input.hover.slot.to_u64()-1].key == scene.hovered()
+    let wheel = fixture_event(ui.engine.EV_SCROLL, 0, -28*16)
+    assert w.event(c, 0, wheel, mut events) is .Ok
+    assert w.refresh(c, limits) is .Ok
+    stock_offsets(mut scene, mut stock, mut shell, wheel)
+    assert scene.hovered() == right.child("right-1")
+    assert w.r.nodes[w.input.hover.slot.to_u64()-1].key == scene.hovered()
+    assert (w.p.poses[w.input.hover.slot.to_u64()-1].state & ui.engine.HOVER) != 0
+    assert w.input.x == 360.0 && w.input.y == 43.0
 }
 
 fn parity() -> u8 needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     controlled_field()
     textarea_trace()
+    composition_owner()
+    deferred_author()
+    long_typing_group()
+    cancelled_composition_groups_undo()
+    rtl_double_click()
+    stationary_hover()
     let c = app_catalog()
     let app = App.new(0)
     let tape = clots.Tape.new()

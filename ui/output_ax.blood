@@ -45,6 +45,7 @@ pub struct Semantics {
     priv focus: ui.Id = ui.Id.none()
     priv editing: Handle = Handle {}
     priv field_revision: u64 = 0
+    priv parked_edit: u64 = 0
 }
 
 pub fn Semantics.new() -> Semantics { Semantics {} }
@@ -184,7 +185,7 @@ fn Semantics.wire(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: 
     if label.slot != 0 { ax.scratch.push_bytes(r.strings[label.slot.to_u64() - 1].bytes.view_of()) }
     let len = ax.scratch.len().to_u32()
     let value = r.nodes[i].value
-    if editor.id == id && role is .TextField { ax.scratch.push_str(editor.field.value) }
+    if role is .TextField && editor.cached_value(id) is .Some(typed) { ax.scratch.push_str(typed) }
     else if value.slot != 0 { ax.scratch.push_bytes(r.strings[value.slot.to_u64() - 1].bytes.view_of()) }
     .Some(ui.engine.A11yNode {
         id: r.nodes[i].key.bits, parent: key, role: role.raw(), flags,
@@ -365,7 +366,7 @@ pub fn Semantics.sync_with_catalog(mut ax: Semantics, r: Records, c: Catalog, la
     // Projection has proved that only the edited content could differ.
     // This proof covers just one turn, and excludes host-provided set
     // metadata, which can change records without moving any element.
-    let content = ax.epoch > 1 && changes.ax_content_only && p.content_only && local_content &&
+    let content = ax.epoch > 1 && changes.ax_content_only && p.content_only && local_content && ax.parked_edit == editor.parked_edit &&
         p.turn_stamp == ax.projected + 1 && layout.epoch == ax.solved + 1 && r.turn == ax.applied + 1
     if content {
         if ax.editing != editor.id || ax.field_revision != editor.field.rev {
@@ -414,5 +415,6 @@ pub fn Semantics.sync_with_catalog(mut ax: Semantics, r: Records, c: Catalog, la
     ax.revision = changes.revision
     ax.editing = editor.id
     ax.field_revision = editor.field.rev
+    ax.parked_edit = editor.parked_edit
     .Ok
 }
