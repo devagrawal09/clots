@@ -143,14 +143,16 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
     defer { AppearanceHost.wake_detach(token) }
     let wake = WindowWake { token }
     app.wake_ready(wake)
-    let w = AppWindow { catalog: move catalog, dark: false, limits, wake }
+    // The app can notify the latch, but this window has no event pump.
+    // Leave its native wake unset so update_window drains ref follow-ups.
+    let w = AppWindow { catalog: move catalog, dark: false, limits }
     w.engine.paint.window_chrome = true
     if !update_window(mut w, mut app, true) { return window_error("could not display initial frame")? }
     let at = 1u64
     let clipboard: str = ""
     loop {
         while AppearanceHost.wake_take(token, APP_PENDING) != 0 {
-            if !emit_window(mut w, mut app, false) { return window_error("could not update window")? }
+            if !update_window(mut w, mut app, false) { return window_error("could not update window")? }
         }
         let .Some(command) = std.sys.Env.arg(at) else { break }
         at += 1
@@ -158,7 +160,7 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
             "settle" => {
                 while app.wait_window() is .Some(ready) {
                     if !ready { return window_error("host reply timed out")? }
-                    if !emit_window(mut w, mut app, false) { return window_error("could not update window")? }
+                    if !update_window(mut w, mut app, false) { return window_error("could not update window")? }
                 }
             }
             "size" | "resize" => {
