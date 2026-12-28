@@ -1,0 +1,36 @@
+import { Folder, Note } from "./types.rx"
+
+export component Sidebar(props: {
+  folders: Folder[]
+  notes: Note[]
+  selected: number
+  onSelect: (id: number) => void
+  onAdd: (name: string) => void
+}) {
+  source name := ""
+
+  <aside class="sidebar">
+    <h2>Folders</h2>
+    <nav class="folder-list scroller" aria-label="Folders">
+      {for folder in props.folders {
+        <button class={props.selected == folder.id ? "folder selected" : "folder"}
+          data-folder={folder.id} aria-pressed={props.selected == folder.id ? "true" : "false"}
+          onClick={() => { props.onSelect(folder.id) }}>
+          <span>{folder.name}</span>
+          <span class="count">{props.notes.filter(note => note.folderId == folder.id).length}</span>
+        </button>
+      }}
+    </nav>
+    <form class="folder-form" onSubmit={e => {
+      e.preventDefault()
+      let next = name.trim()
+      if (next == "") return
+      props.onAdd(next)
+      name := ""
+    }}>
+      <input aria-label="Folder name" placeholder="Folder" value={name}
+        onInput={e => { name := e.currentTarget.value }} />
+      <button type="submit">Add</button>
+    </form>
+  </aside>
+}
