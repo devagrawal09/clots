@@ -47,10 +47,7 @@ export function emitter(plan) {
     const body = [];
     const result = letVar(out, 'Value {}');
     steps(def.stmts ?? def.body, inner, body, active, result);
-    const parent = def.k === 'action' && letVar(out, 'app.heap.current');
-    if (parent) out.push('begin_change(mut app.heap)');
     out.push(`while true ${block([...body, 'break'])}`);
-    if (parent) out.push(`app.heap.current = ${parent}`);
     return result;
   }
   function domain(e) {

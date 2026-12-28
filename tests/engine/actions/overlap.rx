@@ -11,6 +11,8 @@ export default component Transfers() {
   source guesses: Ticket[] = []
   source history := ""
   source last := 0
+  source before := 0
+  source after := 0
   source pulse := 0
   source launch := 0
   source finish := 0
@@ -68,6 +70,8 @@ export default component Transfers() {
     <button onClick={() => { watch := n => 3 - n }}>Switch watch</button>
     <button onClick={() => { relayed(1, 41) }}>Relay twice</button>
     <button onClick={() => { audited(-7) }}>Host error</button>
+    <button onClick={() => { before := 1; audited(1); after := 1 }}>Write around</button>
+    <p>before={before};after={after}</p>
     <p>pulse={pulse}</p>
     <p>launch={launch};finish={finish}</p>
     <p>history={history};last={last}</p>
