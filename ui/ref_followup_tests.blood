@@ -1,0 +1,40 @@
+namespace clots
+
+struct RefChain { revision: u64 = 0, focus: u64 = 0 }
+
+impl WindowApp for RefChain {
+    fn emit_window(mut app: RefChain, mut t: Tape) -> bool {
+        if app.focus >= 70 { return false }
+        app.revision += 1
+        t.begin(app.revision)
+        let root = Inst { slot: 1, generation: 1 }
+        if app.revision == 1 { t.mount(root, 1, 1, ui.key("root")) }
+        t.ref_action(Hole { instance: root, local: (app.revision % 2).to_u32()+1 }, .Focus)
+        t.commit()
+        true
+    }
+    fn route_window(mut app: RefChain, r: Records, e: Routed, bytes: Vec<u8>) -> bool {
+        if e.kind is .Focus { app.focus += 1 }
+        true
+    }
+}
+
+test "clots long ref chains yield without failing or sending a focus twice" {
+    provide { ui.WindowHost } {
+        let c = Catalog { templates: [Template {
+            nodes: [Spec { kind: .Col(.Start), box: ui.Box.fill() },
+                Spec { parent_local: 1, name: Span { len: 1 }, kind: .Button, action: .Press,
+                    box: ui.Box.fixed(20.0, 20.0) },
+                Spec { parent_local: 1, name: Span { at: 1, len: 1 }, kind: .Button, action: .Press,
+                    box: ui.Box.fixed(20.0, 20.0) }],
+            holes: [HoleSpec { node: 2, port: .Bind }, HoleSpec { node: 3, port: .Bind }],
+            bytes: [97u8, 98u8]
+        }] }
+        let app = RefChain {}
+        let w = AppWindow { catalog: move c, dark: false, limits: Constraints { width: 80.0, height: 80.0 } }
+        assert emit_window(mut w, mut app, false)
+        assert w.ref_followup && app.focus == 64 && w.engine.revision == 64
+        assert emit_window(mut w, mut app, false)
+        assert !w.ref_followup && app.focus == 70 && w.engine.revision == 70
+    }
+}

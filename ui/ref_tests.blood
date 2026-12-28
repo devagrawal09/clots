@@ -1,0 +1,246 @@
+namespace clots
+
+priv const REF_ROOT: Inst = Inst { slot: 1, generation: 1 }
+priv const REF_A: Inst = Inst { slot: 2, generation: 1 }
+priv const REF_B: Inst = Inst { slot: 3, generation: 1 }
+priv const REF_ROWS: Hole = Hole { instance: REF_ROOT, local: 1 }
+priv const REF_VIEW: Constraints = Constraints { width: 160.0, height: 32.0 }
+
+priv fn ref_hole(row: Inst, port: u32 = 1) -> Hole { Hole { instance: row, local: port } }
+
+priv fn ref_catalog() -> Catalog {
+    let root = Template {
+        nodes: [Spec { kind: .Scroll, box: ui.Box.fill() }],
+        holes: [HoleSpec { node: 1, port: .Rows }]
+    }
+    let row = Template {
+        nodes: [Spec { kind: .Button, action: .Field, tab_stop: .Some(false), box: ui.Box { w: .Fill, h: .Fixed(28.0) } }],
+        holes: [HoleSpec { node: 1, port: .Bind }, HoleSpec { node: 1, port: .Field },
+            HoleSpec { node: 1, port: .Disabled }]
+    }
+    Catalog { templates: [move root, move row] }
+}
+
+priv fn ref_mount(mut t: Tape, row: Inst, key: ui.Id) {
+    t.mount(row, 2, row.slot.to_u64(), key)
+    t.bind(ref_hole(row), 1, row.slot.to_u64())
+    t.insert(REF_ROWS, row, Inst {})
+}
+
+priv fn ref_type(mut w: Loop, text: str, preedit: bool = false) needs { ui.WindowHost } {
+    let out = Events {}
+    assert w.editor.ime(0, .None, ui.engine.HostEvent {
+        kind: if preedit { ui.engine.EV_PREEDIT } else { ui.engine.EV_COMMIT },
+        a: 0, b: 0, mods: if preedit { text.len.to_u32() } else { 0 }, t_ns: 1
+    }, text, w.revision, mut out)
+}
+
+test "clots ref edits publish only the final focus and finish displaced text" {
+    provide { ui.WindowHost } {
+        let c = ref_catalog()
+        let t = Tape.new()
+        let w = Loop.new()
+        t.begin(1)
+        // The request may precede the records that mount and bind it.
+        t.ref_action(ref_hole(REF_A), .Focus)
+        t.mount(REF_ROOT, 1, 1, ui.key("root"))
+        ref_mount(mut t, REF_A, ui.key("a"))
+        ref_mount(mut t, REF_B, ui.key("b"))
+        t.field(ref_hole(REF_B, 2), 0, "second")
+        t.commit()
+        assert w.turn(c, t, REF_VIEW, false) is .Ok
+        let .Some(a) = w.r.resolve(c, ref_hole(REF_A)) else { assert false; return }
+        let .Some(b) = w.r.resolve(c, ref_hole(REF_B)) else { assert false; return }
+        assert w.input.focus == a && w.ax.delta.focus_changed
+        let first = w.take_ref_events()
+        assert first.items.len() == 1 && first.items[0].kind is .Focus
+        ref_type(mut w, "first")
+        ref_type(mut w, "語", true)
+
+        t.begin(2)
+        t.ref_action(ref_hole(REF_B), .Focus)
+        t.ref_action(ref_hole(REF_B), .Select)
+        t.ref_action(ref_hole(REF_A), .Blur)
+        t.ref_action(ref_hole(REF_B, 3), .Blur) // wrong port
+        t.state(ref_hole(REF_B, 99), true) // invalidate the whole update
+        t.commit()
+        assert w.turn(c, t, REF_VIEW, false) is .Invalid
+        assert w.take_ref_events().items.is_empty() && w.input.focus == a
+        assert w.editor.area.mark is .Some(_)
+
+        t.begin(2)
+        t.ref_action(ref_hole(REF_B), .Focus)
+        t.ref_action(ref_hole(REF_B), .Select)
+        t.ref_action(ref_hole(REF_A), .Blur)
+        t.field(ref_hole(REF_A, 2), 1, "new first")
+        t.commit()
+        assert w.turn(c, t, REF_VIEW, false) is .Ok
+        assert w.input.focus == b && w.ax.delta.focus_changed
+        assert w.p.scrolls[0].offset > 0.0
+        assert w.editor.area.selection.anchor == 0 && w.editor.area.selection.caret == 6
+        let moved = w.take_ref_events()
+        let counts: [u64; 3] = [0, 0, 0]
+        for item in moved.items {
+            if item.kind is .Blur { assert item.target.id == a; counts[0] += 1 }
+            if item.kind is .Focus { assert item.target.id == b; counts[1] += 1 }
+            if item.kind is .Field {
+                assert item.target.id == a
+                assert std.bytes.eq(moved.bytes.view_of()[item.value.at..(item.value.at+item.value.len)], "new first語")
+                counts[2] += 1
+            }
+        }
+        assert counts == [1u64, 1u64, 1u64]
+        assert w.recover(c, REF_VIEW) is .Ok && w.take_ref_events().items.is_empty()
+        assert w.input.focus == b && w.editor.area.selection.caret == 6
+        assert w.turn(c, t, REF_VIEW, false) is .Invalid && w.take_ref_events().items.is_empty()
+
+        t.begin(3)
+        t.ref_action(ref_hole(REF_B), .Blur)
+        t.ref_action(ref_hole(REF_A), .Focus)
+        t.state(ref_hole(REF_A, 3), true)
+        t.commit()
+        assert w.turn(c, t, REF_VIEW, false) is .Ok
+        assert w.input.focus.slot == 0
+        let blurred = w.take_ref_events()
+        assert blurred.items.len() == 1 && blurred.items[0].kind is .Blur
+        t.begin(4)
+        t.state(ref_hole(REF_A, 3), false)
+        t.ref_action(ref_hole(REF_A), .Focus)
+        t.commit()
+        assert w.turn(c, t, REF_VIEW, false) is .Ok
+        assert w.input.focus == a && w.editor.field.value == "new first語"
+        let _ = w.take_ref_events()
+
+        t.begin(5)
+        t.ref_action(ref_hole(REF_A), .Select)
+        t.ref_action(ref_hole(REF_B), .Focus)
+        t.commit()
+        assert w.turn(c, t, REF_VIEW, false) is .Ok && w.input.focus == b
+        assert w.take_ref_events().items.len() == 3 // blur, focus, reveal
+        t.begin(6)
+        t.ref_action(ref_hole(REF_A), .Focus)
+        t.commit()
+        assert w.turn(c, t, REF_VIEW, false) is .Ok && w.input.focus == a
+        assert w.editor.area.selection.anchor == 0 && w.editor.area.selection.caret == "new first語".len
+    }
+}
+
+priv struct RefApp { emit: u64 = 0, focus: u64 = 0 }
+
+impl WindowApp for RefApp {
+    fn emit_window(mut app: RefApp, mut t: Tape) -> bool {
+        app.emit += 1
+        if app.emit != 1 { return false }
+        t.begin(1)
+        t.mount(REF_ROOT, 1, 1, ui.key("root"))
+        ref_mount(mut t, REF_A, ui.key("a"))
+        t.ref_action(ref_hole(REF_A), .Select)
+        t.commit()
+        true
+    }
+    fn route_window(mut app: RefApp, r: Records, e: Routed, bytes: Vec<u8>) -> bool {
+        if e.kind is .Focus { app.focus += 1 }
+        true
+    }
+}
+
+test "clots ref events reach a window app once" {
+    provide { ui.WindowHost } {
+        let app = RefApp {}
+        let w = AppWindow { catalog: ref_catalog(), limits: REF_VIEW, dark: false }
+        assert emit_window(mut w, mut app, false)
+        assert app.emit == 2 && app.focus == 1 && w.engine.editor.active
+        assert w.engine.editor.area.selection.caret == 0
+        assert emit_window(mut w, mut app, false)
+        assert app.emit == 3 && app.focus == 1
+    }
+}
+
+test "clots select focuses a read-only field without enabling edits" {
+    provide { ui.WindowHost } {
+        let c = ref_catalog()
+        c.templates[1].nodes[0].flags |= ui.READ_ONLY
+        let t = Tape.new()
+        let w = Loop.new()
+        t.begin(1)
+        t.mount(REF_ROOT, 1, 1, ui.key("root"))
+        ref_mount(mut t, REF_A, ui.key("a"))
+        t.field(ref_hole(REF_A, 2), 0, "read only")
+        t.ref_action(ref_hole(REF_A), .Select)
+        t.commit()
+        assert w.turn(c, t, REF_VIEW, false) is .Ok
+        let .Some(id) = w.r.resolve(c, ref_hole(REF_A)) else { assert false; return }
+        assert w.input.focus == id && w.ax.delta.focus_changed
+        assert !w.editor.active && w.editor.cursor.active == 0
+        assert w.editor.area.selection.anchor == 0 && w.editor.area.selection.caret == 9
+        ref_type(mut w, "ignored")
+        assert w.editor.field.value == "read only"
+    }
+}
+
+test "clots ref requests across random row moves, edits and rebuilds" {
+    provide { ui.WindowHost } {
+        let c = ref_catalog()
+        let t = Tape.new()
+        for seed in 1..17u64 {
+            let w = Loop.new()
+            t.begin(1)
+            t.mount(REF_ROOT, 1, 1, ui.key("root"))
+            ref_mount(mut t, REF_A, ui.key("a"))
+            ref_mount(mut t, REF_B, ui.key("b"))
+            t.commit()
+            assert w.turn(c, t, REF_VIEW, false) is .Ok
+            let ids = [REF_A, REF_B]
+            let .Some(a) = w.r.resolve(c, ref_hole(REF_A)) else { assert false; return }
+            let .Some(b) = w.r.resolve(c, ref_hole(REF_B)) else { assert false; return }
+            let handles = [a, b, Handle {}]
+            let state = seed
+            let current = 2u64
+            for rev in 2..34u64 {
+                state = (state * 48271) % 2147483647
+                let bit = state % 2
+                let mode = (state / 2) % 4
+                let invalid = (state / 8) % 5 == 0
+                let rebuild = (state / 40) % 7 == 0
+                let before = current
+                if before < 2 { ref_type(mut w, "x"); ref_type(mut w, "é", true) }
+                for attempt in 0..(if invalid { 2u64 } else { 1u64 }) {
+                    t.begin(rev)
+                    t.moveBefore(REF_ROWS, ids[bit], ids[1-bit])
+                    if mode == 0 { t.ref_action(ref_hole(ids[bit]), .Blur) }
+                    else if mode == 1 { t.ref_action(ref_hole(ids[bit]), .Focus) }
+                    else if mode == 2 { t.ref_action(ref_hole(ids[bit]), .Select) }
+                    else {
+                        t.ref_action(ref_hole(Inst { generation: 2, ..ids[bit] }), .Focus)
+                        t.ref_action(ref_hole(ids[bit], 42), .Blur)
+                    }
+                    if invalid && attempt == 0 { t.state(ref_hole(ids[bit], 42), true) }
+                    t.commit()
+                    let status = w.turn(c, t, REF_VIEW, false)
+                    if invalid && attempt == 0 {
+                        assert status is .Invalid && w.input.focus == handles[before]
+                        assert w.take_ref_events().items.is_empty()
+                    } else { assert status is .Ok }
+                }
+                if mode == 0 && before == bit { current = 2 }
+                if mode == 1 || mode == 2 { current = bit }
+                assert w.input.focus == handles[current]
+                let out = w.take_ref_events()
+                let n = 0u64
+                for item in out.items {
+                    if item.kind is .Focus || item.kind is .Blur { n += 1 }
+                }
+                let want = if before == current { 0u64 } else if before < 2 && current < 2 { 2u64 } else { 1u64 }
+                assert n == want
+                if mode == 2 {
+                    assert w.editor.area.selection.anchor == 0
+                    assert w.editor.area.selection.caret == w.editor.field.value.len
+                }
+                if rebuild {
+                    assert w.recover(c, REF_VIEW) is .Ok
+                    assert w.input.focus == handles[current] && w.take_ref_events().items.is_empty()
+                }
+            }
+        }
+    }
+}

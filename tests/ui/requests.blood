@@ -1,0 +1,848 @@
+namespace ui_checks
+
+// Names, labels and focus requests from the app, mixed with typing, half-typed text, moves, refused
+// deliveries and rebuilds. The model is a list of rows and the key of the focused control. After every
+// turn the screen is compared with the model and with a screen built from nothing.
+const SIDE_A: u32 = 1
+const SIDE_B: u32 = 2
+const BOX: u32 = 2
+const TICK: u32 = 3
+const PUSH: u32 = 4
+const TITLE: u32 = 5
+const AROUND: u32 = 6
+
+struct Line {
+    key: u64
+    id: clots.Inst
+    kind: u32
+    side: u32
+    off: bool = false
+    hidden: bool = false
+    name: Option<str> = .None
+    // Fields: the value, and whether all of it is selected. Otherwise the caret is at the end.
+    value: str = ""
+    revision: u64 = 1
+    all: bool = false
+    on: bool = false
+    // Labels: the key of the control they belong to, or 0.
+    to: u64 = 0
+}
+
+struct Wish { key: u64, instance: clots.Inst, action: clots.RefAction }
+
+struct Form {
+    trace: str = ""
+    c: clots.Catalog
+    w: clots.Loop = clots.Loop.new()
+    limits: clots.Constraints = clots.Constraints { width: 300.0, height: 330.0, host: HOST }
+    lines: Vec<Line> = []
+    revision: u64 = 0
+    keys: u64 = 0
+    slots: u32 = 1
+    random: u64 = 1
+    focus: u64 = 0
+    half: str = ""
+    // Everything the app heard since the last look, without scrolling.
+    heard: str = ""
+    did: str = ""
+    refused: u64 = 0
+}
+
+fn form_styles() -> Vec<ui.Style> { [ui.Style {}, ui.Style { opacity: 0.0 }] }
+
+fn form_catalog() -> clots.Catalog {
+    let c = clots.Catalog { light: form_styles(), dark: form_styles() }
+    let col: ui.engine.Kind = .Col(.Start)
+    let line = ui.Box.fixed(280.0, 30.0)
+    let one = ui.Box.fixed(90.0, 24.0)
+    let t = clots.Template {}
+    let root = part(mut t, 0, "", col, ui.Box.fill())
+    let left = part(mut t, root, "left", .Scroll, ui.Box { w: .Fill, h: .Fixed(154.0) }, 1)
+    let right = part(mut t, root, "right", .Scroll, ui.Box { w: .Fill, h: .Fixed(154.0) }, 1)
+    port(mut t, left, .Rows)
+    port(mut t, right, .Rows)
+    port(mut t, left, .Scroll)
+    port(mut t, right, .Scroll)
+    c.templates.push(move t)
+    for kind in BOX..(PUSH+1) {
+        let t = clots.Template {}
+        let row = part(mut t, 0, "", .Row { align: .Start }, line)
+        let at = part(mut t, row, "control", .Button, one, 1,
+            if kind == BOX { ui.engine.Action.Field } else { ui.engine.Action.Press })
+        t.nodes[1].checkbox = kind == TICK
+        t.nodes[1].label = clots.Span { at: t.bytes.len(), len: 5 }
+        t.bytes.push_str(if kind == BOX { "Hint!" } else if kind == TICK { "Check" } else { "Press" })
+        port(mut t, at, .Bind)
+        port(mut t, at, .Disabled)
+        port(mut t, at, .Style)
+        port(mut t, at, .AccessName)
+        port(mut t, at, if kind == BOX { clots.Port.Field } else if kind == TICK { clots.Port.Checked } else { clots.Port.Text })
+        c.templates.push(move t)
+    }
+    let t = clots.Template {}
+    let row = part(mut t, 0, "", .Row { align: .Start }, line)
+    let text = part(mut t, row, "label", .Text, one, 1)
+    t.nodes[1].label = clots.Span { at: 0, len: 5 }
+    port(mut t, text, .LabelFor)
+    c.templates.push(move t)
+    let t = clots.Template {}
+    let row = part(mut t, 0, "", .Row { align: .Start }, line)
+    let label = part(mut t, row, "label", .Row { align: .Start }, ui.Box.fixed(270.0, 24.0), 1)
+    let caption = part(mut t, label, "caption", .Text, one, 1)
+    t.nodes[2].label = clots.Span { at: 5, len: 5 }
+    let check = part(mut t, label, "control", .Button, one, 1, .Press)
+    t.nodes[3].checkbox = true
+    let press = part(mut t, label, "press", .Button, one, 1, .Press)
+    port(mut t, label, .LabelFor)
+    port(mut t, check, .Bind)
+    port(mut t, check, .Disabled)
+    port(mut t, check, .Checked)
+    port(mut t, press, .Bind)
+    port(mut t, press, .Disabled)
+    c.templates.push(move t)
+    move c
+}
+
+fn Form.next(mut f: Form, n: u64) -> u64 {
+    f.random = f.random ^ (f.random << 13)
+    f.random = f.random ^ (f.random >> 7)
+    f.random = f.random ^ (f.random << 17)
+    (f.random >> 11) % n
+}
+
+fn line_key(s: Line) -> ui.Id { ui.key("root").child("rows").index(s.key) }
+fn control_key(s: Line) -> ui.Id {
+    if s.kind == AROUND { line_key(s).child("label").child("control") } else { line_key(s).child("control") }
+}
+fn bind_hole(s: Line) -> clots.Hole { row_hole(s.id, if s.kind == AROUND { 2 } else { 1 }) }
+
+fn mount_line(mut t: clots.Tape, s: Line, id: clots.Inst) {
+    t.mount(id, s.kind, id.slot.to_u64(), line_key(s))
+    if s.kind == TITLE { }
+    else if s.kind == AROUND {
+        t.bind(row_hole(id, 2), TICK, s.key)
+        t.state(row_hole(id, 3), s.off)
+        t.state(row_hole(id, 4), s.on)
+        t.bind(row_hole(id, 5), PUSH, s.key)
+    } else {
+        t.bind(row_hole(id, 1), s.kind, s.key)
+        t.state(row_hole(id, 2), s.off)
+        t.style(row_hole(id, 3), if s.hidden { 2 } else { 1 })
+        if s.name is .Some(name) { t.access_name(row_hole(id, 4), .Some(name.clone())) }
+        if s.kind == BOX { t.field(row_hole(id, 5), s.revision, s.value) }
+        if s.kind == TICK { t.state(row_hole(id, 5), s.on) }
+    }
+    t.insert(screen_hole(s.side), id, NONE)
+}
+
+fn Form.at(f: Form, key: u64) -> Option<u64> {
+    for i in 0..f.lines.len() { if key != 0 && f.lines[i].key == key { return .Some(i) } }
+    .None
+}
+
+fn Form.tape(mut f: Form) -> clots.Tape {
+    f.revision += 1
+    let t = clots.Tape.new()
+    t.begin(f.revision)
+    move t
+}
+
+fn Form.add(mut f: Form, mut t: clots.Tape, kind: u32, side: u32) -> u64 {
+    f.keys += 1
+    f.slots += 1
+    let s = Line { key: f.keys, id: clots.Inst { slot: f.slots, generation: 1 }, kind, side }
+    mount_line(mut t, s, s.id)
+    f.lines.push(move s)
+    f.keys
+}
+
+fn Form.link(mut f: Form, mut t: clots.Tape, i: u64, key: u64) {
+    f.lines[i].to = key
+    if key == 0 { t.label_for(row_hole(f.lines[i].id, 1), .None); return }
+    let .Some(k) = f.at(key) else { assert false; return }
+    let target = bind_hole(f.lines[k])
+    t.label_for(row_hole(f.lines[i].id, 1), .Some(target))
+}
+
+fn Form.open(kinds: Vec<u32>) -> Form needs { ui.WindowHost, TestHost } {
+    let f = Form { c: form_catalog() }
+    let _ = TestHost.reset(0)
+    let t = f.tape()
+    t.mount(ROOT, 1, 1, ui.key("root"))
+    for kind in kinds { let _ = f.add(mut t, kind, SIDE_A) }
+    let none: Vec<Wish> = []
+    f.apply(mut t, none)
+    move f
+}
+
+fn Form.hear(mut f: Form, out: clots.Events) {
+    for item in out.items {
+        let key = item.target.binding.occurrence
+        match item.kind {
+            .Focus => { f.heard.push(" focus$key") }
+            .Blur => { f.heard.push(" blur$key") }
+            .Checked => {
+                f.heard.push(" check$key")
+                if f.at(key) is .Some(i) { f.lines[i].on = item.checked }
+            }
+            .Activate => { f.heard.push(" press$key") }
+            .Field => {
+                let text = std.text.from_utf8_lossy(out.bytes.view_of()[item.value.at..(item.value.at+item.value.len)])
+                f.heard.push(" type$key=$text")
+                if f.at(key) is .Some(i) { f.lines[i].revision = item.field_revision }
+            }
+            _ => {}
+        }
+    }
+}
+
+// The app answers what it heard, as a controlled form does.
+fn Form.echo(mut f: Form, mut t: clots.Tape) {
+    for i in 0..f.lines.len() {
+        let id = f.lines[i].id
+        if f.lines[i].kind == TICK { t.state(row_hole(id, 5), f.lines[i].on) }
+        if f.lines[i].kind == AROUND { t.state(row_hole(id, 4), f.lines[i].on) }
+        if f.lines[i].kind == BOX { t.field(row_hole(id, 5), f.lines[i].revision, f.lines[i].value) }
+    }
+}
+
+fn Form.settle(mut f: Form, first: clots.Status) needs { ui.WindowHost, TestHost } {
+    let status = first
+    if status is .Rebuild && f.w.needs_delivery() {
+        f.refused += 1
+        f.did.push(" refused")
+        for _ in 0..3 {
+            assert f.w.take_ref_events().items.is_empty()
+            status = f.w.retry()
+            if status is .Ok { break }
+        }
+    }
+    let _ = TestHost.refuse(4, 0)
+    assert status is .Ok
+    let out = f.w.take_ref_events()
+    f.hear(out)
+    assert f.w.take_ref_events().items.is_empty()
+}
+
+// What the requests should do, and then what they did.
+fn Form.apply(mut f: Form, mut t: clots.Tape, wishes: Vec<Wish>, how: u64 = 0) needs { ui.WindowHost, TestHost } {
+    if how != 3 { t.commit() }
+    let disabled_half = ""
+    if f.at(f.focus) is .Some(i) {
+        if f.lines[i].off {
+            if !f.half.is_empty() {
+                let half = f.half.clone()
+                disabled_half = f.put(i, half)
+            }
+            f.focus = 0
+            f.half = ""
+        }
+    } else { f.focus = 0; f.half = "" }
+    let before = f.focus
+    let end = before
+    let picked: Vec<u64> = []
+    for wish in wishes {
+        let .Some(i) = f.at(wish.key) else { continue }
+        // Ref requests name a life, not a display key. An early request to a
+        // row whose instance was then removed must not target its replacement.
+        if f.lines[i].id != wish.instance { continue }
+        if f.lines[i].off || f.lines[i].kind == TITLE || (f.lines[i].hidden && !(wish.action is .Blur)) { continue }
+        match wish.action {
+            .Blur => { if end == wish.key { end = 0 } }
+            .Focus => { end = wish.key }
+            .Select => { if f.lines[i].kind == BOX { end = wish.key; picked.push(i) } }
+        }
+    }
+    let selects_half = for i in picked { if f.lines[i].key == before { break true } } else { false }
+    let want = ""
+    if end != before {
+        if before != 0 { want.push(" blur$before") }
+        if end != 0 { want.push(" focus$end") }
+    }
+    if (end != before || selects_half) && !f.half.is_empty() {
+        let .Some(i) = f.at(before) else { assert false; return }
+        let half = f.half.clone()
+        want.push(f.put(i, half))
+        f.half = ""
+    }
+    for i in picked { f.lines[i].all = true }
+    f.focus = end
+    f.heard = ""
+    if how != 1 {
+        let step = f.next(8).to_u32()
+        let times = f.next(3).to_u32()+1
+        let _ = TestHost.refuse(step, times)
+    }
+    if how == 2 {
+        // The records change, then a later step fails. The requests must survive the rebuild.
+        f.did.push(" rebuilt")
+        assert f.w.measure(f.c, t, f.limits) is .Ok
+        let status = f.w.recover(f.c, f.limits)
+        f.settle(status)
+    } else {
+        let status = f.w.turn(f.c, t, f.limits, false)
+        f.settle(status)
+    }
+    let finished = clots.Events {}
+    f.w.finish_input(HOST, 1, mut finished)
+    f.hear(finished)
+    if !finished.items.is_empty() {
+        let status = f.w.refresh(f.c, f.limits)
+        f.settle(status)
+    }
+    want.push(disabled_half)
+    if f.heard != want { f.did.push("\n   heard [${f.heard}] wanted [$want]"); f.heard = "WRONG" }
+}
+
+/// Returns what the app hears. Replacing the selected text with itself is not a change.
+fn Form.put(mut f: Form, i: u64, text: str) -> str {
+    let same = f.lines[i].all && f.lines[i].value == text
+    f.lines[i].value = if f.lines[i].all { text.clone() } else { "${f.lines[i].value}$text" }
+    f.lines[i].all = false
+    if same { "" } else { " type${f.lines[i].key}=${f.lines[i].value}" }
+}
+
+fn Form.ime(mut f: Form, kind: u32, text: str, mods: u32) needs { ui.WindowHost, TestHost } {
+    let out = clots.Events {}
+    let n = if kind == ui.engine.EV_PREEDIT { text.len.to_i32() } else { 0i32 }
+    let _ = f.w.editor.ime(HOST, .None, ui.engine.HostEvent { kind, a: n, b: n, mods, t_ns: 1 }, text, f.w.revision, mut out)
+    f.hear(out)
+    let status = f.w.refresh(f.c, f.limits)
+    f.settle(status)
+}
+
+fn Form.kind_in(mut f: Form, text: str) needs { ui.WindowHost, TestHost } { f.ime(ui.engine.EV_COMMIT, text, 0) }
+fn Form.compose(mut f: Form, text: str) needs { ui.WindowHost, TestHost } {
+    f.ime(ui.engine.EV_PREEDIT, text, text.len.to_u32())
+}
+
+fn Form.pointer(mut f: Form, kind: u32, x: f32, y: f32) needs { ui.WindowHost, TestHost } {
+    let out = clots.Events {}
+    assert f.w.event(f.c, HOST, ui.engine.HostEvent { kind, a: (x*16.0).to_i32(), b: (y*16.0).to_i32(), mods: 0, t_ns: 1 }, mut out) is .Ok
+    f.hear(out)
+    let status = f.w.refresh(f.c, f.limits)
+    f.settle(status)
+}
+
+fn Form.handle(f: Form, key: ui.Id) -> clots.Handle {
+    for n in f.w.r.nodes { if n.id.slot != 0 && n.key == key { return n.id } }
+    clots.Handle {}
+}
+
+// The middle of an element, if it is in sight.
+fn Form.spot(f: Form, key: ui.Id) -> Option<(f32, f32)> {
+    let .Some((pose, clip)) = f.w.p.resolve_geometry(f.w.r, f.w.layout, f.handle(key)) else { return .None }
+    let at = ui.engine.clip_to(clip.rect, pose.presented)
+    if at.w <= 1.0 || at.h <= 1.0 { return .None }
+    .Some((at.x+at.w*0.5, at.y+at.h*0.5))
+}
+
+fn Form.drag(mut f: Form, from: ui.Id, to: ui.Id) needs { ui.WindowHost, TestHost } {
+    f.heard = ""
+    let .Some((x, y)) = f.spot(from) else { f.heard = "out of sight"; return }
+    let .Some((u, v)) = f.spot(to) else { f.heard = "out of sight"; return }
+    f.pointer(ui.engine.EV_DOWN, x, y)
+    f.pointer(ui.engine.EV_MOVE, u, v)
+    f.pointer(ui.engine.EV_UP, u, v)
+}
+
+fn Form.caption(f: Form, i: u64) -> ui.Id {
+    if f.lines[i].kind == AROUND { line_key(f.lines[i]).child("label").child("caption") } else { line_key(f.lines[i]).child("label") }
+}
+
+fn Form.focused(f: Form) -> u64 {
+    let h = f.w.input.focus
+    if h.slot == 0 || f.w.r.nodes[h.slot.to_u64()-1].id != h { return 0 }
+    let key = f.w.r.nodes[h.slot.to_u64()-1].key
+    for i in 0..f.lines.len() { if control_key(f.lines[i]) == key { return f.lines[i].key } }
+    std.u64.MAX
+}
+
+fn Form.spoken(f: Form, i: u64) -> str {
+    let packet = clots.AxPacket {}
+    f.w.ax.pack_full(mut packet)
+    let bytes = packet.bytes.view_of()
+    for n in packet.nodes {
+        if n.id != control_key(f.lines[i]).bits { continue }
+        let (a, b) = (n.label_at.to_u64(), n.value_at.to_u64())
+        let label = std.text.from_utf8_lossy(bytes[a..(a+n.label_len.to_u64())])
+        let value = std.text.from_utf8_lossy(bytes[b..(b+n.value_len.to_u64())])
+        return "$label|$value"
+    }
+    "nothing"
+}
+
+fn Form.built(f: Form) -> clots.Loop needs { ui.WindowHost, TestHost } {
+    let t = clots.Tape.new()
+    t.begin(f.w.revision)
+    t.mount(ROOT, 1, 1, ui.key("root"))
+    let ids: Vec<clots.Inst> = []
+    for i in 0..f.lines.len() {
+        let id = clots.Inst { slot: i.to_u32()+2, generation: 1 }
+        mount_line(mut t, f.lines[i], id)
+        ids.push(id)
+    }
+    for i in 0..f.lines.len() {
+        if f.at(f.lines[i].to) is .Some(k) {
+            t.label_for(row_hole(ids[i], 1), .Some(row_hole(ids[k], if f.lines[k].kind == AROUND { 2 } else { 1 })))
+        }
+    }
+    for s in f.w.p.scrolls {
+        let left = f.w.r.nodes[s.id.slot.to_u64()-1].key == ui.key("root").child("left")
+        t.scroll(screen_hole(if left { 3 } else { 4 }), s.offset)
+    }
+    t.commit()
+    let w = clots.Loop.new()
+    let _ = TestHost.reset(1)
+    let limits = clots.Constraints { host: HOST+1, ..f.limits }
+    assert w.turn(f.c, t, limits, false) is .Ok
+    w.input.x = f.w.input.x
+    w.input.y = f.w.input.y
+    w.input.focus = same_key(f.w, f.w.input.focus, w)
+    w.input.hover = same_key(f.w, f.w.input.hover, w)
+    w.input.focus_visible = f.w.input.focus_visible
+    assert w.refresh(f.c, limits) is .Ok
+    move w
+}
+
+fn Form.wrong(mut f: Form) -> str needs { ui.WindowHost, TestHost } {
+    if f.heard == "WRONG" { return "events" }
+    if f.focused() != f.focus { return "focus is on ${f.focused()}, wanted ${f.focus}" }
+    for i in 0..f.lines.len() {
+        if f.lines[i].kind == TITLE || f.lines[i].hidden { continue }
+        let shown = match f.lines[i].kind { 2 => "Hint!", 3 => "Check", 4 => "Press", _ => "" }
+        let want = "${f.lines[i].name ?? shown}|${if f.lines[i].kind == BOX { f.lines[i].value } else { "" }}"
+        if f.spoken(i) != want { return "row ${f.lines[i].key} is read as [${f.spoken(i)}], wanted [$want]" }
+    }
+    if f.at(f.focus) is .Some(i) {
+        if f.lines[i].kind == BOX {
+            if f.w.editor.field.value != f.lines[i].value { return "field ${f.focus} holds [${f.w.editor.field.value}], wanted [${f.lines[i].value}]" }
+            let s = f.w.editor.field.selection
+            let n = f.lines[i].value.len
+            if s.caret != n || s.anchor != (if f.lines[i].all { 0u64 } else { n }) { return "selection ${s.anchor}-${s.caret} of $n, all ${f.lines[i].all}" }
+        }
+    }
+    let got = TestHost.focus(if f.at(f.focus) is .Some(i) { control_key(f.lines[i]).bits } else { 0u64 })
+    if got == 2 { return "the window's focus" }
+    if got == 3 { return "focus was sent again" }
+    let b = f.built()
+    let want = clots.AxPacket {}
+    b.ax.pack_full(mut want)
+    let have = clots.AxPacket {}
+    f.w.ax.pack_full(mut have)
+    if have.nodes.len() != want.nodes.len() { return "accessibility tree size" }
+    for i in 0..have.nodes.len() {
+        if ax_line(have, have.nodes[i]) != ax_line(want, want.nodes[i]) {
+            return "accessibility record $i\n kept ${ax_line(have, have.nodes[i])}\n built ${ax_line(want, want.nodes[i])}"
+        }
+    }
+    let drawing = f.w.editor.id.slot == 0 && f.w.p.hover_lag.slot == 0
+    let held = TestHost.differ(if drawing { 1 } else { 0 })
+    if held != 0 { return "the window holds something else, code $held" }
+    if hit_keys(f.w) != hit_keys(b) { return "hit test" }
+    if drawing && !std.bytes.eq(drawn(f.w).view_of(), drawn(b).view_of()) { return "drawing" }
+    // Nothing changed, so nothing may be said.
+    let status = f.w.refresh(f.c, f.limits)
+    f.settle(status)
+    if f.w.ax.delta.focus_changed || !f.w.ax.delta.nodes.is_empty() || !f.w.ax.delta.removed.is_empty() { return "an update with no change" }
+    ""
+}
+
+fn Form.is_control(f: Form, i: u64) -> bool { f.lines[i].kind != TITLE }
+
+fn form_run(seed: u64, turns: u64, mut seen: [u64; 13]) -> bool needs { std.sys.Stdio, ui.WindowHost, TestHost } fails { std.sys.IoError } {
+    let f = Form.open([BOX, TICK, PUSH, TITLE, AROUND, BOX, TITLE, BOX])
+    f.random = seed.wrapping_mul(0x9e3779b97f4a7c15u64) | 1
+    for turn in 0..turns {
+        f.did = ""
+        let n = f.lines.len()
+        let op = f.next(10)
+        let i = if n == 0 { 0u64 } else { f.next(n) }
+        if op < 5 || n == 0 {
+            let edits: Vec<u64> = []
+            for _ in 0..f.next(4) { edits.push(f.next(12)) }
+            let t = f.tape()
+            f.echo(mut t)
+            // A request can come before the element it names.
+            let early = f.next(3) == 0
+            let wishes: Vec<Wish> = []
+            if early {
+                f.did.push(" early")
+                let actions: [clots.RefAction; 3] = [.Focus, .Blur, .Select]
+                let action = actions[f.next(3)]
+                let instance = clots.Inst { slot: f.slots+1, generation: 1 }
+                t.ref_action(row_hole(instance, 1), action)
+                let kinds: [u32; 3] = [BOX, TICK, PUSH]
+                let kind = kinds[f.next(3)]
+                let side = f.next(2).to_u32()+1
+                let key = f.add(mut t, kind, side)
+                wishes.push(Wish { key, instance, action })
+            }
+            for edit in edits {
+                let n = f.lines.len()
+                let i = if n == 0 { 0u64 } else { f.next(n) }
+                f.did.push(" edit$edit")
+                if edit < 2 || n == 0 { let kind = f.next(5).to_u32()+2; let side = f.next(2).to_u32()+1; let _ = f.add(mut t, kind, side)
+                    let at = f.lines.len()-1
+                    let to = f.next(at+1)
+                    if kind >= TITLE && f.is_control(to) { let key = f.lines[to].key; f.link(mut t, at, key) }
+                    continue
+                }
+                let id = f.lines[i].id
+                f.did.push("@${f.lines[i].key}")
+                let plain = f.lines[i].kind != TITLE && f.lines[i].kind != AROUND
+                let busy = !f.half.is_empty() && f.lines[i].key == f.focus
+                match edit {
+                    2 => {
+                        let s = f.lines.remove(i) catch { std.NotFound => { assert false; return false } }
+                        t.remove(screen_hole(s.side), s.id)
+                        for j in 0..f.lines.len() { if f.lines[j].to == s.key { f.link(mut t, j, 0) } }
+                    }
+                    3 | 4 => {
+                        // Move the row to the end of its list. The model keeps the order of each side.
+                        let s = f.lines.remove(i) catch { std.NotFound => { assert false; return false } }
+                        t.moveBefore(screen_hole(s.side), s.id, NONE)
+                        f.lines.push(move s)
+                    }
+                    5 => { if f.lines[i].kind != TITLE {
+                        f.lines[i].off = !f.lines[i].off
+                        if busy && f.lines[i].off { seen[8] += 1 }
+                        t.state(row_hole(id, if plain { 2 } else { 3 }), f.lines[i].off)
+                    } }
+                    6 => { if plain { f.lines[i].hidden = !f.lines[i].hidden; t.style(row_hole(id, 3), if f.lines[i].hidden { 2 } else { 1 }) } }
+                    7 | 8 => { if plain {
+                        let pick = f.next(4)
+                        f.lines[i].name = match pick { 0 => .None, 1 => .Some(""), 2 => .Some("Name"), _ => .Some("Name $turn") }
+                        t.access_name(row_hole(id, 4), f.lines[i].name.clone())
+                    } }
+                    9 => { if !plain {
+                        let to = f.next(n)
+                        let key = if f.next(4) == 0 || !f.is_control(to) { 0u64 } else { f.lines[to].key }
+                        f.link(mut t, i, key)
+                    } }
+                    10 => { if f.lines[i].kind == BOX {
+                        f.lines[i].value = "app$turn"
+                        f.lines[i].all = false
+                        if busy { seen[9] += 1 }
+                        f.lines[i].revision = std.num.max(f.lines[i].revision, if f.lines[i].key == f.focus { f.w.editor.field.rev } else { 0u64 })+1
+                        t.field(row_hole(id, 5), f.lines[i].revision, f.lines[i].value)
+                    } }
+                    _ => { if f.lines[i].kind == BOX {
+                        let side = f.lines[i].side
+                        let after = for j in (i+1)..f.lines.len() {
+                            if f.lines[j].side == side { break f.lines[j].id }
+                        } else { NONE }
+                        t.remove(screen_hole(side), id)
+                        f.slots += 1
+                        let next = clots.Inst { slot: f.slots, generation: 1 }
+                        f.lines[i].id = next
+                        mount_line(mut t, f.lines[i], next)
+                        if after != NONE { t.moveBefore(screen_hole(side), next, after) }
+                        // Retape other label links while the optional automatic
+                        // same-key relinking policy remains generation-specific.
+                        let key = f.lines[i].key
+                        for j in 0..f.lines.len() { if f.lines[j].to == key { f.link(mut t, j, key) } }
+                        if busy { seen[10] += 1 }
+                    } }
+                }
+            }
+            for _ in 0..f.next(4) {
+                if f.lines.is_empty() { break }
+                let k = f.next(f.lines.len())
+                let actions: [clots.RefAction; 3] = [.Focus, .Blur, .Select]
+                let action = actions[f.next(3)]
+                if action is .Blur && f.next(2) == 0 { if f.at(f.focus) is .Some(j) { k = j } }
+                if !f.is_control(k) { continue }
+                if action is .Blur && f.lines[k].key == f.focus && f.lines[k].hidden { seen[11] += 1 }
+                let verb = match action { .Focus => "focus", .Blur => "blur", .Select => "select" }
+                f.did.push(" $verb${f.lines[k].key}")
+                t.ref_action(bind_hole(f.lines[k]), action)
+                wishes.push(Wish { key: f.lines[k].key, instance: f.lines[k].id, action })
+            }
+            let how = f.next(6)
+            if how == 3 {
+                // Refuse the whole update first. Nothing may change, then it is sent again.
+                f.did.push(" invalid")
+                t.state(row_hole(clots.Inst { slot: 9999, generation: 1 }, 1), true)
+                t.commit()
+                let old = f.w.input.focus
+                assert f.w.turn(f.c, t, f.limits, false) is .Invalid
+                assert f.w.input.focus == old && f.w.take_ref_events().items.is_empty()
+                for _ in 0..2 { let _ = t.calls.pop() catch { std.NotFound => { assert false; return false } } }
+                t.calls.push(.Commit)
+            }
+            if !f.half.is_empty() && !wishes.is_empty() { seen[0] += 1 }
+            if how == 2 && !wishes.is_empty() { seen[1] += 1 }
+            let old = f.focus
+            f.apply(mut t, wishes, how)
+            if f.focus != old { seen[2] += 1 }
+        } else if op < 7 {
+            for _ in 0..4 { if f.lines[i].kind < TITLE || f.spot(f.caption(i)) is .None { i = f.next(n) } }
+            // Click a label, or a button inside one.
+            if f.is_control(i) && f.lines[i].kind != AROUND { continue }
+            let to = f.lines[i].to
+            let spot = f.caption(i)
+            if f.spot(spot) is .None { continue }
+            let drag_off = to != 0 && f.next(4) == 0
+            if drag_off { seen[12] += 1 }
+            f.did.push(" label${f.lines[i].key}->$to")
+            let want = ""
+            let before = f.focus
+            let half = f.half.clone()
+            let on = if f.at(to) is .Some(k) { !f.lines[k].off } else { false }
+            if drag_off { }
+            else if on {
+                let .Some(k) = f.at(to) else { assert false; return false }
+                if before != to {
+                    if before != 0 { want.push(" blur$before") }
+                    want.push(" focus$to")
+                    f.focus = to
+                }
+                let kind = f.lines[k].kind
+                if kind == TICK || kind == AROUND { want.push(" check$to") }
+                if kind == PUSH { want.push(" press$to") }
+                seen[3] += 1
+            } else if before != 0 {
+                // Background or a click directed at a disabled control.
+                want.push(" blur$before")
+                f.focus = 0
+            }
+            f.heard = ""
+            let .Some((x, y)) = f.spot(spot) else { continue }
+            f.pointer(ui.engine.EV_DOWN, x, y)
+            if drag_off {
+                f.pointer(ui.engine.EV_MOVE, 290.0, 325.0)
+                f.pointer(ui.engine.EV_UP, 290.0, 325.0)
+            } else {
+                f.pointer(ui.engine.EV_UP, x, y)
+                if f.spot(spot) is .None { seen[4] += 1 }
+            }
+            if f.heard != want { f.did.push("\n   heard [${f.heard}] wanted [$want]"); f.heard = "WRONG" }
+            if f.focus != before && !half.is_empty() {
+                // The Mac finishes the word on a click. It belongs to the field it started in.
+                let .Some(k) = f.at(before) else { assert false; return false }
+                let told = f.put(k, half.clone())
+                f.half = ""
+                f.heard = ""
+                let finished = clots.Events {}
+                f.w.finish_input(HOST, 1, mut finished)
+                f.hear(finished)
+                if f.heard != told { f.did.push("\n   finished [${f.heard}]"); f.heard = "WRONG" }
+                seen[5] += 1
+            }
+            let t = f.tape()
+            f.echo(mut t)
+            let bad = f.heard == "WRONG"
+            let none: Vec<Wish> = []
+            f.apply(mut t, none)
+            if bad { f.heard = "WRONG" }
+        } else {
+            let .Some(k) = f.at(f.focus) else { continue }
+            if f.lines[k].kind != BOX { continue }
+            f.heard = ""
+            if op == 7 || !f.half.is_empty() {
+                let text = if f.half.is_empty() { "t" } else { "日本" }
+                f.did.push(" type")
+                let mods = if f.half.is_empty() { 0u32 } else { ui.engine.COMMIT_COMPOSED }
+                f.half = ""
+                let told = f.put(k, text)
+                f.ime(ui.engine.EV_COMMIT, text, mods)
+                if f.heard != told { f.did.push("\n   heard [${f.heard}]"); f.heard = "WRONG" }
+            } else {
+                f.did.push(" compose")
+                f.half = "に"
+                f.compose("に")
+                if f.heard.len != 0 { f.heard = "WRONG" }
+                seen[6] += 1
+            }
+        }
+        if f.refused != 0 { seen[7] += f.refused; f.refused = 0 }
+        let problem = f.wrong()
+        f.trace.push("\n    $turn:${f.did} half[${f.half}] focus${f.focus}")
+        if problem.len != 0 {
+            std.sys.Stdio.write_out("  seed $seed turn $turn:${f.did}: $problem\n${f.trace[(if f.trace.len > 700 { f.trace.floor_char_boundary(f.trace.len-700) } else { 0u64 })..]}\n")?
+            return false
+        }
+    }
+    true
+}
+
+fn form_say(name: str, got: str, want: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if got == want { std.sys.Stdio.write_out("ok $name\n")? } else { std.sys.Stdio.write_out("WRONG $name: [$got], wanted [$want]\n")? }
+    got == want
+}
+
+fn Form.ask(mut f: Form, mut t: clots.Tape, i: u64, action: clots.RefAction) { t.ref_action(bind_hole(f.lines[i]), action) }
+
+// Send without the model, for the probes.
+fn Form.send(mut f: Form, mut t: clots.Tape) needs { ui.WindowHost, TestHost } {
+    t.commit()
+    f.heard = ""
+    let status = f.w.turn(f.c, t, f.limits, false)
+    f.settle(status)
+}
+
+fn form_probes() -> u64 needs { std.sys.Stdio, ui.WindowHost, TestHost } fails { std.sys.IoError } {
+    let bad = 0u64
+    // Rows: 1 field, 2 checkbox, 3 label for the checkbox, 4 label around its own checkbox and a button.
+    for probe in 0..12u64 {
+        let f = Form.open([BOX, TICK, TITLE, AROUND, TITLE])
+        // Give everything room, so nothing scrolls.
+        let t = f.tape()
+        f.link(mut t, 2, 2)
+        f.link(mut t, 3, 4)
+        f.link(mut t, 4, 2)
+        t.ref_action(bind_hole(f.lines[0]), .Focus)
+        f.send(mut t)
+        let away = line_key(f.lines[0])
+        let (label, wrap) = (f.caption(2), f.caption(3))
+        let check = control_key(f.lines[1])
+        let inner = line_key(f.lines[3]).child("label")
+        let ok = match probe {
+            0 => { f.drag(label, label); form_say("a label next to its checkbox toggles it once", f.heard, " blur1 focus2 check2")? }
+            1 => { f.drag(label, away); form_say("dragging off a label keeps the existing focus", f.heard, "")? }
+            2 => { f.drag(label, check); form_say("pressing a label and releasing on its control does not toggle", f.heard, "")? }
+            3 => { f.drag(wrap, wrap); form_say("a label around its checkbox toggles it once", "${f.heard}", " blur1 focus4 check4")? }
+            4 => { f.drag(inner.child("control"), inner.child("control")); form_say("the checkbox inside its label toggles once", f.heard, " blur1 focus4 check4")? }
+            5 => { f.drag(inner.child("press"), inner.child("press")); form_say("a button inside a label only presses itself", f.heard, " blur1 focus4 press4")? }
+            6 => {
+                let t = f.tape(); t.state(row_hole(f.lines[3].id, 6), true); f.send(mut t)
+                f.drag(inner.child("press"), inner.child("press"))
+                form_say("a disabled button inside a label does not toggle", f.heard, "")?
+            }
+            7 => {
+                let t = f.tape(); t.style(row_hole(f.lines[1].id, 3), 2); f.send(mut t)
+                f.drag(label, label)
+                form_say("a label still toggles a checkbox with no opacity", f.heard, " blur1 focus2 check2")?
+            }
+            8 => {
+                f.heard = ""
+                let .Some((x, y)) = f.spot(label) else { assert false; return 1 }
+                f.pointer(ui.engine.EV_DOWN, x, y)
+                let t = f.tape(); t.remove(screen_hole(SIDE_A), f.lines[1].id); f.send(mut t)
+                f.pointer(ui.engine.EV_UP, x, y-30.0)
+                form_say("a control removed between press and release", f.heard, "")?
+            }
+            9 => {
+                // The target is far down in the same list as its label.
+                let t = f.tape()
+                for _ in 0..6 { let _ = f.add(mut t, PUSH, SIDE_A) }
+                let key = f.add(mut t, TICK, SIDE_A)
+                f.link(mut t, 2, key)
+                f.send(mut t)
+                f.drag(label, label)
+                form_say("a label toggles a checkbox further down in the same list", f.heard, " blur1 focus$key check$key")?
+            }
+            10 => {
+                let t = f.tape()
+                for _ in 0..6 { let _ = f.add(mut t, PUSH, SIDE_B) }
+                let key = f.add(mut t, TICK, SIDE_B)
+                f.link(mut t, 2, key)
+                f.send(mut t)
+                f.drag(label, label)
+                let shown = f.spot(control_key(f.lines[f.lines.len()-1])) is .Some(_)
+                form_say("a label toggles a checkbox in another list and shows it", "${f.heard} $shown", " blur1 focus$key check$key true")?
+            }
+            _ => { f.drag(label, f.caption(4)); form_say("pressing one label and releasing on another does not toggle", f.heard, "")? }
+        }
+        if !ok { bad += 1 }
+    }
+    for probe in 0..8u64 {
+        let f = Form.open([BOX, BOX, PUSH])
+        let t = f.tape()
+        f.ask(mut t, 0, .Focus)
+        f.send(mut t)
+        f.kind_in("one")
+        f.compose("に")
+        f.heard = ""
+        let ok = match probe {
+            0 => {
+                let t = f.tape(); f.ask(mut t, 1, .Focus); f.send(mut t)
+                form_say("moving focus finishes half-typed text once, in the old field", "${f.heard} ${f.spoken(0)} ${f.spoken(1)}", " blur1 focus2 type1=oneに Hint!|oneに Hint!|")?
+            }
+            1 => {
+                let t = f.tape(); f.ask(mut t, 0, .Blur); f.send(mut t)
+                form_say("Blur finishes half-typed text once", "${f.heard} ${f.spoken(0)}", " blur1 type1=oneに Hint!|oneに")?
+            }
+            2 => {
+                let t = f.tape(); f.ask(mut t, 0, .Select); f.send(mut t)
+                form_say("Select in the same field keeps half-typed text and selects it", "${f.heard} ${f.w.editor.field.selection.anchor}-${f.w.editor.field.selection.caret}", " type1=oneに 0-6")?
+            }
+            3 => {
+                let t = f.tape(); f.ask(mut t, 0, .Focus); f.send(mut t)
+                form_say("Focus on the same field leaves half-typed text alone", "${f.heard}${f.w.editor.display.len()}", "6")?
+            }
+            4 => {
+                // The field is hidden and blurred in one update, as when a panel closes.
+                let t = f.tape(); t.style(row_hole(f.lines[0].id, 3), 2); f.ask(mut t, 0, .Blur); f.send(mut t)
+                form_say("Blur works on a field hidden in the same update", "${f.focused()}", "0")?
+            }
+            5 => {
+                // The old field's row is mounted again under the same key while focus moves away.
+                let t = f.tape()
+                t.remove(screen_hole(SIDE_A), f.lines[0].id)
+                f.lines[0].id = clots.Inst { slot: 5, generation: 1 }
+                f.lines[0].value = "one"
+                f.lines[0].revision = f.w.editor.field.rev
+                mount_line(mut t, f.lines[0], f.lines[0].id)
+                f.ask(mut t, 1, .Focus)
+                f.send(mut t)
+                form_say("half-typed text survives a new row under the same key when focus moves", "${f.spoken(0)}", "Hint!|oneに")?
+            }
+            6 => {
+                // The same, but the request keeps the focus in it.
+                let t = f.tape()
+                t.remove(screen_hole(SIDE_A), f.lines[0].id)
+                f.lines[0].id = clots.Inst { slot: 5, generation: 1 }
+                f.lines[0].value = "one"
+                f.lines[0].revision = f.w.editor.field.rev
+                mount_line(mut t, f.lines[0], f.lines[0].id)
+                f.ask(mut t, 0, .Select)
+                f.send(mut t)
+                form_say("Select on a new row under the same key keeps the half-typed text", "${f.spoken(0)} ${f.focused()}", "Hint!|oneに 1")?
+            }
+            _ => {
+                let t = f.tape(); f.ask(mut t, 1, .Focus); f.ask(mut t, 0, .Focus); f.send(mut t)
+                form_say("there and back in one update changes nothing", "${f.heard}${f.w.editor.display.len()}", "6")?
+            }
+        }
+        if !ok { bad += 1 }
+    }
+    bad
+}
+
+fn form_hints() -> bool needs { std.sys.Stdio, ui.WindowHost, TestHost } fails { std.sys.IoError } {
+    let inks: Vec<std.bytes.Bytes> = []
+    let good = true
+    for dark in 0..2u64 {
+        let f = Form.open([BOX])
+        let t = f.tape(); f.ask(mut t, 0, .Focus); t.commit()
+        let status = f.w.turn(f.c, t, f.limits, false, .Some(dark == 1))
+        f.settle(status)
+        let first = drawn(f.w)
+        inks.push(first.clone())
+        let said = f.spoken(0)
+        f.compose("に")
+        if std.bytes.eq(drawn(f.w).view_of(), first.view_of()) { good = false }
+        f.compose("")
+        if !std.bytes.eq(drawn(f.w).view_of(), first.view_of()) { good = false; std.sys.Stdio.write_out("hint not back after half-typed text\n")? }
+        f.kind_in("x")
+        if f.spoken(0) != "Hint!|x" || std.bytes.eq(drawn(f.w).view_of(), first.view_of()) { good = false }
+        let t = f.tape(); t.field(row_hole(f.lines[0].id, 5), f.w.editor.field.rev, "x"); f.send(mut t)
+        let t = f.tape(); t.field(row_hole(f.lines[0].id, 5), f.w.editor.field.rev+1, ""); f.send(mut t)
+        if !std.bytes.eq(drawn(f.w).view_of(), first.view_of()) { good = false; std.sys.Stdio.write_out("hint not back after clearing\n")? }
+        if said != "Hint!|" || f.spoken(0) != said { good = false }
+    }
+    if std.bytes.eq(inks[0].view_of(), inks[1].view_of()) { good = false; std.sys.Stdio.write_out("same drawing in light and dark\n")? }
+    std.sys.Stdio.write_out(if good { "ok the hint\n" } else { "WRONG the hint\n" })?
+    good
+}
+
+fn form_requests(first: u64, seeds: u64, turns: u64) -> bool needs { std.sys.Stdio, ui.WindowHost, TestHost } fails { std.sys.IoError } {
+    let bad = 0u64
+    let seen: [u64; 13] = [0; 13]
+    for seed in first..(first+seeds) { if !form_run(seed, turns, mut seen)? { bad += 1 } }
+    std.sys.Stdio.write_out("names, labels and focus requests: $seeds runs of $turns turns, $bad wrong; requests during half-typed text ${seen[0]}, before a rebuild ${seen[1]}, focus moved by the app ${seen[2]}, label clicks ${seen[3]}, label scrolled away ${seen[4]}, words finished by a click ${seen[5]}, half-typed ${seen[6]}, refused ${seen[7]}\n")?
+    std.sys.Stdio.write_out("busy disable ${seen[8]}, busy app write ${seen[9]}, busy remount ${seen[10]}, hidden blur ${seen[11]}, label drag-off ${seen[12]}\n")?
+    bad == 0 && seen[8] > 0 && seen[9] > 0 && seen[10] > 0 && seen[11] > 0 && seen[12] > 0
+}

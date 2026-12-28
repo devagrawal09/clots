@@ -1,0 +1,152 @@
+namespace ime_probe
+
+const ROOT: clots.Inst = clots.Inst { slot: 1, generation: 1 }
+const A: clots.Inst = clots.Inst { slot: 2, generation: 1 }
+const B: clots.Inst = clots.Inst { slot: 3, generation: 1 }
+const ROWS: clots.Hole = clots.Hole { instance: ROOT, local: 1 }
+
+extern service Probe {
+    fn mark(n: u32) -> u32 = "probe_mark"
+    fn choose(n: u32) -> u32 = "probe_choose"
+    fn marked(n: u32) -> u32 = "probe_marked"
+}
+
+fn hole(row: clots.Inst, n: u32 = 1) -> clots.Hole { clots.Hole { instance: row, local: n } }
+
+fn event(kind: u32, a: i32 = 0, b: i32 = 0) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, a, b, mods: 0, t_ns: 1 }
+}
+
+fn drain(sh: ui.Window, mut w: clots.Loop, c: clots.Catalog, limits: clots.Constraints, mut said: str) needs { ui.WindowHost } {
+    let ev: [ui.engine.HostEvent; 32] = [event(0); 32]
+    for _ in 0..4 {
+        let n = ui.WindowHost.poll(sh.host_handle(), 50, mut ev)
+        for i in 0..n {
+            if ev[i].kind != ui.engine.EV_PREEDIT && ev[i].kind != ui.engine.EV_COMMIT { continue }
+            let out = clots.Events {}
+            assert w.event(c, limits.host, ev[i], mut out) is .Ok
+            hear(out, mut said)
+            assert w.refresh(c, limits) is .Ok
+        }
+    }
+}
+
+fn hear(out: clots.Events, mut said: str) {
+    for x in out.items { if x.kind is .Field {
+        said.push(" field${x.target.binding.occurrence}=${std.text.from_utf8_lossy(out.bytes.view_of()[x.value.at..(x.value.at+x.value.len)])}")
+    } }
+}
+
+fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails { std.sys.IoError } {
+    let sh = ui.Window.open(300.0, 120.0, "IME check", .Light, .Standard {})
+    assert sh.is_open()
+    defer { sh.close() }
+    let root = clots.Template {
+        nodes: [clots.Spec { kind: .Col(.Start), box: ui.Box.fill() },
+            clots.Spec { parent_local: 1, name: clots.Span { len: 1 }, label: clots.Span { len: 1 },
+                kind: .Text, box: ui.Box.fixed(90.0, 20.0) }],
+        holes: [clots.HoleSpec { node: 1, port: .Rows }, clots.HoleSpec { node: 2, port: .LabelFor }],
+        bytes: [76u8]
+    }
+    let field = clots.Template {
+        nodes: [clots.Spec { kind: .Button, action: .Field, box: ui.Box.fixed(200.0, 28.0) }],
+        holes: [clots.HoleSpec { node: 1, port: .Bind }, clots.HoleSpec { node: 1, port: .Disabled },
+            clots.HoleSpec { node: 1, port: .Field }]
+    }
+    let c = clots.Catalog { templates: [move root, move field] }
+    let w = clots.Loop.new()
+    let limits = clots.Constraints { width: 300.0, height: 120.0, host: sh.host_handle() }
+    let t = clots.Tape.new()
+    t.begin(1)
+    t.mount(ROOT, 1, 1, ui.key("root"))
+    for row in [A, B] {
+        t.mount(row, 2, row.slot.to_u64(), ui.key("row").index(row.slot.to_u64()))
+        t.bind(hole(row), 1, row.slot.to_u64()-1)
+        t.insert(ROWS, row, clots.Inst {})
+    }
+    t.label_for(hole(ROOT, 2), .Some(hole(B)))
+    t.ref_action(hole(A), .Focus)
+    t.commit()
+    assert w.turn(c, t, limits, true) is .Ok
+    let _ = w.take_ref_events()
+    let said = ""
+    drain(sh, mut w, c, limits, mut said)
+    if how != 8 {
+        assert Probe.mark(1) == 1
+        drain(sh, mut w, c, limits, mut said)
+        assert Probe.marked(0) == 1 && said.is_empty()
+    }
+
+    if how == 3 {
+        // Editor-handled Escape must clear in the event, not the next frame.
+        let out = clots.Events {}
+        assert w.event(c, limits.host, event(ui.engine.EV_KEY, ui.engine.HOST_KEY_ESCAPE), mut out) is .Ok
+        hear(out, mut said)
+    } else if how >= 7 && how <= 10 {
+        let out = clots.Events {}
+        if how != 9 {
+            let address = if how == 10 { hole(ROOT, 2) } else { hole(A) }
+            let .Some(id) = w.r.resolve(c, address) else { assert false; return false }
+            let .Some(pose) = w.p.resolve_pose(w.r, w.layout, id) else { assert false; return false }
+            let x = ((pose.presented.x+pose.presented.w*0.5)*16.0).to_i32()
+            let y = ((pose.presented.y+pose.presented.h*0.5)*16.0).to_i32()
+            let before = w.input.focus
+            assert w.event(c, limits.host, event(ui.engine.EV_DOWN, x, y), mut out) is .Ok
+            assert w.input.focus == before
+            assert w.event(c, limits.host, event(ui.engine.EV_UP, x, y), mut out) is .Ok
+            if how == 10 { assert w.input.focus != before }
+        } else {
+            assert w.event(c, limits.host, event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB), mut out) is .Ok
+        }
+        w.finish_input(limits.host, 1, mut out)
+        hear(out, mut said)
+    } else {
+        t.begin(2)
+        match how {
+            0 => { t.ref_action(hole(B), .Focus) }
+            1 => { t.ref_action(hole(A), .Select) }
+            2 => { t.ref_action(hole(B), .Select) }
+            4 => { t.state(hole(A, 2), true) }
+            5 => { t.remove(ROWS, A); t.ref_action(hole(B), .Focus) }
+            11 => { t.bind(hole(A), 2, 3); t.ref_action(hole(A), .Focus) }
+            _ => { t.field(hole(A, 3), 0, "remote") }
+        }
+        t.commit()
+        assert w.turn(c, t, limits, false) is .Ok
+        hear(w.take_ref_events(), mut said)
+    }
+    let remains = Probe.marked(0)
+    if how == 4 {
+        let out = clots.Events {}
+        w.finish_input(limits.host, 1, mut out)
+        hear(out, mut said)
+    }
+    // The input method only continues a word that still belongs to it.
+    if remains == 1 {
+        assert Probe.mark(2) == 1
+        drain(sh, mut w, c, limits, mut said)
+        assert Probe.choose(0) == 1
+        drain(sh, mut w, c, limits, mut said)
+    }
+    if how == 8 {
+        // An ordinary click must leave the field ready for a new composition.
+        assert Probe.mark(1) == 1
+        drain(sh, mut w, c, limits, mut said)
+        assert Probe.choose(0) == 1
+        drain(sh, mut w, c, limits, mut said)
+    }
+    let want = if how < 3 || how == 4 || how == 7 || how == 9 || how == 10 { " field1=に" }
+        else if how == 6 { " field1=remote日本" } else if how == 8 { " field1=日本" } else { "" }
+    let ok = remains == (if how == 6 { 1u32 } else { 0u32 }) && said == want
+    let status = if ok { "ok" } else { "wrong" }
+    std.sys.Stdio.write_out("IME $how: marked=$remains [$said] $status\n")?
+    ok
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemStdio, ui.WindowHost, Probe } {
+        let ok = true
+        for how in 0..12u64 { if !probe(how)? { ok = false } }
+        if ok { 0 } else { 1 }
+    }
+}

@@ -26,6 +26,9 @@ pub struct Loop {
     priv host_outputs: HostOutputs = HostOutputs {}
     priv ax_sent: Map<u64, bool> = Map.new<u64, bool>()
     priv ax_sent_focus: Option<ui.Id> = .Some(ui.Id.none())
+    priv ref_events: Events = Events {}
+    priv ref_selected: Vec<Handle> = []
+    priv ref_finish: bool = false
 }
 
 @derive(Copy)
@@ -35,6 +38,7 @@ priv enum ImeOutput { Off, Probe, On }
 priv struct HostOutputs {
     ax: bool = false
     ime: ImeOutput = .Off
+    ax_delivered: bool = false
 }
 
 priv fn host_outputs(host: u64) -> HostOutputs needs { ui.WindowHost } {
@@ -57,6 +61,13 @@ pub fn Loop.ready(w: Loop) -> bool {
 
 pub fn Loop.needs_delivery(w: Loop) -> bool { w.pending != 0 }
 
+/// Take events resulting from a published ref edit. Recovery and host retries
+/// do not replay the edit or expose its events before publication succeeds.
+pub fn Loop.take_ref_events(mut w: Loop) -> Events {
+    if !w.ready() { return Events {} }
+    std.mem.replace(mut w.ref_events, Events {})
+}
+
 /// An editor can outlive its visible row (tab focus, capture or a pending
 /// composition after blur). Refresh just the matching pose, not the list.
 priv fn sync_editor(mut w: Loop, catalog: Catalog, host: u64) -> Status needs { ui.WindowHost } {
@@ -75,7 +86,7 @@ priv fn sync_editor(mut w: Loop, catalog: Catalog, host: u64) -> Status needs { 
         }
     }
     let synced = w.editor.sync(host, w.r, catalog, w.p, w.input)
-    if synced is .Ok { w.input.focus_rebound_from = Handle {} }
+    if synced is .Ok { w.editor.reconcile_ime(host) }
     synced
 }
 
@@ -136,9 +147,11 @@ pub fn Loop.refresh(mut w: Loop, catalog: Catalog, limits: Constraints, force: b
 /// derived columns from those records, never re-run an app handler or tape.
 pub fn Loop.recover(mut w: Loop, catalog: Catalog, limits: Constraints) -> Status needs { ui.WindowHost } {
     if w.r.revision == 0 || w.needs_delivery() { return .Invalid }
-    // Match a focused replacement while the tape's retire/mount evidence
-    // is still available. Keep that handoff until the editor can sync.
+    // Match replacements while the tape's retire/mount evidence is
+    // still available, even if a ref request will change focus.
     if w.changes.revision == w.r.revision && w.revision != w.r.revision {
+        let rebound = w.editor.rebind_records(w.r, w.changes)
+        if !(rebound is .Ok) { return rebound }
         project_rebind_focus(mut w.input, w.r, w.changes)
     }
     w.layout = Layout.new()
@@ -148,7 +161,9 @@ pub fn Loop.recover(mut w: Loop, catalog: Catalog, limits: Constraints) -> Statu
     w.paint = Paint { window_chrome: w.paint.window_chrome }
     w.fb.clear()
     w.ax = Semantics { receiver: w.ax.receiver }
-    w.changes = Changes { revision: w.r.revision, full: true }
+    let empty: Vec<RefRequest> = []
+    let refs = std.mem.replace(mut w.changes.ref_actions, move empty)
+    w.changes = Changes { revision: w.r.revision, full: true, ref_actions: move refs }
     w.rebuilding = true
     let solved = solve_current(mut w, catalog, limits)
     if !(solved is .Ok) { return solved }
@@ -170,15 +185,18 @@ priv fn complete_access(ax: Semantics, sent: Map<u64, bool>, sent_focus: Option<
 priv fn send_frame_access(mut sent: Map<u64, bool>, mut sent_focus: Option<ui.Id>, host: u64,
     mut outputs: HostOutputs, packet: AxPacket, cursor: ui.ImeCursor)
     -> bool needs { ui.WindowHost } {
-    if outputs.ax && !deliver_access(host, packet) {
+    if !outputs.ax_delivered {
+        if outputs.ax && !deliver_access(host, packet) {
+            for node in packet.nodes { sent.insert(node.id, true) }
+            // A failed native write can have applied part of the packet.
+            sent_focus = .None
+            return false
+        }
+        for id in packet.removed { let _ = sent.remove(id) }
         for node in packet.nodes { sent.insert(node.id, true) }
-        // A failed native write can have applied part of the packet.
-        sent_focus = .None
-        return false
+        if packet.focus_changed { sent_focus = .Some(packet.focus) }
+        outputs.ax_delivered = true
     }
-    for id in packet.removed { let _ = sent.remove(id) }
-    for node in packet.nodes { sent.insert(node.id, true) }
-    if packet.focus_changed { sent_focus = .Some(packet.focus) }
     if outputs.ime is .Off { return true }
     let one: [ui.ImeCursor; 1] = [cursor]
     let delivered = ui.WindowHost.set_ime_cursor(host, one) == 1
@@ -195,10 +213,35 @@ priv fn send_frame_access(mut sent: Map<u64, bool>, mut sent_focus: Option<ui.Id
 priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, force: bool, full_access: bool = false)
     -> Status needs { ui.WindowHost } {
     w.rebuilding = true
+    let previous_focus = Option<Pick>.None
+    if !w.changes.ref_actions.is_empty() {
+        // Match the same surviving focus projection would repair. A modal
+        // can release it during that repair, before refs see the new scene.
+        project_rebind_focus(mut w.input, w.r, w.changes)
+        previous_focus = if w.input.focused is .Some(pick) && pick.id == w.input.focus { Option<Pick>.Some(pick) }
+            else { project_default_pick(w.r, w.input.focus) }
+    }
     let projected = w.p.project_indexed(w.r, catalog, w.layout, w.changes, mut w.input)
     if !(projected is .Ok) { return projected }
+    if !w.changes.ref_actions.is_empty() {
+        if apply_refs(mut w, catalog, previous_focus) {
+            // Reconcile only the resulting interaction; records/geometry
+            // already reached projection. The two projection epochs rule
+            // out a one-turn paint or AX shortcut against the old frame.
+            let focused = w.p.project_indexed(w.r, catalog, w.layout,
+                Changes { revision: w.r.revision }, mut w.input)
+            if !(focused is .Ok) { return focused }
+        }
+    }
+    let rebound = w.editor.rebind_records(w.r, w.changes)
+    if !(rebound is .Ok) { return rebound }
     let synced = sync_editor(mut w, catalog, limits.host)
     if !(synced is .Ok) { return synced }
+    if w.ref_finish {
+        if !w.editor.finish_ref(w.r, limits.host, w.ref_selected, mut w.ref_events) { return .Rebuild }
+        w.ref_finish = false
+        w.ref_selected.clear()
+    }
     let semantic = w.ax.sync_with_catalog(w.r, catalog, w.layout, w.p, w.input, w.editor, w.changes)
     if !(semantic is .Ok) { return semantic }
     let encoded = w.paint.assemble(w.r, catalog, w.layout, w.p, w.editor, w.changes, mut w.fb)
@@ -213,7 +256,9 @@ priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, forc
         w.ax_sent.clear()
         w.ax_sent_focus = .None
     }
+    w.host_outputs.ax_delivered = false
     if full_access || changed_host { w.ax.delta = complete_access(w.ax, w.ax_sent, w.ax_sent_focus) }
+    if !w.editor.flush_ime_restart(limits.host) { return .Rebuild }
     if !send_frame_access(mut w.ax_sent, mut w.ax_sent_focus, limits.host, mut w.host_outputs, w.ax.delta, w.editor.cursor) { return .Rebuild }
     if limits.host != 0 {
         if force || changed_host || w.paint.changed || w.revision == 0 {
@@ -222,6 +267,59 @@ priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, forc
     }
     publish(mut w)
     .Ok
+}
+
+priv fn apply_refs(mut w: Loop, catalog: Catalog, previous_focus: Option<Pick>) -> bool {
+    let start = w.input.focus
+    let target = w.input.focused
+    // Repair only drops a still-valid focused pick when it is covered.
+    // Keep it as the initial address for Blur, not as a focus candidate.
+    let covered = if start.slot == 0 && previous_focus is .Some(pick) && project_pick_live(w.r, pick) {
+        Option<Pick>.Some(pick)
+    } else { Option<Pick>.None }
+    let id = if covered is .Some(pick) { pick.id } else { start }
+    let plan: Vec<ProjectTabScroll> = []
+    let reveal: Vec<ProjectTabScroll> = []
+    let requested = false
+    let blur_covered = false
+    for request in w.changes.ref_actions {
+        let .Some(next) = w.r.resolve(catalog, request.hole) else { continue }
+        if !(record_port(w.r, catalog, request.hole).port is .Bind) { continue }
+        if request.action is .Blur {
+            if next != id { continue }
+            if covered is .Some(pick) && pick.id == id && !requested { blur_covered = true }
+            target = .None
+            id = Handle {}
+            reveal.clear()
+        } else {
+            let .Some(pick) = project_tab_plan(w.p, w.r, w.layout, next, mut plan, false) else { continue }
+            let node = w.r.nodes[next.slot.to_u64()-1]
+            if request.action is .Select && !(node.action is .Field) { continue }
+            if request.action is .Select {
+                let seen = false
+                for selected in w.ref_selected { if selected == next { seen = true; break } }
+                if !seen { w.ref_selected.push(next) }
+            }
+            target = .Some(pick)
+            id = next
+            reveal.clear()
+            for step in plan { reveal.push(step) }
+        }
+        requested = true
+    }
+    w.changes.ref_actions.clear()
+    if !requested { return false }
+    if blur_covered && covered is .Some(pick) {
+        project_event(mut w.ref_events, w.p, pick, .Blur)
+        w.ref_finish = true
+    }
+    if id != start || !w.ref_selected.is_empty() { w.ref_finish = true }
+    let before = w.ref_events.items.len()
+    // Preserve the user's focus-visible modality for app requests.
+    let visible = w.input.focus_visible
+    project_focus(w.p, w.r, mut w.input, mut w.ref_events, target, visible)
+    project_apply_reveal(w.p, w.r, mut w.input, mut w.ref_events, reveal)
+    start != id || before != w.ref_events.items.len()
 }
 
 priv fn publish(mut w: Loop) {
@@ -233,7 +331,10 @@ priv fn publish(mut w: Loop) {
 /// A host retry never invokes a handler, consumes input or reapplies a tape.
 pub fn Loop.retry(mut w: Loop) -> Status needs { ui.WindowHost } {
     if w.pending == 0 || w.pending_host == 0 { return .Invalid }
-    let packet = complete_access(w.ax, w.ax_sent, w.ax_sent_focus)
+    // A cursor/frame failure after an accepted AX packet must not announce
+    // its focus again. Only an unacknowledged AX write needs reconciliation.
+    let packet = if w.host_outputs.ax_delivered { AxPacket {} } else { complete_access(w.ax, w.ax_sent, w.ax_sent_focus) }
+    if !w.editor.flush_ime_restart(w.pending_host) { return .Rebuild }
     if !send_frame_access(mut w.ax_sent, mut w.ax_sent_focus, w.pending_host, mut w.host_outputs, packet, w.editor.cursor) { return .Rebuild }
     if !submit(w.pending_host, w.fb, ui.PRESENT_SYNC_TX) { return .Rebuild }
     publish(mut w)
@@ -255,6 +356,14 @@ priv fn reveal_local_edit(mut w: Loop) {
         let out = Events {}
         reveal_edit(mut w, mut out)
     }
+}
+
+/// Close a native input batch after any queued host choice had a chance to
+/// arrive. If a click or focus change interrupted a mark, finish it locally.
+pub fn Loop.finish_input(mut w: Loop, host: u64, now: u64, mut out: Events) needs { ui.WindowHost } {
+    if !w.ready() { return }
+    w.editor.finish_interrupted(host, now, mut out)
+    reveal_edit(mut w, mut out)
 }
 
 pub fn Loop.event(mut w: Loop, catalog: Catalog, host: u64, ev: ui.engine.HostEvent, mut out: Events)
@@ -294,6 +403,9 @@ test "clots skips unsupported frame channels and preserves supported delivery fa
         assert send_frame_access(mut sent, mut sent_focus, missing, mut outputs, packet, cursor)
         outputs = HostOutputs { ax: true }
         assert !send_frame_access(mut sent, mut sent_focus, missing, mut outputs, packet, cursor)
+        assert !outputs.ax_delivered
+        outputs.ax_delivered = true
+        assert send_frame_access(mut sent, mut sent_focus, missing, mut outputs, packet, cursor)
         outputs = HostOutputs { ime: .On }
         assert !send_frame_access(mut sent, mut sent_focus, missing, mut outputs, packet, cursor)
         outputs = HostOutputs { ime: .Probe }

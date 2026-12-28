@@ -343,7 +343,10 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
     if field {
         let multiline = r.nodes[i].multiline
         let font = ui.Font { face: ui.engine.effective_face(f, st), ..f }
-        let ink = paint_color(state, st.color, st.hover_color, st.pressed_color, pal.text)
+        let cached = e.cached_value(pose.id)
+        let empty = if cached is .Some(typed) { typed.is_empty() } else { output_len(r, value) == 0 }
+        let ink = if empty && !composed { pal.muted }
+            else { paint_color(state, st.color, st.hover_color, st.pressed_color, pal.text) }
         let .Some(base) = a.backdrop(r, c, p, pose.id, pal) else { return false }
         let min_w = if active { e.min_w }
             else if output_len(r, value) != 0 && i < l.cells.len() && l.cells[i].line > tr.w { l.cells[i].line+4.0 }
@@ -353,7 +356,6 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
         let flags = align | (if layer { 128u8 } else { 0u8 }) |
             (if luminance(ink) < base { ui.engine.RUN_ON_LIGHT } else { ui.engine.RUN_ON_DARK })
         let label = r.nodes[i].text
-        let cached = e.cached_value(pose.id)
         let shown = if composed { std.text.from_utf8_lossy(e.display.view_of()) }
             else if cached is .Some(typed) {
                 if !typed.is_empty() { typed.clone() }

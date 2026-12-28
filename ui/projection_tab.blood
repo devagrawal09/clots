@@ -68,11 +68,12 @@ fn project_tab_delta(at: ui.Rect, port: ui.Rect) -> f32 {
 /// only along scroll axes. Then work from the outside in to choose actual
 /// offsets. An inner port can be partly masked by an immovable outer
 /// clip: in that case its own nearest-edge offset may not suffice.
-fn project_tab_plan(p: Projection, r: Records, l: Layout, id: Handle, mut plan: Vec<ProjectTabScroll>) -> Option<Pick> {
+fn project_tab_plan(p: Projection, r: Records, l: Layout, id: Handle, mut plan: Vec<ProjectTabScroll>,
+    tab: bool = true) -> Option<Pick> {
     plan.clear()
     if !project_live(r, id) { return .None }
     let node = r.nodes[id.slot.to_u64()-1]
-    if !node.tab_stop || !project_control(node) { return .None }
+    if (tab && !node.tab_stop) || !project_control(node) { return .None }
     let .Some(pick) = project_default_pick(r, id) else { return .None }
     let .Some(frame) = project_exact(p, r, l, id) else { return .None }
     if !(frame.pose.alpha > 0.0 && std.f32.is_finite(frame.pose.alpha)) { return .None }
@@ -158,6 +159,10 @@ fn project_tab_route(p: Projection, r: Records, l: Layout, mut i: Interaction, m
     }
     project_focus(p, r, mut i, mut out, next, true)
     if next is .None { return }
+    project_apply_reveal(p, r, mut i, mut out, plan)
+}
+
+fn project_apply_reveal(p: Projection, r: Records, mut i: Interaction, mut out: Events, plan: Vec<ProjectTabScroll>) {
     for step in plan {
         let s = p.scrolls[step.index]
         let old = if step.index < i.scrolls.len() && i.scrolls[step.index].id == s.id {
