@@ -26,17 +26,25 @@ export async function generate(entry) {
 
 /** The author supplies only ordinary, typed Host methods. Blood checks the
  * exact signatures against the generated calls, including return types. */
-export function writeHost(app, entry, names) {
-  if (!names.length) return;
+export function writeHost(app, entry, hosts) {
+  if (!hosts.length) return;
   const source = join(dirname(resolve(entry)), 'host.blood');
-  if (!existsSync(source)) throw Error(`missing ${source} implementing ${names.map(n=>`Host.${n}`).join(', ')}`);
-  const code = read(source);
+  const code = existsSync(source) ? read(source) : '';
   // Discover the optional constructor, never an invocation or a comment.
   // Blood still checks the call, including visibility and result type.
   const tokens = code.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"/gu, ' ');
-  const open = !names.includes('open') && /\bfn\s+Host\s*\.\s*open\b/u.test(tokens);
+  const open = !hosts.some(h => h.name === 'open') && /\bfn\s+Host\s*\.\s*open\b/u.test(tokens);
   if (open && !/\bpub\s+fn\s+Host\s*\.\s*open\s*\(\s*\w+\s*:\s*Option\s*<\s*str\s*>\s*,?\s*\)\s*->\s*Host\b/u.test(tokens)) {
     throw Error(`${source}: expected pub fn Host.open(home: Option<str>) -> Host`);
+  }
+  // Compare against the types chosen by the codecs. Names, whitespace,
+  // capabilities and a trailing comma aren't part of the contract.
+  const normalize = text => text.replace(/\b\w+\s*:/gu, ':').replace(/\s+/gu,'').replace(/,\)/gu,')');
+  for (const {name, params, reply} of hosts) {
+    const args = ['mut host: Host', ...params.map((type,i) => `arg${i+1}: ${type}`)];
+    const signature = `pub fn Host.${name}(${args.join(', ')}) -> ${reply}`;
+    const head = new RegExp(`\\bpub\\s+fn\\s+Host\\s*\\.\\s*${name}\\s*\\([^{}]*?(?=\\bneeds\\b|\\{|$)`, 'u').exec(tokens);
+    if (!head || normalize(head[0]) !== normalize(signature)) throw Error(`${source}: expected ${signature}`);
   }
   writeFileSync(join(app, 'host.blood'), code);
   writeFileSync(join(app, 'open-host.blood'), `namespace clots_app

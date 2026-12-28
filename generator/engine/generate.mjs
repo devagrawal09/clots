@@ -167,12 +167,13 @@ function handler({r, env, event, node}, index, emit) {
 export function generate(plan) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
   const runtime = ['runtime.blood','styles.blood','questions.blood','changes.blood','values.blood','text.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
-  const hosts = [...new Set([...plan.hosts].flatMap(([d,bindings]) => d.names.filter(n=>bindings.has(n.alias)).map(n=>n.name)))];
+  const styles = stylePrelude(emit);
+  const {hosts, code:hostCode} = hostPrelude(plan,emit);
   const mailbox = hosts.length ? readFileSync(new URL('mailbox.blood',import.meta.url),'utf8').replace(/^namespace clots_app\n/, '') : '';
   return {hosts, code: `namespace clots_app\n${runtime}
 ${unicodeTables()}
-${stylePrelude(emit)}
-${hostPrelude(plan,emit)}
+${styles}
+${hostCode}
 ${mailbox}
 pub struct App {
     priv root: Region1 = Region1 {}
