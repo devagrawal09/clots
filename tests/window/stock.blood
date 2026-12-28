@@ -313,6 +313,13 @@ fn cancelled_composition_groups_undo() needs { ui.WindowHost } {
         assert w.event(c, 0, b, mut out) is .Ok && w.editor.field.value == "ab"
         let undo = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 122, b: 0, mods: 1, t_ns: 60_000_000 }
         assert w.event(c, 0, undo, mut out) is .Ok && w.editor.field.value == "a"
+        let x = ui.engine.HostEvent { b: 120, t_ns: 70_000_000, ..a }
+        assert w.event(c, 0, x, mut out) is .Ok
+        assert w.editor.ime(0, .None, preedit, "に", w.revision, mut out)
+        let empty_redo = ui.engine.HostEvent { mods: 3, t_ns: 90_000_000, ..undo }
+        assert w.event(c, 0, empty_redo, mut out) is .Ok
+        assert w.editor.ime(0, .None, cancel, "日", w.revision, mut out)
+        assert w.editor.field.value == "ax日"
     }
 }
 

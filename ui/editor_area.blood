@@ -148,7 +148,6 @@ fn EditorArea.edit(mut a: EditorArea, selection: ui.doc.Selection, text: str,
 }
 
 fn EditorArea.travel(mut a: EditorArea, redo: bool) -> ui.FieldAction {
-    a.dismiss()
     a.last_group = .Separate
     let saved = if redo { a.redo.take() } else { a.undo.take() }
     let .Some(frame) = move saved else { return .Handled }
