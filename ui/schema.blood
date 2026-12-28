@@ -42,6 +42,12 @@ pub struct Spec {
     tier: u8 = 0
     z: i32 = 0
     payload: u32 = 0
+    /// A Button with a Switch role. Port.Checked controls its value.
+    checkbox: bool = false
+    /// A container whose Port.Bind receives submit events.
+    form: bool = false
+    /// A Button that submits its nearest form instead of dispatching Activate.
+    submit: bool = false
 }
 
 pub struct Template {
@@ -104,6 +110,9 @@ pub struct Node {
     scroll_request: f32 = 0.0
     order: u32 = 0
     dirty: u32 = 0
+    checkbox: bool = false
+    form: bool = false
+    submit: bool = false
 }
 
 pub struct Instance {
@@ -128,19 +137,6 @@ pub const SCROLL: u32 = 32
 @derive(Copy)
 pub struct Dirty { node: Handle, mask: u32 }
 
-@derive(Copy)
-pub enum SpliceKind { Insert, Move, Remove }
-
-@derive(Copy)
-pub struct Splice {
-    kind: SpliceKind
-    parent: Handle
-    root: Handle
-    before: Handle
-    /// Number of contiguous instances, not the number of roots or nodes.
-    rows: u64 = 1
-}
-
 pub struct Changes {
     revision: u64 = 0
     full: bool = false
@@ -149,7 +145,6 @@ pub struct Changes {
     dirty: Vec<Dirty> = []
     retired: Vec<Handle> = []
     removed_keys: Vec<u64> = []
-    splices: Vec<Splice> = []
 }
 
 @derive(Copy)

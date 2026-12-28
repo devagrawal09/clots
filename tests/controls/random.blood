@@ -1,0 +1,313 @@
+namespace control_checks
+
+// The text model: a string, two offsets, and grapheme edges. It knows nothing about fields.
+struct Text { value: str = "", anchor: u64 = 0, caret: u64 = 0, half: bool = false }
+
+fn Text.lo(t: Text) -> u64 { std.num.min(t.anchor, t.caret) }
+fn Text.hi(t: Text) -> u64 { std.num.max(t.anchor, t.caret) }
+
+/// The first grapheme edge at or after a byte, counting from the start of the text.
+fn edge(text: str, byte: u64) -> u64 {
+    let at = 0u64
+    while at < byte && at < text.len { at = text.next_grapheme(at) }
+    at
+}
+
+fn edge_before(text: str, byte: u64) -> u64 {
+    let at = 0u64
+    while at < text.len {
+        let next = text.next_grapheme(at)
+        if next > byte { return at }
+        at = next
+    }
+    at
+}
+
+fn Text.put(mut t: Text, from: u64, to: u64, text: str) {
+    let next = t.value[0..from].clone()
+    next.push(text)
+    next.push(t.value[to..])
+    t.value = move next
+    t.caret = edge(t.value, from+text.len)
+    t.anchor = t.caret
+}
+
+struct Dice { random: u64 }
+fn Dice.next(mut d: Dice, n: u64) -> u64 {
+    d.random = d.random ^ (d.random << 13)
+    d.random = d.random ^ (d.random >> 7)
+    d.random = d.random ^ (d.random << 17)
+    (d.random >> 11) % n
+}
+
+/// Text as typed or pasted, and what a one-line and a many-line field should keep of it.
+fn Dice.words(mut d: Dice) -> (str, str, str) {
+    let plain: [str; 16] = ["a", "word ", "é", "e\u{301}", "👩‍💻", "👍🏽", "🇫🇷", "שלום", "مرحبا ", "日本語", " ",
+        "averyveryverylongwordwithoutanyspaceinit", "x.y", "\u{301}", "नमस्ते", "two words"]
+    let pick = d.next(20)
+    if pick < 16 { return (plain[pick].clone(), plain[pick].clone(), plain[pick].clone()) }
+    if pick == 16 { return ("a\r\nb", "a b", "a\nb") }
+    if pick == 17 { return ("\n", " ", "\n") }
+    if pick == 18 { return ("c\td", "c d", "c\td") }
+    ("end\n\n", "end  ", "end\n\n")
+}
+
+fn wrong(s: Screen, m: Text, reported: u64) -> str {
+    let e = s.w.editor.field
+    if e.value != m.value { return "text [${e.value}] wanted [${m.value}]" }
+    if e.selection.anchor != m.anchor || e.selection.caret != m.caret {
+        return "selection ${e.selection.anchor}-${e.selection.caret} wanted ${m.anchor}-${m.caret} in [${m.value}]"
+    }
+    if s.changes != reported { return "${s.changes} reports, wanted $reported" }
+    if reported != 0 && s.heard != m.value { return "reported [${s.heard}] wanted [${m.value}]" }
+    if s.spoken(0) != m.value { return "read out [${s.spoken(0)}] wanted [${m.value}]" }
+    if !s.w.editor.active { return "lost focus" }
+    let c = s.w.editor.cursor
+    let box = s.w.editor.viewport
+    // A space after right-to-left text hangs over the left edge. The probes look at that on its own.
+    if c.x < box.x-8.5 || c.x > box.x+box.w+0.5 || c.y < box.y-0.5 || c.y+c.h > box.y+box.h+0.5 {
+        return "caret at ${c.x},${c.y} height ${c.h} outside ${box.x},${box.y},${box.w},${box.h}"
+    }
+    ""
+}
+
+fn random_edits(mut r: Report, kind: u32, first: u64, seeds: u64, host: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let shown = 0u64
+    let bad = 0u64
+    for seed in first..(first+seeds) {
+        let d = Dice { random: seed.wrapping_mul(0x9e3779b97f4a7c15u64) | 1 }
+        let widths: [f32; 5] = [60.0, 92.0, 140.0, 300.0, 900.0]
+        let width = widths[d.next(5)]
+        let s = Screen.open([kind, kind, PRESS], width, 60.0, d.next(2) == 0, host)
+        s.enter(0)
+        let m = Text {}
+        let did = ""
+        for step in 0..60u64 {
+            let op = d.next(24)
+            did = "op$op"
+            let old = m.value.clone()
+            let count = 0u64
+            let checked = true
+            match op {
+                0 | 1 | 2 | 3 | 4 | 5 => {
+                    let (raw, one, many) = d.words()
+                    let kept = if kind == MULTI { many } else { one }
+                    did.push(" type [$raw]")
+                    // Typing the selected text again is a probe of its own.
+                    if m.value[m.lo()..m.hi()] == kept { continue }
+                    if kept == "\n" && kind == MULTI { s.key(ui.engine.HOST_KEY_ENTER) } else { s.kind_in(raw) }
+                    let (lo, hi) = (m.lo(), m.hi())
+                    m.put(lo, hi, kept)
+                    m.half = false
+                }
+                6 | 7 => {
+                    let forward = op == 7
+                    s.key(if forward { ui.engine.HOST_KEY_DELETE } else { ui.engine.HOST_KEY_BACKSPACE })
+                    let (lo, hi) = (m.lo(), m.hi())
+                    if lo == hi && forward { hi = edge(m.value, hi+1) }
+                    if lo == hi && !forward && lo > 0 { lo = edge_before(m.value, lo-1) }
+                    if lo != hi { m.put(lo, hi, "") }
+                    m.half = false
+                }
+                8 | 9 => {
+                    let right = op == 9
+                    let extend = d.next(2) == 0
+                    s.key(if right { ui.engine.HOST_KEY_RIGHT } else { ui.engine.HOST_KEY_LEFT }, if extend { SHIFT } else { 0 })
+                    let to = if m.anchor != m.caret && !extend { if right { m.hi() } else { m.lo() } }
+                        else if right { edge(m.value, m.caret+1) }
+                        else if m.caret == 0 { 0u64 } else { edge_before(m.value, m.caret-1) }
+                    m.caret = to
+                    if !extend { m.anchor = to }
+                    m.half = false
+                }
+                10 | 11 => {
+                    let (a, b) = (d.next(m.value.len+1), d.next(m.value.len+1))
+                    assert s.pick(a, b)
+                    m.anchor = edge_before(m.value, a)
+                    m.caret = edge_before(m.value, b)
+                    m.half = false
+                    s.changes = 0
+                    assert s.w.refresh(s.c, s.limits) is .Ok
+                }
+                12 => { s.other(); s.changes = 0 }
+                13 => { s.fail_and_recover(); s.changes = 0 }
+                14 => { s.limits.width = widths[d.next(5)]; assert s.w.refresh(s.c, s.limits) is .Ok; s.changes = 0 }
+                15 => {
+                    // The app sets its own text.
+                    let (raw, one, many) = d.words()
+                    let text = "$step$raw"
+                    m.value = "$step${if kind == MULTI { many } else { one }}"
+                    s.write(0, text)
+                    s.changes = 0
+                    m.caret = m.value.len
+                    m.anchor = m.caret
+                    m.half = false
+                    old = m.value.clone()
+                }
+                16 | 17 => {
+                    let (raw, one, many) = d.words()
+                    let kept = if kind == MULTI { many } else { one }
+                    if m.value[m.lo()..m.hi()] == kept { continue }
+                    s.compose("に")
+                    if s.changes != 0 || s.shown() != m.value { bad += 1; break }
+                    match d.next(4) { 0 => s.other(), 1 => s.fail_and_recover(), 2 => s.compose("にほ"), _ => {} }
+                    if d.next(4) == 0 { s.ime(ui.engine.EV_PREEDIT, "", 0, 0, 0) }
+                    else {
+                        s.choose(raw)
+                        let (lo, hi) = (m.lo(), m.hi())
+                        m.put(lo, hi, kept)
+                    }
+                    did.push(" compose [$raw]")
+                }
+                18 => {
+                    // Away to another field and back. The app may never have sent the text back.
+                    s.enter(1)
+                    s.changes = 0
+                    let (a, b) = (m.anchor, m.caret)
+                    let box = s.box(0)
+                    s.event(ui.engine.EV_DOWN, ((box.x+20.0)*16.0).to_i32(), ((box.y+12.0)*16.0).to_i32())
+                    s.event(ui.engine.EV_UP, ((box.x+20.0)*16.0).to_i32(), ((box.y+12.0)*16.0).to_i32())
+                    assert s.pick(a, b)
+                    assert s.w.refresh(s.c, s.limits) is .Ok
+                }
+                19 | 20 => {
+                    // Clicks, drags, words, lines: any grapheme edge is fine, the text is not touched.
+                    let box = s.box(0)
+                    let (x, y) = (box.x+d.next(box.w.to_u64()).to_f32(), box.y+d.next(box.h.to_u64()).to_f32())
+                    s.event(ui.engine.EV_DOWN, (x*16.0).to_i32(), (y*16.0).to_i32())
+                    if op == 20 {
+                        s.event(ui.engine.EV_MOVE, d.next(box.w.to_u64()).to_i32()*16, d.next(90).to_i32()*16)
+                    }
+                    s.event(ui.engine.EV_UP, (x*16.0).to_i32(), (y*16.0).to_i32())
+                    checked = false
+                }
+                21 | 22 => {
+                    let keys: [i32; 6] = [ui.engine.HOST_KEY_LEFT, ui.engine.HOST_KEY_RIGHT, ui.engine.HOST_KEY_HOME,
+                        ui.engine.HOST_KEY_END, ui.engine.HOST_KEY_UP, ui.engine.HOST_KEY_DOWN]
+                    let at = d.next(if kind == MULTI { 6 } else { 4 })
+                    s.key(keys[at], (if at < 2 { 4u32 } else { 0u32 }) | (if d.next(2) == 0 { SHIFT } else { 0u32 }))
+                    checked = false
+                }
+                _ => {
+                    // One undo and one redo give the same text back.
+                    s.key(122, CMD)
+                    if s.changes == 1 { s.key(122, CMD | SHIFT); count = 1 }
+                    checked = false
+                }
+            }
+            if !checked {
+                m.anchor = s.w.editor.field.selection.anchor
+                m.caret = s.w.editor.field.selection.caret
+                if edge(m.value, m.caret) != m.caret || edge(m.value, m.anchor) != m.anchor { did.push(" inside a character") ; m.caret = 0 }
+            } else if m.value != old { count = 1 }
+            let problem = wrong(s, m, count)
+            if problem.len != 0 {
+                bad += 1
+                if shown < 6 {
+                    shown += 1
+                    std.sys.Stdio.write_out("  seed $seed step $step width ${s.limits.width} echo ${s.echo} $did: $problem\n")?
+                }
+                break
+            }
+        }
+    }
+    r.say("$seeds random runs against a text model, ${if host == 0 { "fixed widths" } else { "real fonts" }}", kind, "$bad wrong", "0 wrong")?
+}
+
+/// Tab and Shift-Tab visit every enabled control in order and always leave it in sight.
+fn random_tabs(mut r: Report, first: u64, seeds: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let bad = 0u64
+    for seed in first..(first+seeds) {
+        let d = Dice { random: seed.wrapping_mul(0x9e3779b97f4a7c15u64) | 1 }
+        let kinds: Vec<u32> = []
+        for i in 0..(d.next(24)+2) { let _ = i; kinds.push(d.next(5).to_u32()+SINGLE) }
+        let s = Screen.open(kinds, 200.0, 60.0, true)
+        s.limits.height = 90.0 + d.next(200).to_f32()
+        let t = s.tape()
+        for i in 0..s.rows.len() {
+            s.rows[i].off = d.next(4) == 0
+            t.state(hole(s.rows[i].id, 2), s.rows[i].off)
+        }
+        s.apply(mut t)
+        let on: Vec<u64> = []
+        for i in 0..s.rows.len() { if !s.rows[i].off { on.push(i) } }
+        if on.is_empty() { continue }
+        let at = 0u64
+        let started = false
+        for step in 0..40u64 {
+            let back = d.next(3) == 0
+            s.key(ui.engine.HOST_KEY_TAB, if back { SHIFT } else { 0 })
+            at = if !started { if back { on.len()-1 } else { 0 } } else if back { (at+on.len()-1) % on.len() } else { (at+1) % on.len() }
+            started = true
+            let box = s.box(on[at])
+            let focused = s.w.input.focus == s.control(on[at])
+            let seen = box.y >= -0.5 && box.y+box.h <= s.limits.height+0.5
+            if !focused || !seen || !s.w.input.focus_visible || s.changes+s.submits+s.checks+s.presses != 0 {
+                bad += 1
+                std.sys.Stdio.write_out("  seed $seed step $step back $back: focused $focused, box ${box.y}+${box.h} in ${s.limits.height}\n")?
+                break
+            }
+        }
+    }
+    r.say("$seeds random walks with Tab and Shift-Tab", 0, "$bad wrong", "0 wrong")?
+}
+
+/// Every place the caret can stand: click there and it stays, and Down and Up pass through each line.
+fn caret_places(mut r: Report, kind: u32, host: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let texts: [str; 5] = ["plain words that wrap over a few lines", "é e\u{301} 👩‍💻👍🏽🇫🇷 नमस्ते 日本語",
+        "averyveryverylongwordwithoutanyspaceinit at all", "tab\there and\tthere", "one\n\nthree\n"]
+    for text in texts {
+        // Fixed widths have no width for a tab.
+        if host == 0 && text.contains("\t") { continue }
+        for width in [70.0f32, 130.0, 420.0] {
+            let s = Screen.open([kind], width, 400.0, true, host)
+            s.limits.height = 420.0
+            s.enter(0)
+            s.kind_in(text)
+            let value = s.shown()
+            let missed = ""
+            let at = 0u64
+            loop {
+                assert s.pick(at, at)
+                assert s.w.refresh(s.c, s.limits) is .Ok
+                let c = s.w.editor.cursor
+                // A one-line field slides under the pointer; only check it when all of it fits.
+                if kind == MULTI || width > 400.0 {
+                    s.click_at(c.x+0.3, c.y+c.h*0.5)
+                    let got = s.w.editor.field.selection.caret
+                    if got != at { missed.push(" $at->$got") }
+                }
+                if at == value.len { break }
+                at = value.next_grapheme(at)
+            }
+            r.say("a click on the caret keeps it there, width $width, [$text]", kind, missed, "")?
+            if kind != MULTI { continue }
+            assert s.pick(0, 0)
+            assert s.w.refresh(s.c, s.limits) is .Ok
+            let line = s.w.editor.cursor.h
+            let steps = ""
+            let y = s.w.editor.cursor.y
+            for i in 0..40 {
+                let _ = i
+                s.key(ui.engine.HOST_KEY_DOWN)
+                let next = s.w.editor.cursor.y
+                if next == y { break }
+                if std.f32.abs(next-y-line) > 0.1 { steps.push(" $y->$next") }
+                y = next
+            }
+            let bottom = y
+            assert s.pick(value.len, value.len)
+            assert s.w.refresh(s.c, s.limits) is .Ok
+            if s.w.editor.cursor.y != bottom { steps.push(" ended at $bottom, last line at ${s.w.editor.cursor.y}") }
+            for i in 0..40 {
+                let _ = i
+                s.key(ui.engine.HOST_KEY_UP)
+                let next = s.w.editor.cursor.y
+                if next == y { break }
+                if std.f32.abs(y-next-line) > 0.1 { steps.push(" $y->$next") }
+                y = next
+            }
+            r.say("Down and Up pass through every line, width $width, [$text]", kind, steps, "")?
+        }
+    }
+}

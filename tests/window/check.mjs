@@ -41,6 +41,8 @@ writeFileSync(join(app, 'main.blood'), main.replace(entry,
         else if (std.sys.Env.arg(0) ?? "") == "focus-tab" { focus_tab()? }
         else if (std.sys.Env.var("CLOTS_TEST_TEXTAREA") ?? "") == "yes" {
             clots.run_window(App.new(0), textarea_catalog())?
+        } else if (std.sys.Env.var("CLOTS_TEST_FORMS") ?? "") == "yes" {
+            clots.run_window(App.new(1), forms_catalog())?
         } ${checkNative}else {\n${entry}\n        }`));
 writeFileSync(join(app, 'package.blood'), pkg);
 const binary = join(out, 'app');
@@ -67,11 +69,26 @@ for (const theme of ['light', 'dark']) {
   const png = join(out, `textarea-${theme}.png`);
   const tree = execFileSync(binary, ['check', 'size', '190', '200', 'theme', theme,
     'focus', 'Type here', 'type', 'e\u0301👩‍💻', 'key', 'enter', 'type', 'soft wrapping across a narrow field with extra words',
-    'select', '0', '3', 'key', 'cut', 'key', 'paste', 'key', 'undo', 'key', 'redo', 'select', '0', '3', 'png', png],
+    'select', '0', '3', 'key', 'cut', 'key', 'paste', 'key', 'undo', 'key', 'redo', 'select', '0', '3', 'png', png,
+    'preedit', 'に', '3', '3', 'png', join(out, `textarea-ime-${theme}.png`),
+    'preedit', '', '0', '0', 'commit', '日本'],
   {encoding: 'utf8', env: {...process.env, CLOTS_TEST_TEXTAREA: 'yes'}});
-  assert.match(tree, /\tType here\té👩‍💻\\nsoft wrapping across a narrow field with extra words\n/);
+  assert.match(tree, /\tType here\t日本👩‍💻\\nsoft wrapping across a narrow field with extra words\n/);
 }
-console.log('multiline: controlled text, grapheme editing, selection, clipboard, undo/redo and PNG');
+console.log('multiline: controlled text, grapheme editing, selection, clipboard, undo/redo, composition and PNG');
+for (const theme of ['light', 'dark']) {
+  const png = join(out, `forms-${theme}.png`);
+  const forms = (...args) => execFileSync(binary, ['check', 'size', '270', '220', 'theme', theme, ...args],
+    {encoding: 'utf8', env: {...process.env, CLOTS_TEST_FORMS: 'yes'}});
+  const submitted = forms('press', 'Remember', 'focus', 'Type here', 'type', 'Example',
+    'key', 'enter', 'hover', 'Submit', 'png', png);
+  assert.match(submitted, /\tType here\tsubmitted\n/);
+  assert.match(submitted, /\tRemember\t\n/);
+  assert.match(submitted, /\tUnavailable\t\n/);
+  assert.match(forms('press', 'Submit'), /\tType here\tsubmitted\n/);
+  assert.match(forms('focus', 'Type here', 'key', 'cmd-s'), /\tType here\tshortcut\n/);
+}
+console.log('forms: controlled checkbox, click/Enter submit, disabled state and command shortcut');
 if (nativeWake) {
   const awakened = execFileSync(binary, ['check'], {encoding: 'utf8', env: {...process.env, CLOTS_TEST_NATIVE_WAKE: '1'}});
   assert.match(awakened, /\tType here\tready\n/);

@@ -1,8 +1,8 @@
 namespace ui_checks
 
 // Make random edits and input on one kept screen. After every turn, compare it with a screen built
-// from nothing in the same state: drawing, hit tests, the accessibility tree, and the tree a host
-// would hold after receiving only the updates.
+// from nothing in the same state: drawing, hit tests, the accessibility tree, and what the window
+// holds after receiving only the updates. The window sometimes refuses an update first.
 const CAPTION_TEXT: u32 = 1
 const PANEL_STYLE: u32 = 2
 const PANEL_OFF: u32 = 3
@@ -17,11 +17,26 @@ const LIST_STYLE: u32 = 11
 const CAPTION_STYLE: u32 = 12
 const LEAD_STYLE: u32 = 13
 const PANEL_PRESENTATION: u32 = 14
-// Rows of this template have no parts that can change size, so the library can keep them as one run.
+const SIDE_SCROLL: u32 = 15
+// From here on, row templates have no style or disabled port.
 const PLAIN_ROW: u32 = 5
+const FLAT_ROW: u32 = 6
+const WRAPPED_ROW: u32 = 7
+const SIDE_NAMES: [str; 9] = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9"]
 
 const STYLES: u64 = 11
+// The style with no opacity.
+const HIDDEN: u32 = 3
 const NONE: clots.Inst = clots.Inst {}
+
+/// The pretend windows in host.c: this one for the kept screen, and the next for the new screen.
+const HOST: u64 = 0xF000000000000000u64
+extern service TestHost {
+    fn refuse(step: u32, times: u32) -> u32 = "ui_checks_refuse"
+    fn reset(which: u32) -> u32 = "ui_checks_reset"
+    fn differ(frame: u32) -> u32 = "ui_checks_differ"
+    fn focus(id: u64) -> u32 = "ui_checks_focus"
+}
 
 struct FreshRow {
     key: u64
@@ -42,7 +57,8 @@ struct FreshScreen {
     custom: u64 = 0
     list_style: u32 = 1
     lead_style: u32 = 1
-    plain: bool = false
+    // One template for every row, or 0 for a mix.
+    row: u32 = 0
     panel_off: bool = false
     panel: str = "Panel"
     foot: str = "Foot"
@@ -55,19 +71,28 @@ struct FreshScreen {
 }
 
 struct FreshRun {
+    dynamic_styles: bool
     random: u64
     s: FreshScreen
     w: clots.Loop = clots.Loop.new()
-    limits: clots.Constraints = VIEW
+    limits: clots.Constraints = clots.Constraints { width: 400.0, height: 400.0, host: HOST }
     revision: u64 = 0
     keys: u64 = 0
+    alike: bool = false
     slots: u32 = 1
     free: Vec<clots.Inst> = []
     notice: clots.Inst = clots.Inst {}
-    host: Map<u64, str> = Map.new<u64, str>()
     did: str = ""
-    // How often accessibility and drawing took their short way, and how often rows were one run.
-    short: [u64; 3] = [0, 0, 0]
+    // How often accessibility and drawing could keep their previous records.
+    short: [u64; 2] = [0, 0]
+    // The focused control after the last turn, and whether it was hidden.
+    focus: clots.Handle = clots.Handle {}
+    focus_key: u64 = 0
+    hidden: bool = false
+    rebuilt: bool = false
+    refused: bool = false
+    // How often focus was shown again, moved while hidden, put back, rebuilt while hidden, and refused while hidden.
+    seen: [u64; 5] = [0; 5]
 }
 
 fn screen_hole(local: u32) -> clots.Hole { clots.Hole { instance: ROOT, local } }
@@ -97,6 +122,7 @@ fn fresh_styles(dark: bool) -> Vec<ui.Style> {
 }
 
 // Shape 0: rows directly in a scroll area. 1: in a column inside one. 2: a plain column that can overflow.
+// 3: a plain column beside a scroll area. 4: two scroll areas side by side.
 fn fresh_catalog(shape: u64) -> clots.Catalog {
     let c = clots.Catalog { light: fresh_styles(false), dark: fresh_styles(true) }
     let col: ui.engine.Kind = .Col(.Start)
@@ -108,10 +134,18 @@ fn fresh_catalog(shape: u64) -> clots.Catalog {
     let panel = part(mut t, root, "panel", col, ui.Box { w: .Fixed(150.0), h: .Fixed(44.0) }, 1)
     let panel_text = part(mut t, panel, "text", .Text, hug)
     let press = part(mut t, panel, "press", .Button, ui.Box.fixed(60.0, 30.0), 7, .Press)
-    let area = part(mut t, root, "area", if shape == 2 { col } else { ui.engine.Kind.Scroll },
-        ui.Box { w: .Fill, h: .Fixed(150.0) }, 1)
+    let beside = shape >= 3
+    let panes = if beside {
+        part(mut t, root, "panes", .Row { align: .Start }, ui.Box { w: .Fill, h: .Fixed(150.0) })
+    } else { root }
+    let area = part(mut t, panes, "area", if shape == 2 || shape == 3 { col } else { ui.engine.Kind.Scroll },
+        ui.Box { w: if shape == 3 { .Hug } else if beside { .Fixed(150.0) } else { .Fill }, h: .Fixed(150.0), gap: if beside { 2.5 } else { 0.0 } }, 1)
     let list = if shape == 1 { part(mut t, area, "list", col, wide, 0) } else { area }
     let lead = part(mut t, list, "lead", .Button, ui.Box { w: .Fixed(80.0), h: .Hug }, 1, .Press)
+    let side = if beside { part(mut t, panes, "side", .Scroll, ui.Box.fixed(90.0, 110.0), 1) } else { 0u32 }
+    if beside {
+        for name in SIDE_NAMES { let _ = part(mut t, side, name, .Button, ui.Box.fixed(70.0, 24.0), 7, .Press) }
+    }
     let foot = part(mut t, root, "foot", .Text, hug, 1)
     let field = part(mut t, root, "field", .Button, ui.Box.fixed(120.0, 24.0), 7, .Field)
     port(mut t, caption, .Text)
@@ -119,7 +153,7 @@ fn fresh_catalog(shape: u64) -> clots.Catalog {
     port(mut t, panel, .Disabled)
     port(mut t, panel_text, .Text)
     port(mut t, list, .Rows)
-    port(mut t, area, if shape == 2 { clots.Port.Style } else { clots.Port.Scroll })
+    port(mut t, area, if shape == 2 || shape == 3 { clots.Port.Style } else { clots.Port.Scroll })
     port(mut t, foot, .Text)
     port(mut t, field, .Field)
     port(mut t, field, .Bind)
@@ -128,6 +162,7 @@ fn fresh_catalog(shape: u64) -> clots.Catalog {
     port(mut t, caption, .Style)
     port(mut t, lead, .Style)
     port(mut t, panel, .Presentation)
+    if beside { port(mut t, side, .Scroll) }
     let _ = press
     c.templates.push(move t)
     for nested in [false, true] {
@@ -136,7 +171,8 @@ fn fresh_catalog(shape: u64) -> clots.Catalog {
             if nested { wide } else { ui.Box { w: .Fill, h: .Fixed(28.0) } }, 1)
         let within = if nested { part(mut t, row, "within", col, ui.Box { w: .Fixed(130.0), h: .Hug }, 1) } else { row }
         let text = part(mut t, within, "text", .Text, if nested { ui.Box { w: .Fill, h: .Hug } } else { hug }, 0)
-        let button = part(mut t, within, "press", .Button, ui.Box.fixed(70.0, 24.0), 7, .Press)
+        // Taller than a fixed row, so it reaches over the rows below.
+        let button = part(mut t, within, "press", .Button, ui.Box.fixed(70.0, if nested { 24.0 } else { 94.0 }), 7, .Press)
         port(mut t, text, .Text)
         port(mut t, button, .Text)
         port(mut t, row, .Style)
@@ -158,6 +194,20 @@ fn fresh_catalog(shape: u64) -> clots.Catalog {
     port(mut t, button, .Checked)
     port(mut t, button, .Bind)
     c.templates.push(move t)
+    // Flat rows whose parts all have a fixed width. In the second, the text can wrap and set the height.
+    for wraps in [false, true] {
+        let t = clots.Template {}
+        let row = part(mut t, 0, "", .Row { align: .Start },
+            ui.Box { w: .Fixed(145.0), h: if wraps { .Hug } else { .Fixed(28.25) }, gap: 3.0 }, 0)
+        let text = part(mut t, row, "text", .Text, ui.Box { w: .Fixed(54.0), h: if wraps { .Hug } else { .Fixed(20.0) } }, 0)
+        let button = part(mut t, row, "press", .Button, ui.Box.fixed(70.0, 24.0), 7, .Press)
+        let _ = part(mut t, row, "dot", col, ui.Box.fixed(8.0, 8.0), 5)
+        port(mut t, text, .Text)
+        port(mut t, button, .Text)
+        port(mut t, button, .Checked)
+        port(mut t, button, .Bind)
+        c.templates.push(move t)
+    }
     move c
 }
 
@@ -191,7 +241,7 @@ fn mount_row(mut t: clots.Tape, row: FreshRow, id: clots.Inst, before: clots.Ins
     t.mount(id, row.template, id.slot.to_u64(), ui.key("root").child("rows").index(row.key))
     t.text(row_hole(id, 1), row.text)
     t.text(row_hole(id, 2), row.label)
-    if row.template == PLAIN_ROW {
+    if row.template >= PLAIN_ROW {
         t.state(row_hole(id, 3), row.checked)
         t.bind(row_hole(id, 4), 1, row.key)
     } else {
@@ -237,7 +287,8 @@ fn show_notice(mut t: clots.Tape, id: clots.Inst) {
 
 fn FreshRun.add_row(mut f: FreshRun, mut t: clots.Tape, key: u64, at: u64) {
     let row = FreshRow { key, id: f.instance(), template: f.next(2).to_u32() + 2, text: f.words(), label: f.words() }
-    if f.s.plain { row.template = PLAIN_ROW }
+    if f.s.row != 0 { row.template = f.s.row }
+    if f.alike { row.text = "Same"; row.label = "Row" }
     if f.next(3) == 0 { row.style = f.token() }
     row.off = f.next(5) == 0
     let before = if at < f.s.rows.len() { f.s.rows[at].id } else { NONE }
@@ -252,16 +303,28 @@ fn FreshRun.drop_row(mut f: FreshRun, mut t: clots.Tape, at: u64) -> u64 {
     row.key
 }
 
+// Put many rows in at one place, first to last or last to first.
+fn FreshRun.add_rows(mut f: FreshRun, mut t: clots.Tape, at: u64, count: u64) {
+    let backwards = f.next(2) == 0
+    f.alike = f.next(2) == 0
+    for i in 0..count {
+        f.keys += 1
+        let key = f.keys
+        f.add_row(mut t, key, if backwards { at } else { at+i })
+    }
+    f.alike = false
+}
+
 fn FreshRun.edit(mut f: FreshRun, mut t: clots.Tape) {
     let n = f.s.rows.len()
     let at = if n == 0 { 0 } else { f.next(n) }
-    let kind = f.next(21)
+    let kind = f.next(27)
     f.did.push(" edit$kind")
     match kind {
         0 => { f.s.caption = f.words(); t.text(screen_hole(CAPTION_TEXT), f.s.caption) }
         1 => { f.s.caption_style = f.token(); t.style(screen_hole(CAPTION_STYLE), f.s.caption_style) }
         2 => {
-            if f.s.custom != 0 || f.next(2) == 0 {
+            if f.dynamic_styles && (f.s.custom != 0 || f.next(2) == 0) {
                 f.s.custom = f.next(3) + 1
                 present_panel(mut t, f.s.custom)
             } else { f.s.panel_style = f.token(); t.style(screen_hole(PANEL_STYLE), f.s.panel_style) }
@@ -285,11 +348,17 @@ fn FreshRun.edit(mut f: FreshRun, mut t: clots.Tape) {
             t.moveBefore(screen_hole(LIST_ROWS), row.id, if to < f.s.rows.len() { f.s.rows[to].id } else { NONE })
             f.s.rows.insert(to, move row) catch { std.NotFound => { assert false } } } }
         15 | 16 => { if n != 0 { f.s.rows[at].text = f.words(); t.text(row_hole(f.s.rows[at].id, 1), f.s.rows[at].text) } }
-        17 => { if n != 0 && !f.s.plain { f.s.rows[at].style = f.token(); t.style(row_hole(f.s.rows[at].id, 3), f.s.rows[at].style) } }
-        18 => { if n != 0 && !f.s.plain { f.s.rows[at].off = !f.s.rows[at].off; t.state(row_hole(f.s.rows[at].id, 4), f.s.rows[at].off) } }
+        17 => { if n != 0 && f.s.row == 0 { f.s.rows[at].style = f.token(); t.style(row_hole(f.s.rows[at].id, 3), f.s.rows[at].style) } }
+        18 => { if n != 0 && f.s.row == 0 { f.s.rows[at].off = !f.s.rows[at].off; t.state(row_hole(f.s.rows[at].id, 4), f.s.rows[at].off) } }
+        21 => { if n < 160 { let count = f.next(if f.next(4) == 0 { 48 } else { 12 })+2; let to = f.next(n+1); f.add_rows(mut t, to, count) } }
+        22 => { let count = std.num.min(n-at, f.next(12)+1); for _ in 0..count { let _ = f.drop_row(mut t, at) } }
+        // Hide or show the whole list, and put the focused row back under the same key.
+        23 => { f.s.list_style = if f.s.list_style == HIDDEN { 1 } else { HIDDEN }
+            t.style(screen_hole(LIST_STYLE), f.s.list_style) }
+        24 | 25 | 26 => { if n != 0 { let from = f.focused_row(at); let key = f.drop_row(mut t, from); f.add_row(mut t, key, from) } }
         19 => { f.s.lead_style = f.token(); t.style(screen_hole(LEAD_STYLE), f.s.lead_style) }
         _ => { if n != 0 { f.s.rows[at].checked = !f.s.rows[at].checked
-            t.state(row_hole(f.s.rows[at].id, if f.s.plain { 3 } else { 5 }), f.s.rows[at].checked) } }
+            t.state(row_hole(f.s.rows[at].id, if f.s.row != 0 { 3 } else { 5 }), f.s.rows[at].checked) } }
     }
 }
 
@@ -301,23 +370,23 @@ fn FreshRun.tape(mut f: FreshRun) -> clots.Tape {
     move t
 }
 
-fn FreshRun.input(mut f: FreshRun, c: clots.Catalog, fields: bool) needs { ui.WindowHost } {
+fn FreshRun.input(mut f: FreshRun, c: clots.Catalog, fields: bool) needs { ui.WindowHost, TestHost } {
     let ev = ui.engine.HostEvent { kind: ui.engine.EV_MOVE, a: f.next(300).to_i32()*16, b: f.next(400).to_i32()*16, mods: 0, t_ns: 0 }
     let kind = f.next(5)
     f.did.push(" input$kind")
     let out = clots.Events {}
-    assert f.w.event(c, 0, ev, mut out) is .Ok
+    assert f.w.event(c, HOST, ev, mut out) is .Ok
     if kind == 1 || kind == 2 {
         let wheel = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, a: 0, b: (f.next(160).to_i32()-80)*16, mods: 0, t_ns: 0 }
-        assert f.w.event(c, 0, wheel, mut out) is .Ok
+        assert f.w.event(c, HOST, wheel, mut out) is .Ok
     }
     if kind == 3 && fields {
         let tab = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 9, b: 0, mods: 0, t_ns: 0 }
-        assert f.w.event(c, 0, tab, mut out) is .Ok
+        assert f.w.event(c, HOST, tab, mut out) is .Ok
     }
     if kind == 4 && fields && f.w.editor.active {
         let commit = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: 0, t_ns: 0 }
-        let _ = f.w.editor.ime(0, .None, commit, "typed", f.w.revision, mut out)
+        let _ = f.w.editor.ime(HOST, .None, commit, "typed", f.w.revision, mut out)
     }
     let typed = false
     for item in out.items {
@@ -333,8 +402,14 @@ fn FreshRun.input(mut f: FreshRun, c: clots.Catalog, fields: bool) needs { ui.Wi
         if typed { t.field(screen_hole(FIELD_VALUE), f.s.value_revision, f.s.value) }
         for _ in 1..edits { f.edit(mut t) }
         t.commit()
-        assert f.w.turn(c, t, f.limits, false) is .Ok
-    } else { assert f.w.refresh(c, f.limits) is .Ok }
+        f.maybe_refuse()
+        let status = f.w.turn(c, t, f.limits, false)
+        assert f.delivered(c, status)
+    } else {
+        f.maybe_refuse()
+        let status = f.w.refresh(c, f.limits)
+        assert f.delivered(c, status)
+    }
 }
 
 fn ax_line(p: clots.AxPacket, n: ui.engine.A11yNode) -> str {
@@ -345,11 +420,62 @@ fn ax_line(p: clots.AxPacket, n: ui.engine.A11yNode) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
-fn FreshRun.receive(mut f: FreshRun) -> bool {
-    let ok = true
-    for id in f.w.ax.delta.removed { if !(f.host.remove(id) is .Some(_)) { ok = false } }
-    for n in f.w.ax.delta.nodes { f.host.insert(n.id, ax_line(f.w.ax.delta, n)) }
-    ok
+// Often refuse the next delivery at one step, up to three times.
+fn FreshRun.maybe_refuse(mut f: FreshRun) needs { TestHost } {
+    let step = f.next(8).to_u32()
+    let times = f.next(3).to_u32()+1
+    let _ = TestHost.refuse(step, times)
+}
+
+// Retry a refused delivery, as the window does. The screen is already prepared and must not change.
+fn FreshRun.delivered(mut f: FreshRun, c: clots.Catalog, first: clots.Status) -> bool needs { ui.WindowHost, TestHost } {
+    let status = first
+    if status is .Rebuild && f.w.needs_delivery() {
+        f.refused = true
+        f.did.push(" refused")
+        assert f.w.recover(c, f.limits) is .Invalid
+        let shown = f.w.revision
+        for _ in 0..3 {
+            assert f.w.revision == shown
+            status = f.w.retry()
+            if status is .Ok { break }
+        }
+    }
+    let _ = TestHost.refuse(4, 0)
+    status is .Ok
+}
+
+// Check the window's focus against the focused control, and count the cases that matter.
+fn FreshRun.focused(mut f: FreshRun) -> str needs { TestHost } {
+    let at = f.w.input.focus
+    let live = at.slot != 0 && f.w.r.nodes[at.slot.to_u64()-1].id == at
+    let key = if live { f.w.r.nodes[at.slot.to_u64()-1].key.bits } else { 0u64 }
+    let got = TestHost.focus(key)
+    if got == 2 { return "the window's focus" }
+    if got == 3 { return "focus was sent again" }
+    let hidden = got == 1
+    let same = key != 0 && key == f.focus_key
+    if same && f.hidden && !hidden { f.seen[0] += 1 }
+    if !same && f.hidden && key != 0 { f.seen[1] += 1 }
+    if same && at != f.focus { f.seen[2] += 1 }
+    if f.hidden && f.rebuilt { f.seen[3] += 1 }
+    if (f.hidden || hidden) && f.refused { f.seen[4] += 1 }
+    f.focus = at
+    f.focus_key = key
+    f.hidden = hidden
+    f.rebuilt = false
+    f.refused = false
+    ""
+}
+
+// The row that holds focus, or `other`.
+fn FreshRun.focused_row(f: FreshRun, other: u64) -> u64 {
+    if f.focus_key == 0 { return other }
+    for i in 0..f.s.rows.len() {
+        let row = ui.key("root").child("rows").index(f.s.rows[i].key)
+        if row.child("press").bits == f.focus_key || row.child("within").child("press").bits == f.focus_key { return i }
+    }
+    other
 }
 
 fn same_key(from: clots.Loop, id: clots.Handle, to: clots.Loop) -> clots.Handle {
@@ -360,7 +486,7 @@ fn same_key(from: clots.Loop, id: clots.Handle, to: clots.Loop) -> clots.Handle 
     clots.Handle {}
 }
 
-fn FreshRun.built(f: FreshRun, c: clots.Catalog) -> clots.Loop needs { ui.WindowHost } {
+fn FreshRun.built(f: FreshRun, c: clots.Catalog) -> clots.Loop needs { ui.WindowHost, TestHost } {
     let t = clots.Tape.new()
     t.begin(f.w.revision)
     if f.s.count != 0 { t.window.lists.push(clots.ListSemantics { hole: screen_hole(LIST_ROWS), count: f.s.count }) }
@@ -371,17 +497,22 @@ fn FreshRun.built(f: FreshRun, c: clots.Catalog) -> clots.Loop needs { ui.Window
     if !f.s.notice { for i in 0..ids.len() { ids[i].slot -= 1 } }
     mount_screen(mut t, f.s, ids, notice)
     for s in f.w.p.scrolls {
-        if f.w.r.nodes[s.id.slot.to_u64()-1].local == 6 { t.scroll(screen_hole(LIST_SCROLL), s.offset) }
+        let key = f.w.r.nodes[s.id.slot.to_u64()-1].key
+        if key == ui.key("root").child("panel") { continue }
+        let side = key == ui.key("root").child("panes").child("side")
+        t.scroll(screen_hole(if side { SIDE_SCROLL } else { LIST_SCROLL }), s.offset)
     }
     t.commit()
     let w = clots.Loop.new()
-    assert w.turn(c, t, f.limits, false) is .Ok
+    let _ = TestHost.reset(1)
+    let limits = clots.Constraints { host: HOST+1, ..f.limits }
+    assert w.turn(c, t, limits, false) is .Ok
     w.input.x = f.w.input.x
     w.input.y = f.w.input.y
     w.input.focus = same_key(f.w, f.w.input.focus, w)
     w.input.hover = same_key(f.w, f.w.input.hover, w)
     w.input.focus_visible = f.w.input.focus_visible
-    assert w.refresh(c, f.limits) is .Ok
+    assert w.refresh(c, limits) is .Ok
     move w
 }
 
@@ -394,7 +525,7 @@ fn drawn(w: clots.Loop) -> std.bytes.Bytes {
 fn hit_keys(w: clots.Loop) -> Vec<u64> {
     let out: Vec<u64> = []
     for y in 0..60u64 {
-        for x in [5.0f32, 45.0, 100.0] {
+        for x in [5.0f32, 45.0, 100.0, 170.0] {
             for lane in [ui.authority.Lane.Control, ui.authority.Lane.Scroll] {
                 let hit = w.p.pick_layout(w.r, w.layout, lane, x, y.to_f32()*7.0+0.5)
                 out.push(if hit is .Some(h) { h.key } else { 0 })
@@ -404,12 +535,40 @@ fn hit_keys(w: clots.Loop) -> Vec<u64> {
     move out
 }
 
+// A new screen uses the same code, so it can repeat a mistake. Check positions another way: rows follow
+// each other in the model's order, and an element is drawn exactly where its own ancestors put it.
+fn FreshRun.placed(f: FreshRun) -> str {
+    let next = 0.0f32
+    for i in 0..f.s.rows.len() {
+        let root = f.w.r.instances[f.s.rows[i].id.slot.to_u64()-1].roots[0]
+        let .Some((pose, _)) = f.w.p.resolve_geometry(f.w.r, f.w.layout, root) else { return "row $i has no place" }
+        let off = pose.presented.y-next
+        if i != 0 && (off > 0.02 || off < -0.02) { return "row $i is at ${pose.presented.y}, wanted $next" }
+        let gap = f.w.r.nodes[f.w.r.nodes[root.slot.to_u64()-1].parent.slot.to_u64()-1].box.gap
+        next = pose.presented.y+pose.presented.h+ui.nonneg_f32(gap)
+    }
+    let shown = Vec.filled(f.w.r.nodes.len(), false)
+    for id in f.w.p.visible { shown[id.slot.to_u64()-1] = true }
+    for n in f.w.r.nodes {
+        if n.id.slot == 0 { continue }
+        let k = n.id.slot.to_u64()-1
+        let .Some((pose, clip)) = f.w.p.resolve_geometry(f.w.r, f.w.layout, n.id) else { return "element $k has no place" }
+        if shown[k] {
+            if f.w.p.poses[k].presented != pose.presented { return "element $k is not drawn where it belongs" }
+            continue
+        }
+        let part = if pose.clip == 0 { pose.presented } else { ui.engine.clip_to(clip.rect, pose.presented) }
+        if part.w > 0.0 && part.h > 0.0 { return "element $k is on screen but not drawn" }
+    }
+    ""
+}
+
 /// The first thing that differs from a screen built from nothing, or an empty string.
-fn FreshRun.compare(mut f: FreshRun, c: clots.Catalog) -> str needs { ui.WindowHost } {
-    let known = f.receive()
+fn FreshRun.compare(mut f: FreshRun, c: clots.Catalog) -> str needs { ui.WindowHost, TestHost } {
     if f.w.ax.rebuilt < f.s.rows.len() { f.short[0] += 1 }
     if f.w.paint.poses_visited == 0 { f.short[1] += 1 }
-    if f.w.p.has_spans { f.short[2] += 1 }
+    let misplaced = f.placed()
+    if misplaced.len != 0 { return misplaced }
     let b = f.built(c)
     let want = clots.AxPacket {}
     b.ax.pack_full(mut want)
@@ -421,14 +580,15 @@ fn FreshRun.compare(mut f: FreshRun, c: clots.Catalog) -> str needs { ui.WindowH
         let d = ax_line(want, want.nodes[i])
         if a != d { return "accessibility record $i\n kept $a\n built $d" }
     }
-    if !known { return "removed an unknown accessibility record" }
-    if f.host.len() != want.nodes.len() { return "host has ${f.host.len()} records, wanted ${want.nodes.len()}" }
-    for n in want.nodes { if (f.host.get_cloned(n.id) ?? "") != ax_line(want, n) { return "host record ${n.id}" } }
-    if hit_keys(f.w) != hit_keys(b) { return "hit test" }
     // A field's caret is history, not state. A control can also keep its hover color for one frame
     // as it disappears, which a new screen cannot know.
-    if f.w.editor.id.slot != 0 || f.w.p.hover_lag.slot != 0 { return "" }
-    if !std.bytes.eq(drawn(f.w).view_of(), drawn(b).view_of()) { return "drawing" }
+    let drawing = f.w.editor.id.slot == 0 && f.w.p.hover_lag.slot == 0
+    let held = TestHost.differ(if drawing { 1 } else { 0 })
+    if held != 0 { return "the window holds something else, code $held" }
+    let focus = f.focused()
+    if focus.len != 0 { return focus }
+    if hit_keys(f.w) != hit_keys(b) { return "hit test" }
+    if drawing && !std.bytes.eq(drawn(f.w).view_of(), drawn(b).view_of()) { return "drawing" }
     ""
 }
 
@@ -461,7 +621,7 @@ fn FreshRun.interrupt(mut f: FreshRun, c: clots.Catalog, phase: u64) needs { ui.
             let n = f.w.r.nodes[id.slot.to_u64()-1]
             if n.id == id && n.action is .Field { let _ = f.w.p.keep_editor_pose(f.w.r, f.w.layout, id) }
         }
-        assert f.w.editor.sync(0, f.w.r, c, f.w.p, f.w.input) is .Ok
+        assert f.w.editor.sync(HOST, f.w.r, c, f.w.p, f.w.input) is .Ok
     }
     if phase >= 6 {
         assert f.w.ax.sync_with_catalog(f.w.r, c, f.w.layout, f.w.p, f.w.input, f.w.editor, f.w.changes) is .Ok
@@ -471,11 +631,12 @@ fn FreshRun.interrupt(mut f: FreshRun, c: clots.Catalog, phase: u64) needs { ui.
     }
 }
 
-fn fresh_run(seed: u64, turns: u64, mut short: [u64; 3], mut interrupted: [u64; 8])
-    -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
-    let shape = seed % 3
+fn fresh_run(seed: u64, turns: u64, dynamic_styles: bool, mut short: [u64; 2], mut interrupted: [u64; 8], mut seen: [u64; 5])
+    -> bool needs { std.sys.Stdio, ui.WindowHost, TestHost } fails { std.sys.IoError } {
+    let shape = seed % 5
     let c = fresh_catalog(shape)
-    let f = FreshRun { random: seed.wrapping_mul(0x9e3779b97f4a7c15u64) | 1, s: FreshScreen { shape, plain: seed % 4 < 2 } }
+    let kinds: [u32; 4] = [0, PLAIN_ROW, FLAT_ROW, WRAPPED_ROW]
+    let f = FreshRun { dynamic_styles, random: seed.wrapping_mul(0x9e3779b97f4a7c15u64) | 1, s: FreshScreen { shape, row: kinds[(seed / 5) % 4] } }
     let fields = seed % 2 == 0
     let stops = seed % 8
     for turn in 0..turns {
@@ -483,9 +644,14 @@ fn fresh_run(seed: u64, turns: u64, mut short: [u64; 3], mut interrupted: [u64; 
         if turn == 0 {
             let t = f.tape()
             mount_screen(mut t, f.s, [], NONE)
-            for i in 0..(seed % 9) { f.keys += 1; let key = f.keys; f.add_row(mut t, key, i) }
+            let long = (seed / 20) % 3 == 0
+            let first = seed % 9 + if long { 90u64 } else { 0u64 }
+            f.add_rows(mut t, 0, first)
             t.commit()
-            assert f.w.turn(c, t, f.limits, false) is .Ok
+            let _ = TestHost.reset(0)
+            f.maybe_refuse()
+            let status = f.w.turn(c, t, f.limits, false)
+            assert f.delivered(c, status)
         } else {
             match f.next(10) {
                 0 | 1 | 2 => f.input(c, fields)
@@ -495,7 +661,9 @@ fn fresh_run(seed: u64, turns: u64, mut short: [u64; 3], mut interrupted: [u64; 
                     f.limits.height = 200.0 + f.next(3).to_f32()*100.0
                     if f.next(4) == 0 { f.limits.font_revision += 1 }
                     f.s.dark = f.next(2) == 0
-                    assert f.w.refresh(c, f.limits, true, .Some(f.s.dark)) is .Ok
+                    f.maybe_refuse()
+                    let status = f.w.refresh(c, f.limits, true, .Some(f.s.dark))
+                    assert f.delivered(c, status)
                 }
                 4 => {
                     let phase = stops % 8
@@ -503,15 +671,19 @@ fn fresh_run(seed: u64, turns: u64, mut short: [u64; 3], mut interrupted: [u64; 
                     interrupted[phase] += 1
                     f.did.push(" failed phase $phase")
                     f.interrupt(c, phase)
-                    assert f.w.recover(c, f.limits) is .Ok
+                    f.rebuilt = true
+                    f.maybe_refuse()
+                    let status = f.w.recover(c, f.limits)
+                    assert f.delivered(c, status)
                 }
                 _ => {
                     if f.next(12) == 0 { f.s.count = f.next(3)*20; f.did.push(" count") }
                     let t = f.tape()
                     for _ in 0..f.next(4) { f.edit(mut t) }
                     t.commit()
+                    f.maybe_refuse()
                     let status = f.w.turn(c, t, f.limits, false)
-                    if !(status is .Ok) {
+                    if !f.delivered(c, status) {
                         std.sys.Stdio.write_out("seed $seed turn $turn:${f.did}: refused\n")?
                         return false
                     }
@@ -524,16 +696,24 @@ fn fresh_run(seed: u64, turns: u64, mut short: [u64; 3], mut interrupted: [u64; 
             return false
         }
     }
-    for i in 0..3u64 { short[i] += f.short[i] }
+    for i in 0..2u64 { short[i] += f.short[i] }
+    for i in 0..5u64 { seen[i] += f.seen[i] }
     true
 }
 
-fn fresh_screens(seeds: u64, turns: u64) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+fn fresh_screens(seeds: u64, turns: u64) -> bool needs { std.sys.Stdio, ui.WindowHost, TestHost } fails { std.sys.IoError } {
     let bad = 0u64
-    let short: [u64; 3] = [0, 0, 0]
+    let short: [u64; 2] = [0, 0]
     let interrupted: [u64; 8] = [0; 8]
-    for seed in 1..(seeds+1) { if !fresh_run(seed, turns, mut short, mut interrupted)? { bad += 1 } }
-    std.sys.Stdio.write_out("kept screens against new ones: $seeds runs of $turns turns, $bad wrong; short accessibility ${short[0]}, short drawing ${short[1]}, rows as a run ${short[2]}\n")?
+    let seen: [u64; 5] = [0; 5]
+    // Preserve the reviewed seed stream (including hidden-focus recovery)
+    // and exercise dynamic presentations in a separate replay of each seed.
+    for dynamic_styles in [false, true] {
+        for seed in 1..(seeds+1) { if !fresh_run(seed, turns, dynamic_styles, mut short, mut interrupted, mut seen)? { bad += 1 } }
+    }
+    std.sys.Stdio.write_out("kept screens against new ones: ${seeds*2} runs of $turns turns, $bad wrong; short accessibility ${short[0]}, short drawing ${short[1]}\n")?
+    std.sys.Stdio.write_out("focused control: shown again ${seen[0]}, moved while hidden ${seen[1]}, put back ${seen[2]}, rebuilt while hidden ${seen[3]}, refused while hidden ${seen[4]}\n")?
+    for count in seen { if count == 0 { return false } }
     for count in interrupted { if count == 0 { return false } }
-    bad == 0 && short[0] != 0 && short[1] != 0 && short[2] != 0
+    bad == 0 && short[0] != 0 && short[1] != 0
 }

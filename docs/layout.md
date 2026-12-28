@@ -36,13 +36,17 @@ Before that it runs `examples/tracker/pending.blood`, which presses buttons and 
 is pending, and checks what is on screen after each action. The expected text is written in the
 check. There is no hand-written version to compare with.
 
-The engine check compares visible text with the same RX on Solid. The list check compares drawing,
+The engine check compares text, controls, style values, themes and row identities with the same RX on Solid. The list check compares drawing,
 accessibility and hit tests with hand-written views. The four inputs are checked RX. Previously the
 board identity variant was constructed in the check and the Groups plan was edited by hand.
 
 The library check makes random edits and input on one kept screen. After every turn it compares the
 drawing, hit tests and accessibility tree with a screen built from nothing in the same state, and
-checks that the updates sent to the host add up to the same tree.
+checks that the updates sent to the host add up to the same tree. It also checks every element's
+position against its row's place in the list, since both screens could share a mistake. The screens
+include long and wrapped rows, rows added in bulk, and a list beside a scroll area. The window in this check
+can refuse an update or take only half of it, and its screen-reader focus has to stay right when the
+focused control is hidden, put back or rebuilt.
 
 The tracker and list checks also run once with a deliberate mistake, to show that they would notice one.
 

@@ -11,7 +11,21 @@ const out = resolve(process.argv[2]);
 workspace(out);
 const app = join(out, 'apps/ui_checks');
 mkdirSync(app, {recursive: true});
-writeFileSync(join(app, 'package.blood'), packageFile('ui_checks'));
+writeFileSync(join(app, 'package.blood'), packageFile('ui_checks').replace(/}\s*$/, `
+    ffi: .Some { value: Ffi { symbols: ["ui_checks_*"], common: Link { c_sources: ["host.c"] } } }
+}
+`));
+copyFileSync(join(import.meta.dirname, 'host.c'), join(app, 'host.c'));
+// Only in this build's copy of Blood: send deliveries through host.c, which can refuse them.
+for (const [file, from, to] of [
+  ['package.blood', '"blood_ui_*"', '"blood_ui_*", "ui_checks_*"'],
+  ...['capabilities', 'a11y_update', 'set_ime_cursor', 'present_frame'].map(name =>
+    ['host/abi.blood', `"blood_ui_${name}"`, `"ui_checks_${name}"`]),
+]) {
+  const path = join(out, 'pkg/ui', file), text = read(path);
+  if (text.split(from).length !== 2) throw Error(`${file}: expected ${from} once`);
+  writeFileSync(path, text.replace(from, to));
+}
 for (const file of readdirSync(import.meta.dirname)) {
   if (file.endsWith('.blood')) copyFileSync(join(import.meta.dirname, file), join(app, file));
 }

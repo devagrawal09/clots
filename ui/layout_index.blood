@@ -66,9 +66,6 @@ fn layout_measure_runs(mut l: Layout, r: Records, i: u64) -> bool {
     let s = l.cells[i].child
     while s != 0 {
         let j = li(s)
-        // All fresh copies have zero provisional advance and the same
-        // fitted height. Charge one delta to their shared order.
-        if l.cells[j].sample != 0 { s = l.cells[j].sibling; continue }
         let order = layout_run_id(r, i, j)
         let h = l.boxes[j].natural.h
         scale = layout_scale(scale, h)
@@ -79,7 +76,7 @@ fn layout_measure_runs(mut l: Layout, r: Records, i: u64) -> bool {
                 l.runs[k].delta = 0.0
             }
             let old = if l.cells[j].fresh { 0.0 } else { l.boxes[j].local.h }
-            l.runs[k].delta += h.to_f64() * (1.0 + l.cells[j].copies.to_f64()) - old.to_f64()
+            l.runs[k].delta += h.to_f64() - old.to_f64()
         }
         s = l.cells[j].sibling
     }
@@ -143,7 +140,7 @@ fn layout_place_runs(mut l: Layout, r: Records, i: u64, top: f32) -> bool {
         l.cells[j].run = order
         if order != 0 { l.cells[j].target.y = top }
         l.cells[j].target.h = l.boxes[j].natural.h
-        if l.cells[j].sample == 0 { layout_place(mut l, j) }
+        layout_place(mut l, j)
         s = l.cells[j].sibling
     }
     if r.nodes[i].kind is .Scroll {

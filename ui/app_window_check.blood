@@ -53,6 +53,10 @@ priv fn check_visible(w: AppWindow, label: str, command: str) -> Option<(i32, i3
 }
 
 priv fn check_key(word: str) -> Option<ui.engine.HostEvent> {
+    if word.len == 5 && word.starts_with("cmd-") {
+        let key = std.bytes.of_str(word)[4]
+        if key >= 97u8 && key <= 122u8 { return .Some(check_event(ui.engine.EV_KEY, key.to_i32(), 0, 1)) }
+    }
     let code = match word {
         "tab" | "shift-tab" => ui.engine.HOST_KEY_TAB
         "enter" | "shift-enter" => ui.engine.HOST_KEY_ENTER
@@ -223,6 +227,21 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
                     value, w.engine.revision, mut out)
                 window_route(mut w, mut app, out)
                 if !update_window(mut w, mut app, false) { return window_error("type failed")? }
+            }
+            "preedit" | "commit" => {
+                let .Some(value) = std.sys.Env.arg(at) else { return window_error("composition needs text")? }
+                at += 1
+                if !w.engine.editor.active { return window_error("composition needs a focused editable field")? }
+                let ev = if command == "preedit" {
+                    let start = std.num.parse_i32(check_arg(at)) catch { _ => return window_error("preedit needs two UTF-8 byte offsets")? }
+                    let end = std.num.parse_i32(check_arg(at+1)) catch { _ => return window_error("preedit needs two UTF-8 byte offsets")? }
+                    at += 2
+                    check_event(ui.engine.EV_PREEDIT, start, end, value.len.to_u32())
+                } else { check_event(ui.engine.EV_COMMIT, 0, 0, ui.engine.COMMIT_COMPOSED) }
+                let out = Events {}
+                let _ = w.engine.editor.ime(w.limits.host, .None, ev, value, w.engine.revision, mut out)
+                window_route(mut w, mut app, out)
+                if !update_window(mut w, mut app, false) { return window_error("composition failed")? }
             }
             "scroll" => {
                 let .Some(x) = check_coord(at) else { return window_error("scroll needs x y delta")? }

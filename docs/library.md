@@ -34,13 +34,30 @@ number of the hole:
 An instance is a slot number and a generation. When a slot is used again its generation goes up, so
 an old event cannot reach a new row.
 
+For a checkbox, set `Spec.checkbox` on a `.Button` and bind it with `Port.Bind`.
+Set its initial `ui.CHECKED` flag or update it through `Tape.state` and `Port.Checked`.
+Activating it reports `.Checked` with the proposed `event.checked`; it does not change the
+displayed state until a tape accepts that value. Its accessibility role is `Switch`, like
+`ui.kit.checkbox`.
+
+Set `Spec.form` on a container and bind its submit handler with `Port.Bind`. A `.Button` with
+`Spec.submit`, or Enter from an editable single-line field, reports one `.Submit` to the nearest
+form's binding. An unbound inner form does not submit an outer form.
+`Tape.state` with `Port.Disabled` (or the initial `ui.DISABLED` flag) dims the element and its
+descendants and removes them from focus and input routing while preserving their accessibility nodes.
+
+Bind a root node to receive `.Shortcut` events for command/control/option chords, Escape,
+function keys and Blood hotkey events. The first enabled, bound root receives `event.key`
+and `event.mods`. Focused editors first handle their own commands, such as Cmd+A and Cmd+Z.
+Returning false from `route_window` leaves an unhandled shortcut alone.
+
 `Loop.turn` returns one of three results:
 
 - **`Ok`**: the frame is published.
 - **`Invalid`**: the tape was malformed. Nothing changed, and the last frame still works.
-- **`Rebuild`**: something failed after the edits were applied. Start a new `Loop` with a full tape.
-  If only handing the frame to the window failed, `Loop.needs_delivery` is true and `Loop.retry`
-  sends the same frame again.
+- **`Rebuild`**: something failed after the edits were applied. `Loop.recover` rebuilds from
+  those records and retains local edits, selection and undo for surviving fields. If only handing
+  the frame to the window failed, `Loop.needs_delivery` is true and `Loop.retry` sends it again.
 
 With `host: 0` in `Constraints` the library runs without a window. The checks use that.
 
@@ -85,23 +102,30 @@ Use `press LABEL` for the first visible enabled button with that label, `focus L
 field, `hover LABEL` to move over a control, and `leave` to move away. `scroll X Y DELTA` takes
 points; positive values move down. `key` accepts `tab`, `shift-tab`, `enter`, `space`, `up`, `down`,
 `page-up`, `page-down`, `home`, `end`, arrows, and the text-edit shortcuts `select-all`, `copy`, `cut`,
-`paste`, `undo`, and `redo`. Use `select START END` for UTF-8 byte offsets (snapped to graphemes),
+`paste`, `undo`, and `redo`. Use `key cmd-s` (or another lowercase letter) to replay a command
+chord. Use `select START END` for UTF-8 byte offsets (snapped to graphemes),
 or `drag X Y X Y` for pointer selection. Clipboard shortcuts in check mode use a private buffer,
 not the system clipboard. `png PATH` reads the real renderer's
 offscreen frame; it does not capture the desktop. The check can resize below the native minimum.
+For IME replay, `preedit TEXT START END` shows a transient mark and `commit TEXT` commits it.
 
 ## Text controls
 
-Use a `.Button` spec with `action: .Field`, a `.Bind` hole for its handler, and a `.Field` hole for
-its value. `multiline: true` on that same spec allows newlines, wraps text to the field's width,
-and scrolls the text to keep the caret visible. With a bounded box, the field scrolls internally;
-with a hugging height it can grow with the text. A multiline edit lays out the text again, even
-in a long note.
+Use a `.Button` spec with `action: .Field` and a `.Bind` hole for its handler. Both modes use
+the same document and edit history. The default is one line: pasted breaks become spaces,
+text scrolls sideways, and Enter submits the form. `multiline: true` allows newlines, wraps at
+the field's width, and scrolls vertically in a bounded box. A hugging field can grow with the text.
 
-`Tape.field(hole, revision, text)` publishes the model value. `.Field` events carry the new
-complete text in their `value` byte span and name its `field_revision`. Echo the text with that
-revision. A new app value replaces local text; an unchanged app value or an echo preserves
-the local selection and undo history. The same rules apply to single-line fields.
+Omit the model value for a field that owns its own text. To control it, declare a `.Field` hole
+and call `Tape.field(hole, revision, text)`. A `.Field` event carries the complete committed text
+in its `value` byte span and names its `field_revision`. Echo that revision to acknowledge the
+edit. A field takes the app's value when that value is different from the last one it took,
+and the app has seen everything typed so far. An echo or an unchanged app value preserves
+selection and undo. These rules apply while the field is focused, blurred, or disabled.
+
+Input-method marked text is only displayed until it commits. Its choice goes to the field
+where the composition started, even if focus has already moved elsewhere. If the field
+takes a new app value while composing, the composition continues at the end of that value.
 
 ## Building only the visible rows
 
@@ -122,17 +146,31 @@ list. Screen readers then see only the rows that are built, so the policy has to
 | `records*` | elements, rows and their order |
 | `layout*` | sizes and positions |
 | `projection*` | what is visible, hit-testing, focus and scrolling |
-| `output_paint*`, `output_bands`, `output_batch` | drawing commands |
-| `output_ax`, `output_splice`, `output_geometry` | the accessibility tree |
+| `output_paint*`, `output_bands` | drawing commands |
+| `output_ax`, `output_splice` | the accessibility tree |
 | `output_editor` | the text field |
 | `window_*` | building only the visible rows |
 
 ## Limits
 
 - Changes appear at once. There are no animations.
+- When drawing changes, the drawing pass visits the whole projected scene and rewrites only draw data that differs.
 - When an update can change where elements are, which are visible, or how they are grouped, accessibility may compare every element before sending updates.
+- The host's screen-reader focus is the focused control while it's visible, otherwise none.
+  The control must have an accessibility node; this does not move keyboard focus.
 - `Semantics.receiver` has an optional setting, `.OrderedIdentity`, that sends less when rows only
   move. It gets the order wrong when rows move and hide in the same update. The default is `.Stock`.
+
+## Speed, later
+
+- Skip drawing work for unchanged parts of any scene, without assuming a row shape. The single
+  label check used to count 4 visits at both 100 and 10,000 rows. It now counts 1,010 and
+  100,010 in the Board fixture and 1,310 and 130,010 in Warehouse. The check on how many bytes
+  are rewritten still applies.
+- Keep projected output and hit indexes by subtree, so scrolling a pane does not walk an
+  unrelated unclipped list and still accounts for overlap, overflow and hover.
+- Avoid comparing every offscreen accessibility record on a scroll. Keep their positions and
+  screen-reader access correct without recomputing the same scroll translation for each record.
 
 The [README](../README.md) lists the known defects, and [GAPS.md](../GAPS.md) lists what the generator
 cannot do yet.

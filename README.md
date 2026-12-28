@@ -78,7 +78,7 @@ todo.rx ──▶ checked plan ──▶ generated Blood ──▶ clots UI libr
    values they actually read last time, walks the screen from the root and compares each hole
    with the value it last sent. The result is a *tape* of edits such as “set text” or “move row”.
 4. **Apply them.** The library keeps a record of every element between updates. It applies the
-   tape and then brings four things up to date, using incremental updates or a full rebuild: layout, drawing,
+   tape and then brings four things up to date, including layout, drawing,
    hit-testing (which element is under the pointer), and the accessibility tree that screen readers
    use.
 5. **Show the frame.** The finished frame goes to Blood's window. clots reuses Blood's window, its
