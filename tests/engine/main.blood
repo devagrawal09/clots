@@ -1,0 +1,45 @@
+namespace clots_app
+
+// Read the published tree, not the app's sources, caches or pending tape.
+fn visit(r: clots.Records, id: clots.Handle, mut buttons: Vec<clots.Handle>, mut line: std.bytes.Bytes) {
+    let n = r.nodes[id.slot.to_u64() - 1]
+    if n.action is .Press { buttons.push(id) }
+    if n.text.slot != 0 {
+        let bytes = r.strings[n.text.slot.to_u64() - 1].bytes
+        if !bytes.is_empty() {
+            for b in bytes { line.push_hex(b.to_u64(), 2, .Lower) }
+            line.push_byte(32)
+        }
+    }
+    let child = n.first
+    while child.slot != 0 {
+        visit(r, child, mut buttons, mut line)
+        child = r.nodes[child.slot.to_u64() - 1].next
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.SystemStdio, std.sys.SystemEnv, ui.WindowHost } {
+        let app = App {}
+        let engine = clots.Loop.new()
+        let t = clots.Tape.new()
+        let catalog = app_catalog()
+        let limits = clots.Constraints { width: 480.0, height: 640.0, host: 0 }
+        app.start(mut t)
+        let step = 0u64
+        while true {
+            assert t.sealed_revision() == step + 1
+            assert engine.turn(catalog, t, limits, false) is .Ok
+            let buttons: Vec<clots.Handle> = []
+            let line = std.bytes.Bytes.new()
+            visit(engine.r, engine.r.instances[engine.r.root.slot.to_u64() - 1].roots[0], mut buttons, mut line)
+            line.push_byte(10)
+            std.sys.Stdio.write_out(line.view_of())?
+            let .Some(arg) = std.sys.Env.arg(step) else { break }
+            let index = for i in 0..buttons.len() { if "$i" == arg { break i } } else { buttons.len() }
+            assert index < buttons.len()
+            assert app.click(engine.r, buttons[index], mut t)
+            step += 1
+        }
+    }
+}

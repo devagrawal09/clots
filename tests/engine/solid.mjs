@@ -1,0 +1,129 @@
+// Run the very same RX source through the pinned upstream compiler and its
+// universal string-tree renderer. No DOM or reimplementation of RX semantics.
+import { readFileSync, realpathSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const ref = new URL("../../frontend/upstream/ref/", import.meta.url);
+const localDeps = new URL("./node_modules/", import.meta.url).href;
+// Browser/development exports of the packages locked at Solid 2.0.6.
+const solidEntries = new Map([
+  ["solid-js", "solid-js/dist/solid.dev.js"],
+  ["@solidjs/signals", "@solidjs/signals/dist/dev.js"],
+  ["@solidjs/universal", "@solidjs/universal/dist/universal.dev.js"],
+]);
+
+async function loadOracle() {
+  // Match upstream's --conditions=browser --conditions=development without
+  // changing resolution for the caller or installing into the RX snapshot.
+  const upstream = pathToFileURL(realpathSync(ref) + sep).href;
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (
+        solidEntries.has(specifier) &&
+        (context.parentURL === import.meta.url ||
+          context.parentURL?.startsWith(upstream) ||
+          context.parentURL?.startsWith(localDeps))
+      ) {
+        return nextResolve(new URL(solidEntries.get(specifier), localDeps).href, context);
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  try {
+    const [{ loadModules, checkModules, compileModules, lowerViews, STRING_RENDERER }, { createApp, flush }, signals] =
+      await Promise.all([
+        import("../../frontend/tsx/rx/compiler.ts"),
+        import(new URL("compile/rt.ts", ref).href),
+        import("@solidjs/signals"),
+      ]);
+    return { loadModules, checkModules, compileModules, lowerViews, STRING_RENDERER, createApp, flush, resetErrorHalt: signals.resetErrorHalt };
+  } finally {
+    hooks.deregister();
+  }
+}
+
+let oracle;
+
+function visible(node, leaves, buttons) {
+  if (node.kind === "text") {
+    // Universal inserts empty text anchors that are not visible leaves.
+    if (node.text !== "") leaves.push(node.text);
+    return;
+  }
+  if (node.tag === "button") buttons.push(node);
+  for (const child of node.children) visible(child, leaves, buttons);
+}
+
+export async function trace(file, clicks) {
+  const { loadModules, checkModules, compileModules, lowerViews, STRING_RENDERER, createApp, flush, resetErrorHalt } =
+    await (oracle ??= loadOracle());
+  const entry = resolve(file);
+  const modules = loadModules(entry, path => {
+    try {
+      return readFileSync(path, "utf8");
+    } catch (error) {
+      if (error.code !== "ENOENT" || path === entry) throw error;
+    }
+  });
+  const { diags } = checkModules(modules);
+  if (diags.length) {
+    throw new Error(diags.map(d => `${d.file ?? file}:${d.line}: ${d.code}: ${d.msg}`).join("\n"));
+  }
+  const compiled = compileModules(modules);
+  const views = lowerViews(compiled.files, "universal");
+  const dir = await mkdtemp(join(tmpdir(), "clots-solid-"));
+  let dispose;
+  try {
+    // The compiler passes static props (including onClick) to createElement,
+    // but the pinned upstream renderer's host only takes the tag. Bridge that
+    // ABI through its existing setProp, leaving generated code otherwise intact.
+    const renderer = JSON.stringify(pathToFileURL(STRING_RENDERER).href);
+    await writeFile(join(dir, "renderer.mjs"), `
+      export * from ${renderer};
+      import { createElement as element, setProp } from ${renderer};
+      export function createElement(tag, props) {
+        const node = element(tag);
+        for (const [name, value] of Object.entries(props ?? {})) setProp(node, name, value);
+        return node;
+      }
+    `);
+    const rendererImport = ` from ${JSON.stringify(STRING_RENDERER)};`;
+    await Promise.all([...views].map(([name, js]) => writeFile(
+      join(dir, name), js.replaceAll(rendererImport, ' from "./renderer.mjs";'),
+    )));
+    const { default: main } = await import(pathToFileURL(join(dir, compiled.entry)).href);
+    resetErrorHalt();
+    const app = createApp();
+    dispose = app.mount(main(app));
+    const frames = [];
+    const snapshot = () => {
+      flush();
+      if (app.asyncError) throw app.asyncError;
+      const leaves = [], buttons = [];
+      visible(app.root, leaves, buttons);
+      frames.push(leaves);
+      return buttons;
+    };
+    let buttons = snapshot();
+    for (const index of clicks) {
+      if (!Number.isInteger(index) || index < 0 || index >= buttons.length) {
+        throw new RangeError(`No visible button at index ${index} (${buttons.length} visible)`);
+      }
+      const { onClick, disabled } = buttons[index].props;
+      if (!disabled) onClick?.();
+      buttons = snapshot();
+    }
+    return frames;
+  } finally {
+    try {
+      dispose?.();
+    } finally {
+      resetErrorHalt();
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+}
