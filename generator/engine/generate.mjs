@@ -357,16 +357,17 @@ pub fn App.more(app: App) -> bool { app.submission is .Some(_) || app.due }
 pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     if app.revision == 0 { app.start(mut t); return true }
     if app.pending.sealed_revision() == 0 {
+        if app.due {
+            run_effects(mut app, mut t)
+            return true
+        }
         if std.mem.replace(mut app.submission, .None) is .Some(next) {
-            // The button's click has published, including memo and lifetime
-            // updates. A disabled or removed submitter has no default action.
+            // Let the click's reactive work settle before its default action.
             finish_submission(mut app, next)
             render(mut app, mut t)
             return true
         }
-        if !app.due { return false }
-        run_effects(mut app, mut t)
-        return true
+        return false
     }
     t = std.mem.replace(mut app.pending, clots.Tape.new())
     true
@@ -414,14 +415,13 @@ priv fn render(mut app: App, mut t: clots.Tape) {
     for command in app.commands { t.ref_action(command.target, command.op) }
     app.commands.clear()
     t.commit()
-    // The default action is part of activation, before running refs/effects.
-    if !(app.submission is .Some(_)) { refs_1(mut app) }
-    if !(app.submission is .Some(_)) && app.bindings.is_empty() {
+    refs_1(mut app)
+    if app.bindings.is_empty() {
         effects_1(mut app)
         verify_jobs(mut app)
         keep_jobs(mut app)
     } else {
-        if !app.bindings.is_empty() { app.due = true }
+        app.due = true
         for job in app.bindings { for value in job.saved { app.heap.roots.push(value.ref_id) } }
         for e in app.effects {
             app.heap.roots.push(e.inputs.ref_id)

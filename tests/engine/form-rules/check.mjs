@@ -1,5 +1,5 @@
 // Record real DOM behavior first, then replay the same steps through the Blood window loop.
-// node --conditions=browser tests/engine/form-rules/check.mjs [browser|native] [submit|ownership]
+// node --conditions=browser tests/engine/form-rules/check.mjs [browser|native] [case]
 import assert from 'node:assert/strict';
 import {copyFile, mkdir, mkdtemp, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -17,6 +17,7 @@ const enter = index => ({kind:'key', target:{kind:'input', index}, key:'Enter'})
 const scenarios = {
   submit: [click(0), enter(0), enter(1), enter(2), click(3), enter(0), click(1), click(3),
     click(4), click(0), enter(0), click(4), click(5), click(0)],
+  'submit-effect': [click(0), click(0)],
   ownership: [
     input(0, 'Local edit'), click(2), click(0),
     input(0, 'Same resulting label'), click(0),
