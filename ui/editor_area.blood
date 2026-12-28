@@ -77,11 +77,22 @@ fn ordered_selection(s: ui.doc.Selection) -> (u64, u64) {
     (std.num.min(s.anchor, s.caret), std.num.max(s.anchor, s.caret))
 }
 
+fn rebase_editor_mark(mark: Option<EditorMark>, end: ui.doc.Selection) -> Option<EditorMark> {
+    if mark is .Some(m) { .Some(EditorMark { replace: end, text: m.text.clone(), clause: m.clause }) }
+    else { .None }
+}
+
 fn EditorArea.set(mut a: EditorArea, value: str) {
     let len = value.len
-    let reject_composed = a.reject_composed || a.mark is .Some(_) || a.cleared is .Some(_)
+    let end = ui.doc.Selection { anchor: len, caret: len }
+    // The app changed the committed value, not the host's composition.
+    // Its old replacement range no longer exists; continue after the new value.
+    let mark = rebase_editor_mark(a.mark, end)
+    let cleared = rebase_editor_mark(a.cleared, end)
+    let reject_composed = a.reject_composed
+    let finish_pending = a.finish_pending
     a = EditorArea { doc: editor_document(value),
-        selection: ui.doc.Selection { anchor: len, caret: len }, reject_composed }
+        selection: end, mark: move mark, cleared: move cleared, reject_composed, finish_pending }
 }
 
 fn EditorArea.dismiss(mut a: EditorArea) {
@@ -100,7 +111,6 @@ fn EditorArea.defer_mark(mut a: EditorArea) {
 
 fn EditorArea.select(mut a: EditorArea, anchor: u64, caret: u64) {
     a.dismiss()
-    a.clicks = 0
     a.place(anchor, caret)
 }
 
@@ -129,6 +139,8 @@ fn EditorArea.edit(mut a: EditorArea, selection: ui.doc.Selection, text: str,
     let .Some(delta) = a.doc.apply(base, .Replace { selection, text: text.clone() }) else { return .Handled }
     let byte = ui.doc.boundary(a.doc.text(), delta.at+delta.inserted_len, .After)
     a.select(byte, byte)
+    a.clicks = 0
+    a.dragging = false
     if !merge { a.undo.push(move old, before) }
     a.redo = UndoStack {}
     a.last_group = kind
@@ -137,6 +149,9 @@ fn EditorArea.edit(mut a: EditorArea, selection: ui.doc.Selection, text: str,
 }
 
 fn EditorArea.travel(mut a: EditorArea, redo: bool) -> ui.FieldAction {
+    a.last_group = .Separate
+    a.clicks = 0
+    a.dragging = false
     let saved = if redo { a.redo.take() } else { a.undo.take() }
     let .Some(frame) = move saved else { return .Handled }
     let current = a.doc.to_str()
@@ -156,7 +171,10 @@ fn EditorArea.replace(mut a: EditorArea, value: str, multiline: bool) -> ui.Fiel
 
 fn EditorArea.mark_text(mut a: EditorArea, value: str, start: u64, end: u64, clear: bool, multiline: bool) {
     if clear {
-        if a.mark is .Some(_) { a.cleared = std.mem.replace(mut a.mark, Option<EditorMark>.None) }
+        if a.mark is .Some(_) {
+            a.cleared = std.mem.replace(mut a.mark, Option<EditorMark>.None)
+            a.last_group = .Separate
+        }
     } else {
         let range = if a.mark is .Some(m) { m.replace } else { a.selection }
         let text = editor_text(value, multiline)
@@ -174,6 +192,7 @@ fn EditorArea.mark_text(mut a: EditorArea, value: str, start: u64, end: u64, cle
 }
 
 fn EditorArea.commit_text(mut a: EditorArea, value: str, composed: bool, multiline: bool, now: u64) -> ui.FieldAction {
+    if composed || a.mark is .Some(_) || a.cleared is .Some(_) { a.last_group = .Separate }
     if composed && a.reject_composed { return .Handled }
     let range = if composed {
         if a.mark is .Some(m) { m.replace }
@@ -233,14 +252,14 @@ fn EditorArea.point(a: EditorArea, viewport: ui.Rect, x: f32, y: f32) -> (u64, u
     (j, editor_hit_line(a.rows.rows[j], x-viewport.x))
 }
 
-fn EditorArea.pointer(mut a: EditorArea, viewport: ui.Rect, ev: ui.engine.HostEvent) -> bool {
+fn EditorArea.pointer(mut a: EditorArea, viewport: ui.Rect, ev: ui.engine.HostEvent, multiline: bool) -> bool {
     if a.rows.rows.is_empty() { return false }
     let x = ev.a.to_f32()/16.0
     let y = ev.b.to_f32()/16.0
     if ev.kind == ui.engine.EV_DOWN {
         let extend = ui.engine.mac_mods(ev.mods).shift
         let again = !extend && a.clicks != 0 && ev.t_ns > a.click_ns && ev.t_ns-a.click_ns <= 450_000_000
-            && std.f32.abs(x-a.click_x) <= 4.0 && std.f32.abs(y-a.click_y) <= 4.0
+            && std.f32.abs(x-a.click_x) <= 4.0 && (!multiline || std.f32.abs(y-a.click_y) <= 4.0)
         a.clicks = if again { a.clicks % 3 + 1 } else { 1 }
         a.click_x = x
         a.click_y = y
@@ -251,7 +270,8 @@ fn EditorArea.pointer(mut a: EditorArea, viewport: ui.Rect, ev: ui.engine.HostEv
         let text = a.doc.text()
         let caret = a.document_byte(byte)
         let (lo, hi) = if a.clicks == 2 {
-            let inside = if caret > 0 && editor_x(line, byte) > x-viewport.x { text.prev_grapheme(caret) } else { caret }
+            let inside = if caret > 0 && a.mark is .None && editor_ordered(line)
+                && editor_x(line, byte) > x-viewport.x { text.prev_grapheme(caret) } else { caret }
             ui.edit_run(text, 0, text.len, inside)
         } else if a.clicks == 3 { (a.document_byte(line.start), a.document_byte(line.end)) }
         else { (if extend { a.selection.anchor } else { caret }, caret) }
@@ -467,14 +487,14 @@ fn editor_chrome(mut e: Editor, host: u64) needs { ui.WindowHost } {
             }
         }
         if marked_lo != marked_hi && marked_lo < line.end && marked_hi > line.start {
-            let h = std.num.min(if e.multiline { 1.0 } else { 1.5 }, height)
+            let h = std.num.min(1.5, height)
             editor_span(mut e, line, marked_lo, marked_hi, ox+slide, oy+y+height-h, h, e.ink)
         }
     }
     let x = if e.multiline { tr.x+std.num.min(ui.nonneg_f32(tr.w-1.5), ui.nonneg_f32(caret)) }
         else { e.outer.x+std.num.max(0.0, std.num.min(e.outer.w-1.5, ox+(caret+e.slide))) }
     let y = line_top - e.area.scroll
-    if lo == hi || (!marked && !e.multiline) { editor_mark(mut e, x-e.outer.x, tr.y-e.outer.y+y, 1.5, height, e.ink) }
+    if lo == hi || !marked { editor_mark(mut e, x-e.outer.x, tr.y-e.outer.y+y, 1.5, height, e.ink) }
     let cursor = ui.Rect.new(x, tr.y+std.num.min(ui.nonneg_f32(tr.h-height), ui.nonneg_f32(y)), 1.5,
         std.num.min(tr.h, height))
     let committed = e.area.doc.text()

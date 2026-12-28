@@ -130,6 +130,8 @@ fn ax_role(n: Node) -> Option<ui.engine.Role> {
     }
 }
 
+fn ax_label(n: Node) -> StringId { n.access_name ?? n.text }
+
 /// A scroll viewport clips pixels but not the reachable AX subtree.
 fn Semantics.compute_area(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection, id: Handle) -> ui.Rect {
     let i = id.slot.to_u64() - 1
@@ -224,7 +226,7 @@ fn Semantics.wire(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: 
         }
         parent = r.nodes[k].parent
     }
-    let label = r.nodes[i].text
+    let label = ax_label(r.nodes[i])
     if label.slot != 0 { ax.scratch.push_bytes(r.strings[label.slot.to_u64() - 1].bytes.view_of()) }
     let len = ax.scratch.len().to_u32()
     let value = r.nodes[i].value
@@ -255,12 +257,12 @@ fn Semantics.label(mut ax: Semantics, r: Records, c: Catalog, id: Handle) -> boo
     if ax.slots[i].id != id || ax.slots[i].seen == ax.epoch ||
         !(r.nodes[i].kind is .Text) || r.nodes[i].value.slot != 0 ||
         r.nodes[i].first.slot != 0 || r.nodes[i].style_token != ax.slots[i].token ||
-        r.nodes[i].flags != ax.slots[i].flags || r.nodes[i].text.slot == 0 { return false }
+        r.nodes[i].flags != ax.slots[i].flags { return false }
     let .Some(w) = ax.slots[i].wire else { return false }
     let st = output_style(r, c, i)
     if st.hover_opacity is .Some(_) || st.pressed_opacity is .Some(_) || w.value_len != 0 { return false }
-    let text = r.nodes[i].text
-    if !output_string(r, text) { return false }
+    let text = ax_label(r.nodes[i])
+    if text.slot == 0 || !output_string(r, text) { return false }
     let j = text.slot.to_u64()-1
     ax.slots[i].seen = ax.epoch
     ax.slots[i].added = false
@@ -317,7 +319,7 @@ fn Semantics.refresh(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, 
     if !output_live(r, id) { return false }
     let i = id.slot.to_u64() - 1
     if ax.slots[i].seen == ax.epoch { return true }
-    if !output_string(r, r.nodes[i].text) || !output_string(r, r.nodes[i].value) { return false }
+    if !output_string(r, ax_label(r.nodes[i])) || !output_string(r, r.nodes[i].value) { return false }
     ax.scratch.clear()
     let wire = ax.wire(r, c, layout, p, id, editor)
     let old = ax.slots[i].wire

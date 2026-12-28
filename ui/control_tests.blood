@@ -1,5 +1,75 @@
 namespace clots
 
+test "clots label clicks reach their linked enabled controls once" {
+    provide { ui.WindowHost } {
+        let t = Template {}
+        let line = ui.Box { w: .Fill, h: .Fixed(28.0) }
+        control_add(mut t, 0, "", ui.Box.fill(), .Col(.Start))
+        control_add(mut t, 1, "field-label", line, .Text)
+        t.nodes[1].label = t.nodes[1].name
+        control_add(mut t, 1, "field", line, .Button)
+        t.nodes[2].action = .Field
+        control_add(mut t, 1, "wrapped-label", ui.Box { h: .Fixed(56.0), ..line }, .Col(.Start))
+        control_add(mut t, 4, "caption", line, .Text)
+        t.nodes[4].label = t.nodes[4].name
+        control_add(mut t, 4, "check", line, .Button)
+        t.nodes[5].checkbox = true
+        t.holes.push(HoleSpec { node: 2, port: .LabelFor })
+        t.holes.push(HoleSpec { node: 3, port: .Bind })
+        t.holes.push(HoleSpec { node: 4, port: .LabelFor })
+        t.holes.push(HoleSpec { node: 6, port: .Bind })
+        t.holes.push(HoleSpec { node: 6, port: .Disabled })
+        let c = Catalog { templates: [move t] }
+        let tape = Tape.new()
+        let w = Loop.new()
+        tape.begin(1)
+        tape.mount(CONTROL_ROOT, 1, 41, CONTROL_KEY)
+        tape.bind(control_hole(2), 101, 11)
+        tape.bind(control_hole(4), 102, 12)
+        tape.label_for(control_hole(1), .Some(control_hole(2)))
+        tape.label_for(control_hole(3), .Some(control_hole(4)))
+        tape.commit()
+        assert w.turn(c, tape, CONTROL_LIMITS, false) is .Ok
+
+        let field = w.r.nodes[2].id
+        let check = w.r.nodes[5].id
+        let clicked = control_click(mut w, c, 14)
+        assert clicked.items.is_empty() && w.input.focus == field && w.editor.active
+        let edit = Events {}
+        assert w.editor.ime(0, .None, ui.engine.HostEvent { kind: ui.engine.EV_COMMIT,
+            a: 0, b: 0, mods: 0, t_ns: 1 }, "text", w.revision, mut edit)
+        assert edit.items.len() == 1 && edit.items[0].target.id == field && edit.items[0].target.binding.site == 101
+        for y in [70i32, 98i32] {
+            let clicked = control_click(mut w, c, y)
+            assert clicked.items.len() == 1 && clicked.items[0].kind is .Checked
+            assert clicked.items[0].checked && clicked.items[0].target.id == check && w.input.focus == check
+        }
+
+        let _ = control_click(mut w, c, 14)
+        tape.begin(2)
+        tape.state(control_hole(5), true)
+        tape.commit()
+        assert w.turn(c, tape, CONTROL_LIMITS, false) is .Ok
+        let ignored = control_click(mut w, c, 70)
+        assert ignored.items.is_empty() && w.input.focus == field
+
+        tape.begin(3)
+        tape.label_for(control_hole(3), .None)
+        tape.state(control_hole(5), false)
+        tape.commit()
+        assert w.turn(c, tape, CONTROL_LIMITS, false) is .Ok
+        assert control_click(mut w, c, 70).items.is_empty()
+        let direct = control_click(mut w, c, 98)
+        assert direct.items.len() == 1 && direct.items[0].kind is .Checked
+
+        tape.begin(4)
+        tape.label_for(control_hole(1), .Some(control_hole(99)))
+        tape.commit()
+        assert w.turn(c, tape, CONTROL_LIMITS, false) is .Invalid
+        assert w.ready() && w.revision == 3
+    }
+}
+
 priv const CONTROL_ROOT: Inst = Inst { slot: 1, generation: 1 }
 priv const CONTROL_KEY: ui.Id = ui.key("root")
 priv const CONTROL_LIMITS: Constraints = Constraints { width: 320.0, height: 160.0 }

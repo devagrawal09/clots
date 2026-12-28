@@ -121,6 +121,7 @@ pub struct Interaction {
     hover_path: Vec<ProjectOwner> = []
     focused: Option<Pick> = .None
     focus_path: Vec<ProjectOwner> = []
+    // A replacement can be projected before the editor gets to rebind.
     focus_rebound_from: Handle = Handle {}
     hit_tests: u64 = 0
 }
@@ -282,10 +283,13 @@ fn project_control(n: Node) -> bool {
     !project_scroll(n) && (n.kind is .Button || n.action is .Press | .Field)
 }
 
+fn project_clickable(n: Node) -> bool { project_control(n) || n.label_for.slot != 0 }
+
 // Keep the stock Action numbers available to callers of Pick.
 const CHECKBOX_ACTION: u32 = 5
 const SUBMIT_ACTION: u32 = 6
 const FORM_ACTION: u32 = 7
+const LABEL_ACTION: u32 = 8
 
 fn project_action(n: Node) -> u32 {
     if n.checkbox { CHECKBOX_ACTION }
@@ -293,6 +297,7 @@ fn project_action(n: Node) -> u32 {
     else if n.form { FORM_ACTION }
     else if project_scroll(n) { 3 }
     else if n.action is .Field || (n.action is .Scope && n.kind is .Button) { 2 }
+    else if n.label_for.slot != 0 { LABEL_ACTION }
     else { 1 }
 }
 
@@ -318,7 +323,7 @@ fn project_binding_live(r: Records, target: Pick) -> bool {
 fn project_pick_live(r: Records, target: Pick) -> bool {
     if !project_binding_live(r, target) { return false }
     let n = r.nodes[target.id.slot.to_u64()-1]
-    n.form || project_scroll(n) || project_control(n)
+    n.form || project_scroll(n) || project_clickable(n)
 }
 
 fn project_shortcut_target(r: Records) -> Option<Pick> {

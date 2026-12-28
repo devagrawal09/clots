@@ -133,11 +133,15 @@ fn editor_x(line: EditorLine, byte: u64, round_up: bool = false) -> f32 {
     0.0
 }
 
-fn editor_hit_line(line: EditorLine, x: f32) -> u64 {
-    let ordered = true
+fn editor_ordered(line: EditorLine) -> bool {
     for j in 1..line.stops.len() {
-        if line.offsets[j] < line.offsets[j-1] { ordered = false; break }
+        if line.offsets[j] < line.offsets[j-1] { return false }
     }
+    true
+}
+
+fn editor_hit_line(line: EditorLine, x: f32) -> u64 {
+    let ordered = editor_ordered(line)
     let nearest = 0u64
     for j in 1..line.stops.len() {
         let dist = std.f32.abs(x-line.offsets[j])

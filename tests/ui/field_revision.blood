@@ -1,0 +1,59 @@
+namespace ui_checks
+
+fn late_field_values() {
+    let field = clots.Hole { instance: ROOT, local: 2 }
+    let missing = clots.Hole { instance: ROOT, local: 3 }
+    let c = catalog()
+    c.templates[0].bytes.push_str("field")
+    c.templates[0].nodes.push(clots.Spec { parent_local: 1, name: clots.Span { at: 5, len: 5 },
+        kind: .Button, action: .Field })
+    c.templates[0].holes.push(clots.HoleSpec { node: 3, port: .Field, extra_dirty: clots.PAINT })
+    let r = clots.Records.new()
+    let d = clots.Changes {}
+    let t = clots.Tape.new()
+
+    t.begin(1)
+    t.mount(ROOT, 1, 1, ui.key("root"))
+    t.field(field, 2, "current")
+    t.commit()
+    assert r.apply(c, t, mut d) is .Ok
+    let .Some(id) = r.resolve(c, field) else { assert false; return }
+    let .Some(label) = r.resolve(c, LABEL) else { assert false; return }
+    let i = id.slot.to_u64() - 1
+    let value = r.nodes[i].value
+
+    t.begin(2)
+    t.field(field, 1, "late")
+    t.text(LABEL, "applied")
+    t.commit()
+    assert r.apply(c, t, mut d) is .Ok
+    assert r.nodes[i].field_revision == 2 && r.nodes[i].value == value
+    assert d.dirty.len() == 1 && d.dirty[0].node == label
+    let text = r.nodes[label.slot.to_u64() - 1].text
+
+    t.begin(3)
+    t.field(field, 4, "new")
+    t.field(field, 3, "late within the tape")
+    t.commit()
+    assert r.apply(c, t, mut d) is .Ok
+    assert r.nodes[i].field_revision == 4
+    assert std.bytes.eq(r.strings[r.nodes[i].value.slot.to_u64() - 1].bytes.view_of(), "new")
+
+    t.begin(4)
+    t.field(field, 4, "same revision")
+    t.commit()
+    assert r.apply(c, t, mut d) is .Ok
+    assert std.bytes.eq(r.strings[r.nodes[i].value.slot.to_u64() - 1].bytes.view_of(), "same revision")
+
+    for h in [missing, LABEL, field] {
+        t.begin(5)
+        t.text(LABEL, "must not apply")
+        t.field(h, 1, "late")
+        t.commit()
+        if h == field {
+            t.calls[2] = .Field { hole: h, revision: 1, bytes: clots.Span { at: t.bytes.len(), len: 1 } }
+        }
+        assert r.apply(c, t, mut d) is .Invalid
+        assert r.revision == 4 && r.nodes[label.slot.to_u64() - 1].text == text
+    }
+}

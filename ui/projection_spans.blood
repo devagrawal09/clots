@@ -292,9 +292,10 @@ fn project_span_pick_row(p: Projection, r: Records, l: Layout, id: Handle, paren
         if target is .Some(_) { return (target, tested) }
         child = r.nodes[child.slot.to_u64()-1].prev
     }
-    if !project_control(n) { return (.None, tested) }
+    if !project_clickable(n) { return (.None, tested) }
     let valid = project_holds(project_visible_area(frame), x, y)
-    let target: Option<Pick> = if valid { project_default_pick(r, id) } else { .None }
+    let pick = project_pick(n)
+    let target: Option<Pick> = if valid && project_pick_live(r, pick) { .Some(pick) } else { .None }
     (target, tested+1)
 }
 

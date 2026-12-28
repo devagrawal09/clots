@@ -144,6 +144,12 @@ priv fn record_bulk_order(r: Records, order: u32) -> bool {
 
 pub fn Records.put(mut r: Records, bytes: [u8]) -> StringId {
     if bytes.len == 0 { return StringId {} }
+    record_put_string(mut r, bytes)
+}
+
+// An explicit empty accessibility name still owns a string and suppresses
+// fallback to the visible label.
+priv fn record_put_string(mut r: Records, bytes: [u8]) -> StringId {
     record_slots(mut r, 1, std.mem.size_of<StringSlot>() + bytes.len)
     let .Some(slot) = r.free_strings.try_pop() else {
         let growth = growth_bytes(r.strings)
@@ -367,11 +373,12 @@ priv fn record_mount(mut r: Records, catalog: Catalog, mut changes: Changes, id:
             && (if r.dark { catalog.dark[s.style_token.to_u64() - 1].clip_children }
                 else { catalog.light[s.style_token.to_u64() - 1].clip_children }))
         let label = r.put(t.bytes.view_of()[s.label.at..(s.label.at + s.label.len)])
+        let access_name = record_put_access_name(mut r, t.bytes.view_of(), s.access_name)
         let node_key = record_key(if parent.slot == 0 { key } else { r.nodes[ni(parent)].key }, key, t.bytes.view_of(), s.name)
         let handle = record_new_node(mut r, Node {
             id: Handle {}, key: node_key, instance: id, local: (i + 1).to_u32(), parent,
             kind: s.kind, box: s.box, viewport_width_minus: s.viewport_width_minus, fixed_x: s.fixed_x, fixed_y: s.fixed_y,
-            style_token: s.style_token, style_revision: changes.revision, text: label,
+            style_token: s.style_token, style_revision: changes.revision, text: label, access_name,
             role: if s.checkbox { .Some(.Switch) } else { s.role },
             action: if s.checkbox || s.submit { ui.engine.Action.Press } else { s.action },
             multiline: s.multiline, flags: s.flags,
@@ -704,6 +711,10 @@ priv fn record_retire(mut r: Records, mut changes: Changes, child: Inst) {
             if record_theme_token(r, r.nodes[idx].style_token) { record_theme_unlink(mut r, n) }
             r.release(text)
             r.release(value)
+            if r.nodes[idx].access_name is .Some(name) {
+                r.release(name)
+                r.nodes[idx].access_name = .None
+            }
             key_remove(mut r.keys, key)
             changes.removed_keys.push(key)
             changes.retired.push(n)
@@ -836,6 +847,21 @@ priv fn record_fully_dirty(r: Records, i: u64) -> bool {
     r.dirty_slots[i].revision == r.turn && (r.nodes[i].dirty & full) == full
 }
 
+priv fn record_put_access_name(mut r: Records, bytes: [u8], span: Option<Span>) -> Option<StringId> {
+    if span is .Some(s) { .Some(record_put_string(mut r, bytes[s.at..(s.at + s.len)])) } else { .None }
+}
+
+priv fn record_write_access_name(mut r: Records, mut changes: Changes, id: Handle,
+    bytes: [u8], span: Option<Span>) {
+    let i = ni(id)
+    if r.nodes[i].access_name is .Some(old) {
+        if span is .Some(s) && record_same_bytes(r, old, bytes[s.at..(s.at + s.len)]) { return }
+        r.release(old)
+    } else if span is .None { return }
+    r.nodes[i].access_name = record_put_access_name(mut r, bytes, span)
+    record_mark(mut r, mut changes, id, SEMANTICS)
+}
+
 priv fn record_write_text(mut r: Records, catalog: Catalog, mut changes: Changes, extra: u32,
     id: Handle, value: [u8], field: bool, revision: u64) {
     let i = ni(id)
@@ -966,9 +992,8 @@ priv fn record_target(mut r: Records, catalog: Catalog, hole: Hole) -> (Handle, 
 
 priv fn record_reserve_strings(mut r: Records, mounted_nodes: u64) {
     if mounted_nodes == 0 { return }
-    // A node owns at most two strings. Budget both when that node can be
-    // mounted, even when its text/value is currently empty. Text-only tapes
-    // can use this capacity without moving the existing descriptor prefix.
+    // Budget text and value for every node, even when they are currently
+    // empty. Optional AX names use available slots or grow on demand.
     // Runtime string payloads remain separate Vecs and reuse their slot.
     let appended = mounted_nodes - std.num.min(mounted_nodes, r.free_nodes.len())
     let want = 2 * (r.nodes.len() + appended)
@@ -1027,6 +1052,7 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
     changes.retired.clear()
     changes.removed_keys.clear()
     changes.splices.clear()
+    changes.ref_actions.clear()
     let call_at = 0u64
     let pending = PendingInsert {}
     while call_at < tape.calls.len() {
@@ -1034,7 +1060,7 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
         call_at += 1
         // Only opt in known edits to one record's payload. All other
         // commands need the full accessibility comparison.
-        if !(c is .Begin { .. } | .Commit | .Text { .. } | .Field { .. }) {
+        if !(c is .Begin { .. } | .Commit | .Text { .. } | .Field { .. } | .AccessName { .. }) {
             changes.ax_content_only = false
         }
         if !pending.children.is_empty()
@@ -1071,6 +1097,23 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
                 changes.full = true
                 record_mark(mut r, mut changes, id, spec.extra_dirty | SIZE | ORDER | PAINT | SEMANTICS | ROUTES)
             }
+            .AccessName { hole, bytes } => {
+                let (id, _) = record_target(mut r, catalog, hole)
+                record_write_access_name(mut r, mut changes, id, tape.bytes.view_of(), bytes)
+            }
+            .LabelFor { hole, target } => {
+                let (id, spec) = record_target(mut r, catalog, hole)
+                let next = Handle {}
+                if target is .Some(link) { let (control, _) = record_target(mut r, catalog, link); next = control }
+                let i = ni(id)
+                let mask = spec.extra_dirty
+                if r.nodes[i].label_for != next {
+                    r.nodes[i].label_for = next
+                    mask = mask | ROUTES
+                }
+                record_mark(mut r, mut changes, id, mask)
+            }
+            .RefAction { request } => { changes.ref_actions.push(request) }
             .Style { hole, token } => {
                 let (id, spec) = record_target(mut r, catalog, hole)
                 let i = ni(id)
@@ -1107,6 +1150,8 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
             }
             .Field { hole, revision: rev, bytes } => {
                 let (id, spec) = record_target(mut r, catalog, hole)
+                // A late value is a no-op, even after a newer write in this tape.
+                if rev < r.nodes[ni(id)].field_revision { continue }
                 record_write_text(mut r, catalog, mut changes, spec.extra_dirty, id, tape.bytes.view_of()[bytes.at..(bytes.at + bytes.len)], true, rev)
             }
             .State { hole, value } => {
