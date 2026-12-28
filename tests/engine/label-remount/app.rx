@@ -1,0 +1,30 @@
+component Fields(props) {
+  source marked := false
+  <div>
+    <input id={props.name} />
+    <input id={props.toggle} type="checkbox" checked={marked} onChange={e => { marked := e.target.checked }} />
+  </div>
+}
+export default component Reattach() {
+  source show := true
+  source other := false
+  source rows := [{key:"a"}, {key:"b"}]
+  <main>
+    <button onClick={() => { show := !show }}>Show or hide</button>
+    <button onClick={() => { other := !other }}>Replace</button>
+    <button onClick={() => { rows := old => [old[1],old[0]] }}>Swap</button>
+    {for row in rows {
+      <div>
+        <label for={row.key}>Entry {row.key}</label>
+        <label for={row.key + "-toggle"}>Enable {row.key}</label>
+        {if show {
+          {if other {
+            <Fields name={row.key} toggle={row.key + "-toggle"} />
+          } else {
+            <Fields name={row.key} toggle={row.key + "-toggle"} />
+          }}
+        }}
+      </div>
+    }}
+  </main>
+}
