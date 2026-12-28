@@ -212,8 +212,14 @@ An action reading held truth through `latest` or traversing it to write a nested
 Overlapping writes to the same slot join too; unrelated changes proceed.
 `latest` reads a memo's held inputs without replacing the published memo.
 Repeated reads share the result, including record identity when the same inputs commit.
-Keep committed state,
-held truth and visible guesses separate. Functional guesses compose on displayed values. Remove guesses
+
+The pinned RX runtime can choose the wrong row when an indexed write crosses a
+pending reorder. In `actions/held/held-list-move.rx`, the first reply leaves all
+badges unchanged. The second publishes `3:X`, `1:-`, `2:-`, despite the search
+for id 1. Native preserves both the timing and the pin's row choice. Recheck
+that choice when updating RX for W-7; it is not a recommendation to rely on it.
+
+Keep committed state, held truth and visible guesses separate. Functional guesses compose on displayed values. Remove guesses
 and reveal truth with catch writes at settlement. Rejection does not undo plain writes.
 `latest` reads held values and `pending?` tests for a dependency refresh of a standing question.
 More general pending propagation and `affects` are planned. Loading catches first suspension,
@@ -278,6 +284,8 @@ trace=$(mktemp)
 node --conditions=browser tests/engine/admission/chromium.mjs
 node --conditions=browser tests/engine/admission/check.mjs
 node --conditions=browser tests/engine/form-rules/check.mjs
+# Accepted preedit difference: check each platform separately, not for parity.
+node --conditions=browser tests/engine/preedit/native.mjs
 node --conditions=browser tests/engine/preedit/chromium.mjs
 node --conditions=browser tests/engine/actions/held/check.mjs
 node --conditions=browser tests/engine/actions/held/check.mjs --drop-wait

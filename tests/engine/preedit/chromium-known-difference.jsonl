@@ -1,0 +1,6 @@
+{"chromium":"161.0.8219.4","action":"Different","more":false,"frames":[["Startかな",true,"compositionstart"],["Next",true,"assign:Next"],["Next仮名",true]]}
+{"chromium":"161.0.8219.4","action":"Different","more":true,"frames":[["Startかな",true,"compositionstart"],["Next",true,"assign:Next"],["Nextかな字",true,"compositionstart"],["Next仮名",true,"compositionend"]]}
+{"chromium":"161.0.8219.4","action":"Same","more":false,"frames":[["Startかな",true,"compositionstart"],["Startかな",true],["Start仮名",true,"compositionend"]]}
+{"chromium":"161.0.8219.4","action":"Same","more":true,"frames":[["Startかな",true,"compositionstart"],["Startかな",true],["Startかな字",true],["Start仮名",true,"compositionend"]]}
+{"chromium":"161.0.8219.4","action":"Sibling","more":false,"frames":[["Startかな",true,"compositionstart"],["Start",true,"assign:Start"],["Start仮名",true]]}
+{"chromium":"161.0.8219.4","action":"Sibling","more":true,"frames":[["Startかな",true,"compositionstart"],["Start",true,"assign:Start"],["Startかな字",true,"compositionstart"],["Start仮名",true,"compositionend"]]}

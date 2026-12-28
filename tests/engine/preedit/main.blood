@@ -1,0 +1,58 @@
+namespace clots_app
+
+fn control(mut w: clots.Loop, c: clots.Catalog, key: u64, action: u32, mut events: clots.Events) needs { ui.WindowHost } {
+    let a = key.to_u32().to_i32()
+    let b = (key >> 32).to_u32().to_i32()
+    let event = ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: action, a, b, t_ns: w.revision }
+    assert w.event(c, 0, event, mut events) is .Ok
+}
+
+fn compose(mut w: clots.Loop, text: str, commit: bool, mut events: clots.Events) needs { ui.WindowHost } {
+    let kind = if commit { ui.engine.EV_COMMIT } else { ui.engine.EV_PREEDIT }
+    let mods = if commit { ui.engine.COMMIT_COMPOSED } else { 1u32 }
+    let event = ui.engine.HostEvent { kind, mods, a: 0, b: text.len.to_i32(), t_ns: w.revision }
+    assert w.editor.ime(0, .None, event, text, w.revision, mut events)
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let c = app_catalog()
+        let view = clots.Constraints { width: 900.0, height: 600.0 }
+        for which in 0..3u64 {
+            for more in [false, true] {
+                let app = App {}
+                let w = clots.Loop.new()
+                let t = clots.Tape.new()
+                app.start(mut t)
+                assert w.turn(c, t, view, false) is .Ok
+                let buttons: Vec<u64> = []
+                let fields: Vec<u64> = []
+                for node in w.r.nodes {
+                    if node.action is .Press { buttons.push(node.key.bits) }
+                    if node.action is .Field { fields.push(node.key.bits) }
+                }
+                let events = clots.Events {}
+                control(mut w, c, buttons[which], ui.engine.A11Y_ACT_PRESS, mut events)
+                for event in events.items { let _ = app.route(w.r, event, events.bytes) }
+                assert app.emit(mut t)
+                assert w.turn(c, t, view, false) is .Ok
+                control(mut w, c, fields[0], ui.engine.A11Y_ACT_FOCUS, mut events)
+                assert w.editor.select(0, 5, 5)
+                compose(mut w, "かな", false, mut events)
+                assert std.bytes.eq(w.editor.display.view_of(), "Startかな")
+                assert app.accept(1, .Delay(.Ok(())), mut t)
+                assert w.turn(c, t, view, false) is .Ok
+                let base = if which == 0 { "Next" } else { "Start" }
+                assert w.editor.field.value == base
+                assert std.bytes.eq(w.editor.display.view_of(), "${base}かな")
+                if more {
+                    compose(mut w, "かな字", false, mut events)
+                    assert std.bytes.eq(w.editor.display.view_of(), "${base}かな字")
+                }
+                compose(mut w, "仮名", true, mut events)
+                assert w.editor.field.value == "${base}仮名"
+            }
+        }
+    }
+    0
+}

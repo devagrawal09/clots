@@ -163,8 +163,16 @@ muted text color for the placeholder in both themes; the stock tracker compariso
 uses that color because Blood's `View.text_field` uses its configured text color for both.
 
 Input-method marked text is only displayed until it commits. Its choice goes to the field
-where the composition started, even if focus has already moved elsewhere. If the field
-takes a new app value while composing, the composition continues at the end of that value.
+where the composition started, even if focus has already moved elsewhere.
+
+**Accepted difference (Dev, Dec 28, 2026):** Chromium drops half-typed text when
+Solid assigns a different field value or reassigns the current value because another
+prop in the same template changed. Writing the same value to the source alone
+causes no assignment, so the mark stays. clots keeps the half-typed text in all
+three cases, moving the mark to the end of a new app value. In both systems a
+subsequent commit appends the chosen text once. See the [native test and Chromium
+recording](../tests/engine/preedit/README.md).
+
 Cmd+A, paste or undo during preedit can discard the half-typed word. Commit
 that word first if you want to keep it.
 
