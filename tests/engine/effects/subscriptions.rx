@@ -1,0 +1,21 @@
+export default component Switch() {
+  source left := 0
+  source right := 0
+  source useLeft := true
+  source log := ""
+  byLeft = left * 2
+  byRight = right * 3
+  selected = useLeft ? byLeft : byRight
+  effect (selected) { log := old => old + "S" }
+  effect (useLeft ? left : right) { log := old => old + "X" }
+  effect (left) { log := old => old + "L" }
+  effect (right) { log := old => old + "R" }
+  effect (byLeft) { log := old => old + "A" }
+  effect (byRight) { log := old => old + "B" }
+  <main>
+    <button onClick={() => { useLeft := !useLeft }}>Switch</button>
+    <button onClick={() => { left := left + 1; right := right + 1 }}>LR</button>
+    <button onClick={() => { right := right + 1; left := left + 1 }}>RL</button>
+    <p id="journal">{log}</p>
+  </main>
+}

@@ -138,6 +138,9 @@ export function assertEffects({suites}) {
   assert.deepEqual(appended(named('ordering')), [
     'FDABC12', 'A12DFC', '', 'A12DFC', 'BA12DFC', 'AB12DFC', '', 'A12DF', 'C', 'BA12DFC', '', 'AB12DFC',
   ], 'FIFO by actual writes and dependency height; row subscriptions survive moves');
+  assert.deepEqual(appended(named('subscriptions')), [
+    'SXLRAB', 'XLRABS', 'RXLBAS', 'S', 'LRXABS', 'RXLBAS', 'S', 'LXRABS', 'RLXBAS',
+  ], 'subscribers that switch inputs take a new position only on the edges they rejoin');
   assert.deepEqual(appended(named('creating')), ['TM1', 'T1MC', '2T1MC', 'T12M', 'T31MC'],
     'new owners join existing effects at their creator’s queue position');
   assert.deepEqual(appended(lifecycle), [

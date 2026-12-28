@@ -54,5 +54,16 @@
     {"kind":"click","button":7},
     {"kind":"click","button":0}
   ],
-  "creating": [{"kind":"mount"}, {"kind":"click","button":0}, {"kind":"click","button":1}, {"kind":"click","button":0}, {"kind":"click","button":2}]
+  "creating": [{"kind":"mount"}, {"kind":"click","button":0}, {"kind":"click","button":1}, {"kind":"click","button":0}, {"kind":"click","button":2}],
+  "subscriptions": [
+    {"kind":"mount"},
+    {"kind":"click","button":1},
+    {"kind":"click","button":2},
+    {"kind":"click","button":0},
+    {"kind":"click","button":1},
+    {"kind":"click","button":2},
+    {"kind":"click","button":0},
+    {"kind":"click","button":1},
+    {"kind":"click","button":2}
+  ]
 }
