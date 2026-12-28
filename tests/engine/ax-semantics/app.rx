@@ -1,7 +1,8 @@
 export default component Semantics() {
   source conceal := true
   source previews := 0
-  choiceRole = "radio"
+  manual = true
+  choiceRole = manual ? "radio" : "button"
   <main>
     <button onClick={() => { conceal := old => !old }}>Toggle details</button>
     <button role={choiceRole}>Manual selection</button>
@@ -13,7 +14,7 @@ export default component Semantics() {
     <p>Previews: {previews}</p>
     <p role="heading">Schedule</p>
     <div role="group" aria-label="Preferences">
-      <div role="presentation"><button>Accept terms</button></div>
+      <div role="presentation"><button role={false}>Accept terms</button></div>
     </div>
     <div role="region" aria-label="Billing area"><p>Invoices</p></div>
     <p role="alert">Connection lost</p>

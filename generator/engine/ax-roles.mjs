@@ -1,5 +1,5 @@
-import * as markup from '../../frontend/reader/elements.ts';
-import {binding, need} from './expressions.mjs';
+import {attributeValues as values} from './attribute-values.mjs';
+import {need} from './expressions.mjs';
 
 const roles = new Map([
   ['group', 'Group'], ['grid', 'Grid'], ['list', 'List'], ['listitem', 'ListItem'],
@@ -14,32 +14,13 @@ const globalAria = new Set(['aria-atomic', 'aria-braillelabel', 'aria-braillerol
   'aria-dropeffect', 'aria-errormessage', 'aria-flowto', 'aria-grabbed', 'aria-hidden', 'aria-keyshortcuts',
   'aria-label', 'aria-labelledby', 'aria-live', 'aria-owns', 'aria-relevant', 'aria-roledescription']);
 
-// Read statically knowable attribute values, never a mutable signal's initial
-// value. Checked keyword domains can also prove a single value.
-function values(e, env, seen = new Set()) {
-  if (e.k === 'lit') return [e.v];
-  const keywords = () => markup.attributeKeywords?.get(e);
-  if (seen.has(e)) return keywords();
-  const next = new Set(seen).add(e);
-  const bound = binding(e, env);
-  if (bound?.expr) return values(bound.expr, bound.env, next) ?? keywords();
-  if (bound?.memoExpr) return values(bound.memoExpr, bound.memoEnv, next) ?? keywords();
-  if (bound?.keywords) return bound.keywords;
-  if (e.k === 'if') {
-    if (e.c.k === 'lit') return values(e.c.v ? e.t : e.f, env, next);
-    const yes = values(e.t, env, next), no = values(e.f, env, next);
-    if (yes && no) return [...new Set([...yes, ...no])];
-  }
-  return keywords();
-}
-
 export function authoredRole(tag, kind, attrs, env, parent) {
   const e = attrs.role;
   if (!e) return;
   const words = values(e, env);
   need(words?.length === 1, `dynamic role on <${tag}>`);
   const value = words[0];
-  if (value == null || value === '') return;
+  if (value == null || value === false || value === '') return;
   need(typeof value === 'string', `role ${String(value)} on <${tag}> is not in the native role vocabulary`);
   const role = value.trim().split(/[\t\n\f\r ]+/u)[0].toLowerCase();
   if (!role) return;

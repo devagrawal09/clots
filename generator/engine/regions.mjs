@@ -1,26 +1,8 @@
 import {attributeKeywords, elements} from '../../frontend/reader/elements.ts';
 import {binding, need} from './expressions.mjs';
 import {domPropPlan} from './dom-props.mjs';
+import {attributeValues} from './attribute-values.mjs';
 import {authoredRole} from './ax-roles.mjs';
-
-function buttonTypes(e, env, seen = new Set()) {
-  if (e.k === 'lit') return [typeof e.v === 'string' ? e.v.toLowerCase() : undefined];
-  if (seen.has(e)) return attributeKeywords.get(e);
-  const next = new Set(seen).add(e);
-  const bound = binding(e, env);
-  if (bound?.expr) return buttonTypes(bound.expr, bound.env, next) ?? attributeKeywords.get(e);
-  if (bound?.memoExpr) {
-    const types = buttonTypes(bound.memoExpr, bound.memoEnv, next);
-    if (types) return types;
-  }
-  if (bound?.keywords) return bound.keywords;
-  if (e.k === 'if') {
-    if (e.c.k === 'lit') return buttonTypes(e.c.v ? e.t : e.f, env, next);
-    const yes = buttonTypes(e.t, env, next), no = buttonTypes(e.f, env, next);
-    if (yes && no) return [...new Set([...yes, ...no])];
-  }
-  return attributeKeywords.get(e);
-}
 
 // One region per lifetime. Components expand in the region that owns them.
 export function regions(plan) {
@@ -185,7 +167,7 @@ export function regions(plan) {
         const type = v.attrs.find(a=>a.name === 'type');
         let submit = false, dynamicSubmit = false;
         if (button) {
-          const types = type ? buttonTypes(type.e,env) : [undefined];
+          const types = type ? attributeValues(type.e,env) : [undefined];
           need(types?.length, 'dynamic button type');
           need(!(types.length === 1 && types[0] === 'reset'), 'button type: reset');
           need(!types.includes('reset'), 'dynamic button type (can be reset)');
