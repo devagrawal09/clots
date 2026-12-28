@@ -3,7 +3,7 @@
 namespace clots
 
 fn window_unit_add(a: i64, b: i64) -> i64 {
-    if a > ui.engine.I64_MAX - b { ui.engine.I64_MAX } else { a + b }
+    if a > std.i64.MAX - b { std.i64.MAX } else { a + b }
 }
 
 fn window_unit_sum(left: i64, right: i64, height: f32) -> i64 {

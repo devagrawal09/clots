@@ -64,8 +64,8 @@ The last four rows are optional WebAssembly fallbacks. `frontend/package-lock.js
 
 | What | Version | Licence |
 |---|---|---|
-| Blood compiler | 0.0.19 | MIT, © 2026 Anomaly. Its bundled parts are listed in the `THIRD-PARTY-NOTICES.md` that ships with it |
-| Blood `std` and `pkg`, copied from your checkout into each build | `2d107f1` | MIT, © 2026 Anomaly |
+| Blood compiler | 0.0.25 | MIT, © 2026 Anomaly. Its bundled parts are listed in the `THIRD-PARTY-NOTICES.md` that ships with it |
+| Blood `std` and `pkg`, copied from your checkout into each build | `427981f` | MIT, © 2026 Anomaly |
 
 Built apps contain Blood code. If you share a built app, include Blood's licence and check its
 third-party notices. An app without a list, or one shaped like the issue tracker, also contains the

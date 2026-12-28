@@ -5,8 +5,8 @@ import {join, resolve} from 'node:path';
 
 export const root = resolve(import.meta.dirname, '..');
 export const read = file => readFileSync(file, 'utf8');
-/** Blood v0.0.19. Its `std` and `pkg` are copied from your checkout into each build. */
-const BLOOD_COMMIT = '2d107f137191b2c89b36998034017627a48fbf34';
+/** Blood v0.0.25. Its `std` and `pkg` are copied from your checkout into each build. */
+const BLOOD_COMMIT = '427981f4d5a53da52eaa1f70b75170bd23c2de46';
 
 export function checkSetup({blood = true} = {}) {
   if (blood && (!process.env.BLOOD_SRC || !process.env.BLOOD_BIN)) throw Error('set BLOOD_SRC and BLOOD_BIN');
