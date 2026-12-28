@@ -1,0 +1,13 @@
+export default component Memo() {
+  source show := true
+  <main>
+    <input aria-label="Optional title" value={show ? "Seed" : undefined} />
+    <textarea aria-label="Optional message" value={show ? "Seed message" : undefined} />
+    <input aria-label="Missing value" value={undefined} />
+    <textarea aria-label="Missing message" value={undefined} />
+    <input aria-label="Tags" value={["alpha", "beta"]} />
+    <textarea aria-label="Count" value={1 / 0} />
+    <button onClick={() => { show := !show }}>Toggle value</button>
+    <p>Text: {str(undefined)}; {str(null)}</p>
+  </main>
+}

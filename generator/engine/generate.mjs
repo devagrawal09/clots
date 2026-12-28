@@ -257,7 +257,8 @@ function emitRegion(r, emit) {
       // every sibling remains nested in the same Blood lexical environment.
       const body = [];
       const values = p.parts.map(part => emit.expr(part.e ?? {k:'lit',v:part.s},p.env,body));
-      body.push(`label(app.heap, [${values.join(', ')}])`);
+      if (p.type === 'Field' && !p.childDefault && values.length) body.push(`field_value(mut app.heap, ${values[0]})`);
+      else body.push(`label(app.heap, [${values.join(', ')}])`);
 
       const last = `${path}.last${p.local}`;
       update.push(`let value = ${block(body)}`);
