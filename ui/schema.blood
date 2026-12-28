@@ -9,7 +9,7 @@ pub struct Handle { slot: u32 = 0, generation: u32 = 0 }
 pub struct StringId { slot: u32 = 0, generation: u32 = 0 }
 
 @derive(Copy)
-pub enum Port { Text, Style, Presentation, Bind, Field, Disabled, Checked, Selected, Show, Rows, Scroll, AccessName, LabelFor, Submit }
+pub enum Port { Text, Style, Presentation, Bind, Field, Disabled, Checked, Selected, Show, Rows, Scroll, AccessName, LabelFor, Submit, AxHidden }
 
 @derive(Copy)
 pub struct HoleSpec {
@@ -92,6 +92,7 @@ pub struct Node {
     style_revision: u64 = 0
     text: StringId = StringId {}
     access_name: Option<StringId> = .None
+    ax_hidden: bool = false
     /// The linked control's slot and generation, so recycling never retargets a label.
     label_for: Handle = Handle {}
     value: StringId = StringId {}

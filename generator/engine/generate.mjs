@@ -115,7 +115,7 @@ function accessPlan(r,emit) {
       lines.push(c.list ? `for ${c.indices.at(-1)} in 0..${c.base}.len() { ${visit} }` : visit);
       continue;
     }
-    if (open && hidden) lines.push(`let hidden${node} = display(app.heap, ${emit.expr(hidden,env,lines)}) == "true"`,
+    if (open && hidden) lines.push(`let hidden${node} = ${r.path}.last${r.ports.find(p=>p.node===node && p.type==='AxHidden').local}`,
       `if hidden${node} { names.hidden += 1 }`);
     if (space) lines.push('name_text(mut names, " ")');
     if (open && site) {
@@ -215,6 +215,11 @@ function emitRegion(r, emit) {
         `${last} = ${style}`])}`);
     }
     if (p.type === 'Bind' && p.site) update.push(`if fresh { t.bind(${hole}, ${p.site}, 0) }`);
+    if (p.type === 'AxHidden') {
+      const value = emit.expr(p.e,p.env,update), last = `${path}.last${p.local}`;
+      update.push(`let conceal = display(app.heap, ${value}) == "true"`,
+        `if conceal != ${last} { t.state(${hole}, conceal); ${last} = conceal }`);
+    }
     if (['Checked','Disabled','Selected','Submit'].includes(p.type)) {
       const value = p.gates ? `flag(${p.gates.map(g => `${g.applies ? `${g.applies} && ` : ''}truth(app.heap, ${emit.expr(g.e,g.env,update)})`).join(' || ')})`
         : emit.expr(p.e,p.env,update);

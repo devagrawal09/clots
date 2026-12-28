@@ -16,7 +16,7 @@ const utf8 = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 
 const uint = n => Number.isSafeInteger(n) && n >= 0;
 
-export function nativeTrace(events) {
+export function nativeTrace(events, probeAX = false) {
   assert.ok(Array.isArray(events) && events[0]?.kind === 'mount', 'the first event must mount');
   const arms = events.map((event, step) => {
     let lines;
@@ -57,6 +57,7 @@ fn native_after(step: u64, mut delivery: Delivery, mut app: App, mut t: clots.Ta
     false
 }
 fn native_steps() -> u64 { ${events.length}u64 }
+fn native_probe_ax() -> bool { ${probeAX} }
 
 fn native_step(step: u64, mut delivery: Delivery, mut app: App, mut w: clots.Loop, catalog: clots.Catalog, buttons: Vec<clots.Handle>, inputs: Vec<clots.Handle>, mut t: clots.Tape) -> bool needs { ui.WindowHost } {
     match step {
@@ -90,6 +91,7 @@ export function nativeFrames(stdout) {
       else if ((m = /^L (\d+:\d+)$/u.exec(row))) frame.rows.push(m[1]);
       else if ((m = /^D ([01])$/u.exec(row))) frame.dark = m[1] === '1';
       else if (/^S (?:row|col) /u.test(row)) (frame.styles ??= []).push(decodeStyle(row.slice(2).split(' ')));
+      else if ((m = /^X (\d+) (.*)$/u.exec(row))) (frame.axNodes ??= []).push([Number(m[1]), unhex(m[2])]);
       else if ((m = /^A (\d+:\d+) (.*)$/u.exec(row))) {
         if (!identities.has(m[1])) identities.set(m[1],identities.size + 1);
         frame.nodes.push(identities.get(m[1]));
@@ -129,8 +131,8 @@ function expectedFrame(frame) {
   };
 }
 
-export function buildNative({code,hosts}, events, entry, out) {
-  const trace = nativeTrace(events);
+export function buildNative({code,hosts}, events, entry, out, probeAX = false) {
+  const trace = nativeTrace(events, probeAX);
   checkSetup();
   workspace(out);
   const app = join(out, 'apps', appName), binary = join(out, 'native-parity');
@@ -173,6 +175,14 @@ export function compareReplay(binary, suite, entry, mode) {
     assert.ok(actual.length <= expected.length, `${label}: too many native frames`);
     for (const [i, frame] of actual.entries()) {
       const context = `${label} frame ${i} (recorded step ${frames[i].recordedStep ?? '?'}, ${events[i].kind})`;
+      const {axNames, axNodes} = frames[i];
+      if (axNames) {
+        const byName = (a, b) => a[1].localeCompare(b[1]);
+        assert.deepEqual((frame.axNodes ?? []).filter(([, name]) => axNames.includes(name)).sort(byName), axNodes.toSorted(byName),
+          `${context}: AX roles and visibility`);
+      }
+      if (frames[i].axControls) assert.deepEqual(frame.names.map(name => name !== null), frames[i].axControls,
+        `${context}: control presence in AX tree`);
       if (frames[i].nodes) assert.deepEqual(frame.nodes,frames[i].nodes,`${context}: retained control identity`);
       const controls = frames[i].buttons.concat(frames[i].inputs);
       if (controls.some(c=>c.accessibleName != null)) {
@@ -195,7 +205,7 @@ export function compareReplay(binary, suite, entry, mode) {
 export function compareNative(program, suite, entry) {
   const out = mkdtempSync(join(tmpdir(), 'clots-native-'));
   try {
-    return compareReplay(buildNative(program, suite.events, entry, out), suite, entry);
+    return compareReplay(buildNative(program, suite.events, entry, out, suite.frames.some(f => f.axNames)), suite, entry);
   } finally {
     rmSync(out, {recursive: true, force: true});
   }

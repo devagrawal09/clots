@@ -350,7 +350,7 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
             }
             .State { hole, .. } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
-                if !(h.port is .Disabled || h.port is .Checked || h.port is .Selected || h.port is .Submit) { return .None }
+                if !(h.port is .Disabled || h.port is .Checked || h.port is .Selected || h.port is .Submit || h.port is .AxHidden) { return .None }
             }
             .Show { hole, child, parked, .. } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }

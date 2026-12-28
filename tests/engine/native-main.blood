@@ -217,6 +217,15 @@ fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, std.sys.Env, ui.
         engine.ax.pack_full(mut ax)
         for id in buttons { native_ax(mut line, engine.r, ax, id) }
         for id in inputs { native_ax(mut line, engine.r, ax, id) }
+        if native_probe_ax() {
+            for n in ax.nodes {
+                if n.label_len == 0 { continue }
+                let at = n.label_at.to_u64()
+                line.push_str("X ${n.role} ")
+                native_hex(mut line, ax.bytes.view_of()[at..at+n.label_len.to_u64()])
+                line.push_byte(10)
+            }
+        }
         if engine.editor.active {
             let s = engine.editor.field.selection
             line.push_str("S ${s.anchor} ${s.caret}\n")

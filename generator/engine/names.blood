@@ -11,6 +11,7 @@ priv struct NameSite {
     explicit: str = ""
     hint: str = ""
     content: str = ""
+    hidden: u64 = 0
     wrapped: u64 = 0
     target: Option<clots.Hole> = .None
     name: str = ""
@@ -33,10 +34,12 @@ priv fn name_space(value: str, trim: bool) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 priv fn name_text(mut names: Names, text: str) {
-    if names.hidden != 0 { return }
-    for index in names.stack { names.sites[index].content.push(text) }
+    for index in names.stack {
+        if names.sites[index].hidden == names.hidden { names.sites[index].content.push(text) }
+    }
 }
 priv fn name_open(mut names: Names, move site: NameSite) {
+    site.hidden = names.hidden
     if site.control is .Some(_) {
         for index in names.stack {
             if names.sites[index].control is .None { site.wrapped = index+1 }

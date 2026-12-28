@@ -1167,6 +1167,12 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
                     record_mark(mut r, mut changes, id, mask)
                     continue
                 }
+                if spec.port is .AxHidden {
+                    let changed = r.nodes[i].ax_hidden != value
+                    r.nodes[i].ax_hidden = value
+                    record_mark(mut r, mut changes, id, spec.extra_dirty | if changed { SEMANTICS } else { 0u32 })
+                    continue
+                }
                 let bit = if spec.port is .Disabled { ui.DISABLED }
                     else if spec.port is .Checked { ui.CHECKED } else { ui.SELECTED }
                 let flags = r.nodes[i].flags

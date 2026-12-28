@@ -1,7 +1,8 @@
 // CHROMIUM=/path/to/chrome-headless-shell node --conditions=browser \
 //   tests/engine/chromium-ax.mjs [notes-dir] [ax-fixture-dir] > ax.json
 import assert from 'node:assert/strict';
-import {copyFile, cp, mkdir, mkdtemp, rm, symlink} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {copyFile, cp, mkdir, mkdtemp, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {basename, join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -145,6 +146,58 @@ async function withFixture(notesDir, fixtureDir, use) {
   }
 }
 
+async function semanticsOracle(browser, notesDir) {
+  const dir = join(import.meta.dirname, 'ax-semantics');
+  const axNames = ['Toggle details', 'Manual selection', 'Private description', 'Preview quote', 'Decorative copy'];
+  const role = new Map([['StaticText', 6], ['button', 7], ['radio', 12]]);
+  return withFixture(notesDir, dir, async url => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(`${url}/?test`);
+      await page.waitForFunction(() => window.notesTest);
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Accessibility.enable');
+      const events = [{kind: 'mount'}, ...[0, 0, 2, 0, 0].map(button => ({kind: 'click', button}))];
+      const frames = [];
+      for (const event of events) {
+        await act(page, event);
+        await settle(page);
+        const {nodes} = await cdp.send('Accessibility.getFullAXTree');
+        const domRoot = (await cdp.send('DOM.getDocument', {depth: 0})).root;
+        const controls = await cdp.send('DOM.querySelectorAll', {nodeId: domRoot.nodeId, selector: buttonSelector});
+        const exposed = new Set(nodes.filter(n => !n.ignored).map(n => n.backendDOMNodeId));
+        const axControls = await Promise.all(controls.nodeIds.map(async nodeId =>
+          exposed.has((await cdp.send('DOM.describeNode', {nodeId})).node.backendNodeId)));
+        const axNodes = nodes.filter(n => !n.ignored && n.role.value !== 'InlineTextBox' && axNames.includes(n.name?.value))
+          .map(n => [role.get(n.role.value), n.name.value])
+          .filter(([code, name]) => code !== 6 || !nodes.some(n => !n.ignored &&
+            n.name?.value === name && n.role.value !== 'StaticText' && n.role.value !== 'InlineTextBox'));
+        assert.ok(axNodes.every(([code]) => code !== undefined), 'unexpected Chromium AX role');
+        const dom = await page.evaluate(() => ({
+          nativeLeaves: [...document.querySelectorAll('main :is(button,p)')].map(el => el.textContent),
+          buttons: [...document.querySelectorAll('main button')].map(el => ({text: el.textContent, disabled: el.disabled})),
+        }));
+        frames.push({...dom, axNames, axNodes, axControls, inputs: [], pending: []});
+      }
+      return {entry: join(dir, 'app.rx'), events, frames};
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+async function compareNativeSemantics(entry, suite) {
+  const dir = await mkdtemp(join(tmpdir(), 'clots-ax-native-'));
+  try {
+    const recording = join(dir, 'oracle.json');
+    await writeFile(recording, JSON.stringify(suite));
+    execFileSync(process.execPath, ['--conditions=browser', join(import.meta.dirname, 'native.mjs'), entry, recording],
+      {stdio: ['ignore', process.stderr, process.stderr]});
+  } finally {
+    await rm(dir, {recursive: true, force: true});
+  }
+}
+
 export async function compareAccessibility(notesDir = notesDefault, fixtureDir) {
   notesDir = resolve(notesDir);
   const fixtures = fixtureDir ? [resolve(fixtureDir)] : [fixtureDefault,
@@ -163,6 +216,12 @@ export async function compareAccessibility(notesDir = notesDefault, fixtureDir) 
       suites.push(await withFixture(notesDir, dir, url =>
         compareBrowserAX(browser, url, fixture.suites[0], basename(dir))));
     }
+    if (!fixtureDir) {
+      const semantic = await semanticsOracle(browser, notesDir);
+      const {entry, ...suite} = semantic;
+      await compareNativeSemantics(entry, suite);
+      suites.push({label: 'AX semantics', frames: suite.frames.map(f => f.axNodes)});
+    }
     return {version: 1, chromium: browser.version(), solid: '2.0.6', suites};
   } finally {
     server?.close();
@@ -173,5 +232,15 @@ export async function compareAccessibility(notesDir = notesDefault, fixtureDir) 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const [notesDir, fixtureDir, ...extra] = process.argv.slice(2);
   assert.ok(!extra.length, 'usage: chromium-ax.mjs [notes-dir] [ax-fixture-dir]');
-  console.log(JSON.stringify(await compareAccessibility(notesDir, fixtureDir), null, 2));
+  if (['--semantics', '--record-semantics'].includes(notesDir)) {
+    const {chromium} = await from(join(notesDefault, 'node_modules/playwright/index.mjs'));
+    const browser = await chromium.launch({executablePath: process.env.CHROMIUM});
+    try {
+      const {entry, ...suite} = await semanticsOracle(browser, notesDefault);
+      if (notesDir === '--semantics') await compareNativeSemantics(entry, suite);
+      console.log(JSON.stringify(suite, null, 2));
+    } finally {
+      await browser.close();
+    }
+  } else console.log(JSON.stringify(await compareAccessibility(notesDir, fixtureDir), null, 2));
 }

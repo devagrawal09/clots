@@ -82,7 +82,7 @@ export function regions(plan) {
       r.ports.push({type, node, local, env, ...data});
       if (data.child) { r.access.push({child:data.child}); r.observers.push({child:data.child}); }
       if (type === 'Text' && r.nodes[node-1].kind !== 'Pressable') r.access.push({text:local});
-      if (['Disabled','Selected','Checked','Submit'].includes(type)) r.fields.push(`last${local}: bool = false`);
+      if (['Disabled','Selected','Checked','Submit','AxHidden'].includes(type)) r.fields.push(`last${local}: bool = false`);
       if (type === 'Presentation') r.fields.push(`last${local}: NativeStyle = NativeStyle {}`);
       if (type === 'Field') r.fields.push(`seen${node}: u64 = 0`, `edit${node}: Option<str> = .None`);
       if (type === 'Field' && data.childDefault) r.fields.push(`dirty${node}: bool = false`);
@@ -204,6 +204,7 @@ export function regions(plan) {
           textRole:textual ? element.role : 'Label'});
         const attrs = Object.fromEntries(v.attrs.map(a=>[a.name,a.e]));
         const hidden = attrs['aria-hidden'];
+        if (hidden) port('AxHidden',node,{e:hidden});
         const block = element.kind !== 'inline' || !!style || !!r.nodes[parent-1].style;
         const site = button || field || v.tag === 'label';
         if (site) port(v.tag === 'label' ? 'LabelFor' : 'AccessName',node,{});
