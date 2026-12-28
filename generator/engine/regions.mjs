@@ -69,6 +69,7 @@ export function regions(plan) {
         for (const [body, decls, invert] of arms) {
           if (!body.length && !decls.length) continue;
           const child = region(r, list), inner = new Map(env);
+          if (v.c?.k === 'status') child.nodes[0].kind = 'Boundary';
           if (list) inner.set(v.name, {value:`${child.path}.item`});
           walk(child, 1, body, declare(child, inner, decls), stack);
           port(list ? 'Rows' : 'Show', parent, {child, each, test:v.c, invert, after:r.nodes.length});
@@ -76,7 +77,12 @@ export function regions(plan) {
       } else if (v.k === 'text' || v.k === 'read') {
         const children = binding(v.e ?? {}, env)?.children;
         if (children) walk(r, parent, children.views, children.env, children.stack);
-        else port('Text', r.nodes.push({parent,kind:'Text'}), {parts:[v]});
+        else {
+          const node = r.nodes.push({parent,kind:'Text'});
+          port('Text', node, {parts:[v]});
+          const style = r.nodes[parent-1].style;
+          if (style) port('Presentation',node,{e:style,typography:true});
+        }
       } else {
         need(v.k === 'el', `view ${v.k}`);
         if (!v.tag) { walk(r, parent, v.children, env, stack); continue; }
@@ -94,7 +100,10 @@ export function regions(plan) {
         const button = v.tag === 'button', field = ['input','textarea'].includes(v.tag);
         const checkbox = field && v.attrs.some(a=>a.name === 'type' && a.e.v === 'checkbox');
         need(field || button || 'section div article p span b em strong main aside h1 h2 nav ul li label form'.split(' ').includes(v.tag), `element ${v.tag}`);
-        const node = r.nodes.push({parent,kind:button ? 'Button' : field ? 'Field' : 'Col'});
+        const composite = button && v.children.some(x=>x.k === 'el');
+        const kind = composite ? 'Pressable' : button ? 'Button' : field ? 'Field' : 'Col';
+        const style = v.attrs.find(a => a.name === 'style')?.e;
+        const node = r.nodes.push({parent,kind,style});
         if (button) {
           function label(children) {
             return children.flatMap(x => {
@@ -104,6 +113,7 @@ export function regions(plan) {
             });
           }
           port('Text', node, {parts:label(v.children)});
+          if (composite) walk(r,node,v.children,env,stack);
         } else if (!field) walk(r, node, v.children, env, stack);
         if (field && !checkbox) port('Field',node,{parts:[{e:v.attrs.find(a=>a.name === 'value')?.e ?? {k:'lit',v:''}}]});
         for (const {name,e} of v.attrs) {

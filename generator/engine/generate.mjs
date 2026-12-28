@@ -8,6 +8,8 @@ function template(r) {
   const lines = ['let t = clots.Template {}'];
   for (const [i, n] of r.nodes.entries()) {
     const shape = {
+      Boundary: 'kind: .Col { align: .Start }, role: .Some(.Group), box: ui.Box.fill()',
+      Pressable: 'kind: .Col { align: .Start }, role: .Some(.Button), action: .Press, box: ui.Box { w: .Fill, h: .Hug }',
       Col: 'kind: .Col { align: .Start }, role: .Some(.Group), box: ui.Box { w: .Fill, h: .Hug }',
       Text: 'kind: .Text, role: .Some(.Label), box: ui.Box.fixed(180.0, 24.0)',
       Field: 'kind: .Button, action: .Field, box: ui.Box.fixed(180.0, 32.0)',
@@ -73,8 +75,9 @@ function emitRegion(r, emit) {
     const hole = `clots.Hole { instance: id, local: ${p.local} }`, c = p.child;
     if (p.type === 'Presentation') {
       const kind = r.nodes[p.node-1].kind, last = `${path}.last${p.local}`;
-      const box = kind === 'Col' ? 'ui.Box { w: .Fill, h: .Hug }' : 'ui.Box.fixed(180.0, 32.0)';
+      const box = ['Col','Text','Pressable'].includes(kind) ? 'ui.Box { w: .Fill, h: .Hug }' : 'ui.Box.fixed(180.0, 32.0)';
       const style = styleCode(p,emit,update,box);
+      if (p.typography) update.push(`${style} = typography(${style})`);
       update.push(`if fresh || !same_style(${style}, ${last}) ${block([
         `t.present(${hole}, clots.Presentation { box: ${style}.box, light: ${style}.light, dark: ${style}.dark, row: ${style}.row, scroll: ${style}.scroll })`,
         `${last} = ${style}`])}`);

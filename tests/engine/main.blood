@@ -11,6 +11,7 @@ fn visit(r: clots.Records, id: clots.Handle, mut buttons: Vec<clots.Handle>, mut
             line.push_byte(32)
         }
     }
+    if n.action is .Press { return }
     let child = n.first
     while child.slot != 0 {
         visit(r, child, mut buttons, mut line)
