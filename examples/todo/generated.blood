@@ -57,9 +57,8 @@ impl std.Eq for NativeStyle {
 }
 
 priv fn native_style_number(v: Value) -> f64 {
-    if v.tag is .Decimal { return v.d }
     assert v.tag is .Number
-    v.n.to_f64()
+    v.d
 }
 
 priv fn native_style_points(v: Value) -> f32 {
@@ -127,9 +126,12 @@ priv fn native_style_pad(mut h: Heap, v: Value) -> ui.Insets {
 priv fn native_style_font(mut h: Heap, v: Value) -> ui.Font {
     if !(v.tag is .Record) { return ui.Font { size_pt: native_style_points(v) } }
     let size = native_style_points(native_style_member(mut h, v, STYLE_SIZE))
-    let face = native_style_number(native_style_member(mut h, v, STYLE_FACE))
-    assert face >= 0.0 && face <= 255.0 && std.f64.trunc(face) == face
-    ui.Font.sized(size, face.to_u8())
+    // These are built-in system faces on both window and offscreen hosts.
+    let face = native_style_member(mut h, v, STYLE_FACE)
+    if face.tag is .Missing { return ui.Font.sized(size, ui.FACE_REGULAR) }
+    let name = display(h, face)
+    assert name == "regular" || name == "bold"
+    ui.Font.sized(size, if name == "bold" { ui.FACE_BOLD } else { ui.FACE_REGULAR })
 }
 
 // Channel tokens preserve both palettes inside ordinary records. Spreading or
@@ -263,16 +265,16 @@ priv struct Request {
 priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>) {
     app.serial += 1
     app.requests.push(Request { id: app.serial, method: method.clone(), args: move args, target })
-    store(mut app.heap, offset(target, 2), number(app.serial.to_i64()))
+    store(mut app.heap, offset(target, 2), number(app.serial.to_f64()))
 }
 priv fn App.reply(mut app: App, id: u64, ok: bool, value: Value, mut t: clots.Tape) -> bool {
     for i in 0..app.requests.len() {
         if app.requests[i].id != id { continue }
         let request = app.requests.remove(i) catch { std.NotFound => { return false } }
         let target = request.target
-        if fetch(mut app.heap, offset(target, 2), false).n != id.to_i64() { return false }
+        if fetch(mut app.heap, offset(target, 2), false).d != id.to_f64() { return false }
         if ok { store(mut app.heap, offset(target, 0), value) }
-        store(mut app.heap, offset(target, 1), number(if ok { 0i64 } else { -1i64 }))
+        store(mut app.heap, offset(target, 1), number(if ok { 0.0 } else { -1.0 }))
         render(mut app, mut t)
         return true
     }
@@ -296,18 +298,21 @@ pub fn App.answer(mut app: App, id: u64, mut t: clots.Tape) -> bool {
 // Scalars travel by value, arrays and records by identity. A source or memo
 // owns a single slot. Its fields have independent versions for memo reads.
 @derive(Copy, Eq)
-priv enum Tag { Missing, Number, Decimal, Theme, Flag, String, Record, List }
+priv enum Tag { Missing, Null, Number, Theme, Flag, String, Record, List }
 @derive(Copy, Eq)
-priv struct Value { tag: Tag = .Missing, n: i64 = 0, d: f64 = 0.0, ref_id: u64 = 0 }
+priv struct Value { tag: Tag = .Missing, n: i64 = 0, d: f64 = 0.0, ref_id: u64 = 0, draft: bool = false }
 @derive(Copy)
-priv struct Place { owner: u64, index: u64 }
+priv struct Place { owner: u64, index: u64, key: u64 = 0, draft: bool = false }
 @derive(Copy)
-priv struct Read { at: Place, version: u64 }
+priv struct Read { at: Place, version: u64, extent: bool = false, absent: bool = false }
 @derive(Copy)
 priv struct Cell { value: Value, next: Value, version: u64 = 0, key: u64 = 0 }
 priv struct Object {
     string: str = ""
+    units: Vec<u16> = []
     fields: Vec<Cell> = []
+    added: u64 = 0
+    signal: bool = false
     live: bool = false
     vacant: bool = false
 }
@@ -324,66 +329,116 @@ priv fn allocate(mut h: Heap, tag: Tag) -> Value {
     h.objects[i].vacant = false
     Value { tag, ref_id: i }
 }
-priv fn number(n: i64) -> Value {
-    assert n >= -9007199254740991i64 && n <= 9007199254740991i64
-    Value { tag: .Number, n }
+priv fn number(d: f64) -> Value { Value { tag: .Number, d } }
+priv fn numeric(v: Value) -> f64 {
+    match v.tag {
+        .Number => v.d
+        .Null => 0.0
+        .Flag => v.n.to_f64()
+        _ => std.f64.NAN
+    }
 }
-priv fn decimal(d: f64) -> Value {
-    if d >= -9007199254740991.0 && d <= 9007199254740991.0 && std.f64.trunc(d) == d { return number(d.to_i64()) }
-    Value { tag: .Decimal, d }
-}
-priv fn numeric(v: Value) -> f64 { if v.tag is .Decimal { v.d } else { v.n.to_f64() } }
 priv fn flag(b: bool) -> Value { Value { tag: .Flag, n: if b { 1i64 } else { 0i64 } } }
 priv fn string_value(mut h: Heap, s: str) -> Value {
     let v = allocate(mut h, .String)
     h.objects[v.ref_id].string = s.clone()
+    h.objects[v.ref_id].units = std.utf16.utf8_to_utf16(s)
+    v
+}
+// Indexing may split a surrogate pair. Preserve the units for later RX
+// operations; only the UTF-8 projection replaces unmatched surrogates.
+priv fn unit_string(mut h: Heap, move units: Vec<u16>) -> Value {
+    let v = allocate(mut h, .String)
+    h.objects[v.ref_id].string = std.utf16.utf16_to_utf8_lossy(units.view_of())
+    h.objects[v.ref_id].units = move units
     v
 }
 priv fn display(h: Heap, v: Value) -> str {
     match v.tag {
         .String => h.objects[v.ref_id].string.clone()
-        .Number => "${v.n}"
-        .Decimal => "${v.d}"
+        .Number => display_number(v.d)
         .Flag => if v.n == 0 { "false" } else { "true" }
-        .Missing => ""
+        .Missing => "undefined"
+        .Null => "null"
         _ => "[object Object]"
     }
 }
 priv fn truth(h: Heap, v: Value) -> bool {
     match v.tag {
         .String => h.objects[v.ref_id].string.len != 0
-        .Decimal => v.d != 0.0
-        .Number | .Flag => v.n != 0
-        .Missing => false
+        .Number => v.d != 0.0 && !v.d.is_nan()
+        .Flag => v.n != 0
+        .Missing | .Null => false
         _ => true
     }
 }
 priv fn same(h: Heap, a: Value, b: Value) -> bool {
-    a == b || (a.tag is .String && b.tag is .String && h.objects[a.ref_id].string == h.objects[b.ref_id].string)
+    if a.tag is .Number && b.tag is .Number { return a.d == b.d }
+    committed(a) == committed(b) || (a.tag is .String && b.tag is .String && compare_values(h, a, b) == 0)
+}
+// Solid's store fields use Object.is, unlike its default signals and RX ==.
+priv fn same_store_value(h: Heap, a: Value, b: Value) -> bool {
+    if a.tag is .Number && b.tag is .Number {
+        return a.d.to_bits() == b.d.to_bits() || (a.d.is_nan() && b.d.is_nan())
+    }
+    same(h, a, b)
+}
+// The pinned RX runtime uses JSON formatting for a non-string read or
+// str(value). JavaScript + uses ordinary String conversion instead.
+priv fn append_value(h: Heap, v: Value, formatted: bool, mut units: Vec<u16>) {
+    if v.tag is .String {
+        for unit in h.objects[v.ref_id].units { units.push(unit) }
+    } else {
+        let text = if formatted && v.tag is .Number && !v.d.is_finite() { "null" } else { display(h, v) }
+        for unit in std.utf16.utf8_to_utf16(text) { units.push(unit) }
+    }
+}
+priv fn label(h: Heap, parts: Vec<Value>) -> str {
+    let units: Vec<u16> = []
+    for v in parts { append_value(h, v, true, mut units) }
+    std.utf16.utf16_to_utf8_lossy(units.view_of())
 }
 priv fn plus(mut h: Heap, a: Value, b: Value) -> Value {
     if a.tag is .String || b.tag is .String {
-        let s = "${display(h, a)}${display(h, b)}"
-        return string_value(mut h, s)
+        let units: Vec<u16> = []
+        append_value(h, a, false, mut units)
+        append_value(h, b, false, mut units)
+        return unit_string(mut h, move units)
     }
-    decimal(numeric(a) + numeric(b))
+    number(numeric(a) + numeric(b))
 }
-priv fn size(h: Heap, v: Value) -> u64 { h.objects[v.ref_id].fields.len() }
-priv fn offset(v: Value, i: u64) -> Place { Place { owner: v.ref_id, index: i } }
+// The updater argument is a view of its target's draft. A captured source
+// is still a committed read, even if reached in the same callback.
+priv fn committed(v: Value) -> Value { Value { draft: false, ..v } }
+priv fn size(h: Heap, v: Value) -> u64 {
+    let o = h.objects[v.ref_id]
+    if v.draft { o.fields.len() } else { o.fields.len() - o.added }
+}
+priv fn read_size(mut h: Heap, v: Value) -> u64 {
+    let n = size(h, v)
+    if h.tracking && v.ref_id != 0 { h.reads.push(Read { at: offset(v, 0), version: n, extent: true }) }
+    n
+}
+priv fn offset(v: Value, i: u64) -> Place { Place { owner: v.ref_id, index: i, draft: v.draft } }
 priv fn member(h: Heap, v: Value, key: u64) -> Place {
     for i in 0..size(h, v) {
         if h.objects[v.ref_id].fields[i].key == key { return offset(v, i) }
     }
-    offset(v, size(h, v))
+    Place { owner: v.ref_id, index: size(h, v), key, draft: v.draft }
 }
 priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
-    if at.index >= h.objects[at.owner].fields.len() { return Value {} }
-    let c = h.objects[at.owner].fields[at.index]
+    let pending = at.draft || draft
+    let o = h.objects[at.owner]
+    if at.index >= o.fields.len() || (!pending && at.index >= o.fields.len() - o.added) {
+        if h.tracking && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true }) }
+        return Value {}
+    }
+    let c = o.fields[at.index]
     if h.tracking { h.reads.push(Read { at, version: c.version }) }
-    if draft { c.next } else { c.value }
+    if pending { Value { draft: true, ..c.next } } else { c.value }
 }
 priv fn put(mut h: Heap, v: Value, key: u64, value: Value) {
-    let c = Cell { key, value, next: value }
+    let c = Cell { key, value: committed(value), next: committed(value) }
     if key != 0 {
         let at = member(h, v, key)
         if at.index < size(h, v) { h.objects[v.ref_id].fields[at.index] = c; return }
@@ -391,7 +446,8 @@ priv fn put(mut h: Heap, v: Value, key: u64, value: Value) {
     h.objects[v.ref_id].fields.push(c)
 }
 priv fn spread(mut h: Heap, to: Value, from: Value, draft: bool) {
-    for i in 0..size(h, from) {
+    let n = read_size(mut h, from)
+    for i in 0..n {
         let key = h.objects[from.ref_id].fields[i].key
         let value = fetch(mut h, offset(from, i), draft)
         put(mut h, to, key, value)
@@ -399,12 +455,15 @@ priv fn spread(mut h: Heap, to: Value, from: Value, draft: bool) {
 }
 priv fn store(mut h: Heap, at: Place, value: Value) {
     let c = h.objects[at.owner].fields[at.index]
-    if !same(h, c.value, value) {
+    let signal = h.objects[at.owner].signal
+    let equal = if signal { same(h, c.value, value) } else { same_store_value(h, c.value, value) }
+    if !equal {
         h.objects[at.owner].fields[at.index] = Cell { key: c.key, value, next: value, version: c.version + 1 }
     } else { h.objects[at.owner].fields[at.index].next = c.value }
 }
 priv fn publish(mut h: Heap) {
     for i in 1..h.objects.len() {
+        h.objects[i].added = 0
         for j in 0..h.objects[i].fields.len() {
             let value = h.objects[i].fields[j].next
             store(mut h, Place { owner: i, index: j }, value)
@@ -412,7 +471,15 @@ priv fn publish(mut h: Heap) {
     }
 }
 priv fn changed(h: Heap, reads: Vec<Read>) -> bool {
-    for r in reads { if h.objects[r.at.owner].fields[r.at.index].version != r.version { return true } }
+    for r in reads {
+        let o = h.objects[r.at.owner]
+        if r.extent {
+            if o.fields.len() != r.version { return true }
+        } else if r.absent {
+            if r.at.key == 0 { if r.at.index < o.fields.len() { return true } }
+            else { for c in o.fields { if c.key == r.at.key { return true } } }
+        } else if o.fields[r.at.index].version != r.version { return true }
+    }
     false
 }
 priv fn mark(mut h: Heap, i: u64) {
@@ -438,11 +505,19 @@ priv fn collect(mut h: Heap) {
     }
 }
 priv fn stage(mut h: Heap, at: Place, value: Value) {
-    h.objects[at.owner].fields[at.index].next = value
+    // Grow only the unpublished suffix. Point reads and list iteration still
+    // see the previous extent until the whole action has finished.
+    while h.objects[at.owner].fields.len() <= at.index {
+        h.objects[at.owner].fields.push(Cell { key: at.key, value: Value {}, next: Value {} })
+        h.objects[at.owner].added += 1
+    }
+    h.objects[at.owner].fields[at.index].next = committed(value)
 }
-priv fn bound(n: i64, len: u64) -> u64 {
-    if n < 0 { if -n > len.to_i64() { 0 } else { (len.to_i64() + n).to_u64() } }
-    else if n > len.to_i64() { len } else { n.to_u64() }
+priv fn bound(n: f64, len: u64) -> u64 {
+    if n.is_nan() { return 0 }
+    let i = std.f64.trunc(n)
+    if i < 0.0 { return if -i >= len.to_f64() { 0 } else { len - (-i).to_u64() } }
+    if i > len.to_f64() { len } else { i.to_u64() }
 }
 
 // Only an explicit projection key reconciles fresh records by field.
@@ -451,7 +526,8 @@ priv fn project(mut h: Heap, old: Value, next: Value, key: u64) -> Value {
     // filter/sort may still be visible through the caller's original source.
     let result = allocate(mut h, .List)
     let used = Vec.filled<bool>(size(h, old), false)
-    for i in 0..size(h, next) {
+    let n = read_size(mut h, next)
+    for i in 0..n {
         let row = fetch(mut h, offset(next, i), false)
         let id = member(h, row, key)
         let k = fetch(mut h, id, false)
@@ -472,7 +548,8 @@ priv fn project(mut h: Heap, old: Value, next: Value, key: u64) -> Value {
             let val = fetch(mut h, src, false)
             store(mut h, offset(copy, j), val)
         }
-        for j in 0..size(h, row) {
+        let count = read_size(mut h, row)
+        for j in 0..count {
             let name = h.objects[row.ref_id].fields[j].key
             if member(h, copy, name).index == size(h, copy) {
                 let val = fetch(mut h, offset(row, j), false)
@@ -512,12 +589,13 @@ priv fn matches(h: Heap, old: Vec<Value>, next: Value) -> Vec<u64> {
     }
     move result
 }
-priv fn length(h: Heap, v: Value) -> Value {
-    if v.tag is .String { return number(std.utf16.utf8_to_utf16(h.objects[v.ref_id].string).len().to_i64()) }
-    number(size(h, v).to_i64())
+priv fn length(mut h: Heap, v: Value) -> Value {
+    if v.tag is .String { return number(h.objects[v.ref_id].units.len().to_f64()) }
+    number(read_size(mut h, v).to_f64())
 }
 priv fn to_text(mut h: Heap, v: Value) -> Value {
-    let s = display(h, v)
+    if v.tag is .String { return v }
+    let s = label(h, [v])
     string_value(mut h, s)
 }
 priv fn compare_values(h: Heap, a: Value, b: Value) -> i64 {
@@ -525,8 +603,8 @@ priv fn compare_values(h: Heap, a: Value, b: Value) -> i64 {
         if numeric(a) < numeric(b) { return -1 }
         return if numeric(a) > numeric(b) { 1 } else { 0 }
     }
-    let left = std.utf16.utf8_to_utf16(h.objects[a.ref_id].string)
-    let right = std.utf16.utf8_to_utf16(h.objects[b.ref_id].string)
+    let left = h.objects[a.ref_id].units
+    let right = h.objects[b.ref_id].units
     for i in 0..left.len() {
         if i >= right.len() { return 1 }
         if left[i] < right[i] { return -1 }
@@ -546,11 +624,77 @@ priv fn lower_text(mut h: Heap, value: Value) -> Value {
     }
     string_value(mut h, result)
 }
-priv fn slice_text(mut h: Heap, value: Value, start: i64, end: i64) -> Value {
-    let units = std.utf16.utf8_to_utf16(h.objects[value.ref_id].string)
+priv fn slice_text(mut h: Heap, value: Value, start: f64, end: f64) -> Value {
+    let units = h.objects[value.ref_id].units
     let lo = bound(start, units.len())
     let hi = std.num.max(lo, bound(end, units.len()))
-    string_value(mut h, std.utf16.utf16_to_utf8_lossy(units.view_of()[lo..hi]))
+    let part = units.view_of()[lo..hi].to_vec()
+    unit_string(mut h, move part)
+}
+
+priv fn index_value(mut h: Heap, obj: Value, index: Value) -> Value {
+    if !(index.d >= 0.0 && index.d < 4294967295.0) || std.f64.trunc(index.d) != index.d { return Value {} }
+    if obj.tag is .String {
+        let units = h.objects[obj.ref_id].units
+        let i = index.d.to_u64()
+        if i >= units.len() { return Value {} }
+        let unit = units[i]
+        return unit_string(mut h, [unit])
+    }
+    fetch(mut h, offset(obj, index.d.to_u64()), false)
+}
+
+
+// Blood v25 implements the IEEE division and truncating floating remainder
+// directly, including non-finite operands and signed zero.
+priv fn divide(a: f64, b: f64) -> f64 { a / b }
+priv fn remainder(a: f64, b: f64) -> f64 { a % b }
+
+priv fn display_number(x: f64) -> str {
+    if x.is_nan() { return "NaN" }
+    if !x.is_finite() { return if x < 0.0 { "-Infinity" } else { "Infinity" } }
+    if x == 0.0 { return "0" }
+
+    // The standard formatter chooses the digits. Change only their placement
+    // and the exponent spelling, so we never round an already rounded number.
+    let shortest: str = ""
+    shortest.push_f64_shortest_compact(x)
+    let exp_at = for i in 0..shortest.len { if shortest.byte(i) == 'e' { break i } } else { shortest.len }
+    if exp_at == shortest.len { return move shortest }
+
+    let sign = shortest.byte(exp_at + 1)
+    let first = exp_at + if sign == '-' || sign == '+' { 2u64 } else { 1u64 }
+    let exponent = 0i64
+    for i in first..shortest.len {
+        exponent = exponent * 10 + (shortest.byte(i) - '0').to_i64()
+    }
+    if sign == '-' { exponent = -exponent }
+    let out: str = ""
+    if exponent < -6 || exponent >= 21 {
+        for i in 0..exp_at { out.push_byte(shortest.byte(i)) }
+        out.push_byte('e')
+        if exponent >= 0 { out.push_byte('+') }
+        out.push_i64(exponent)
+        return move out
+    }
+
+    let start = if shortest.byte(0) == '-' { 1u64 } else { 0u64 }
+    if start != 0 { out.push_byte('-') }
+    let point = exponent + 1
+    let written = 0i64
+    if point <= 0 {
+        out.push("0.")
+        for _ in 0..(-point).to_u64() { out.push_byte('0') }
+    }
+    for i in start..exp_at {
+        let b = shortest.byte(i)
+        if b == '.' { continue }
+        if point > 0 && written == point { out.push_byte('.') }
+        out.push_byte(b)
+        written += 1
+    }
+    while written < point { out.push_byte('0'); written += 1 }
+    move out
 }
 
 
@@ -763,6 +907,11 @@ pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
 }
 pub fn App.route(mut app: App, records: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
     if !(event.kind is .Activate) || event.revision != records.revision { return false }
+    let target = event.target
+    if target.action != 1 || target.id.slot == 0 || target.id.slot.to_u64() > records.nodes.len() { return false }
+    let n = records.nodes[target.id.slot.to_u64()-1]
+    if n.key.bits != target.key || n.binding.site != target.binding.site || n.binding.owner != target.binding.owner
+        || n.binding.instance != target.binding.instance || n.binding.occurrence != target.binding.occurrence { return false }
     let t = clots.Tape.new()
     if !app.click(records, event.target.id, mut t) { return false }
     app.pending = move t
@@ -823,7 +972,7 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
         let v1 = allocate(mut app.heap, .Record)
         let v2 = allocate(mut app.heap, .List)
         let v3 = allocate(mut app.heap, .Record)
-        let v4 = number(1i64)
+        let v4 = number(std.f64.from_bits(0x3ff0000000000000u64))
         put(mut app.heap, v3, 38, v4)
         let v5 = string_value(mut app.heap, "Buy milk")
         put(mut app.heap, v3, 39, v5)
@@ -831,7 +980,7 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
         put(mut app.heap, v3, 40, v6)
         put(mut app.heap, v2, 0, v3)
         let v7 = allocate(mut app.heap, .Record)
-        let v8 = number(2i64)
+        let v8 = number(std.f64.from_bits(0x4000000000000000u64))
         put(mut app.heap, v7, 38, v8)
         let v9 = string_value(mut app.heap, "Water the plants")
         put(mut app.heap, v7, 39, v9)
@@ -839,7 +988,7 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
         put(mut app.heap, v7, 40, v10)
         put(mut app.heap, v2, 0, v7)
         let v11 = allocate(mut app.heap, .Record)
-        let v12 = number(3i64)
+        let v12 = number(std.f64.from_bits(0x4008000000000000u64))
         put(mut app.heap, v11, 38, v12)
         let v13 = string_value(mut app.heap, "Call the bank")
         put(mut app.heap, v11, 39, v13)
@@ -849,6 +998,7 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
         put(mut app.heap, v1, 37, v2)
         if fresh {
             app.root.s1 = allocate(mut app.heap, .Record)
+            app.heap.objects[app.root.s1.ref_id].signal = true
             put(mut app.heap, app.root.s1, 0, v1)
         } else { store(mut app.heap, offset(app.root.s1, 0), v1) }
     }
@@ -862,13 +1012,14 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
         app.root.reads2 = std.mem.replace(mut app.heap.reads, [])
         if fresh {
             app.root.s2 = allocate(mut app.heap, .Record)
+            app.heap.objects[app.root.s2.ref_id].signal = true
             put(mut app.heap, app.root.s2, 0, v17)
         } else { store(mut app.heap, offset(app.root.s2, 0), v17) }
     }
     app.heap.roots.push(app.root.s2.ref_id)
     for dep in app.root.reads2 { app.heap.roots.push(dep.at.owner) }
     let v18 = string_value(mut app.heap, "Todo")
-    let value = "${display(app.heap, v18)}"
+    let value = label(app.heap, [v18])
     text(mut t, clots.Hole { instance: id, local: 1 }, mut app.root.last1, move value, fresh)
     let xs = fetch(mut app.heap, offset(app.root.s2, 0), false)
     let old: Vec<clots.Inst> = []
@@ -909,7 +1060,7 @@ priv fn draw_2(mut app: App, mut t: clots.Tape, i2: u64) {
     let id = app.root.child2[i2].id
     let v19 = member(app.heap, app.root.child2[i2].item, 39)
     let v20 = fetch(mut app.heap, v19, false)
-    let value = "${display(app.heap, v20)}"
+    let value = label(app.heap, [v20])
     text(mut t, clots.Hole { instance: id, local: 1 }, mut app.root.child2[i2].last1, move value, fresh)
     let v21 = member(app.heap, app.root.child2[i2].item, 40)
     let v22 = fetch(mut app.heap, v21, false)
@@ -920,11 +1071,11 @@ priv fn draw_2(mut app: App, mut t: clots.Tape, i2: u64) {
         let v24 = string_value(mut app.heap, "Done")
         v24
     }
-    let value = "${display(app.heap, v25)}"
+    let value = label(app.heap, [v25])
     text(mut t, clots.Hole { instance: id, local: 2 }, mut app.root.child2[i2].last2, move value, fresh)
     if fresh { t.bind(clots.Hole { instance: id, local: 3 }, 1, 0) }
     let v26 = string_value(mut app.heap, "Remove")
-    let value = "${display(app.heap, v26)}"
+    let value = label(app.heap, [v26])
     text(mut t, clots.Hole { instance: id, local: 4 }, mut app.root.child2[i2].last4, move value, fresh)
     if fresh { t.bind(clots.Hole { instance: id, local: 5 }, 2, 0) }
 }
@@ -952,6 +1103,12 @@ pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut
     if records.revision != app.revision || target.slot == 0 || target.slot.to_u64() > records.nodes.len() { return false }
     let n = records.nodes[target.slot.to_u64() - 1]
     if n.id != target || !(n.action is .Press) || (n.flags & ui.DISABLED) != 0 { return false }
+    let parent = n.parent
+    while parent.slot != 0 {
+        let ancestor = records.nodes[parent.slot.to_u64()-1]
+        if (ancestor.flags & ui.DISABLED) != 0 { return false }
+        parent = ancestor.parent
+    }
     let owner = n.instance
     match n.binding.site {
     1 => {
@@ -961,31 +1118,32 @@ pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut
         let i2 = at.rank
         owner = h.instance
         if app.root.child2[i2].id != n.instance { return false }
+        let v27 = Value {}
         while true {
-            let v27 = fetch(mut app.heap, offset(app.root.s1, 0), true)
-            let v28 = member(app.heap, v27, 37)
-            let v29 = fetch(mut app.heap, v28, true)
-            let v30 = fetch(mut app.heap, offset(app.root.s1, 0), false)
-            let v31 = member(app.heap, v30, 37)
-            let v32 = fetch(mut app.heap, v31, false)
-            let v33 = size(app.heap, v32)
-            let v34 = number(-1i64)
-            for v35 in 0..v33 {
-                let v36 = fetch(mut app.heap, offset(v32, v35), false)
-                let v37 = member(app.heap, v36, 38)
-                let v38 = fetch(mut app.heap, v37, false)
-                let v39 = member(app.heap, app.root.child2[i2].item, 38)
-                let v40 = fetch(mut app.heap, v39, false)
-                let v41 = flag(same(app.heap, v38, v40))
-                if truth(app.heap, v41) { v34 = number(v35.to_i64()); break }
+            let v28 = fetch(mut app.heap, offset(app.root.s1, 0), true)
+            let v29 = member(app.heap, v28, 37)
+            let v30 = fetch(mut app.heap, v29, true)
+            let v31 = fetch(mut app.heap, offset(app.root.s1, 0), false)
+            let v32 = member(app.heap, v31, 37)
+            let v33 = fetch(mut app.heap, v32, false)
+            let v34 = read_size(mut app.heap, v33)
+            let v35 = number(-1.0)
+            for v36 in 0..v34 {
+                let v37 = fetch(mut app.heap, offset(v33, v36), false)
+                let v38 = member(app.heap, v37, 38)
+                let v39 = fetch(mut app.heap, v38, false)
+                let v40 = member(app.heap, app.root.child2[i2].item, 38)
+                let v41 = fetch(mut app.heap, v40, false)
+                let v42 = flag(same(app.heap, v39, v41))
+                if truth(app.heap, v42) { v35 = number(v36.to_f64()); break }
             }
-            let v42 = offset(v29, v34.n.to_u64())
-            let v43 = fetch(mut app.heap, v42, true)
-            let v44 = member(app.heap, v43, 40)
-            let v45 = member(app.heap, app.root.child2[i2].item, 40)
-            let v46 = fetch(mut app.heap, v45, false)
-            let v47 = flag(!truth(app.heap, v46))
-            stage(mut app.heap, v44, v47)
+            let v43 = offset(v30, v35.d.to_u64())
+            let v44 = fetch(mut app.heap, v43, true)
+            let v45 = member(app.heap, v44, 40)
+            let v46 = member(app.heap, app.root.child2[i2].item, 40)
+            let v47 = fetch(mut app.heap, v46, false)
+            let v48 = flag(!truth(app.heap, v47))
+            stage(mut app.heap, v45, v48)
             break
         }
     }
@@ -996,24 +1154,25 @@ pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut
         let i2 = at.rank
         owner = h.instance
         if app.root.child2[i2].id != n.instance { return false }
+        let v49 = Value {}
         while true {
-            let v48 = fetch(mut app.heap, offset(app.root.s1, 0), true)
-            let v49 = member(app.heap, v48, 37)
-            let v50 = fetch(mut app.heap, offset(app.root.s1, 0), false)
+            let v50 = fetch(mut app.heap, offset(app.root.s1, 0), true)
             let v51 = member(app.heap, v50, 37)
-            let v52 = fetch(mut app.heap, v51, false)
-            let v53 = size(app.heap, v52)
-            let v54 = allocate(mut app.heap, .List)
-            for v55 in 0..v53 {
-                let v56 = fetch(mut app.heap, offset(v52, v55), false)
-                let v57 = member(app.heap, v56, 38)
-                let v58 = fetch(mut app.heap, v57, false)
-                let v59 = member(app.heap, app.root.child2[i2].item, 38)
+            let v52 = fetch(mut app.heap, offset(app.root.s1, 0), false)
+            let v53 = member(app.heap, v52, 37)
+            let v54 = fetch(mut app.heap, v53, false)
+            let v55 = read_size(mut app.heap, v54)
+            let v56 = allocate(mut app.heap, .List)
+            for v57 in 0..v55 {
+                let v58 = fetch(mut app.heap, offset(v54, v57), false)
+                let v59 = member(app.heap, v58, 38)
                 let v60 = fetch(mut app.heap, v59, false)
-                let v61 = flag(!same(app.heap, v58, v60))
-                if truth(app.heap, v61) { put(mut app.heap, v54, 0, v56) }
+                let v61 = member(app.heap, app.root.child2[i2].item, 38)
+                let v62 = fetch(mut app.heap, v61, false)
+                let v63 = flag(!same(app.heap, v60, v62))
+                if truth(app.heap, v63) { put(mut app.heap, v56, 0, v58) }
             }
-            stage(mut app.heap, v49, v54)
+            stage(mut app.heap, v51, v56)
             break
         }
     }
