@@ -917,6 +917,7 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
     // Epochs avoid a dense reset on the next unrelated, sparse turn.
     if p.turn_stamp == std.u64.MAX { return .Rebuild }
     p.turn_stamp += 1
+    p.content_only = false
     p.changed.clear()
     p.ax_ranges.clear()
     p.nodes_projected = 0
@@ -958,6 +959,7 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
     }
     p.window_active = window
     if !full && !window_update && project_content_only(p, r, layout, changes, input) {
+        p.content_only = true
         for d in changes.dirty { if d.mask != PAINT { project_changed(mut p, d.node) } }
         p.revision = changes.revision
         return .Ok

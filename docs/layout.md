@@ -14,8 +14,8 @@
 
 ## Checks
 
-All of these need `sh scripts/setup.sh`, `BLOOD_SRC` and `BLOOD_BIN`, as in the README. Only the tracker
-needs a new build directory; the other checks remove their temporary builds. No window opens and nothing is timed.
+All of these need `sh scripts/setup.sh`, `BLOOD_SRC` and `BLOOD_BIN`, as in the README. The tracker, window and
+library checks take a new build directory. The others clean up temporary builds. No window opens and nothing is timed.
 
 ```sh
 node --conditions=browser scripts/check-tracker.mjs build/tracker
@@ -23,6 +23,8 @@ npm ci --prefix tests/engine
 node --conditions=browser tests/engine/reader.mjs
 node --conditions=browser tests/engine/check.mjs
 node --conditions=browser tests/lists/check.mjs
+node --conditions=browser tests/window/check.mjs build/window
+node tests/ui/check.mjs build/ui
 ```
 
 The tracker check runs the same steps through the generated tracker and the hand-written one, and
@@ -37,3 +39,8 @@ check. There is no hand-written version to compare with.
 The engine check compares visible text with the same RX on Solid. The list check compares drawing,
 accessibility and hit tests with hand-written views. The four inputs are checked RX. Previously the
 board identity variant was constructed in the check and the Groups plan was edited by hand.
+
+The library check compares kept and fresh screens after random edits, including what the host
+receives in accessibility updates. It also checks composition, hover, scrolling and resize.
+The ready-made window test compares nested scrolling with stock UI and exercises resize,
+focus, text edits, themes and PNG output offscreen.

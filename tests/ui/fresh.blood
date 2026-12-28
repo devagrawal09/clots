@@ -1,0 +1,473 @@
+namespace ui_checks
+
+// Make random edits and input on one kept screen. After every turn, compare it with a screen built
+// from nothing in the same state: drawing, hit tests, the accessibility tree, and the tree a host
+// would hold after receiving only the updates.
+const CAPTION_TEXT: u32 = 1
+const PANEL_STYLE: u32 = 2
+const PANEL_OFF: u32 = 3
+const PANEL_TEXT: u32 = 4
+const LIST_ROWS: u32 = 5
+const LIST_SCROLL: u32 = 6
+const FOOT_TEXT: u32 = 7
+const FIELD_VALUE: u32 = 8
+const FIELD_BIND: u32 = 9
+const NOTICE: u32 = 10
+const LIST_STYLE: u32 = 11
+const CAPTION_STYLE: u32 = 12
+const LEAD_STYLE: u32 = 13
+// Rows of this template have no parts that can change size, so the library can keep them as one run.
+const PLAIN_ROW: u32 = 5
+
+const STYLES: u64 = 11
+const NONE: clots.Inst = clots.Inst {}
+
+struct FreshRow {
+    key: u64
+    id: clots.Inst
+    template: u32
+    text: str
+    label: str
+    style: u32 = 1
+    off: bool = false
+    checked: bool = false
+}
+
+struct FreshScreen {
+    shape: u64
+    caption: str = "Caption"
+    caption_style: u32 = 1
+    panel_style: u32 = 1
+    list_style: u32 = 1
+    lead_style: u32 = 1
+    plain: bool = false
+    panel_off: bool = false
+    panel: str = "Panel"
+    foot: str = "Foot"
+    value: str = ""
+    value_revision: u64 = 1
+    notice: bool = false
+    dark: bool = false
+    count: u64 = 0
+    rows: Vec<FreshRow> = []
+}
+
+struct FreshRun {
+    random: u64
+    s: FreshScreen
+    w: clots.Loop = clots.Loop.new()
+    limits: clots.Constraints = VIEW
+    revision: u64 = 0
+    keys: u64 = 0
+    slots: u32 = 1
+    free: Vec<clots.Inst> = []
+    notice: clots.Inst = clots.Inst {}
+    host: Map<u64, str> = Map.new<u64, str>()
+    did: str = ""
+    // How often accessibility and drawing took their short way, and how often rows were one run.
+    short: [u64; 3] = [0, 0, 0]
+}
+
+fn screen_hole(local: u32) -> clots.Hole { clots.Hole { instance: ROOT, local } }
+fn row_hole(id: clots.Inst, local: u32) -> clots.Hole { clots.Hole { instance: id, local } }
+
+fn part(mut t: clots.Template, parent: u32, name: str, kind: ui.engine.Kind, box: ui.Box, token: u32 = 0,
+    action: ui.engine.Action = .Scope) -> u32 {
+    let at = t.bytes.len()
+    t.bytes.push_str(name)
+    t.nodes.push(clots.Spec { parent_local: parent, name: clots.Span { at, len: name.len }, kind, box,
+        style_token: token, action })
+    t.nodes.len().to_u32()
+}
+fn port(mut t: clots.Template, node: u32, port: clots.Port) { t.holes.push(clots.HoleSpec { node, port }) }
+
+fn padded_top(n: f32) -> ui.Style { ui.Style { pad: ui.Insets { top: n, ..ui.Insets.all(0.0) } } }
+
+fn fresh_styles(dark: bool) -> Vec<ui.Style> {
+    let theme = if dark { ui.Theme.dark() } else { ui.Theme.light() }
+    [ui.Style {}, padded_top(12.0), ui.Style { opacity: 0.0 }, ui.Style { opacity: 0.4 },
+        ui.Style { clip_children: true, border_w: 2.0, bg: .Some(theme.surface) },
+        ui.Style { font: ui.Font.sized(22.0, ui.FACE_REGULAR) },
+        ui.Style { bg: .Some(theme.surface), hover_bg: .Some(theme.border) },
+        ui.Style { radius: 6.0, shadow_blur: 8.0, shadow_alpha: 0.3, bg: .Some(theme.bg) },
+        padded_top(if dark { 10.0 } else { 0.0 }), ui.Style { hover_opacity: .Some(0.2), bg: .Some(theme.surface) },
+        ui.Style { clip_children: true, radius: 5.0, pad: ui.Insets.all(3.0) }]
+}
+
+// Shape 0: rows directly in a scroll area. 1: in a column inside one. 2: a plain column that can overflow.
+fn fresh_catalog(shape: u64) -> clots.Catalog {
+    let c = clots.Catalog { light: fresh_styles(false), dark: fresh_styles(true) }
+    let col: ui.engine.Kind = .Col(.Start)
+    let hug = ui.Box { w: .Hug, h: .Fixed(20.0) }
+    let wide = ui.Box { w: .Fill, h: .Hug }
+    let t = clots.Template {}
+    let root = part(mut t, 0, "", col, ui.Box.fill(), 1)
+    let caption = part(mut t, root, "caption", .Text, ui.Box { w: .Fill, h: .Hug }, 1)
+    let panel = part(mut t, root, "panel", col, ui.Box { w: .Fixed(150.0), h: .Fixed(44.0) }, 1)
+    let panel_text = part(mut t, panel, "text", .Text, hug)
+    let press = part(mut t, panel, "press", .Button, ui.Box.fixed(60.0, 30.0), 7, .Press)
+    let area = part(mut t, root, "area", if shape == 2 { col } else { ui.engine.Kind.Scroll },
+        ui.Box { w: .Fill, h: .Fixed(150.0) }, 1)
+    let list = if shape == 1 { part(mut t, area, "list", col, wide, 0) } else { area }
+    let lead = part(mut t, list, "lead", .Button, ui.Box { w: .Fixed(80.0), h: .Hug }, 1, .Press)
+    let foot = part(mut t, root, "foot", .Text, hug, 1)
+    let field = part(mut t, root, "field", .Button, ui.Box.fixed(120.0, 24.0), 7, .Field)
+    port(mut t, caption, .Text)
+    port(mut t, panel, .Style)
+    port(mut t, panel, .Disabled)
+    port(mut t, panel_text, .Text)
+    port(mut t, list, .Rows)
+    port(mut t, area, if shape == 2 { clots.Port.Style } else { clots.Port.Scroll })
+    port(mut t, foot, .Text)
+    port(mut t, field, .Field)
+    port(mut t, field, .Bind)
+    t.holes.push(clots.HoleSpec { node: root, port: .Show, before_local: foot })
+    port(mut t, area, .Style)
+    port(mut t, caption, .Style)
+    port(mut t, lead, .Style)
+    let _ = press
+    c.templates.push(move t)
+    for nested in [false, true] {
+        let t = clots.Template {}
+        let row = part(mut t, 0, "", if nested { col } else { ui.engine.Kind.Row { align: .Start } },
+            if nested { wide } else { ui.Box { w: .Fill, h: .Fixed(28.0) } }, 1)
+        let within = if nested { part(mut t, row, "within", col, ui.Box { w: .Fixed(130.0), h: .Hug }, 1) } else { row }
+        let text = part(mut t, within, "text", .Text, if nested { ui.Box { w: .Fill, h: .Hug } } else { hug }, 0)
+        let button = part(mut t, within, "press", .Button, ui.Box.fixed(70.0, 24.0), 7, .Press)
+        port(mut t, text, .Text)
+        port(mut t, button, .Text)
+        port(mut t, row, .Style)
+        port(mut t, button, .Disabled)
+        port(mut t, button, .Checked)
+        port(mut t, button, .Bind)
+        c.templates.push(move t)
+    }
+    let t = clots.Template {}
+    let note = part(mut t, 0, "", .Text, ui.Box { w: .Hug, h: .Fixed(18.0) }, 0)
+    port(mut t, note, .Text)
+    c.templates.push(move t)
+    let t = clots.Template {}
+    let row = part(mut t, 0, "", col, ui.Box { w: .Fill, h: .Fixed(48.0) }, 0)
+    let text = part(mut t, row, "text", .Text, hug, 0)
+    let button = part(mut t, row, "press", .Button, ui.Box.fixed(70.0, 24.0), 7, .Press)
+    port(mut t, text, .Text)
+    port(mut t, button, .Text)
+    port(mut t, button, .Checked)
+    port(mut t, button, .Bind)
+    c.templates.push(move t)
+    move c
+}
+
+fn FreshRun.next(mut f: FreshRun, n: u64) -> u64 {
+    f.random = f.random ^ (f.random << 13)
+    f.random = f.random ^ (f.random >> 7)
+    f.random = f.random ^ (f.random << 17)
+    (f.random >> 11) % n
+}
+
+fn FreshRun.words(mut f: FreshRun) -> str {
+    let choices: [str; 8] = ["", "a", "Open", "Close", "A somewhat longer label", "Sixteen letters!", "wrap wrap wrap wrap wrap wrap wrap", "é"]
+    let i = f.next(8)
+    choices[i].clone()
+}
+
+fn FreshRun.token(mut f: FreshRun) -> u32 { f.next(STYLES).to_u32() + 1 }
+
+fn FreshRun.instance(mut f: FreshRun) -> clots.Inst {
+    if f.free.len() != 0 && f.next(3) != 0 {
+        let at = f.next(f.free.len())
+        let old = f.free[at]
+        let _ = f.free.swap_remove(at) catch { std.NotFound => { assert false; old } }
+        return clots.Inst { slot: old.slot, generation: old.generation + 1 }
+    }
+    f.slots += 1
+    clots.Inst { slot: f.slots, generation: 1 }
+}
+
+fn mount_row(mut t: clots.Tape, row: FreshRow, id: clots.Inst, before: clots.Inst) {
+    t.mount(id, row.template, id.slot.to_u64(), ui.key("root").child("rows").index(row.key))
+    t.text(row_hole(id, 1), row.text)
+    t.text(row_hole(id, 2), row.label)
+    if row.template == PLAIN_ROW {
+        t.state(row_hole(id, 3), row.checked)
+        t.bind(row_hole(id, 4), 1, row.key)
+    } else {
+        t.style(row_hole(id, 3), row.style)
+        t.state(row_hole(id, 4), row.off)
+        t.state(row_hole(id, 5), row.checked)
+        t.bind(row_hole(id, 6), 1, row.key)
+    }
+    t.insert(screen_hole(LIST_ROWS), id, before)
+}
+
+fn mount_screen(mut t: clots.Tape, s: FreshScreen, ids: Vec<clots.Inst>, notice: clots.Inst) {
+    t.mount(ROOT, 1, 1, ui.key("root"))
+    t.text(screen_hole(CAPTION_TEXT), s.caption)
+    t.style(screen_hole(CAPTION_STYLE), s.caption_style)
+    t.style(screen_hole(PANEL_STYLE), s.panel_style)
+    t.style(screen_hole(LIST_STYLE), s.list_style)
+    t.style(screen_hole(LEAD_STYLE), s.lead_style)
+    t.state(screen_hole(PANEL_OFF), s.panel_off)
+    t.text(screen_hole(PANEL_TEXT), s.panel)
+    t.text(screen_hole(FOOT_TEXT), s.foot)
+    t.field(screen_hole(FIELD_VALUE), s.value_revision, s.value)
+    t.bind(screen_hole(FIELD_BIND), 2, 0)
+    if s.dark { t.theme(true) }
+    if s.notice { show_notice(mut t, notice) }
+    for i in 0..s.rows.len() { mount_row(mut t, s.rows[i], ids[i], NONE) }
+}
+
+fn show_notice(mut t: clots.Tape, id: clots.Inst) {
+    t.mount(id, 4, id.slot.to_u64(), ui.key("root").child("notice"))
+    t.text(row_hole(id, 1), "Notice")
+    t.show(screen_hole(NOTICE), 1, id)
+}
+
+fn FreshRun.add_row(mut f: FreshRun, mut t: clots.Tape, key: u64, at: u64) {
+    let row = FreshRow { key, id: f.instance(), template: f.next(2).to_u32() + 2, text: f.words(), label: f.words() }
+    if f.s.plain { row.template = PLAIN_ROW }
+    if f.next(3) == 0 { row.style = f.token() }
+    row.off = f.next(5) == 0
+    let before = if at < f.s.rows.len() { f.s.rows[at].id } else { NONE }
+    mount_row(mut t, row, row.id, before)
+    f.s.rows.insert(at, move row) catch { std.NotFound => { assert false } }
+}
+
+fn FreshRun.drop_row(mut f: FreshRun, mut t: clots.Tape, at: u64) -> u64 {
+    let row = f.s.rows.remove(at) catch { std.NotFound => { assert false; return 0 } }
+    t.remove(screen_hole(LIST_ROWS), row.id)
+    f.free.push(row.id)
+    row.key
+}
+
+fn FreshRun.edit(mut f: FreshRun, mut t: clots.Tape) {
+    let n = f.s.rows.len()
+    let at = if n == 0 { 0 } else { f.next(n) }
+    let kind = f.next(21)
+    f.did.push(" edit$kind")
+    match kind {
+        0 => { f.s.caption = f.words(); t.text(screen_hole(CAPTION_TEXT), f.s.caption) }
+        1 => { f.s.caption_style = f.token(); t.style(screen_hole(CAPTION_STYLE), f.s.caption_style) }
+        2 => { f.s.panel_style = f.token(); t.style(screen_hole(PANEL_STYLE), f.s.panel_style) }
+        3 => { f.s.panel_off = !f.s.panel_off; t.state(screen_hole(PANEL_OFF), f.s.panel_off) }
+        4 => { f.s.panel = f.words(); t.text(screen_hole(PANEL_TEXT), f.s.panel) }
+        5 => { f.s.foot = f.words(); t.text(screen_hole(FOOT_TEXT), f.s.foot) }
+        6 => { f.s.value = f.words(); f.s.value_revision += 1
+            t.field(screen_hole(FIELD_VALUE), f.s.value_revision, f.s.value) }
+        7 => { f.s.list_style = f.token(); t.style(screen_hole(LIST_STYLE), f.s.list_style) }
+        8 => { f.s.dark = !f.s.dark; t.theme(f.s.dark) }
+        9 => { f.s.notice = !f.s.notice
+            if f.s.notice { f.notice = f.instance(); let id = f.notice; show_notice(mut t, id) }
+            else { t.show(screen_hole(NOTICE), 0, NONE); f.free.push(f.notice) } }
+        10 | 11 => { f.keys += 1; let key = f.keys; let to = f.next(n+1); f.add_row(mut t, key, to) }
+        12 => { if n != 0 { let _ = f.drop_row(mut t, at) } }
+        13 => { if n != 0 { let key = f.drop_row(mut t, at); f.add_row(mut t, key, at) } }
+        14 => { if n > 1 {
+            let row = f.s.rows.remove(at) catch { std.NotFound => { assert false; return } }
+            let to = f.next(n)
+            t.moveBefore(screen_hole(LIST_ROWS), row.id, if to < f.s.rows.len() { f.s.rows[to].id } else { NONE })
+            f.s.rows.insert(to, move row) catch { std.NotFound => { assert false } } } }
+        15 | 16 => { if n != 0 { f.s.rows[at].text = f.words(); t.text(row_hole(f.s.rows[at].id, 1), f.s.rows[at].text) } }
+        17 => { if n != 0 && !f.s.plain { f.s.rows[at].style = f.token(); t.style(row_hole(f.s.rows[at].id, 3), f.s.rows[at].style) } }
+        18 => { if n != 0 && !f.s.plain { f.s.rows[at].off = !f.s.rows[at].off; t.state(row_hole(f.s.rows[at].id, 4), f.s.rows[at].off) } }
+        19 => { f.s.lead_style = f.token(); t.style(screen_hole(LEAD_STYLE), f.s.lead_style) }
+        _ => { if n != 0 { f.s.rows[at].checked = !f.s.rows[at].checked
+            t.state(row_hole(f.s.rows[at].id, if f.s.plain { 3 } else { 5 }), f.s.rows[at].checked) } }
+    }
+}
+
+fn FreshRun.tape(mut f: FreshRun) -> clots.Tape {
+    f.revision += 1
+    let t = clots.Tape.new()
+    t.begin(f.revision)
+    if f.s.count != 0 { t.window.lists.push(clots.ListSemantics { hole: screen_hole(LIST_ROWS), count: f.s.count }) }
+    move t
+}
+
+fn FreshRun.input(mut f: FreshRun, c: clots.Catalog, fields: bool) needs { ui.WindowHost } {
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_MOVE, a: f.next(300).to_i32()*16, b: f.next(400).to_i32()*16, mods: 0, t_ns: 0 }
+    let kind = f.next(5)
+    f.did.push(" input$kind")
+    let out = clots.Events {}
+    assert f.w.event(c, 0, ev, mut out) is .Ok
+    if kind == 1 || kind == 2 {
+        let wheel = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, a: 0, b: (f.next(160).to_i32()-80)*16, mods: 0, t_ns: 0 }
+        assert f.w.event(c, 0, wheel, mut out) is .Ok
+    }
+    if kind == 3 && fields {
+        let tab = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 9, b: 0, mods: 0, t_ns: 0 }
+        assert f.w.event(c, 0, tab, mut out) is .Ok
+    }
+    if kind == 4 && fields && f.w.editor.active {
+        let commit = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: 0, t_ns: 0 }
+        let _ = f.w.editor.ime(0, .None, commit, "typed", f.w.revision, mut out)
+    }
+    let typed = false
+    for item in out.items {
+        if !(item.kind is .Field) { continue }
+        f.s.value = std.text.from_utf8_lossy(out.bytes.view_of()[item.value.at..(item.value.at+item.value.len)])
+        f.s.value_revision = item.field_revision
+        typed = true
+    }
+    // An event can come with no edits, or in the same update as the edits it caused.
+    let edits = f.next(3)
+    if typed || edits != 0 {
+        let t = f.tape()
+        if typed { t.field(screen_hole(FIELD_VALUE), f.s.value_revision, f.s.value) }
+        for _ in 1..edits { f.edit(mut t) }
+        t.commit()
+        assert f.w.turn(c, t, f.limits, false) is .Ok
+    } else { assert f.w.refresh(c, f.limits) is .Ok }
+}
+
+fn ax_line(p: clots.AxPacket, n: ui.engine.A11yNode) -> str {
+    let out = std.bytes.Bytes.new()
+    snap_ax_fields(mut out, n)
+    snap_text(mut out, p.bytes.view_of(), n.label_at, n.label_len)
+    snap_text(mut out, p.bytes.view_of(), n.value_at, n.value_len)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn FreshRun.receive(mut f: FreshRun) -> bool {
+    let ok = true
+    for id in f.w.ax.delta.removed { if !(f.host.remove(id) is .Some(_)) { ok = false } }
+    for n in f.w.ax.delta.nodes { f.host.insert(n.id, ax_line(f.w.ax.delta, n)) }
+    ok
+}
+
+fn same_key(from: clots.Loop, id: clots.Handle, to: clots.Loop) -> clots.Handle {
+    if id.slot == 0 { return clots.Handle {} }
+    let old = from.r.nodes[id.slot.to_u64()-1]
+    if old.id != id { return clots.Handle {} }
+    for n in to.r.nodes { if n.id.slot != 0 && n.key == old.key { return n.id } }
+    clots.Handle {}
+}
+
+fn FreshRun.built(f: FreshRun, c: clots.Catalog) -> clots.Loop needs { ui.WindowHost } {
+    let t = clots.Tape.new()
+    t.begin(f.w.revision)
+    if f.s.count != 0 { t.window.lists.push(clots.ListSemantics { hole: screen_hole(LIST_ROWS), count: f.s.count }) }
+    let ids: Vec<clots.Inst> = []
+    for i in 0..f.s.rows.len() { ids.push(clots.Inst { slot: i.to_u32()+3, generation: 1 }) }
+    // Slots are dense, so the notice's is always taken.
+    let notice = clots.Inst { slot: 2, generation: 1 }
+    if !f.s.notice { for i in 0..ids.len() { ids[i].slot -= 1 } }
+    mount_screen(mut t, f.s, ids, notice)
+    for s in f.w.p.scrolls { t.scroll(screen_hole(LIST_SCROLL), s.offset) }
+    t.commit()
+    let w = clots.Loop.new()
+    assert w.turn(c, t, f.limits, false) is .Ok
+    w.input.x = f.w.input.x
+    w.input.y = f.w.input.y
+    w.input.focus = same_key(f.w, f.w.input.focus, w)
+    w.input.hover = same_key(f.w, f.w.input.hover, w)
+    w.input.focus_visible = f.w.input.focus_visible
+    assert w.refresh(c, f.limits) is .Ok
+    move w
+}
+
+fn drawn(w: clots.Loop) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    snap_draw(mut out, "", w.fb, [])
+    move out
+}
+
+fn hit_keys(w: clots.Loop) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for y in 0..60u64 {
+        for x in [5.0f32, 45.0, 100.0] {
+            for lane in [ui.authority.Lane.Control, ui.authority.Lane.Scroll] {
+                let hit = w.p.pick_layout(w.r, w.layout, lane, x, y.to_f32()*7.0+0.5)
+                out.push(if hit is .Some(h) { h.key } else { 0 })
+            }
+        }
+    }
+    move out
+}
+
+/// The first thing that differs from a screen built from nothing, or an empty string.
+fn FreshRun.compare(mut f: FreshRun, c: clots.Catalog) -> str needs { ui.WindowHost } {
+    let known = f.receive()
+    if f.w.ax.rebuilt < f.s.rows.len() { f.short[0] += 1 }
+    if f.w.paint.poses_visited == 0 { f.short[1] += 1 }
+    if f.w.p.has_spans { f.short[2] += 1 }
+    let b = f.built(c)
+    let want = clots.AxPacket {}
+    b.ax.pack_full(mut want)
+    let got = clots.AxPacket {}
+    f.w.ax.pack_full(mut got)
+    if got.nodes.len() != want.nodes.len() { return "accessibility tree size ${got.nodes.len()} wanted ${want.nodes.len()}" }
+    for i in 0..got.nodes.len() {
+        let a = ax_line(got, got.nodes[i])
+        let d = ax_line(want, want.nodes[i])
+        if a != d { return "accessibility record $i\n kept $a\n built $d" }
+    }
+    if !known { return "removed an unknown accessibility record" }
+    if f.host.len() != want.nodes.len() { return "host has ${f.host.len()} records, wanted ${want.nodes.len()}" }
+    for n in want.nodes { if (f.host.get_cloned(n.id) ?? "") != ax_line(want, n) { return "host record ${n.id}" } }
+    if hit_keys(f.w) != hit_keys(b) { return "hit test" }
+    // A field's caret is history, not state. A control can also keep its hover color for one frame
+    // as it disappears, which a new screen cannot know.
+    if f.w.editor.id.slot != 0 || f.w.p.hover_lag.slot != 0 { return "" }
+    if !std.bytes.eq(drawn(f.w).view_of(), drawn(b).view_of()) { return "drawing" }
+    ""
+}
+
+fn fresh_run(seed: u64, turns: u64, mut short: [u64; 3]) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let shape = seed % 3
+    let c = fresh_catalog(shape)
+    let f = FreshRun { random: seed.wrapping_mul(0x9e3779b97f4a7c15u64) | 1, s: FreshScreen { shape, plain: seed % 4 < 2 } }
+    let fields = seed % 2 == 0
+    for turn in 0..turns {
+        f.did = ""
+        if turn == 0 {
+            let t = f.tape()
+            mount_screen(mut t, f.s, [], NONE)
+            for i in 0..(seed % 9) { f.keys += 1; let key = f.keys; f.add_row(mut t, key, i) }
+            t.commit()
+            assert f.w.turn(c, t, f.limits, false) is .Ok
+        } else {
+            match f.next(10) {
+                0 | 1 | 2 => f.input(c, fields)
+                3 => {
+                    f.did.push(" resize")
+                    f.limits.width = 200.0 + f.next(3).to_f32()*90.0
+                    f.limits.height = 200.0 + f.next(3).to_f32()*100.0
+                    if f.next(4) == 0 { f.limits.font_revision += 1 }
+                    f.s.dark = f.next(2) == 0
+                    assert f.w.refresh(c, f.limits, true, .Some(f.s.dark)) is .Ok
+                }
+                4 => {
+                    f.did.push(" recover")
+                    assert f.w.recover(c, f.limits) is .Ok
+                }
+                _ => {
+                    if f.next(12) == 0 { f.s.count = f.next(3)*20; f.did.push(" count") }
+                    let t = f.tape()
+                    for _ in 0..f.next(4) { f.edit(mut t) }
+                    t.commit()
+                    let status = f.w.turn(c, t, f.limits, false)
+                    if !(status is .Ok) {
+                        std.sys.Stdio.write_out("seed $seed turn $turn:${f.did}: refused\n")?
+                        return false
+                    }
+                }
+            }
+        }
+        let wrong = f.compare(c)
+        if wrong.len != 0 {
+            std.sys.Stdio.write_out("seed $seed turn $turn:${f.did}: $wrong\n")?
+            return false
+        }
+    }
+    for i in 0..3u64 { short[i] += f.short[i] }
+    true
+}
+
+fn fresh_screens(seeds: u64, turns: u64) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let bad = 0u64
+    let short: [u64; 3] = [0, 0, 0]
+    for seed in 1..(seeds+1) { if !fresh_run(seed, turns, mut short)? { bad += 1 } }
+    std.sys.Stdio.write_out("kept screens against new ones: $seeds runs of $turns turns, $bad wrong; short accessibility ${short[0]}, short drawing ${short[1]}, rows as a run ${short[2]}\n")?
+    bad == 0 && short[0] != 0 && short[1] != 0 && short[2] != 0
+}

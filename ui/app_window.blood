@@ -1,0 +1,175 @@
+namespace clots
+
+/// App ownership stays on the caller's thread. The window owns only the
+/// tape, projection and native surface.
+pub trait WindowApp {
+    fn emit_window(mut app: Self, mut tape: Tape) -> bool
+    fn route_window(mut app: Self, records: Records, event: Routed, bytes: Vec<u8>) -> bool
+}
+
+pub struct WindowOptions {
+    title: str = "clots"
+    width: u32 = 600
+    height: u32 = 400
+    min_width: u32 = 160
+    min_height: u32 = 120
+}
+
+pub extern service AppearanceHost {
+    fn dark() -> u32 = "clots_system_dark"
+    @c_symbol("clots_live_resize")
+    fn live_resize_sym() -> std.ffi.CFn<ui.LiveEventCAbi>
+}
+
+priv fn system_dark() -> bool needs { AppearanceHost } { AppearanceHost.dark() == 1u32 }
+
+struct AppWindow {
+    catalog: Catalog
+    tape: Tape = Tape.new()
+    engine: Loop = Loop.new()
+    limits: Constraints
+    dark: bool
+}
+
+fn window_theme(dark: bool) -> ui.tokens.Theme { if dark { .Dark } else { .Light } }
+
+priv fn window_error(message: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let text = std.bytes.Bytes.new()
+    text.push_str("clots: ")
+    text.push_str(message)
+    text.push_byte(10)
+    std.sys.Stdio.write_err_bytes(text.view_of())?
+    1
+}
+
+priv fn settle_window(mut w: AppWindow, status: Status) -> bool needs { ui.WindowHost } {
+    if status is .Ok { return true }
+    if status is .Invalid && w.engine.ready() { return false }
+    if !w.engine.needs_delivery() {
+        if w.engine.recover(w.catalog, w.limits) is .Ok { return true }
+    }
+    // Retries never call the app again. Bound persistent failure; the run
+    // loop reports it and closes instead of accepting input on stale data.
+    for _ in 0..3 {
+        if !w.engine.needs_delivery() { break }
+        if w.engine.retry() is .Ok { return true }
+    }
+    false
+}
+
+fn update_window<A: WindowApp>(mut w: AppWindow, mut app: A, force: bool) -> bool needs { ui.WindowHost } {
+    let theme = Option<bool>.Some(w.dark)
+    let status = if app.emit_window(mut w.tape) {
+        w.engine.turn(w.catalog, w.tape, w.limits, force, theme)
+    } else { w.engine.refresh(w.catalog, w.limits, force, theme) }
+    settle_window(mut w, status)
+}
+
+fn window_route<A: WindowApp>(mut w: AppWindow, mut app: A, out: Events) {
+    for item in out.items {
+        let _ = app.route_window(w.engine.r, item, out.bytes)
+    }
+}
+
+fn window_event<A: WindowApp>(mut w: AppWindow, mut app: A, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    if !w.engine.ready() && !settle_window(mut w, .Rebuild) { return false }
+    if ev.kind == ui.engine.EV_RESIZE {
+        if ev.a <= 0 || ev.b <= 0 { return true }
+        w.limits.width = ev.a.to_f32() / 16.0
+        w.limits.height = ev.b.to_f32() / 16.0
+        return update_window(mut w, mut app, true)
+    }
+    if ev.kind == ui.engine.EV_TICK { return true }
+    let out = Events {}
+    let status = w.engine.event(w.catalog, w.limits.host, ev, mut out)
+    if !(status is .Ok) { return settle_window(mut w, status) }
+    window_route(mut w, mut app, out)
+    update_window(mut w, mut app, false)
+}
+
+/// During the OS resize loop update just the displayed model: a resize
+/// never invokes app handlers or consumes a generated tape.
+@c_fn("clots_live_resize")
+pub fn live_resize(host: u64, ev: ui.engine.HostEvent, context: u64) -> u64 needs { ui.WindowHost } {
+    if context == 0 || ev.kind != ui.engine.EV_RESIZE || ev.a <= 0 || ev.b <= 0 { return 0 }
+    let w = std.hot.box_take<AppWindow>(context)
+    let ok = false
+    if w.limits.host == host && w.engine.ready() {
+        w.limits.width = ev.a.to_f32() / 16.0
+        w.limits.height = ev.b.to_f32() / 16.0
+        let status = w.engine.refresh(w.catalog, w.limits, true)
+        ok = settle_window(mut w, status)
+    }
+    std.hot.box_put<AppWindow>(context, move w)
+    if ok { 1 } else { 0 }
+}
+
+pub fn run_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: WindowOptions = WindowOptions {})
+    -> u8 needs { std.sys.Env, std.sys.Stdio, ui.WindowHost, AppearanceHost } fails { std.sys.IoError } {
+    if (std.sys.Env.arg(0) ?? "") == "check" {
+        check_window(move app, move catalog, move options)?
+    } else {
+        let at = 0u64
+        while std.sys.Env.arg(at) is .Some(arg) {
+            at += 1
+            match arg {
+                "--title" => {
+                    let .Some(title) = std.sys.Env.arg(at) else { return window_error("--title needs text")? }
+                    options.title = title.clone()
+                    at += 1
+                }
+                "--size" => {
+                    let .Some(width) = check_dimension(at) else { return window_error("--size needs width and height")? }
+                    let .Some(height) = check_dimension(at+1) else { return window_error("--size needs width and height")? }
+                    options.width = width
+                    options.height = height
+                    at += 2
+                }
+                _ => return window_error("unknown window option ${arg}")?
+            }
+        }
+        run_native_window(move app, move catalog, move options)?
+    }
+}
+
+priv fn run_native_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: WindowOptions)
+    -> u8 needs { std.sys.Stdio, ui.WindowHost, AppearanceHost } fails { std.sys.IoError } {
+    let min_width = std.num.min(options.min_width, 4096u32)
+    let min_height = std.num.min(options.min_height, 4096u32)
+    let width = std.num.min(4096u32, std.num.max(10u32, std.num.max(min_width, options.width))).to_f32()
+    let height = std.num.min(4096u32, std.num.max(10u32, std.num.max(min_height, options.height))).to_f32()
+    let dark = system_dark()
+    let sh = ui.Window.open(width, height, options.title, window_theme(dark), .Standard {})
+    if !sh.is_open() { return window_error("could not open window")? }
+    defer { sh.close() }
+    if !sh.set_min_size(min_width.to_f32(), min_height.to_f32()) {
+        return window_error("could not set minimum window size")?
+    }
+    let w = AppWindow { catalog: move catalog, dark,
+        limits: Constraints { width, height, host: sh.host_handle() } }
+    w.engine.paint.window_chrome = true
+    if !update_window(mut w, mut app, true) { return window_error("could not display initial frame")? }
+    let events: [ui.engine.HostEvent; 32] = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
+    while true {
+        if false { let _ = live_resize(0, events[0], 0) }
+        let context = std.hot.box_new<AppWindow>(move w)
+        if context == 0 { return window_error("could not prepare live resize")? }
+        let n = sh.poll_live(150, mut events, AppearanceHost.live_resize_sym(), context)
+        w = std.hot.box_into_inner<AppWindow>(context)
+        let next_dark = system_dark()
+        if next_dark != w.dark {
+            w.dark = next_dark
+            if !sh.set_theme(window_theme(next_dark)) || !update_window(mut w, mut app, true) {
+                return window_error("could not display new appearance")?
+            }
+        }
+        for j in 0..n {
+            let ev = events[j]
+            if ev.kind == ui.engine.EV_QUIT { return 0 }
+            if !window_event(mut w, mut app, ev) {
+                return window_error("could not update window")?
+            }
+        }
+    }
+    0
+}

@@ -1,0 +1,84 @@
+namespace clots_app
+
+const ROOT: clots.Inst = clots.Inst { slot: 1, generation: 1 }
+const FIELD: clots.Hole = clots.Hole { instance: ROOT, local: 1 }
+const FIELD_BIND: clots.Hole = clots.Hole { instance: ROOT, local: 2 }
+
+pub struct App {
+    revision: u64 = 0
+    field_revision: u64 = 1
+    dirty: bool = true
+    text: str = ""
+}
+
+pub fn App.new(_seed: u64) -> App { App {} }
+
+pub fn App.emit(mut a: App, mut t: clots.Tape) -> bool {
+    if !a.dirty { return false }
+    a.revision += 1
+    t.begin(a.revision)
+    if a.revision == 1 {
+        t.mount(ROOT, 1, 1, ui.key("root"))
+        t.bind(FIELD_BIND, 1, 0)
+    }
+    t.field(FIELD, a.field_revision, a.text)
+    t.commit()
+    a.dirty = false
+    true
+}
+
+pub fn App.route(mut a: App, r: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
+    if !(event.kind is .Field) || event.revision != r.revision || event.target.binding.site != 1 { return false }
+    let span = event.value
+    a.text = std.text.from_utf8_lossy(bytes.view_of()[span.at..(span.at+span.len)])
+    a.field_revision = event.field_revision
+    a.dirty = true
+    true
+}
+
+fn fixture_styles(theme: ui.Theme) -> Vec<ui.Style> {
+    let text = ui.Style { color: .Some(theme.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR) }
+    [ui.Style { bg: .Some(theme.bg) }, text, ui.Style { bg: .Some(theme.surface), clip_children: true },
+        ui.Style { bg: .Some(theme.border), ..text }]
+}
+
+fn word(mut t: clots.Template, s: str) -> clots.Span {
+    let at = t.bytes.len()
+    t.bytes.push_str(s)
+    clots.Span { at, len: s.len }
+}
+
+fn node(mut t: clots.Template, parent: u32, name: str, kind: ui.engine.Kind, box: ui.Box,
+    token: u32 = 0, label: str = "", role: Option<ui.engine.Role> = .None,
+    action: ui.engine.Action = .Scope) -> u32 {
+    let name_bytes = word(mut t, name)
+    let label_bytes = word(mut t, label)
+    t.nodes.push(clots.Spec { parent_local: parent, name: name_bytes, kind, box,
+        style_token: token, label: label_bytes, role, action })
+    t.nodes.len().to_u32()
+}
+
+fn fixture_box(height: f32) -> ui.Box { ui.Box { w: .Fill, h: .Fixed(height) } }
+
+pub fn app_catalog() -> clots.Catalog {
+    let t = clots.Template {}
+    let root = node(mut t, 0, "", .Col(.Start), ui.Box.fill(), 1, "", .Some(.Group))
+    let field = node(mut t, root, "field", .Button, fixture_box(32.0), 4, "Type here", .Some(.TextField), .Field)
+    let deck = node(mut t, root, "deck", .Row(.Start), ui.Box { gap: 8.0, ..ui.Box.fill() }, 0, "", .Some(.Group))
+    for name in ["left", "right"] {
+        let sc = node(mut t, deck, name, .Scroll, ui.Box.fill(), 3, "", .Some(.ScrollView))
+        for i in 0..24 {
+            if name == "left" && i == 1 {
+                let nested = node(mut t, sc, "nested", .Scroll, fixture_box(72.0), 4, "", .Some(.ScrollView))
+                for j in 0..12 {
+                    let _ = node(mut t, nested, "nested-${j}", .Text, fixture_box(24.0),
+                        2, "Nested ${j+1}", .Some(.Label))
+                }
+            }
+            let _ = node(mut t, sc, "${name}-${i}", .Text, fixture_box(28.0), 2, "${name} ${i+1}", .Some(.Label))
+        }
+    }
+    t.holes.push(clots.HoleSpec { node: field, port: .Field })
+    t.holes.push(clots.HoleSpec { node: field, port: .Bind })
+    clots.Catalog { templates: [move t], light: fixture_styles(ui.Theme.light()), dark: fixture_styles(ui.Theme.dark()) }
+}

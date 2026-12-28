@@ -1,0 +1,180 @@
+namespace clots
+
+priv fn check_arg(at: u64) -> str needs { std.sys.Env } { std.sys.Env.arg(at) ?? "" }
+
+fn check_dimension(at: u64) -> Option<u32> needs { std.sys.Env } {
+    let n = std.num.parse_u32(check_arg(at)) catch { _ => return .None }
+    if n < 10 || n > 4096 { .None } else { .Some(n) }
+}
+
+priv fn check_coord(at: u64) -> Option<i32> needs { std.sys.Env } {
+    let n = std.num.parse_f32(check_arg(at)) catch { _ => return .None }
+    if !std.f32.is_finite(n) || n < -32768.0 || n > 32768.0 { .None }
+    else { .Some((n * 16.0).to_i32()) }
+}
+
+priv fn check_event(kind: u32, a: i32 = 0, b: i32 = 0, mods: u32 = 0) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, mods, a, b, t_ns: 0 }
+}
+
+priv fn check_label(packet: AxPacket, at: u32, len: u32) -> str {
+    let i = at.to_u64()
+    std.text.from_utf8_lossy(packet.bytes.view_of()[i..(i + len.to_u64())])
+}
+
+priv fn check_area(w: AppWindow, id: Handle) -> ui.Rect {
+    let .Some((pose, clip)) = w.engine.p.resolve_geometry(w.engine.r, w.engine.layout, id) else { return ui.Rect.zero() }
+    if pose.alpha <= 0.0 { return ui.Rect.zero() }
+    let viewport = ui.Rect.new(0.0, 0.0, w.limits.width, w.limits.height)
+    ui.engine.clip_to(viewport, if pose.clip == 0 { pose.presented } else {
+        ui.engine.clip_to(clip.rect, pose.presented)
+    })
+}
+
+priv fn check_visible(w: AppWindow, label: str, command: str) -> Option<(i32, i32)> {
+    let packet = AxPacket {}
+    w.engine.ax.pack_full(mut packet)
+    for item in packet.nodes {
+        if check_label(packet, item.label_at, item.label_len) != label { continue }
+        for n in w.engine.r.nodes {
+            if n.id.slot == 0 || n.key.bits != item.id { continue }
+            if command == "press" && !(n.action is .Press) { continue }
+            if command == "focus" && !(n.action is .Field) { continue }
+            let area = check_area(w, n.id)
+            if area.w <= 0.0 || area.h <= 0.0 { continue }
+            let x = area.x + area.w * 0.5
+            let y = area.y + area.h * 0.5
+            if w.engine.p.pick_layout(w.engine.r, w.engine.layout, .Control, x, y) is .Some(hit) && hit.id == n.id {
+                return .Some(((x*16.0).to_i32(), (y*16.0).to_i32()))
+            }
+        }
+    }
+    .None
+}
+
+priv fn check_key(word: str) -> Option<ui.engine.HostEvent> {
+    let code = match word {
+        "tab" | "shift-tab" => ui.engine.HOST_KEY_TAB
+        "enter" => ui.engine.HOST_KEY_ENTER
+        "space" => ui.engine.HOST_KEY_SPACE
+        "up" => ui.engine.HOST_KEY_UP
+        "down" => ui.engine.HOST_KEY_DOWN
+        "page-up" => ui.engine.HOST_KEY_PAGE_UP
+        "page-down" => ui.engine.HOST_KEY_PAGE_DOWN
+        "home" => ui.engine.HOST_KEY_HOME
+        "end" => ui.engine.HOST_KEY_END
+        "select-all" => 97
+        "copy" => 99
+        "paste" => 118
+        "cut" => 120
+        _ => return .None
+    }
+    let mods: u32 = match word { "shift-tab" => 2, "select-all" | "copy" | "paste" | "cut" => 1, _ => 0 }
+    .Some(check_event(ui.engine.EV_KEY, code, 0, mods))
+}
+
+priv fn check_tree(w: AppWindow) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let packet = AxPacket {}
+    w.engine.ax.pack_full(mut packet)
+    let text = std.bytes.Bytes.new()
+    text.push_str("tree ${w.limits.width.to_u32()}x${w.limits.height.to_u32()} ${if w.dark { "dark" } else { "light" }} focus=${packet.focus.bits}\n")
+    let ids = Map.new<u64, Handle>()
+    for n in w.engine.r.nodes { if n.id.slot != 0 { ids.insert(n.key.bits, n.id) } }
+    for n in packet.nodes {
+        let .Some(id) = ids.get_cloned(n.id) else { continue }
+        let shown = check_area(w, id)
+        if shown.w <= 0.0 || shown.h <= 0.0 { continue }
+        let label = check_label(packet, n.label_at, n.label_len)
+        let value = check_label(packet, n.value_at, n.value_len)
+        text.push_str("${n.id} parent=${n.parent} role=${n.role} flags=${n.flags} ${n.x},${n.y},${n.w},${n.h}\t${label}\t${value}\n")
+    }
+    std.sys.Stdio.write_out(text.view_of())?
+}
+
+fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: WindowOptions)
+    -> u8 needs { std.sys.Env, std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let sh = ui.Window.open(options.width.to_f32(), options.height.to_f32(), options.title, .Light, .Headless { scale: .Scale1x })
+    if !sh.is_open() { return window_error("could not open offscreen surface")? }
+    defer { sh.close() }
+    let limits = Constraints { width: options.width.to_f32(), height: options.height.to_f32(), host: sh.host_handle() }
+    let w = AppWindow { catalog: move catalog, dark: false, limits }
+    w.engine.paint.window_chrome = true
+    if !update_window(mut w, mut app, true) { return window_error("could not display initial frame")? }
+    let at = 1u64
+    while std.sys.Env.arg(at) is .Some(command) {
+        at += 1
+        match command {
+            "size" | "resize" => {
+                let .Some(width) = check_dimension(at) else { return window_error("resize needs a width from 10 to 4096")? }
+                let .Some(height) = check_dimension(at+1) else { return window_error("resize needs a height from 10 to 4096")? }
+                at += 2
+                sh.set_logical_size(width, height)
+                if !window_event(mut w, mut app, check_event(ui.engine.EV_RESIZE, width.to_i32()*16, height.to_i32()*16)) {
+                    return window_error("resize failed")?
+                }
+            }
+            "theme" => {
+                let theme = check_arg(at)
+                at += 1
+                if theme != "light" && theme != "dark" { return window_error("theme must be light or dark")? }
+                w.dark = theme == "dark"
+                if !sh.set_theme(window_theme(w.dark)) || !update_window(mut w, mut app, true) {
+                    return window_error("theme failed")?
+                }
+            }
+            "press" | "focus" | "hover" => {
+                let label = check_arg(at)
+                at += 1
+                let .Some((x, y)) = check_visible(w, label, command) else {
+                    return window_error("no visible control named ${label}")?
+                }
+                if !window_event(mut w, mut app, check_event(ui.engine.EV_MOVE, x, y)) {
+                    return window_error("pointer move failed")?
+                }
+                if command != "hover" &&
+                    (!window_event(mut w, mut app, check_event(ui.engine.EV_DOWN, x, y)) ||
+                     !window_event(mut w, mut app, check_event(ui.engine.EV_UP, x, y))) {
+                    return window_error("pointer press failed")?
+                }
+            }
+            "leave" => {
+                if !window_event(mut w, mut app, check_event(ui.engine.EV_MOVE, -16, -16)) {
+                    return window_error("pointer leave failed")?
+                }
+            }
+            "key" => {
+                let .Some(ev) = check_key(check_arg(at)) else { return window_error("unknown key")? }
+                at += 1
+                if !window_event(mut w, mut app, ev) { return window_error("key failed")? }
+            }
+            "type" => {
+                let .Some(value) = std.sys.Env.arg(at) else { return window_error("type needs text")? }
+                at += 1
+                if !w.engine.editor.active { return window_error("type needs a focused editable field")? }
+                let out = Events {}
+                let _ = w.engine.editor.ime(w.limits.host, .None, check_event(ui.engine.EV_COMMIT),
+                    value, w.engine.revision, mut out)
+                window_route(mut w, mut app, out)
+                if !update_window(mut w, mut app, false) { return window_error("type failed")? }
+            }
+            "scroll" => {
+                let .Some(x) = check_coord(at) else { return window_error("scroll needs x y delta")? }
+                let .Some(y) = check_coord(at+1) else { return window_error("scroll needs x y delta")? }
+                let .Some(dy) = check_coord(at+2) else { return window_error("scroll needs x y delta")? }
+                at += 3
+                if !window_event(mut w, mut app, check_event(ui.engine.EV_MOVE, x, y)) ||
+                    !window_event(mut w, mut app, check_event(ui.engine.EV_SCROLL, 0, -dy)) {
+                    return window_error("scroll failed")?
+                }
+            }
+            "png" => {
+                if !sh.screenshot(check_arg(at)) { return window_error("could not save PNG")? }
+                at += 1
+            }
+            "tree" => check_tree(w)?
+            _ => return window_error("unknown check command ${command}")?
+        }
+    }
+    check_tree(w)?
+    0
+}

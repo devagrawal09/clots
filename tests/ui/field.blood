@@ -1,4 +1,4 @@
-namespace lists
+namespace ui_checks
 enum FieldMessage { Change { change: ui.FieldChange } }
 struct FieldModel { field: ui.TextField = ui.TextField {}, removed: bool = false }
 

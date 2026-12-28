@@ -127,7 +127,7 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 sh scripts/setup.sh     # fetch the RX compiler and npm packages
 node --conditions=browser scripts/build-app.mjs examples/todo/todo.rx build/todo
 build/todo/app          # opens a window
-build/todo/app check    # no window: presses each button and prints the text on screen
+build/todo/app check press Done   # no window: presses a visible button and prints the tree
 ```
 
 `BLOOD_SRC` can point to a separate Blood checkout that has the tag, or to a plain export.
@@ -140,8 +140,8 @@ The generated Blood is in `build/todo/apps/clots_app/generated.blood`. To print 
 node --conditions=browser scripts/build-app.mjs examples/todo/todo.rx --print
 ```
 
-The [window code](examples/window/main.blood) for the example is a bare demo. It has no hover effect,
-no scrolling, and no new layout when you resize.
+The example uses the same [ready-made window](docs/library.md#the-ready-made-mac-window) as other
+generated apps. It also has an offscreen mode for scripted input and PNGs.
 
 [docs/layout.md](docs/layout.md) explains the directories.
 

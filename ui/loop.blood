@@ -52,7 +52,8 @@ priv fn sync_editor(mut w: Loop, catalog: Catalog, host: u64) -> Status needs { 
 }
 
 /// Diagnostic entry shared with the real turn. Does not publish or route.
-pub fn Loop.measure(mut w: Loop, catalog: Catalog, tape: Tape, limits: Constraints)
+pub fn Loop.measure(mut w: Loop, catalog: Catalog, tape: Tape, limits: Constraints,
+    dark: Option<bool> = .None)
     -> Status needs { ui.WindowHost } {
     w.layout_refusal = .None
     if w.rebuilding || w.pending != 0 { return .Rebuild }
@@ -64,6 +65,11 @@ pub fn Loop.measure(mut w: Loop, catalog: Catalog, tape: Tape, limits: Constrain
     // the columns already changed, and we must rebuild before routing again.
     if applied is .Invalid { w.rebuilding = false; return .Invalid }
     if !(applied is .Ok) { return applied }
+    if dark is .Some(value) { record_theme(mut w.r, catalog, mut w.changes, value) }
+    solve_current(mut w, catalog, limits)
+}
+
+priv fn solve_current(mut w: Loop, catalog: Catalog, limits: Constraints) -> Status needs { ui.WindowHost } {
     let solved = w.layout.solve(w.r, catalog, limits, w.changes)
     if !(solved is .Ok) { return solved }
     let updated = w.r.set_heights(w.layout.heights)
@@ -72,10 +78,50 @@ pub fn Loop.measure(mut w: Loop, catalog: Catalog, tape: Tape, limits: Constrain
     .Ok
 }
 
-pub fn Loop.turn(mut w: Loop, catalog: Catalog, tape: Tape, limits: Constraints, force: bool)
+pub fn Loop.turn(mut w: Loop, catalog: Catalog, tape: Tape, limits: Constraints, force: bool,
+    dark: Option<bool> = .None)
     -> Status needs { ui.WindowHost } {
-    let measured = w.measure(catalog, tape, limits)
+    let measured = w.measure(catalog, tape, limits, dark)
     if !(measured is .Ok) { return measured }
+    present_current(mut w, catalog, limits, force)
+}
+
+/// Publish new geometry or interaction without inventing an app revision.
+pub fn Loop.refresh(mut w: Loop, catalog: Catalog, limits: Constraints, force: bool = false,
+    dark: Option<bool> = .None) -> Status needs { ui.WindowHost } {
+    if !w.ready() { return .Invalid }
+    w.changes = Changes { revision: w.r.revision }
+    if dark is .Some(value) && value != w.r.dark {
+        // Dirty marks are scoped to a records pass, not the app revision.
+        w.r.turn += 1
+        record_theme(mut w.r, catalog, mut w.changes, value)
+    }
+    w.rebuilding = true
+    let solved = solve_current(mut w, catalog, limits)
+    if !(solved is .Ok) { return solved }
+    present_current(mut w, catalog, limits, force)
+}
+
+/// Records preflights atomically. After a later phase fails, rebuild the
+/// derived columns from those records, never re-run an app handler or tape.
+pub fn Loop.recover(mut w: Loop, catalog: Catalog, limits: Constraints) -> Status needs { ui.WindowHost } {
+    if w.r.revision == 0 || w.needs_delivery() { return .Invalid }
+    w.layout = Layout.new()
+    w.p = Projection {}
+    w.editor = Editor.new()
+    w.paint = Paint { window_chrome: w.paint.window_chrome }
+    w.fb.clear()
+    // Keep the semantics receiver's previous native IDs so a full diff
+    // removes nodes that are no longer visible.
+    w.changes = Changes { revision: w.r.revision, full: true }
+    w.rebuilding = true
+    let solved = solve_current(mut w, catalog, limits)
+    if !(solved is .Ok) { return solved }
+    present_current(mut w, catalog, limits, true)
+}
+
+priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, force: bool)
+    -> Status needs { ui.WindowHost } {
     w.rebuilding = true
     let projected = w.p.project_indexed(w.r, catalog, w.layout, w.changes, mut w.input)
     if !(projected is .Ok) { return projected }
@@ -86,7 +132,7 @@ pub fn Loop.turn(mut w: Loop, catalog: Catalog, tape: Tape, limits: Constraints,
     let encoded = w.paint.assemble(w.r, catalog, w.layout, w.p, w.editor, w.changes, mut w.fb)
     if !(encoded is .Ok) { return encoded }
     w.rebuilding = false
-    w.pending = tape.sealed_revision()
+    w.pending = w.r.revision
     w.pending_host = limits.host
     if limits.host != 0 {
         if !deliver(limits.host, w.ax.delta, w.editor.cursor) { return .Rebuild }
