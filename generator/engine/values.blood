@@ -53,7 +53,7 @@ priv fn display(h: Heap, v: Value) -> str {
         .Number => "${v.n}"
         .Decimal => "${v.d}"
         .Flag => if v.n == 0 { "false" } else { "true" }
-        .Missing => ""
+        .Missing => "undefined"
         _ => "[object Object]"
     }
 }
@@ -293,4 +293,15 @@ priv fn slice_text(mut h: Heap, value: Value, start: i64, end: i64) -> Value {
     let lo = bound(start, units.len())
     let hi = std.num.max(lo, bound(end, units.len()))
     string_value(mut h, std.utf16.utf16_to_utf8_lossy(units.view_of()[lo..hi]))
+}
+
+priv fn index_value(mut h: Heap, obj: Value, index: Value) -> Value {
+    if index.n < 0 { return Value {} }
+    if obj.tag is .String {
+        let units = std.utf16.utf8_to_utf16(h.objects[obj.ref_id].string)
+        let i = index.n.to_u64()
+        if i >= units.len() { return Value {} }
+        return string_value(mut h, std.utf16.utf16_to_utf8_lossy(units.view_of()[i..i+1]))
+    }
+    fetch(mut h, offset(obj, index.n.to_u64()), false)
 }

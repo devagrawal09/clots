@@ -51,6 +51,12 @@ Rows and Show ports nest and share anchors (`before_local`, then hole order). La
 root and one root per physical row: use a document root and move sibling roots as one logical group.
 Gate ranges without static roots on the nearest container. Keep text, style and form values in holes.
 
+Adjacent text and expressions form one label. Plain inline markup inside prose, such as
+`<p>Hello <b>you</b></p>`, contributes text to that same line. This does not simulate a browser’s
+font cascade. Explicitly styled inline boxes, controls and component boundaries keep their own
+layout. String indices and slices count UTF-16 units. At the UTF-8 display boundary an unpaired
+surrogate becomes the replacement character.
+
 ## Controls, style and host
 
 Import `{ theme }` from `"clots"`. Use RX `style={{ pad: 8, gap: 4, radius: 6, bg: theme.surface, hoverBg: theme.accent }}`.

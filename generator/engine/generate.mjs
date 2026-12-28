@@ -11,8 +11,8 @@ function template(r) {
     const shape = {
       Boundary: 'kind: .Col { align: .Start }, role: .Some(.Group), box: ui.Box.fill()',
       Pressable: 'kind: .Col { align: .Start }, role: .Some(.Button), action: .Press, box: ui.Box { w: .Fill, h: .Hug }',
-      Col: 'kind: .Col { align: .Start }, role: .Some(.Group), box: ui.Box { w: .Fill, h: .Hug }',
-      Text: 'kind: .Text, role: .Some(.Label), box: ui.Box.fixed(180.0, 24.0)',
+      Col: `kind: .Col { align: .Start }, role: .Some(.${n.role ?? 'Group'}), box: ui.Box { w: .Fill, h: .Hug }`,
+      Text: `kind: .Text, role: .Some(.${n.role ?? 'Label'}), box: ui.Box.fixed(180.0, 24.0)`,
       Field: 'kind: .Button, action: .Field, box: ui.Box.fixed(180.0, 32.0)',
       Button: 'kind: .Button, role: .Some(.Button), action: .Press, box: ui.Box.fixed(180.0, 32.0)',
     }[n.kind];
@@ -157,6 +157,11 @@ pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
 }
 pub fn App.route(mut app: App, records: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
     if !(event.kind is .Activate) || event.revision != records.revision { return false }
+    let target = event.target
+    if target.action != 1 || target.id.slot == 0 || target.id.slot.to_u64() > records.nodes.len() { return false }
+    let n = records.nodes[target.id.slot.to_u64()-1]
+    if n.key.bits != target.key || n.binding.site != target.binding.site || n.binding.owner != target.binding.owner
+        || n.binding.instance != target.binding.instance || n.binding.occurrence != target.binding.occurrence { return false }
     let t = clots.Tape.new()
     if !app.click(records, event.target.id, mut t) { return false }
     app.pending = move t
@@ -184,6 +189,12 @@ pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut
     if records.revision != app.revision || target.slot == 0 || target.slot.to_u64() > records.nodes.len() { return false }
     let n = records.nodes[target.slot.to_u64() - 1]
     if n.id != target || !(n.action is .Press) || (n.flags & ui.DISABLED) != 0 { return false }
+    let parent = n.parent
+    while parent.slot != 0 {
+        let ancestor = records.nodes[parent.slot.to_u64()-1]
+        if (ancestor.flags & ui.DISABLED) != 0 { return false }
+        parent = ancestor.parent
+    }
     let owner = n.instance
     match n.binding.site ${block([...sites.map((s,i) => handler(s,i,emit)), '_ => return false'])}
     publish(mut app.heap)

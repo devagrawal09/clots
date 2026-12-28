@@ -8,7 +8,10 @@ export const quote = s => '"' + s.replace(/["\\$\x00-\x1f]/gu, c => c === '$' ? 
 // Caller expressions and closures retain the scope in which they were passed.
 export function binding(e, env) {
   if (e.k === 'id') return env.get(e.name);
-  if (e.k === 'member') return binding(e.o, env)?.props?.get(e.p);
+  if (e.k === 'member') {
+    const props = binding(e.o, env)?.props;
+    if (props) return props.get(e.p) ?? {expr:{k:'lit',v:undefined},env};
+  }
   if (e.k === 'fn') return {def: e, env};
 }
 
@@ -55,6 +58,13 @@ export function emitter(plan) {
     if (b?.expr) return expr(b.expr, b.env, out, draft, active);
     if (b?.palette) return emit('theme_values(mut app.heap)');
     switch (e.k) {
+      case 'peek': {
+        const tracking = emit('app.heap.tracking');
+        out.push('app.heap.tracking = false');
+        const value = sub(e.e);
+        out.push(`app.heap.tracking = ${tracking}`);
+        return value;
+      }
       case 'status': {
         const tests = e.sources.map(source => `fetch(mut app.heap, offset(${source}, 1), false).n ${e.kind === 'loading' ? '>' : '<'} 0`);
         return emit(`flag(${tests.join(' || ') || 'false'})`);
@@ -83,9 +93,10 @@ export function emitter(plan) {
       }
       case 'index': case 'member': {
         const obj = sub(e.o);
+        if (e.k === 'index') return emit(`index_value(mut app.heap, ${obj}, ${sub(e.i)})`);
         if (e.k === 'member' && e.p === 'length' && plan.types.get(e.o)?.kind !== 'record')
           return emit(`length(mut app.heap, ${obj})`);
-        const at = emit(e.k === 'index' ? `offset(${obj}, ${sub(e.i)}.n.to_u64())` : `member(app.heap, ${obj}, ${key(e.p)})`);
+        const at = emit(`member(app.heap, ${obj}, ${key(e.p)})`);
         return emit(`fetch(mut app.heap, ${at}, ${draft})`);
       }
       case 'un': {

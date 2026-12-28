@@ -1,3 +1,4 @@
+import {elements} from '../../frontend/reader/elements.ts';
 import {binding, need} from './expressions.mjs';
 
 // One region per lifetime. Components expand in the region that owns them.
@@ -58,7 +59,16 @@ export function regions(plan) {
       if (type === 'Presentation') r.fields.push(`last${local}: NativeStyle = NativeStyle {}`);
       if (type === 'Text' || type === 'Field') r.fields.push(`last${local}: str = ""`);
     };
-    for (const v of views) {
+    // Keep adjacent text and expression runs on one native line. Plain inline
+    // descendants participate in prose; styled boxes keep independent layout.
+    const plain = v => v.k === 'text' || (v.k === 'read' && !binding(v.e,env)?.children);
+    const inline = v => plain(v) || (v.k === 'el' && elements.get(v.tag)?.kind === 'inline' &&
+      !v.attrs.length && v.children.every(inline));
+    const flatten = v => plain(v) ? [v] : v.children.flatMap(flatten);
+    const prose = views.some(plain);
+    const content = prose ? views.flatMap(v => inline(v) ? flatten(v) : [v]) : views;
+    for (let at = 0; at < content.length; at++) {
+      const v = content[at];
       if (v.k === 'loading' || v.k === 'errored') {
         const sources = [...env.values()].filter(b => b.question).map(b => b.source);
         walk(r,parent,[{k:'mif',c:{k:'status',sources,kind:v.k},t:v.fallback,tDecls:[],f:v.body,fDecls:v.decls}],env,stack);
@@ -78,8 +88,10 @@ export function regions(plan) {
         const children = binding(v.e ?? {}, env)?.children;
         if (children) walk(r, parent, children.views, children.env, children.stack);
         else {
-          const node = r.nodes.push({parent,kind:'Text'});
-          port('Text', node, {parts:[v]});
+          const parts = [v];
+          while (at+1 < content.length && plain(content[at+1])) parts.push(content[++at]);
+          const node = r.nodes.push({parent,kind:'Text',role:r.nodes[parent-1].textRole});
+          port('Text', node, {parts});
           const style = r.nodes[parent-1].style;
           if (style) port('Presentation',node,{e:style,typography:true});
         }
@@ -97,13 +109,16 @@ export function regions(plan) {
           walk(r, parent, def.view, declare(r,inner,def.decls), [...stack,def]);
           continue;
         }
-        const button = v.tag === 'button', field = ['input','textarea'].includes(v.tag);
+        const element = elements.get(v.tag);
+        need(element, `unknown-element ${v.tag}`);
+        const button = element.kind === 'button', field = element.kind === 'field';
         const checkbox = field && v.attrs.some(a=>a.name === 'type' && a.e.v === 'checkbox');
-        need(field || button || 'section div article p span b em strong main aside h1 h2 nav ul li label form'.split(' ').includes(v.tag), `element ${v.tag}`);
         const composite = button && v.children.some(x=>x.k === 'el');
         const kind = composite ? 'Pressable' : button ? 'Button' : field ? 'Field' : 'Col';
         const style = v.attrs.find(a => a.name === 'style')?.e;
-        const node = r.nodes.push({parent,kind,style});
+        const textual = ['inline','text'].includes(element.kind);
+        const node = r.nodes.push({parent,kind,style,role:textual ? 'Group' : element.role,
+          textRole:textual ? element.role : 'Label'});
         if (button) {
           function label(children) {
             return children.flatMap(x => {

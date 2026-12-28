@@ -1,0 +1,10 @@
+export default component Words() {
+  source name := "world"
+  source qty := 2
+  <article>
+    <header><h3>n: {qty}</h3></header>
+    <p>Hello <b>you</b>, {name}!</p>
+    <ol><li><i>{name[2]}</i><small>{name.slice(-3, -1)}</small></li></ol>
+    <footer><button onClick={() => {name := "🦊hi"; qty := qty + 1}}>Next</button></footer>
+  </article>
+}

@@ -39,7 +39,21 @@ pub fn main() fails { std.sys.IoError } {
             let .Some(arg) = std.sys.Env.arg(step) else { break }
             let index = for i in 0..buttons.len() { if "$i" == arg { break i } } else { buttons.len() }
             assert index < buttons.len()
-            assert app.click(engine.r, buttons[index], mut t)
+            let id = buttons[index]
+            let n = engine.r.nodes[id.slot.to_u64()-1]
+            let pick = clots.Pick { id, key: n.key.bits, action: 1, binding: n.binding }
+            let revision = engine.r.revision
+            // A stale revision can still name a live handle. Conversely an
+            // old handle can point to a reused slot in the current revision.
+            assert !app.route(engine.r, clots.Routed { revision: revision-1, target: pick, kind: .Activate }, [])
+            let stale = clots.Pick { id: clots.Handle { slot: id.slot, generation: id.generation-1 }, ..pick }
+            assert !app.route(engine.r, clots.Routed { revision, target: stale, kind: .Activate }, [])
+            let unbound = clots.Pick { binding: clots.Binding {}, ..pick }
+            assert !app.route(engine.r, clots.Routed { revision, target: unbound, kind: .Activate }, [])
+            let event = clots.Routed { revision, target: pick, kind: .Activate }
+            assert app.route(engine.r, event, [])
+            assert !app.route(engine.r, event, [])
+            assert app.emit(mut t)
             step += 1
         }
     }

@@ -66,7 +66,19 @@ function visible(node, leaves, buttons) {
     if (label !== "") leaves.push(label);
     return;
   }
-  for (const child of node.children) visible(child, leaves, buttons);
+  // Project DOM text runs to the UTF-8 labels exposed by the native UI.
+  const prose = node.children.some(c => c.kind === 'text' && c.text !== '');
+  const isInline = c => c.kind === 'text' || (/^(?:a|abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|q|rp|rt|ruby|s|samp|small|span|strong|sub|sup|time|u|var|wbr)$/.test(c.tag) && c.children.every(isInline));
+  let run = '';
+  for (const child of node.children) {
+    if (child.kind === 'text' || (prose && isInline(child))) run += textContent(child);
+    else {
+      if (run) leaves.push(run);
+      run = '';
+      visible(child, leaves, buttons);
+    }
+  }
+  if (run) leaves.push(run);
 }
 
 export async function compileSolid(file) {
@@ -141,7 +153,7 @@ export async function trace(file, clicks) {
       app.flush();
       const leaves = [], buttons = [];
       visible(app.root, leaves, buttons);
-      frames.push(leaves);
+      frames.push(leaves.map(s => s.toWellFormed()));
       return buttons;
     };
     let buttons = snapshot();

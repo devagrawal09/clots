@@ -38,6 +38,10 @@ const fixtures = new Map([
   [list('board-identity'), board],
   [list('groups'), turns([], [[0, ['Group: Oak', 'Group: Maple', 'Group: Elm']]])],
   [list('warehouse'), turns([1, 2, 5, 1], [[3, ['Figs', 'Hold', 'Units 12']]])],
+  [local('words'), turns([0], [[0, ['n: 2', 'Hello you, world!', 'r', 'rl']], [1, ['n: 3', 'Hello you, 🦊hi!', 'h', '�h']]])],
+  [local('truth'), turns([0], [[0, ['zero', 'blank', '0', '8', 'leftundefinedright', 'absent', 'b', 'c']], [1, ['nz', 'full']]])],
+  [local('missing'), turns([0], [[1, ['?:x:x!', 'set:x:x!']]])],
+  [local('keys'), turns([1, 3, 3, 0, 2], [[4, ['x:1', 'y:0', 'z:2']], [5, ['x:1', 'y:1', 'z:2']]])],
   [local('growth'), [0, 1].map(button => ({name: button ? 'copy' : 'path', clicks: [button, button],
     checkpoints: [[1, ['2', 'set', '3', '8']], [2, ['3', 'set', '3', '8', '8']]]}))],
   [local('drafts'), turns([0, 1, 0], [[1, ['5', '13']], [3, ['5', '28', '2', '4']]])],
@@ -53,9 +57,9 @@ const fixtures = new Map([
   [local('panels'), turns([2, 3, 4, 6, 0, 4, 0, 1, 0, 1, 0, 2], [
     // Both arms are marked before removal, and both re-enter fresh. The
     // always-mounted sibling and its rows keep state across both switches.
-    [6, ['Hidden', 'Picked', 'Picked', 'Picked', 'View:', 'Hidden', '.']],
-    [7, ['Back', 'Picked', 'Picked', 'Other', 'up', 'down', 'View:', 'Back', '.']],
-    [9, ['Clear', 'Picked', 'Picked', 'Offline', 'View:', 'Hidden', '.']],
+    [6, ['Hidden', 'Picked', 'Picked', 'Picked', 'View:Hidden.']],
+    [7, ['Back', 'Picked', 'Picked', 'Other', 'up', 'down', 'View:Back.']],
+    [9, ['Clear', 'Picked', 'Picked', 'Offline', 'View:Hidden.']],
   ])],
   [local('occurrences'), turns([4, 6, 6, 0, 1, 2, 3, 7], [
     [4, ['echo', 'echo ×1!', 'echo', 'echo ×2!', 'tail', 'tail ×0!', 'middle', 'middle ×0!']],

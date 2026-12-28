@@ -1,0 +1,11 @@
+export default component Repeat() {
+  source values := ["a", "b", "c"]
+  rows key kind = values.map(v => ({ kind: "same", text: v }))
+  <div>
+    <button onClick={() => { values := ["x", "y", "z"] }}>Replace</button>
+    {for row in rows {
+      source count := 0
+      <button onClick={() => { count := count + 1 }}>{row.text}:{count}</button>
+    }}
+  </div>
+}
