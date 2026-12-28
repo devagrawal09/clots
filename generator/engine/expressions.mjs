@@ -164,7 +164,7 @@ export function emitter(plan) {
         const b = sub(e.r);
         if (e.op === '+') return emit(`plus(mut app.heap, ${a}, ${b})`);
         if (['==','!=','===','!=='].includes(e.op)) return emit(`flag(${e.op.startsWith('!') ? '!' : ''}same(app.heap, ${a}, ${b}))`);
-        if (['<','<=','>','>='].includes(e.op)) return emit(`flag(!${a}.d.is_nan() && !${b}.d.is_nan() && compare_values(app.heap, ${a}, ${b}) ${e.op} 0)`);
+        if (['<','<=','>','>='].includes(e.op)) return emit(`flag(!(${a}.tag is .Missing) && !(${b}.tag is .Missing) && !${a}.d.is_nan() && !${b}.d.is_nan() && compare_values(app.heap, ${a}, ${b}) ${e.op} 0)`);
         if (['-','*'].includes(e.op)) return emit(`number(numeric(${a}) ${e.op} numeric(${b}))`);
         need(e.op === '%' || e.op === '/', `binary ${e.op}`);
         return emit(`number(${e.op === '%' ? 'remainder' : 'divide'}(numeric(${a}), numeric(${b})))`);

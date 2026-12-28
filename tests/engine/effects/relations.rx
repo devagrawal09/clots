@@ -1,0 +1,10 @@
+export default component Relations() {
+  source xs := [1]
+  source words := ["x"]
+  source at := 1
+  <main>
+    <button onClick={() => { at := 0 }}>Inside</button>
+    <p id="numeric">{str(xs[at] <= 1)}:{str(xs[at] >= 1)}:{str(1 >= xs[at])}:{str(1 <= xs[at])}</p>
+    <p id="letters">{str(words[at] <= "x")}:{str("x" >= words[at])}</p>
+  </main>
+}

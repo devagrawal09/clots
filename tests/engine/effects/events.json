@@ -26,5 +26,6 @@
     {"kind":"click","button":7},
     {"kind":"input","input":1,"value":"keep my draft"},
     {"kind":"click","button":8}
-  ]
+  ],
+  "relations": [{"kind":"mount"}, {"kind":"click","button":0}]
 }
