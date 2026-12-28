@@ -79,18 +79,69 @@ light/dark theme, name unknown fields in errors. No CSS, JSON sheet or invented 
 Fields keep native revisions, selection, IME and undo until a controlled update. Checkbox change supplies
 checked. Submit button or single-line Enter dispatches submit unless canceled; textarea Enter inserts a line.
 
-A host import such as `export fn count(): Promise<number>` in `api.d.rx` requires
-`host.blood` beside the entry. The runner owns one `Host` and calls its typed methods:
+### Writing a native host
+
+In the entry's directory, put the imported declarations in `api.d.rx` (import `"./api"`)
+and the implementation in **`host.blood`**, beside the entry `.rx`, not in the build
+output. If there are no host declarations, write no adapter. For example:
+
+```rx
+export pure fn readTitle(): Promise<string>
+export fn writeTitle(title: string): Promise<void>
+```
+
+Use `namespace clots_app`, a public `Host` constructible as `Host {}` (give any fields
+defaults), and one public method **under the exported name**, not its local import alias.
+The first parameter is `mut host: Host`; the others follow declaration order. Return a
+plain `Result`, not a future, callback or request ID. This complete text-file example
+uses Blood v0.0.25's filesystem service:
 
 ```blood
 namespace clots_app
-pub struct Host { value: f64 = 0.0 }
-pub fn Host.count(mut host: Host) -> Result<f64, str> {
-    .Ok(host.value)
+
+pub struct Host { priv path: str = "title.txt" }
+
+pub fn Host.readTitle(mut host: Host) -> Result<str, str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(host.path) catch { _ => return .Err("cannot read title") }
+    .Ok(move text)
+}
+
+pub fn Host.writeTitle(mut host: Host, title: str) -> Result<(), str> needs { std.sys.Fs } {
+    std.sys.Fs.write(host.path, std.bytes.of_str(title)) catch { _ => return .Err("cannot save title") }
+    .Ok(())
 }
 ```
 
-No host declarations means no adapter file. An error is `.Err(message)`.
+The runner provides `std.sys.Fs` and `std.sys.Clock`; omit `needs` if neither is used.
+Relative paths are resolved from the process's working directory. `read_text` checks
+UTF-8; `write` replaces the file atomically and durably. Choose a writable path, create
+its parent first, and decide separately what to do on first run. Don't turn a corrupt
+or unreadable file into an empty successful result. Catch I/O failures and return
+`.Err(message)` so RX can handle them; `.Ok(value)` resumes the successful path.
+
+| RX value or resolved promise | Blood type |
+| --- | --- |
+| `number`, `boolean`, `string`, `void` | `f64`, `bool`, `str`, `()` |
+| array of `T`, optional `T` | `Vec<T>`, `Option<T>` with `.Some(value)` or `.None` |
+| record | generated public struct with typed fields |
+
+For exact names run `node --conditions=browser scripts/build-app.mjs path/to/app.rx --print`
+after `sh scripts/setup.sh`. Inspect `pub struct …`, `pub enum HostCall` (argument types)
+and `pub enum HostReply` (`Result` types). Do not redeclare generated types. Names start
+with the capitalized method and `Arg1`, `Arg2`, … or `Result`; `Item` descends into an
+array, `Some` into an option, and a capitalized field name into a record. For example,
+`loadNotes(): Promise<{ id: number; title: string }[]>` returns
+`Result<Vec<LoadNotesResultItem>, str>`. Clone borrowed strings retained in `Host` or
+returned from it. Build with `node --conditions=browser scripts/build-app.mjs path/to/app.rx OUT`
+(empty output directory; set `BLOOD_BIN` and `BLOOD_SRC` first). Blood checks every signature.
+
+One background thread creates a single `Host` for the window and runs one call at a time
+in launch order: a second save starts only after the first method returns, even if its
+caller has already left the screen. No mutex, thread, queue, or wake code belongs in
+`host.blood`. Closing stops UI callbacks and allows five seconds **total** for running
+and queued methods; if a method is stuck the process exits with status 124. A successful
+return should mean the write has completed, not merely been scheduled.
+
 Generate typed request and reply variants from host signatures, e.g. `Save(Call, f64, str)` and a
 matching success or failure; the runner owns queues and wake notifications.
 An immediate data reply still follows the first loading frame. Ignore obsolete question versions;
