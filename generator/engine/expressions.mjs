@@ -162,13 +162,21 @@ export function emitter(plan) {
         const [seq, ...args] = method ? [e.f.o,...e.args] : e.args;
         if (!method && name === 'str') return emit(`to_text(mut app.heap, ${sub(seq)})`);
         if (!method && name === 'len') return emit(`length(mut app.heap, ${sub(seq)})`);
-        if (name === 'trim') return emit(`string_value(mut app.heap, std.text.trim(display(app.heap, ${sub(seq)})))`);
-        if (name === 'toLowerCase') return emit(`lower_text(mut app.heap, ${sub(seq)})`);
-        if (name === 'includes' && domain(seq) === 'string')
-          return emit(`flag(std.text.contains(display(app.heap, ${sub(seq)}), display(app.heap, ${sub(args[0])})))`);
-        if (name === 'slice' && domain(seq) === 'string') {
-          const value = sub(seq), bounds = args.map(x => `${sub(x)}.d`);
-          return emit(`slice_text(mut app.heap, ${value}, ${bounds[0] ?? '0.0'}, ${bounds[1] ?? 'std.f64.INFINITY'})`);
+        if (domain(seq) === 'string') {
+          const value = sub(seq), values = args.map(a => sub(a));
+          if (['trim','trimStart','trimEnd'].includes(name))
+            return emit(`trim_text(mut app.heap, ${value}, ${name !== 'trimEnd'}, ${name !== 'trimStart'})`);
+          if (['toLowerCase','toUpperCase'].includes(name))
+            return emit(`change_case(mut app.heap, ${value}, ${name === 'toUpperCase'})`);
+          if (['includes','indexOf','lastIndexOf'].includes(name)) {
+            const reverse = name === 'lastIndexOf';
+            const position = values[1] ? `numeric(${values[1]})` : '0.0';
+            const from = reverse ? values[1] ? `if ${position}.is_nan() { std.f64.INFINITY } else { ${position} }` : 'std.f64.INFINITY' : position;
+            const index = emit(`text_search(app.heap, ${value}, ${values[0]}, ${from}, ${reverse})`);
+            return emit(name === 'includes' ? `flag(${index} >= 0)` : `number(${index}.to_f64())`);
+          }
+          if (name === 'slice') return emit(`slice_text(mut app.heap, ${value}, ${values[0] ? `numeric(${values[0]})` : '0.0'}, ${values[1] ? `slice_end(${values[1]})` : 'std.f64.INFINITY'})`);
+          need(false, `string operation ${name}`);
         }
         need(['toSorted','map','filter','indexOf','findIndex','some','find','slice'].includes(name), `call ${name}`);
         const xs = sub(seq), len = emit(`read_size(mut app.heap, ${xs})`);
@@ -185,14 +193,14 @@ export function emitter(plan) {
           body.push(`let ${j} = ${i}`, `while ${j} > 0 ${block(compare)}`,
             `app.heap.objects[${result}.ref_id].fields.insert(${j}, Cell { value: ${row}, next: ${row} }) catch { std.NotFound => { assert false } }`);
         } else if (name === 'slice') {
-          const bounds = args.map(x => emit(`bound(${sub(x)}.d, ${len})`));
+          const bounds = args.map((x,i) => emit(`bound(${i ? 'slice_end' : 'numeric'}(${sub(x)}), ${len})`));
           start = bounds[0] ?? start;
           end = bounds[1] ?? end;
           body.push(`put(mut app.heap, ${result}, 0, ${row})`);
         } else {
           const fn = binding(args[0], env);
           need(fn?.def, `expected ${name} callback`);
-          const v = apply(fn, [row, `number(${i}.to_f64())`], body, draft, active);
+          const v = apply(fn, [row, `number(${i}.to_f64())`, xs], body, draft, active);
           if (search) body.push(`if truth(app.heap, ${v}) { ${result} = ${name === 'some' ? 'flag(true)' : name === 'find' ? row : `number(${i}.to_f64())`}; break }`);
           else if (name === 'filter') body.push(`if truth(app.heap, ${v}) { put(mut app.heap, ${result}, 0, ${row}) }`);
           else body.push(`put(mut app.heap, ${result}, 0, ${v})`);
@@ -300,7 +308,7 @@ export function emitter(plan) {
     const args = call.args.map(a=>expr(a,env,out,true));
     out.push('app.heap.tracking = false', `ask(mut app, ${target}, ${quote(host)}, [${args.join(', ')}], ${change})`);
   }
-  return {expr, key, ask, continuations, invoke(e, env, out) {
+  return {expr, key, fields, ask, continuations, invoke(e, env, out) {
     const fn = binding(e, env);
     need(fn?.def, 'expected event callback');
     apply(fn, [], out, false, new Set());

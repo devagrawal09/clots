@@ -1,0 +1,111 @@
+namespace clots_app
+
+// JS iteration spreads Unicode scalars, while the pinned Solid For reads
+// array-like indices (UTF-16 code units). Preserve unmatched surrogates.
+priv fn text_items(mut h: Heap, v: Value, scalars: bool) -> Value {
+    if !(v.tag is .String) { return v }
+    let xs = allocate(mut h, .List)
+    let i = 0u64
+    let n = h.objects[v.ref_id].units.len()
+    while i < n {
+        let u = h.objects[v.ref_id].units[i]
+        let units: Vec<u16> = [u]
+        i += 1
+        if scalars && u >= 0xd800 && u <= 0xdbff && i < n {
+            let lo = h.objects[v.ref_id].units[i]
+            if lo >= 0xdc00 && lo <= 0xdfff { units.push(lo); i += 1 }
+        }
+        let part = unit_string(mut h, move units)
+        put(mut h, xs, 0, part)
+    }
+    xs
+}
+priv fn js_space(u: u16) -> bool {
+    (u >= 9 && u <= 13) || u == 32 || u == 160 || u == 0x1680 || (u >= 0x2000 && u <= 0x200a)
+        || u == 0x2028 || u == 0x2029 || u == 0x202f || u == 0x205f || u == 0x3000 || u == 0xfeff
+}
+priv fn trim_text(mut h: Heap, value: Value, left: bool, right: bool) -> Value {
+    let units = h.objects[value.ref_id].units
+    let lo = 0u64
+    let hi = units.len()
+    while left && lo < hi && js_space(units[lo]) { lo += 1 }
+    while right && hi > lo && js_space(units[hi - 1]) { hi -= 1 }
+    let part = units.view_of()[lo..hi].to_vec()
+    unit_string(mut h, move part)
+}
+priv fn case_kind(data: str, cp: u32) -> u32 {
+    let i = 0u64
+    while i < data.len {
+        let lo = data.decode_char(i)
+        if cp < lo.c { break }
+        i += lo.len
+        let hi = data.decode_char(i)
+        i += hi.len
+        let kind = data.decode_char(i)
+        if cp <= hi.c { return kind.c }
+        i += kind.len
+    }
+    0
+}
+priv fn next_cased(input: str, start: u64, properties: str) -> bool {
+    let i = start
+    while i < input.len {
+        let ch = input.decode_char(i)
+        let kind = case_kind(properties, ch.c)
+        if kind != 2 { return kind == 1 }
+        i += ch.len
+    }
+    false
+}
+priv fn change_case(mut h: Heap, value: Value, upper: bool) -> Value {
+    let input = display(h, value)
+    let data = case_data(upper)
+    let properties = case_properties()
+    let result: str = ""
+    let at = 0u64
+    let cased = false
+    while at < input.len {
+        let ch = input.decode_char(at)
+        at += ch.len
+        let mapped = false
+        if !upper && ch.c == 0x03a3 && cased && !next_cased(input, at, properties) {
+            result.push_char(std.text.Char(0x03c2u32))
+            mapped = true
+        }
+        let i = 0u64
+        while !mapped && i < data.len {
+            let key = data.decode_char(i)
+            if key.c > ch.c { break }
+            i += key.len
+            mapped = key.c == ch.c
+            while i < data.len {
+                let part = data.decode_char(i)
+                i += part.len
+                if part.c == 1 { break }
+                if mapped { result.push_char(part.c) }
+            }
+        }
+        if !mapped { result.push_char(ch.c) }
+        let kind = case_kind(properties, ch.c)
+        if kind != 2 { cased = kind == 1 }
+    }
+    string_value(mut h, result)
+}
+priv fn slice_end(value: Value) -> f64 {
+    if value.tag is .Missing { std.f64.INFINITY } else { numeric(value) }
+}
+priv fn clamp_index(n: f64, len: u64) -> u64 {
+    if !(n > 0.0) { 0 } else if n >= len.to_f64() { len } else { n.to_u64() }
+}
+priv fn text_search(h: Heap, value: Value, query: Value, start: f64, reverse: bool) -> i64 {
+    let text = h.objects[value.ref_id].units
+    let pattern = h.objects[query.ref_id].units
+    let i = clamp_index(start, text.len())
+    while i <= text.len() {
+        let j = 0u64
+        while j < pattern.len() && i + j < text.len() && pattern[j] == text[i + j] { j += 1 }
+        if j == pattern.len() { return i.to_i64() }
+        if reverse { if i == 0 { break }; i -= 1 } else { i += 1 }
+    }
+    -1
+}

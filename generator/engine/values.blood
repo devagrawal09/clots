@@ -111,17 +111,39 @@ priv fn same_store_value(h: Heap, a: Value, b: Value) -> bool {
 }
 // The pinned RX runtime uses JSON formatting for a non-string read or
 // str(value). JavaScript + uses ordinary String conversion instead.
+priv fn json_value(h: Heap, v: Value) -> str {
+    if v.tag is .String { return std.json.encode(h.objects[v.ref_id].string) }
+    if v.tag is .Missing || (v.tag is .Number && !v.d.is_finite()) { return "null" }
+    if !(v.tag is .List | .Record) { return display(h, v) }
+    let list = v.tag is .List
+    let out: str = if list { "[" } else { "{" }
+    let comma = false
+    for i in 0..size(h, v) {
+        let c = h.objects[v.ref_id].fields[i]
+        let item = if v.draft { c.next } else { c.value }
+        if !list && item.tag is .Missing { continue }
+        if comma { out.push_byte(44) }
+        comma = true
+        if !list { out.push(std.json.encode(field_name(c.key))); out.push_byte(58) }
+        out.push(json_value(h, item))
+    }
+    out.push_byte(if list { 93u8 } else { 125u8 })
+    move out
+}
 priv fn append_value(h: Heap, v: Value, formatted: bool, mut units: Vec<u16>) {
     if v.tag is .String {
         for unit in h.objects[v.ref_id].units { units.push(unit) }
     } else {
-        let text = if formatted && v.tag is .Number && !v.d.is_finite() { "null" } else { display(h, v) }
+        let text = if formatted && !(v.tag is .Missing) { json_value(h, v) } else { display(h, v) }
         for unit in std.utf16.utf8_to_utf16(text) { units.push(unit) }
     }
 }
 priv fn label(h: Heap, parts: Vec<Value>) -> str {
     let units: Vec<u16> = []
-    for v in parts { append_value(h, v, true, mut units) }
+    for v in parts {
+        if v.tag is .List && size(h, v) == 0 { continue }
+        append_value(h, v, true, mut units)
+    }
     std.utf16.utf16_to_utf8_lossy(units.view_of())
 }
 priv fn plus(mut h: Heap, a: Value, b: Value) -> Value {
@@ -177,6 +199,11 @@ priv fn put(mut h: Heap, v: Value, key: u64, value: Value) {
     h.objects[v.ref_id].fields.push(c)
 }
 priv fn spread(mut h: Heap, to: Value, from: Value, draft: bool) {
+    if from.tag is .String {
+        let chars = text_items(mut h, from, true)
+        spread(mut h, to, chars, draft)
+        return
+    }
     let n = read_size(mut h, from)
     for i in 0..n {
         let key = h.objects[from.ref_id].fields[i].key
@@ -317,7 +344,7 @@ priv fn length(mut h: Heap, v: Value) -> Value {
 }
 priv fn to_text(mut h: Heap, v: Value) -> Value {
     if v.tag is .String { return v }
-    let s = label(h, [v])
+    let s = if v.tag is .Missing { "undefined" } else { json_value(h, v) }
     string_value(mut h, s)
 }
 priv fn compare_values(h: Heap, a: Value, b: Value) -> i64 {
@@ -335,17 +362,6 @@ priv fn compare_values(h: Heap, a: Value, b: Value) -> i64 {
     if left.len() == right.len() { 0 } else { -1 }
 }
 
-priv fn lower_text(mut h: Heap, value: Value) -> Value {
-    let input = display(h, value)
-    let at = 0u64
-    let result: str = ""
-    while at < input.len {
-        let ch = input.decode_char(at)
-        result.push_char(std.text.lower_char(ch.c))
-        at += ch.len
-    }
-    string_value(mut h, result)
-}
 priv fn slice_text(mut h: Heap, value: Value, start: f64, end: f64) -> Value {
     let units = h.objects[value.ref_id].units
     let lo = bound(start, units.len())

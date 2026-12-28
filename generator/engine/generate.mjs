@@ -1,7 +1,8 @@
 import {readFileSync} from 'node:fs';
-import {block, emitter} from './expressions.mjs';
+import {block, emitter, quote} from './expressions.mjs';
 import {styleCode, stylePrelude} from './styles.mjs';
 import {hostPrelude} from './hosts.mjs';
+import {unicodeTables} from './unicode.mjs';
 import {regions} from './regions.mjs';
 
 // Presentation is separate from instance lifetime and expression lowering.
@@ -54,7 +55,8 @@ function emitCell(r, cell, emit) {
 function emitRows(p, hole) {
   const c = p.child, i = c.indices.at(-1), base = c.base, item = `Region${c.id} {}`;
   return [
-    `let xs = fetch(mut app.heap, offset(${p.each.source}, 0), false)`,
+    `let input = fetch(mut app.heap, offset(${p.each.source}, 0), false)`,
+    `let xs = text_items(mut app.heap, input, false)`, `app.heap.roots.push(xs.ref_id)`,
     'let old: Vec<clots.Inst> = []', 'let values: Vec<Value> = []',
     `for row in ${base} { old.push(row.id); values.push(row.item) }`,
     'let positions = matches(app.heap, values, xs)', `let rows: Vec<Region${c.id}> = []`,
@@ -162,10 +164,11 @@ function handler({r, env, event, node}, index, emit) {
 
 export function generate(plan) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
-  const runtime = ['runtime.blood','styles.blood','questions.blood','changes.blood','values.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
+  const runtime = ['runtime.blood','styles.blood','questions.blood','changes.blood','values.blood','text.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
   const hosts = [...new Set([...plan.hosts].flatMap(([d,bindings]) => d.names.filter(n=>bindings.has(n.alias)).map(n=>n.name)))];
   const mailbox = hosts.length ? readFileSync(new URL('mailbox.blood',import.meta.url),'utf8').replace(/^namespace clots_app\n/, '') : '';
   return {hosts, code: `namespace clots_app\n${runtime}
+${unicodeTables()}
 ${stylePrelude(emit)}
 ${hostPrelude(plan,emit)}
 ${mailbox}
@@ -243,6 +246,9 @@ priv fn resume_action(mut app: App, request: Request, ok: bool, answer: Value) {
         match request.site ${block([...emit.continuations, '_ => { assert false }'])}
         break
     }
+}
+priv fn field_name(id: u64) -> str {
+    match id ${block([...Array.from(emit.fields, ([name,id]) => `${id} => ${quote(name)}`), '_ => ""'])}
 }
 `};
 }
