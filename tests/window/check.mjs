@@ -48,6 +48,8 @@ writeFileSync(join(app, 'package.blood'), pkg);
 const binary = join(out, 'app');
 build(out, 'clots_app', binary);
 const run = args => execFileSync(binary, args, {encoding: 'utf8'});
+const help = run(['check', '--help']);
+for (const term of ['settle', 'tree', 'press LABEL', 'UTF-8', 'docs/engine.md#writing-a-native-host']) assert.ok(help.includes(term));
 console.log(run(['parity']).trim());
 console.log(run(['focus-tab']).trim());
 for (const [w, h] of [[900, 600], [600, 400], [160, 120]]) {

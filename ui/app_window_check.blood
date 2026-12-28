@@ -119,6 +119,20 @@ priv fn check_tree(w: AppWindow) needs { std.sys.Stdio } fails { std.sys.IoError
 
 fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: WindowOptions)
     -> u8 needs { std.sys.Env, std.sys.Stdio, ui.WindowHost, AppearanceHost } fails { std.sys.IoError } {
+    if check_arg(1) == "--help" {
+        let help = std.bytes.Bytes.new()
+        help.push_str("Usage: app check [commands...]\n")
+        help.push_str("  settle (wait for host replies) | tree (also printed at exit) | png FILE\n")
+        help.push_str("  size W H | resize W H | theme light|dark\n")
+        help.push_str("  press LABEL | focus LABEL | hover LABEL | leave\n")
+        help.push_str("  type TEXT | key KEY | select ANCHOR CARET | preedit TEXT START END | commit TEXT\n")
+        help.push_str("  drag X Y X Y | scroll X Y DELTA\n")
+        help.push_str("Use exact visible control names from tree. Text offsets are UTF-8 bytes.\n")
+        help.push_str("Keys include tab, shift-tab, enter, space, left, right, select-all, copy, paste, undo.\n")
+        help.push_str("Checks use the real host. Use a temporary HOME for tests. See docs/engine.md#writing-a-native-host\n")
+        std.sys.Stdio.write_out(help.view_of())?
+        return 0
+    }
     let sh = ui.Window.open(options.width.to_f32(), options.height.to_f32(), options.title, .Light, .Headless { scale: .Scale1x })
     if !sh.is_open() { return window_error("could not open offscreen surface")? }
     defer { sh.close() }

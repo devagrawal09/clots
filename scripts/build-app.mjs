@@ -37,6 +37,6 @@ try {
   writeFileSync(join(app, 'package.blood'), packageFile('clots_app', hosts.length > 0));
   build(out, 'clots_app', join(out, 'app'));
 } catch (error) {
-  fail(error.message);
+  fail(`${error.message}\nPartial build files may remain in ${out}. Retry with a new empty output directory.`);
 }
 console.log(`built ${join(out, 'app')}`);
