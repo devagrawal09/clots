@@ -42,7 +42,7 @@ export function prepareOwners(templates,emit) {
           scan(c), 'app.cutoff = move outside', `let .Some(row) = ${c.base}.try_pop() else { assert false; return }`, 'next.push(move row)'];
         lines.push(`let future = latest_source(mut app, ${xs})`, 'let xs = text_items(mut app.heap, future, false)',
           'let values: Vec<Value> = []', `for row in ${c.base} { values.push(row.item) }`, 'let live = matches(app.heap, values, xs)',
-          'values.clear()', `for row in ${drafts} { values.push(row.item) }`, 'let saved = match_pending(mut app.heap, values, xs, live, ${c.base}.len())',
+          'values.clear()', `for row in ${drafts} { values.push(row.item) }`, `let saved = match_pending(mut app.heap, values, xs, live, ${c.base}.len())`,
           `let next: Vec<Region${c.id}> = []`, `for j in 0..live.len() ${block([
             `let ${i} = live[j]`, `if ${i} < ${c.base}.len() { ${scan(c)} } else ${block(fresh)}`])}`, `${drafts} = move next`);
       } else if (p.test) {
