@@ -254,6 +254,20 @@ assert.doesNotThrow(() => app(`source x := "text"; source val := false
     <input type="checkbox" checked={val} onChange={e => {val := e.currentTarget.checked}} />
     <form onSubmit={e => {e.preventDefault()}} />
   </main>`));
+const fieldTargets = app(`source title := ""; source body := ""; source pinned := false
+  <main>
+    <input onInput={e => {title := e.target.value}} />
+    <textarea onInput={changed => {body := changed.target.value}} />
+    <input type="checkbox" onChange={e => {pinned := e.target.checked}} />
+    <input onChange={e => {title := e.target.value}} />
+    <textarea onChange={e => {body := e.target.value}} />
+  </main>`);
+for (const [i, kind] of ['string', 'string', 'boolean', 'string', 'string'].entries()) {
+  const write = definition(fieldTargets).view[0].children[i].attrs.at(-1).e.stmts[0];
+  const value = write.e;
+  assert.deepEqual(fieldTargets.types.get(value), {kind});
+  assert.deepEqual(fieldTargets.types.get(value.o), {kind: 'unknown'});
+}
 assert.doesNotThrow(() => app(`source active := true; source ran := false
   <main>{if active { effect () { ran := true }; <p>{ran}</p> }}</main>`));
 
@@ -268,6 +282,15 @@ rejects(() => app('<button ref={el => el.select()} />'), /DOM property select/);
 rejects(() => app('<input onInput={e => {e.currentTarget.focus()}} />'), /DOM property focus/);
 rejects(() => app('<input onInput={e => {let x = e.currentTarget}} />'), /DOM property currentTarget/);
 rejects(() => app('<input onInput={e => {let x = e.target}} />'), /DOM property target/);
+rejects(() => app('<form onInput={e => {let x = e.target.value}}><input /></form>'), /DOM property target/);
+rejects(() => app('<div onChange={e => {let x = e.target.checked}}><input type="checkbox" /></div>'), /DOM property target/);
+rejects(() => app('<input onClick={e => {let x = e.target.value}} />'), /DOM property target/);
+rejects(() => app('<input onInput={e => {let x = () => e.target.value}} />'), /DOM property target/);
+rejects(() => app('<input onInput={e => {e.target.focus()}} />'), /DOM property focus/);
+rejects(() => app('<input onChange={e => {let x = e.target.offsetHeight}} />'), /DOM property offsetHeight/);
+rejects(() => app('<input onChange={e => {let x = e.target["value"]}} />'), /DOM property value/);
+rejects(() => app(`source checked := false
+  <input onInput={e => {checked := e.target.value}} />`), /RX type mismatch in write to checked.*string.*boolean/);
 rejects(() => app('<div ref={x => x} />'), /unsupported ref: div/);
 rejects(() => app('<input ref={123} />'), /RX type mismatch in view attribute ref/);
 rejects(() => app('action bind(x: HTMLButtonElement) {}; <input ref={bind} />'), /view attribute ref.*HTMLInputElement/);

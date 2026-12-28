@@ -53,9 +53,30 @@ function directCall(n: ts.Expression): ts.CallExpression | undefined {
   return ts.isCallExpression(p) && unwrap(p.expression) === n ? p : undefined;
 }
 
-function eventTarget(c: ts.TypeChecker, n: ts.Expression): boolean {
-  return ts.isPropertyAccessExpression(n) && n.name.text === "currentTarget" &&
-    domKind(c, c.getTypeAtLocation(n.expression)) === "event";
+function eventTarget(c: ts.TypeChecker, n: ts.Expression): "currentTarget" | "target" | undefined {
+  if (!ts.isPropertyAccessExpression(n) || domKind(c, c.getTypeAtLocation(n.expression)) !== "event") return;
+  if (n.name.text === "currentTarget" || n.name.text === "target") return n.name.text;
+}
+
+function ownFieldTarget(c: ts.TypeChecker, n: ts.Expression): boolean {
+  if (!ts.isPropertyAccessExpression(n)) return false;
+  const receiver = unwrap(n.expression);
+  if (!ts.isIdentifier(receiver)) return false;
+  // `target` is only the copied field when this is the field's own inline
+  // handler. A compatible event type alone cannot establish where it fired.
+  let handler = n.parent;
+  while (handler && !ts.isFunctionLike(handler)) handler = handler.parent;
+  if (!handler || !ts.isArrowFunction(handler)) return false;
+  const binding = handler.parameters[0]?.name;
+  if (!binding || !ts.isIdentifier(binding)) return false;
+  const symbol = c.getSymbolAtLocation(binding);
+  if (!symbol || symbol !== c.getSymbolAtLocation(receiver)) return false;
+  const init = parentExpression(handler);
+  if (!ts.isJsxExpression(init) || !ts.isJsxAttribute(init.parent)) return false;
+  const attr = init.parent;
+  if (!ts.isIdentifier(attr.name) || (attr.name.text !== "onInput" && attr.name.text !== "onChange")) return false;
+  const site = attr.parent.parent;
+  return ts.isIdentifier(site.tagName) && (site.tagName.text === "input" || site.tagName.text === "textarea");
 }
 
 export function isDOMCommand(c: ts.TypeChecker, n: ts.Expression): n is ts.PropertyAccessExpression {
@@ -69,10 +90,12 @@ export function isDOMCommand(c: ts.TypeChecker, n: ts.Expression): n is ts.Prope
 export function isCopiedEvent(c: ts.TypeChecker, n: ts.Expression): boolean {
   const p = parentExpression(n);
   if (!ts.isPropertyAccessExpression(p) || unwrap(p.expression) !== n) return false;
-  if (eventTarget(c, n)) return p.name.text === "value" || p.name.text === "checked";
+  const target = eventTarget(c, n);
+  if (target) return (p.name.text === "value" || p.name.text === "checked") &&
+    (target === "currentTarget" || ownFieldTarget(c, n));
   if (domKind(c, c.getTypeAtLocation(n)) !== "event") return false;
   if (p.name.text === "preventDefault") return !!directCall(p);
-  return eventTarget(c, p) && isCopiedEvent(c, p);
+  return !!eventTarget(c, p) && isCopiedEvent(c, p);
 }
 
 type Form = "method" | "property" | "index" | "prelude" | "global" | "binary" | "unary" | "syntax";
@@ -215,12 +238,18 @@ export function checkOperations(c: ts.TypeChecker, nodes: Map<Expr, ts.Expressio
         if (!ts.isPropertyAccessExpression(n)) break;
         const receiver = unwrap(n.expression);
         const dom = domKind(c, at(receiver));
-        if (dom || eventTarget(c, receiver)) {
+        const target = eventTarget(c, receiver);
+        if (dom || target) {
           if (isCopiedEvent(c, receiver)) break;
+          // A foreign target is refused at `.target`, not at its child
+          // property, regardless of that child's spelling.
+          if (target === "target" && !ownFieldTarget(c, receiver)) break;
           // Let the outer observation report its actual field (rather than
-          // also reporting the intermediate `currentTarget`).
+          // also reporting the intermediate permitted event target).
           const parent = parentExpression(n);
-          if (eventTarget(c, n) && (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+          const selected = eventTarget(c, n);
+          if ((selected === "currentTarget" || (selected === "target" && ownFieldTarget(c, n))) &&
+            (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
             unwrap(parent.expression) === n) break;
           const call = directCall(n);
           if (isDOMCommand(c, n)) {
@@ -243,7 +272,10 @@ export function checkOperations(c: ts.TypeChecker, nodes: Map<Expr, ts.Expressio
       }
       case "index": {
         if (!ts.isElementAccessExpression(n)) break;
-        if (domKind(c, at(n.expression)) || eventTarget(c, unwrap(n.expression))) {
+        const receiver = unwrap(n.expression);
+        const target = eventTarget(c, receiver);
+        if (target === "target" && !ownFieldTarget(c, receiver)) break;
+        if (domKind(c, at(n.expression)) || target) {
           const key = unwrap(n.argumentExpression);
           refuse(n, `DOM property ${ts.isStringLiteral(key) ? key.text : key.getText()}`);
           break;
