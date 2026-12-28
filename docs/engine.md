@@ -103,6 +103,24 @@ and reveal truth with catch writes at settlement. Rejection does not undo plain 
 `affects` marks until settlement. Loading catches first suspension, then keeps content on refresh.
 Errors reach the nearest boundary with their frame and remain through retry until recovery.
 
+### Host turns and action settlement
+
+These rules follow the pinned RX `question` and `action` runtime over Solid 2.0.6, not the
+identity of a host method or a row in the UI.
+
+- **Launch:** A standing `await` publishes its loading frame before an immediate reply can supply the value (Notes frame 1).
+- **Refresh:** A refresh starts a new request and supersedes only the preceding answer to that same question, not any action awaiting the same method.
+- **Retry:** A failed question displays the nearest error fallback, and a retry leaves that fallback mounted until a successful answer replaces it (Notes frames 2–4).
+- **Ownership:** The host receives copied typed arguments and a request ID; the app thread consumes its success or error as another turn, never by re-entering the launching handler.
+- **Suspension:** Each action runs to its next `await` and saves its own continuation, lexical bindings and catch destination, just as an RX generator yields to Solid.
+- **Delivery:** Resume by request ID exactly once in reply order, even when two invocations share arguments or the originating control no longer exists.
+- **Truth:** An ordinary write in a suspended change is held until settlement, and rejection does not undo ordinary writes made before the throw.
+- **Visibility:** An optimistic write publishes immediately on the displayed layer, and a functional guess applies to the preceding displayed guess rather than to held truth.
+- **Joining:** Changes which share a pending write or meet through dependent computation settle together, while an unrelated write can still publish (compare Notes frames 10 and 15).
+- **Rebasing:** On resumption a functional truth setter uses the current truth draft, including earlier resumed setters, so a map over a deleted item cannot restore it.
+- **Failure:** A rejected call enters the matching RX catch with the error and continues after that block, rather than dropping the action or replacing its other writes.
+- **Settlement:** When the last wait of the joined change ends, discard its guesses and reveal truth, including catch writes, in one retained frame (Notes frame 16).
+
 ## Checks
 
 The universal renderer invokes the RX handlers directly, including Retry. It cannot check DOM
