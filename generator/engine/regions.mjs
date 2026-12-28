@@ -9,7 +9,7 @@ export function regions(plan) {
     const base = parent ? `${parent.path}.child${id}` : 'app.root';
     const path = list ? `${base}[i${id}]` : base;
     const indices = [...(parent?.indices ?? []), ...(list ? [`i${id}`] : [])];
-    const r = {id, path, indices, parent, list, base, nodes: [], ports: [], fields: [], cells: []};
+    const r = {id, path, indices, parent, list, base, nodes: [], ports: [], fields: [], cells: [], effects: []};
     templates.push(r);
     if (parent) parent.fields.push(`child${id}: ${list ? `Vec<Region${id}> = []` : `Region${id} = Region${id} {}`}`);
     if (list) r.fields.push('item: Value = Value {}');
@@ -49,7 +49,8 @@ export function regions(plan) {
         // `source x = expr` is writable, but unlike `:=` its derivation
         // runs again when an observed input changes (including a reply).
         env.set(d.name, cell(r, env, d.init ?? d.e, d.k === 'eq' || d.question, d.key));
-      } else need(d.k === 'typedecl', `declaration ${d.k}`);
+      } else if (d.k === 'effect') r.effects.push({d,env});
+      else need(d.k === 'typedecl', `declaration ${d.k}`);
     }
     return env;
   }

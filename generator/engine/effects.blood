@@ -1,0 +1,81 @@
+namespace clots_app
+
+// Jobs capture values and source cells, never the index of a retained row.
+priv struct Callback { site: u64 = 0, saved: Vec<Value> = [] }
+priv struct Effect {
+    owner: clots.Inst
+    site: u64
+    inputs: Value = Value {}
+    apply: Callback = Callback {}
+    cleanup: Callback = Callback {}
+}
+
+// RX EF-2 snapshots a whole store. A later write to the same object must
+// not change the last delivered inputs (also used by cleanup).
+priv fn snapshot(mut h: Heap, value: Value) -> Value {
+    if !(value.tag is .Record | .List) { return committed(value) }
+    let result = allocate(mut h, value.tag)
+    for i in 0..size(h, value) {
+        let cell = h.objects[value.ref_id].fields[i]
+        let child = snapshot(mut h, cell.value)
+        put(mut h, result, cell.key, child)
+    }
+    result
+}
+priv fn same_input(h: Heap, a: Value, b: Value) -> bool {
+    if same_store_value(h, a, b) { return true }
+    if a.tag != b.tag || !(a.tag is .Record | .List) || size(h, a) != size(h, b) { return false }
+    for i in 0..size(h, a) {
+        let cell = h.objects[a.ref_id].fields[i]
+        let j = if a.tag is .List { i } else { member(h, b, cell.key).index }
+        if j >= size(h, b) || !same_input(h, cell.value, h.objects[b.ref_id].fields[j].value) { return false }
+    }
+    true
+}
+priv fn queue_effect(mut app: App, move next: Effect) {
+    for i in 0..app.effects.len() {
+        if app.effects[i].owner != next.owner || app.effects[i].site != next.site { continue }
+        let old = app.effects.remove(i) catch { std.NotFound => { assert false; return } }
+        if next.inputs.ref_id == 0 || same_input(app.heap, old.inputs, next.inputs) {
+            app.live.push(move old)
+            return
+        }
+        next.cleanup = std.mem.replace(mut old.cleanup, Callback {})
+        break
+    }
+    if next.inputs.ref_id == 0 { return }
+    app.due = true
+    app.live.push(move next)
+}
+priv fn keep_jobs(mut app: App) {
+    for old in app.effects {
+        if old.cleanup.site != 0 { app.due = true }
+        for value in old.cleanup.saved { app.heap.roots.push(value.ref_id) }
+    }
+    for e in app.live {
+        app.heap.roots.push(e.inputs.ref_id)
+        for value in e.apply.saved { app.heap.roots.push(value.ref_id) }
+        for value in e.cleanup.saved { app.heap.roots.push(value.ref_id) }
+    }
+    if !app.due { app.effects = std.mem.replace(mut app.live, []) }
+}
+priv fn run_effects(mut app: App, mut t: clots.Tape) {
+    app.due = false
+    begin_change(mut app.heap)
+    // Disposed owners are absent from the just-published tree. Run their
+    // cleanups inside out before delivering changed inputs to live owners.
+    while app.effects.try_pop() is .Some(old) {
+        if old.cleanup.site != 0 { let _ = apply_job(mut app, old.cleanup) }
+    }
+    let live = std.mem.replace(mut app.live, [])
+    for i in 0..live.len() {
+        if live[i].apply.site == 0 { continue }
+        if live[i].cleanup.site != 0 { let _ = apply_job(mut app, live[i].cleanup) }
+        let job = std.mem.replace(mut live[i].apply, Callback {})
+        live[i].cleanup = apply_job(mut app, job)
+    }
+    app.effects = move live
+    reconsider_1(mut app)
+    publish(mut app.heap)
+    render(mut app, mut t)
+}

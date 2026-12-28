@@ -158,6 +158,11 @@ pub fn main() fails { std.sys.IoError } {
         assert engine.turn(catalog, t, limits, false, .Some(dark)) is .Ok
         let step = 0u64
         while true {
+            while app.more() {
+                t = clots.Tape.new()
+                assert app.emit(mut t)
+                assert engine.turn(catalog, t, limits, false, .Some(dark)) is .Ok
+            }
             assert engine.ready()
             let buttons: Vec<FrameButton> = []
             let line = std.bytes.Bytes.new()

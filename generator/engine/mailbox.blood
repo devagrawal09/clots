@@ -143,7 +143,7 @@ impl clots.WindowApp for MailboxWindow {
     }
 
     fn more_window(win: MailboxWindow) -> bool {
-        std.hot.with_box<HostLinks, bool>(win.links, |ports| ports.replies.len() != 0)
+        win.app.more() || std.hot.with_box<HostLinks, bool>(win.links, |ports| ports.replies.len() != 0)
     }
 
     fn emit_window(mut win: MailboxWindow, mut t: clots.Tape) -> bool {
