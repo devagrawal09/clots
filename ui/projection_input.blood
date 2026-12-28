@@ -394,7 +394,7 @@ fn project_form(r: Records, source: Handle) -> Handle {
     Handle {}
 }
 
-/// The nearest form of a valid submit control, independent of its click binding.
+/// The nearest form of a live control, independent of its click binding.
 pub fn Projection.submit_target(p: Projection, r: Records, source: Handle) -> Option<Routed> {
     if !project_live(r, source) { return .None }
     let h = project_form(r, source)

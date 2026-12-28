@@ -10,8 +10,12 @@ export default component Reports() {
   source blocked := 0
   source disabled := false
   source cancel := false
+  source disableOnClick := false
   score = clicked * 10
-  action countClick() { clicked := clicked + 1 }
+  action countClick() {
+    clicked := clicked + 1
+    if (disableOnClick) disabled := true
+  }
   <main>
     <form onSubmit={e => { e.preventDefault(); sent := score }}>
       <p>Report desk</p>
@@ -29,5 +33,6 @@ export default component Reports() {
     <p>{"Two-field submissions: " + blocked}</p>
     <button type="button" onClick={() => { disabled := !disabled }}>Toggle default</button>
     <button type="button" onClick={() => { cancel := !cancel }}>Toggle cancellation</button>
+    <button type="button" onClick={() => { disableOnClick := !disableOnClick }}>Disable on next send</button>
   </main>
 }

@@ -108,10 +108,11 @@ function accessPlan(r,emit) {
     if (space) lines.push('name_text(mut names, " ")');
     if (open && site) {
       const port = type=>r.ports.find(p=>p.node===node && p.type===type);
-      const control = port('Bind'), attr = name=>attrs[name] ? `name_attr(app.heap, ${emit.expr(attrs[name],env,lines)})` : '""';
+      const control = port('Bind'), disabled = port('Disabled');
+      const attr = name=>attrs[name] ? `name_attr(app.heap, ${emit.expr(attrs[name],env,lines)})` : '""';
       lines.push(`name_open(mut names, NameSite { port: ${hole(port('AccessName') ?? port('LabelFor'))}, ` +
         `key: ${attr(control?'id':'for')}, explicit: ${attr('aria-label')}, hint: ${attr('placeholder')}, ` +
-        `control: ${control?`.Some(${hole(control)})`:'.None'} })`);
+        `control: ${control?`.Some(${hole(control)})`:'.None'}${disabled ? `, disabled: ${r.path}.last${disabled.local}` : ''} })`);
     }
     if (!open && site) lines.push('let _ = names.stack.try_pop()');
     if (!open && hidden) lines.push(`if hidden${node} { names.hidden -= 1 }`);
@@ -352,7 +353,7 @@ pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     if app.pending.sealed_revision() == 0 {
         if std.mem.replace(mut app.submission, .None) is .Some(next) {
             // The button's click has published, including memo and lifetime
-            // updates. A removed submitter cannot perform its default action.
+            // updates. A disabled or removed submitter has no default action.
             finish_submission(mut app, next)
             render(mut app, mut t)
             return true
@@ -378,7 +379,7 @@ ${templates.map(r => refPlan(r,emit)).join('\n')}
 ${templates.map(r => effectPlan(r,emit)).join('\n')}
 ${submitPlans(templates,sites,emit)}
 priv fn finish_submission(mut app: App, next: Submission) {
-    if !has_control(app.names, next.button) || !submit_1(mut app, next.event) { return }
+    if !enabled_control(app.names, next.button) || !submit_1(mut app, next.event) { return }
     reconsider_1(mut app)
     publish(mut app.heap)
 }

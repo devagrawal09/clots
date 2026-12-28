@@ -16,7 +16,7 @@ const change = (input, checked) => ({kind:'change', input, checked});
 const enter = index => ({kind:'key', target:{kind:'input', index}, key:'Enter'});
 const scenarios = {
   submit: [click(0), enter(0), enter(1), enter(2), click(3), enter(0), click(1), click(3),
-    click(4), click(0), enter(0)],
+    click(4), click(0), enter(0), click(4), click(5), click(0)],
   ownership: [
     input(0, 'Local edit'), click(2), click(0),
     input(0, 'Same resulting label'), click(0),

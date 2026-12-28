@@ -5,6 +5,7 @@ namespace clots_app
 priv struct NameSite {
     port: clots.Hole
     control: Option<clots.Hole> = .None
+    disabled: bool = false
     key: str = ""
     explicit: str = ""
     hint: str = ""
@@ -14,8 +15,8 @@ priv struct NameSite {
     name: str = ""
 }
 priv struct Names { sites: Vec<NameSite> = [], stack: Vec<u64> = [], hidden: u64 = 0 }
-priv fn has_control(names: Names, hole: clots.Hole) -> bool {
-    for site in names.sites { if site.control == .Some(hole) { return true } }
+priv fn enabled_control(names: Names, hole: clots.Hole) -> bool {
+    for site in names.sites { if site.control == .Some(hole) { return !site.disabled } }
     false
 }
 priv fn name_space(value: str, trim: bool) -> str {
