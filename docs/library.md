@@ -98,8 +98,8 @@ list. Screen readers then see only the rows that are built, so the policy has to
 | `records*` | elements, rows and their order |
 | `layout*` | sizes and positions |
 | `projection*` | what is visible, hit-testing, focus and scrolling |
-| `output_paint*`, `output_bands`, `output_batch` | drawing commands |
-| `output_ax`, `output_splice`, `output_geometry` | the accessibility tree |
+| `output_paint*`, `output_bands` | drawing commands |
+| `output_ax`, `output_splice` | the accessibility tree |
 | `output_editor` | the text field |
 | `window_*` | building only the visible rows |
 

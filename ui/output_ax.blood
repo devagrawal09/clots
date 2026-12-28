@@ -14,18 +14,7 @@ struct AxSlot {
     seen: u64 = 0
     changed: bool = false
     added: bool = false
-    token: u32 = 0
-    flags: u8 = 0
-    clipped: bool = false
-    closed: bool = false
     viewport_closed: bool = false
-    flat: bool = false
-    edge: f32 = 0.0
-    modal: bool = false
-    expanded: u64 = 0
-    splice_epoch: u64 = 0
-    target_y: f32 = 0.0
-    offset: f32 = 0.0
     area_epoch: u64 = 0
     area: ui.Rect = ui.Rect.zero()
 }
@@ -37,13 +26,6 @@ pub struct Semantics {
     revision: u64 = 0
     delta: AxPacket = AxPacket {}
     rebuilt: u64 = 0
-    batch_rows: u64 = 0
-    batch_slots: u64 = 0
-    batch_reused: u64 = 0
-    estimated_sparse: u64 = 0
-    estimated_batch: u64 = 0
-    geometry_frames: u64 = 0
-    rank_queries: u64 = 0
     byte_growths: u64 = 0
     scratch_bytes: u64 = 0
     compared: u64 = 0
@@ -52,22 +34,13 @@ pub struct Semantics {
     priv projected: u64 = 0
     priv solved: u64 = 0
     priv applied: u64 = 0
-    priv width: f32 = 0.0
-    priv prior_state: ProjectState = ProjectState {}
-    priv covered: bool = false
-    priv retain_flat: bool = false
-    priv isolated_resize: bool = false
-    priv geometry: AxGeometry = AxGeometry.new()
     priv window: Vec<WindowMark> = []
-    priv spans: Vec<ProjectSpan> = []
     priv epoch: u64 = 0
     priv slots: Vec<AxSlot> = []
     priv order: Vec<u64> = []
     priv previous: Vec<u64> = []
     priv pending: Vec<(u64, u64)> = []
     priv lost: Vec<(u64, u64)> = []
-    priv removed_at: u64 = 0
-    priv removed_count: u64 = 0
     priv scratch: Vec<u8> = []
     priv focus: ui.Id = ui.Id.none()
     priv editing: Handle = Handle {}
@@ -105,12 +78,6 @@ fn AxPacket.add(mut packet: AxPacket, slot: AxSlot) {
 pub fn Semantics.pack_full(ax: Semantics, mut packet: AxPacket) {
     packet.reset(ax.focus, true)
     for i in ax.order { packet.add(ax.slots[i]) }
-}
-
-/// A parent can disable or hide otherwise unchanged children. Its own wire
-/// crossing one of these boundaries invalidates just that descendant range.
-fn ax_inherited(wire: Option<ui.engine.A11yNode>) -> u8 {
-    if wire is .Some(n) { n.flags & ui.DISABLED } else { 255u8 }
 }
 
 fn ax_role(n: Node) -> Option<ui.engine.Role> {
@@ -241,76 +208,6 @@ fn ax_same(a: Vec<u8>, b: Vec<u8>) -> bool {
     std.bytes.eq(a.view_of(), b.view_of())
 }
 
-fn ax_modal(n: Node, st: ui.Style) -> bool {
-    (st.overlay || n.tier >= 2) && (n.blocks_input || (st.overlay && st.blocks_input))
-}
-
-/// Label-only turns do not need a row-rank lookup. Require a stable action,
-/// style, flags and geometry; an interactive opacity/clip still takes the
-/// ordinary path through the exact projection.
-fn Semantics.label(mut ax: Semantics, r: Records, c: Catalog, id: Handle) -> bool {
-    if !output_live(r, id) { return false }
-    let i = id.slot.to_u64()-1
-    if ax.slots[i].id != id || ax.slots[i].seen == ax.epoch ||
-        !(r.nodes[i].kind is .Text) || r.nodes[i].value.slot != 0 ||
-        r.nodes[i].first.slot != 0 || r.nodes[i].style_token != ax.slots[i].token ||
-        r.nodes[i].flags != ax.slots[i].flags || r.nodes[i].text.slot == 0 { return false }
-    let .Some(w) = ax.slots[i].wire else { return false }
-    let st = output_style(r, c, i)
-    if st.hover_opacity is .Some(_) || st.pressed_opacity is .Some(_) || w.value_len != 0 { return false }
-    let text = r.nodes[i].text
-    if !output_string(r, text) { return false }
-    let j = text.slot.to_u64()-1
-    ax.slots[i].seen = ax.epoch
-    ax.slots[i].added = false
-    ax.slots[i].changed = !ax_same(ax.slots[i].bytes, r.strings[j].bytes)
-    ax.rebuilt += 1
-    if ax.slots[i].changed {
-        let len = r.strings[j].bytes.len().to_u32()
-        ax.slots[i].wire = .Some(ui.engine.A11yNode { label_len: len, value_at: len, ..w })
-        ax.slots[i].bytes.clear()
-        ax.slots[i].bytes.push_bytes(r.strings[j].bytes.view_of())
-        ax.pending.push((ax.slots[i].rank, i))
-    }
-    true
-}
-
-/// Clip or disabled-state edits can cross a non-emitting ancestor, so do
-/// not stop when one of the intermediate wire records compares equal.
-fn Semantics.expand(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection,
-    editor: Editor, id: Handle) -> bool {
-    // The indexed splice walk revisits just this parent's affected suffix.
-    let i = id.slot.to_u64() - 1
-    if ax.slots[i].splice_epoch == ax.epoch { return true }
-    if ax.slots[i].expanded == ax.epoch { return true }
-    ax.slots[i].expanded = ax.epoch
-    let h = r.nodes[i].first
-    while h.slot != 0 {
-        if !ax.refresh(r, c, layout, p, editor, h) || !ax.expand(r, c, layout, p, editor, h) { return false }
-        h = r.nodes[h.slot.to_u64() - 1].next
-    }
-    true
-}
-
-/// A Start row without a top inset places every direct leaf at the same
-/// target y as itself. Only then is translation known to preserve every
-/// child's parent-relative y. Other subtrees need fresh absolute operands:
-/// even an unchanged local offset can round differently after a move.
-fn ax_flat(r: Records, l: Layout, i: u64, st: ui.Style) -> bool {
-    if r.nodes[i].first.slot == 0 { return true }
-    if i >= l.cells.len() || !(r.nodes[i].kind is .Row { align: .Start }) || r.nodes[i].clip_children ||
-        st.clip_children || ui.nonneg_f32(l.cells[i].pad.top) != 0.0 { return false }
-    let h = r.nodes[i].first
-    while h.slot != 0 {
-        let j = h.slot.to_u64()-1
-        if j >= l.cells.len() || r.nodes[j].first.slot != 0 || r.nodes[j].instance != r.nodes[i].instance ||
-            !(r.nodes[j].kind is .Button | .Text) ||
-            (r.nodes[j].kind is .Text && ui.nonneg_f32(l.cells[j].pad.top) != 0.0) { return false }
-        h = r.nodes[j].next
-    }
-    true
-}
-
 fn Semantics.refresh(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection,
     editor: Editor, id: Handle) -> bool {
     if !output_live(r, id) { return false }
@@ -324,17 +221,12 @@ fn Semantics.refresh(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, 
     if old is .Some(_) { ax.compared += 1 }
     ax.slots[i].seen = ax.epoch
     ax.slots[i].id = id
-    ax.slots[i].token = r.nodes[i].style_token
-    ax.slots[i].flags = r.nodes[i].flags
     ax.rebuilt += 1
     ax.slots[i].added = old is .None && wire is .Some(_)
     ax.slots[i].changed = wire != old || !ax_same(ax.scratch, ax.slots[i].bytes)
     if ax.slots[i].changed {
         if old is .Some(n) && wire is .None {
-            // Single physical remove has already closed the rank gap.
-            let rank = ax.slots[i].rank
-            if rank > ax.removed_at { rank += ax.removed_count }
-            ax.lost.push((rank, n.id))
+            ax.lost.push((ax.slots[i].rank, n.id))
         }
         ax.slots[i].wire = wire
         ax.slots[i].bytes.clear()
@@ -362,16 +254,15 @@ fn Semantics.survivor_ranks(mut ax: Semantics) {
 }
 
 /// Insertions need a successor anchor. Rank zero is reserved for new slots.
-fn Semantics.splice(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection,
-    editor: Editor, full: bool, batch_parent: Handle) -> bool {
+fn Semantics.compare_all(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection,
+    editor: Editor) -> bool {
     let old = move ax.previous
     ax.previous = move ax.order
     ax.order = move old
     ax.order.clear()
     let moved = false
     let prior: u64 = 0
-    let batch = AxBatch {}
-    let direct = full && !ax.delta_ordered
+    let direct = !ax.delta_ordered
     let need_anchor = false
     if r.root.slot != 0 {
         for root in r.instances[r.root.slot.to_u64() - 1].roots {
@@ -379,11 +270,7 @@ fn Semantics.splice(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p
             while h.slot != 0 {
                 if !output_live(r, h) || ax.order.len() >= r.nodes.len() { return false }
                 let i = h.slot.to_u64() - 1
-                if full || ax.slots[i].id != h {
-                    if (batch.parent.slot == 0 || !ax.batch_node(r, c, layout, h, mut batch)) &&
-                        !ax.refresh(r, c, layout, p, editor, h) { return false }
-                    if h == batch_parent { batch = ax.begin_batch(r, h) }
-                }
+                if !ax.refresh(r, c, layout, p, editor, h) { return false }
                 let rank = ax.slots[i].rank
                 if rank != 0 && ax.slots[i].survives(ax.epoch) {
                     if rank <= prior { moved = true }
@@ -453,13 +340,6 @@ pub fn Semantics.sync_with_catalog(mut ax: Semantics, r: Records, c: Catalog, la
     ax.delta_ordered = ax.receiver is .OrderedIdentity
     ax.focus = focus
     ax.rebuilt = 0
-    ax.batch_rows = 0
-    ax.batch_slots = 0
-    ax.batch_reused = 0
-    ax.estimated_sparse = 0
-    ax.estimated_batch = 0
-    ax.geometry.frames = 0
-    ax.geometry.queries = 0
     ax.byte_growths = 0
     ax.scratch_bytes = 0
     ax.compared = 0
@@ -467,7 +347,6 @@ pub fn Semantics.sync_with_catalog(mut ax: Semantics, r: Records, c: Catalog, la
     ax.ordered_pass = false
     ax.pending.clear()
     ax.lost.clear()
-    ax.removed_count = 0
     ax.epoch += 1
     if ax.slots.len() < r.nodes.len() { ax.slots.reserve(r.nodes.len()-ax.slots.len()) }
     if ax.epoch == 1 {
@@ -518,7 +397,7 @@ pub fn Semantics.sync_with_catalog(mut ax: Semantics, r: Records, c: Catalog, la
         // Compare final accessibility values even for descendants whose
         // immediate parent kept the same parent-relative bounds.
         ax.ordered_pass = true
-        if !ax.splice(r, c, layout, p, editor, true, Handle {}) { return .Rebuild }
+        if !ax.compare_all(r, c, layout, p, editor) { return .Rebuild }
     }
     ax.projected = p.turn_stamp
     ax.solved = layout.epoch
@@ -545,10 +424,7 @@ pub fn Semantics.sync_with_catalog(mut ax: Semantics, r: Records, c: Catalog, la
         ax.delta.focus = ax.focus
         ax.delta.focus_changed = previous_focus != ax.focus
     }
-    for sc in p.scrolls { ax.slots[sc.id.slot.to_u64()-1].offset = sc.offset }
     ax.revision = changes.revision
-    ax.geometry_frames = ax.geometry.frames
-    ax.rank_queries = ax.geometry.queries
     ax.editing = editor.id
     ax.field_revision = editor.field.rev
     .Ok
