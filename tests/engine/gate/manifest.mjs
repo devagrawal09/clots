@@ -67,4 +67,10 @@ const frames = [
   'values row-values sort tags maxima',
 ];
 frames.forEach((cases, i) => { groups[`frame${i}`] = `${engine}/check.mjs --keep-going ${cases}`; });
-mistakes.forEach((_, i) => { groups[`mistake-${i}`] = `${engine}/gate/mutate.mjs ${i}`; });
+mistakes.forEach(({group}, i) => {
+  const command = `${engine}/gate/mutate.mjs ${i}`;
+  if (group) {
+    if (!Object.hasOwn(groups,group)) throw Error(`unknown mutation group ${group}`);
+    groups[group] += ` && ${command}`;
+  } else groups[`mistake-${i}`] = command;
+});

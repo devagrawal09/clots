@@ -82,5 +82,14 @@
     "before": "for link in observer.links {",
     "after": "for link in observer.links { if link.position != 0 { continue }",
     "expect": "ordering.rx: exit 101 at frame 1"
+  },
+  {
+    "group": "forms",
+    "fixture": "per-instance",
+    "file": "generator/engine/regions.mjs",
+    "before": "walk(r, parent, def.view, declare(r,inner,def.decls), [...stack,def], gates, insideForm);",
+    "after": "walk(r, parent, def.view, declare(r,inner,def.decls), [...stack,def], gates, insideForm, domGroups);",
+    "expect": "app.rx frame 3 (recorded step ?, click): inputs",
+    "difference": "+     value: 'South model'\n-     value: 'South draft'"
   }
 ]

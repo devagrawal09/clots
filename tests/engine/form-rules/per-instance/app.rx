@@ -1,0 +1,27 @@
+component DraftField(props: {label: string; text: string; onAttempt: () => void}) {
+  <section>
+    <input aria-label={props.label} value={props.text} onInput={props.onAttempt} />
+  </section>
+}
+
+export default component MapNotes() {
+  source north := "North"
+  source south := "South"
+  source east := "East"
+  source west := "West"
+  source attempts := 0
+  rows = ["East", "West"]
+  action reject() { attempts := attempts + 1 }
+  <main>
+    <DraftField label={north} text="North model" onAttempt={reject} />
+    <DraftField label={south} text="South model" onAttempt={reject} />
+    {for row in rows {
+      <DraftField label={row == "East" ? east : west} text={row + " model"} onAttempt={reject} />
+    }}
+    <button type="button" onClick={() => { north := "Northern stop" }}>Rename north</button>
+    <button type="button" onClick={() => { east := "Eastern stop" }}>Rename east</button>
+    <button type="button" onClick={() => { south := "Southern stop" }}>Rename south</button>
+    <button type="button" onClick={() => { west := "Western stop" }}>Rename west</button>
+    <p>{"Rejected edits: " + attempts}</p>
+  </main>
+}

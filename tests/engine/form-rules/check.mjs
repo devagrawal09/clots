@@ -16,6 +16,10 @@ const change = (input, checked) => ({kind:'change', input, checked});
 const enter = index => ({kind:'key', target:{kind:'input', index}, key:'Enter'});
 const scenarios = {
   'bound-submitter': [click(0), enter(0)],
+  'per-instance': [
+    input(0,'North draft'), input(1,'South draft'), click(0),
+    input(2,'East draft'), input(3,'West draft'), click(1), click(2), click(3),
+  ],
   legends: [click(0), click(1), click(0), click(1)],
   submit: [click(0), enter(0), enter(1), enter(2), click(3), enter(0), click(1), click(3),
     click(4), click(0), enter(0), click(4), click(5), click(0)],

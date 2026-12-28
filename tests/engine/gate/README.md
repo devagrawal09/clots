@@ -50,7 +50,9 @@ Do not combine parallel lanes with a shared build lock.
   on each platform. It **does not count as a Solid match**.
 - `mistake-0`–`mistake-11` apply [one edit](mistakes.json) per temporary copy
   and require the exact expected failure. `drop-wait` and `--mutation` cover
-  a lost wait and a stale palette. See [mutation checks](../mutations.md).
+  a lost wait and a stale palette. `forms` also plants a reset group shared
+  across component instances and checks that the other instance's rejected
+  draft is incorrectly reset. See [mutation checks](../mutations.md).
 - No group requires a visible window. `focus-loop` also has a Linux-only path:
   in its temporary build it skips the surface-open guard and supplies a synthetic
   wake host. On Mac it uses the unmodified native offscreen surface. Real Mac
