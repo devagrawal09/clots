@@ -1,0 +1,52 @@
+// Commands run from the repository root. OUT holds evidence, TMPDIR is private
+// to one group. Keep the manifest executable: `run.mjs --list` prints it.
+import mistakes from './mistakes.json' with {type: 'json'};
+
+const node = 'node --conditions=browser';
+const engine = `${node} tests/engine`;
+export const groups = {
+  reader: `${engine}/reader.mjs && ${engine}/host-errors.mjs && ${engine}/web-views.mjs && ` +
+    '(cd frontend && node_modules/.bin/tsc --noEmit --types node --strict --skipLibCheck --allowImportingTsExtensions --target es2022 --module nodenext reader/read.ts)',
+  // e9663577 is published and includes the approved Notes README and deletion
+  // of REFUSALS.md. The earlier Notes-only history need not be available.
+  'notes-byte': 'git diff --exit-code e9663577782dbbfdc87ea69396663f2eba9364cc -- examples/notes frontend/pins.json',
+  record: 'NOTES_RECORDING="$OUT/recorded.txt" npm run record --prefix examples/notes && cmp examples/notes/recording.txt "$OUT/recorded.txt"',
+  chromium: `${engine}/chromium-ax.mjs >"$OUT/ax.json" && ${engine}/effects/chromium.mjs >"$OUT/effects.json" && ${engine}/effects/native.mjs "$OUT/effects.json"`,
+  stores: `${engine}/effects/stores/run.mjs --main-ref "$RX_MAIN_REF" >"$OUT/store-trace.json" && ${engine}/effects/stores/native.mjs`,
+  ops: `${node} --conditions=development tests/engine/operations.mjs --native`,
+  admission: `${engine}/admission/chromium.mjs && ${engine}/admission/check.mjs`,
+  forms: `${engine}/form-rules/check.mjs`,
+  preedit: `${engine}/preedit/chromium.mjs >"$OUT/preedit.jsonl" && cmp tests/engine/preedit/chromium-known-difference.jsonl "$OUT/preedit.jsonl" && ` +
+    `${engine}/preedit/native.mjs && ${node} scripts/build-app.mjs tests/engine/preedit/app.rx "$TMPDIR/preedit"`,
+  held: `${engine}/actions/held/check.mjs`,
+  'drop-wait': `${engine}/actions/held/check.mjs --drop-wait`,
+  'focus-loop': `${engine}/gate/focus.mjs`,
+  lists: `${node} tests/lists/check.mjs`,
+  ui: `${node} tests/ui/check.mjs "$TMPDIR/ui"`,
+  tracker: `${node} scripts/check-tracker.mjs "$TMPDIR/tracker"`,
+};
+for (const name of ['m2', 'm3', 'm4', 'controls', '--mutation']) {
+  groups[name] = `${engine}/hosted-presentation.mjs ${name}`;
+}
+for (const path of ['disk/check', 'actions/check', 'actions/questions', 'derived/check', 'mailbox/check']) {
+  groups[path.replace('/', '-')] = `${engine}/${path}.mjs`;
+}
+for (const name of ['label-remount', 'label-cases', 'ax-cases']) {
+  const fixture = `tests/engine/${name}`, trace = `"$OUT/${name}.json"`;
+  groups[name] = `${engine}/notes.mjs controls ${fixture} >${trace} && ${engine}/native.mjs ${fixture}/app.rx ${trace} m3`;
+}
+for (const entry of ['todo/todo.rx', 'notes/app.rx']) {
+  const name = entry.split('/')[0], dir = `"$TMPDIR/${name}"`;
+  groups[name] = `${node} scripts/build-app.mjs examples/${entry} ${dir} && HOME=${dir} ${dir}/app check --help`;
+}
+const frames = [
+  'todo board board-identity groups warehouse',
+  'narrow words truth numbers missing optional-callback',
+  'drafts keys growth expansion projection style',
+  'nested reads panels occurrences shelves',
+  'sort-ties presentation-cycle fieldset legend observed',
+  'style-words style-numbers optional indices style-scope',
+  'values row-values sort tags maxima',
+];
+frames.forEach((cases, i) => { groups[`frame${i}`] = `${engine}/check.mjs --keep-going ${cases}`; });
+mistakes.forEach((_, i) => { groups[`mistake-${i}`] = `${engine}/gate/mutate.mjs ${i}`; });

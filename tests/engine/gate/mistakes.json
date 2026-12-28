@@ -1,0 +1,86 @@
+[
+  {
+    "fixture": "observed",
+    "file": "generator/engine/expressions.mjs",
+    "before": "out.push('app.heap.tracking = false');",
+    "after": "out.push('app.heap.tracking = app.heap.tracking');",
+    "expect": "observed.rx (clicks) light frame 1: button 0 (leaves)"
+  },
+  {
+    "fixture": "observed",
+    "file": "generator/engine/values.blood",
+    "before": "if at.index >= o.fields.len() || (!pending",
+    "after": "if at.index >= o.fields.len() { return Value {} }\n    if at.index >= o.fields.len() || (!pending",
+    "expect": "observed.rx (clicks) light frame 3: button 2 (leaves)"
+  },
+  {
+    "fixture": "values",
+    "file": "generator/engine/expressions.mjs",
+    "before": "apply(fn, [row, `number(${i}.to_f64())`, xs]",
+    "after": "apply(fn, [row, `number(0.0)`, xs]",
+    "expect": "values.rx (clicks) light frame 0: mount (leaves)"
+  },
+  {
+    "fixture": "sort-ties",
+    "file": "generator/engine/expressions.mjs",
+    "before": "[prev,row], compare, draft, active)}.d > 0.0",
+    "after": "[prev,row], compare, draft, active)}.d >= 0.0",
+    "expect": "sort-ties.rx (clicks) light frame 1: button 0 (rows)"
+  },
+  {
+    "fixture": "presentation-cycle",
+    "file": "generator/engine/generate.mjs",
+    "before": "if fresh || !same_style(${style}, ${last})",
+    "after": "if fresh",
+    "expect": "presentation-cycle.rx (clicks) light frame 1: button 0 (style 1)"
+  },
+  {
+    "fixture": "presentation-cycle",
+    "file": "generator/engine/styles.blood",
+    "before": "let dark = ui.Theme.dark()",
+    "after": "let dark = ui.Theme.light()",
+    "expect": "presentation-cycle.rx (clicks) dark frame 0: mount (style 1)"
+  },
+  {
+    "fixture": "question",
+    "file": "generator/engine/questions.blood",
+    "before": "app.heap.objects[target.ref_id].loading = false\n        let failure",
+    "after": "app.heap.objects[target.ref_id].loading = !ok\n        let failure",
+    "expect": "effects.rx frame 1 (recorded step ?, reply): leaves"
+  },
+  {
+    "fixture": "fieldset",
+    "file": "generator/engine/generate.mjs",
+    "before": "const state = p.type === 'Selected' ?",
+    "after": "const state = p.type === 'Disabled' ? 'false' : p.type === 'Selected' ?",
+    "expect": "fieldset.rx (clicks) light frame 0: mount (controls)"
+  },
+  {
+    "fixture": "maxima",
+    "file": "generator/engine/styles.blood",
+    "before": "STYLE_MAX_W => result.box.max_w = native_style_points(val)",
+    "after": "STYLE_MAX_W => result.box.max_w = 0.0",
+    "expect": "maxima.rx (clicks) light frame 0: mount (style 0)"
+  },
+  {
+    "fixture": "maxima",
+    "file": "generator/engine/styles.blood",
+    "before": "STYLE_MAX_H => result.box.max_h = native_style_points(val)",
+    "after": "STYLE_MAX_H => result.box.max_h = 0.0",
+    "expect": "maxima.rx (clicks) light frame 0: mount (style 0)"
+  },
+  {
+    "fixture": "todo",
+    "file": "examples/todo/generated.blood",
+    "before": "namespace clots_app",
+    "after": "namespace clots_app\n// stale",
+    "expect": "stale examples/todo/generated.blood"
+  },
+  {
+    "fixture": "ordering",
+    "file": "generator/engine/effects.blood",
+    "before": "for link in observer.links {",
+    "after": "for link in observer.links { if link.position != 0 { continue }",
+    "expect": "ordering.rx: exit 101 at frame 1"
+  }
+]
