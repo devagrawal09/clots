@@ -1,5 +1,5 @@
 import {attributeKeywords, elements} from '../../frontend/reader/elements.ts';
-import {binding, need} from './expressions.mjs';
+import {binding, need, syntax} from './expressions.mjs';
 import {domPropPlan} from './dom-props.mjs';
 import {attributeValues} from './attribute-values.mjs';
 import {authoredRole, checkAria} from './ax-roles.mjs';
@@ -55,7 +55,7 @@ export function regions(plan) {
           keywords:attributeKeywords.get(d),
           ...(d.k === 'eq' ? {memoExpr:d.e,memoEnv:env} : {})});
       } else if (d.k === 'effect') r.observers.push({d,env,site:r.effects.push(d)});
-      else need(d.k === 'typedecl', `declaration ${d.k}`);
+      else need(d.k === 'typedecl', `unsupported ${syntax(d)} declaration (line ${d.line})`);
     }
     return env;
   }
@@ -123,7 +123,7 @@ export function regions(plan) {
           if (style) port('Presentation',node,{e:style,env:r.nodes[parent-1].styleEnv,typography:true});
         }
       } else {
-        need(v.k === 'el', `view ${v.k}`);
+        need(v.k === 'el', `unsupported ${syntax(v)} in view (line ${v.line})`);
         if (!v.tag) { walk(r, parent, v.children, env, stack, gates, insideForm, domGroups); continue; }
         const component = env.get(v.tag);
         if (component?.def?.k === 'component') {
@@ -224,7 +224,7 @@ export function regions(plan) {
           function label(children) {
             return children.flatMap(x => {
               if (x.k === 'text' || x.k === 'read') return [x];
-              need(x.k === 'el' && env.get(x.tag)?.def?.k !== 'component', `button label ${x.k}`);
+              need(x.k === 'el' && env.get(x.tag)?.def?.k !== 'component', `unsupported ${syntax(x)} inside <button> label (line ${x.line ?? v.line})`);
               return label(x.children);
             });
           }

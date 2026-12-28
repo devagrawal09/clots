@@ -4,6 +4,16 @@ export class Unsupported extends Error { name = 'Unsupported'; }
 export function need(ok, what) {
   if (!ok) throw new Unsupported(`clots: ${what}`);
 }
+// Keep AST tags out of author-facing errors, including fallback refusals.
+export function syntax(node) {
+  const term = {mfor:'for loop', mif:'if condition', sif:'if statement', eq:'memo',
+    typedecl:'type declaration', lit:'literal', id:'name', bin:'binary operation',
+    un:'unary operation', arr:'array', rec:'record', tpl:'template string', fn:'function',
+    expr:'expression', stylemap:'style map', serverfn:'server function', read:'interpolation',
+    write:'assignment', member:'property access', index:'index access'}[node.k];
+  if (node.k === 'el') return `<${node.tag}>`;
+  return `${term ?? node.k}${node.name ? ` ${node.name}` : ''}`;
+}
 export const block = lines => `{\n${lines.join('\n').split('\n').map(x => '    ' + x).join('\n')}\n}`;
 export const quote = s => '"' + s.replace(/["\\$\x00-\x1f]/gu, c => c === '$' ? '$$' : `\\u{${c.codePointAt(0).toString(16)}}`) + '"';
 
@@ -40,7 +50,7 @@ export function emitter(plan) {
     for (const [i, p] of def.params.entries()) inner.set(p.name ?? p, typeof args[i] === 'object' ? args[i] : {value: args[i] ?? 'Value {}'});
     if (def.k === 'fn' && def.tail) {
       for (const d of def.decls.toSorted((a,b) => plan.order.get(a) - plan.order.get(b))) {
-        need(d.k === 'eq', `fn declaration ${d.k}`);
+        need(d.k === 'eq', `${syntax(d)} inside function ${def.name} (line ${d.line})`);
         inner.set(d.name, {value: expr(d.e, inner, out, draft, active)});
       }
       return expr(def.tail, inner, out, draft, active);
@@ -266,7 +276,7 @@ export function emitter(plan) {
         out.push(`for ${step} in ${start}..${end} ${block(body)}`);
         return result;
       }
-      default: need(false, `expression ${e.k} ${e.name ?? ''}`);
+      default: need(false, `unsupported expression: ${syntax(e)}`);
     }
   }
   // Capture values, including handles to sources, never row indices or
@@ -317,7 +327,7 @@ export function emitter(plan) {
     const {saved,scope,frame} = captures();
     const yes = [], no = [], inner = new Map(scope(env));
     if (s.k === 'let') inner.set(s.name, {value:'answer'});
-    else need(s.k === 'expr', `await in ${s.k}`);
+    else need(s.k === 'expr', `await in ${syntax(s)}`);
     function resume(f, lines) {
       for (; f; f = f.tail) steps(f.stmts,new Map(f.env),lines,active,'returned',f.tail,f.error);
     }
@@ -382,7 +392,7 @@ export function emitter(plan) {
         const previous = guess ? `preview(app.heap, ${place})` : `fetch(mut app.heap, ${place}, true)`;
         const value = s.e.k === 'fn' ? apply(binding(s.e, env), [letVar(out, previous)], out, false, active) : sub(s.e);
         out.push(`stage(mut app.heap, ${place}, ${value}, ${guess})`);
-      } else need(false, `statement ${s.k}`);
+      } else need(false, `unsupported statement: ${syntax(s)}`);
     }
   }
   function ask(e,env,target,out,change = 0) {

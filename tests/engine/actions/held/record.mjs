@@ -17,6 +17,7 @@ const {chromium} = require('playwright');
 const ref = resolve(here, '../../../../frontend/upstream/ref');
 
 export const scenarios = {
+  'mixed-text': ['Flip', 'Flip'],
   'rates-update': ['Switch', 'City', 'City', 'City', 'Town', 'City', [1], 'Switch', 'Town', 'Town', [2]],
   'rates': ['Switch', 'City', 'City', 'City', 'Town', 'City', [1]],
   'duplicate': ['Insert', 'Relocate', [1], 'Append', [2]],

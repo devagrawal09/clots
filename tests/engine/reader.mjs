@@ -14,7 +14,7 @@ const definition = result => result.modules.get(entry).decls.find(d => d.isDefau
 const button = (result, index = 0) => definition(result).view[index].attrs[0].e.stmts;
 const rejects = (read, expected) => assert.throws(read, error => {
   assert.match(error.message, expected);
-  assert.doesNotMatch(error.message, /\bTS\d+\b|__clots_projection|rx-projection-mismatch|__clots_slot_/);
+  assert.doesNotMatch(error.message, /\b(?:mfor|mif|sif|typedecl|stylemap|serverfn)\b|\bTS\d+\b|__clots_projection|rx-projection-mismatch|__clots_slot_/);
   return true;
 });
 

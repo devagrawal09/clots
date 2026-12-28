@@ -1,0 +1,7 @@
+export default component Mixture() {
+  source ready := true
+  <main>
+    <button onClick={() => { ready := !ready }}>Flip</button>
+    <p>Start{null}/{undefined}/{ready ? "On" : null}</p>
+  </main>
+}

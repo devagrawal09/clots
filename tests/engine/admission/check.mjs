@@ -11,6 +11,17 @@ const checks = [
   [probes.nested,/button.*input/], [probes.details,/element: details/],
   [probes.empty,null],
 ];
+const rejected = [
+  [probes.buttonLoop, /for loop digit inside <button> label \(line \d+\)/],
+  [probes.buttonIf, /if condition inside <button> label \(line \d+\)/],
+  [probes.buttonChild, /<Caption> inside <button> label \(line \d+\)/],
+];
+for (const [source, pattern] of rejected) assert.throws(() => generate(plan(source)), error => {
+  assert.doesNotMatch(error.message, /\b(?:mfor|mif|sif|el|lit|arr|rec|tpl|typedecl|stylemap|serverfn)\b/);
+  assert.match(error.message, pattern);
+  return true;
+});
+assert.doesNotThrow(() => generate(plan(probes.mixedText)));
 const failures = [];
 for (const [source,pattern] of checks) {
   try {
@@ -38,4 +49,4 @@ for (const [name, value] of Object.entries(aria)) {
 }
 assert.throws(() => generate(plan(view('<button aria-pressed="mixed">Toggle</button>'))), /aria-pressed.*mixed is not implemented natively/);
 assert.throws(() => generate(plan(view('<div aria-pressed="true">Toggle</div>'))), /aria-pressed.*only on native buttons/);
-console.log(`${checks.length + 7 + Object.keys(aria).length} admission cases passed`);
+console.log(`${checks.length + rejected.length + 8 + Object.keys(aria).length} admission cases passed`);

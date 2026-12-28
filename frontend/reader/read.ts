@@ -573,7 +573,7 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
         const context = c.getContextualType(x);
         // JSX children include DOM Node in their context. That union is not
         // evidence that a literal null is a stored browser handle.
-        if (context && !ts.isJsxExpression(x.parent)) {
+        if (context && !ts.findAncestor(x, ts.isJsxExpression)) {
           const ct = convert(context, n);
           if (ct.kind === type.kind || ct.kind === "optional") type = ct;
         }
