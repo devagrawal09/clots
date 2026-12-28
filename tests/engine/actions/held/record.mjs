@@ -21,6 +21,7 @@ export const scenarios = {
     'Send valid ticket', [2], 'Send valid ticket', [3, 'Offline', true]],
   'joined-waits': ['Order east', 'Order west', 'Apply both fees', [1], [2]],
   'latest-derived': ['Reserve seats', 'Remember quote', [1], [2]],
+  'held-list-move': ['Mark first bin', 'Shift bins', [1], [2]],
 };
 
 export async function record(name) {

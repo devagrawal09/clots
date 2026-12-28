@@ -1,0 +1,23 @@
+import { settle } from "./api"
+
+export default component Shelf() {
+  source bins := [{ id: 1, badge: "-" }, { id: 2, badge: "-" }, { id: 3, badge: "-" }]
+  action markFirst() {
+    try {
+      await settle(1)
+      // Match the upstream index/proxy binding; only the write's visibility
+      // should change, not the row selected by the held reorder.
+      bins[indexOf(bins, b => b.id == 1)].badge := "X"
+    } catch (error) { }
+  }
+  action shiftBins() {
+    bins := rows => [rows[2], rows[0], rows[1]]
+    try { await settle(2) } catch (error) { }
+  }
+
+  <main>
+    <button onClick={() => { markFirst() }}>Mark first bin</button>
+    <button onClick={() => { shiftBins() }}>Shift bins</button>
+    {for bin in bins { <p>{str(bin.id) + ":" + bin.badge}</p> }}
+  </main>
+}

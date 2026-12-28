@@ -368,6 +368,7 @@ export function emitter(plan) {
         need(root, `write target ${s.target.name}`);
         let place = `offset(${root}, 0)`;
         for (const part of s.target.path) {
+          out.push(`adopt_place(mut app.heap, ${place})`);
           const obj = letVar(out, `fetch(mut app.heap, ${place}, true)`);
           place = letVar(out, typeof part === 'string' ? `member(app.heap, ${obj}, ${key(part)})` : `index_place(${obj}, ${sub(part)})`);
         }
