@@ -50,7 +50,7 @@ async function act(page, event) {
     case 'change': return input.nth(event.input).setChecked(event.checked);
     case 'key': return (event.target.kind === 'button' ? button : input)
       .nth(event.target.index).press(event.key);
-    case 'reply': return page.evaluate(({request, ok}) => window.notesTest.host.reply(request, ok), event);
+    case 'reply': return page.evaluate(({request, ok}) => window.notesTest.host.reply(request, ok), {...event,ok:event.accept ?? event.ok});
     default: throw Error(`Unsupported AX replay event: ${event.kind}`);
   }
 }
@@ -78,6 +78,10 @@ export async function compareBrowserAX(browser, url, suite, label) {
       try {
         await act(page, event);
         await settle(page);
+        for (const request of event.after ?? []) {
+          await act(page,{kind:'reply',request,ok:true});
+          await settle(page);
+        }
         const frame = await chromiumControls(cdp);
         const {pending, error} = await page.evaluate(() =>
           ({pending: window.notesTest.host.pending(), error: window.notesTest.error()}));

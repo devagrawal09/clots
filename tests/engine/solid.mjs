@@ -143,8 +143,12 @@ export async function compileSolid(file, {palette} = {}) {
     await writeFile(join(dir, "renderer.mjs"), `
       export * from ${renderer};
       import { createElement as element, setProp } from ${renderer};
+      const focus = [];
+      export const takeFocus = () => focus.splice(0);
+      const prototype = {focus() { if (!this.props.disabled) focus.push(this); }};
       export function createElement(tag, props) {
         const node = element(tag);
+        if (['button','input','textarea'].includes(tag)) Object.setPrototypeOf(node, prototype);
         for (const [name, value] of Object.entries(props ?? {})) setProp(node, name, value);
         return node;
       }
@@ -153,6 +157,7 @@ export async function compileSolid(file, {palette} = {}) {
     await Promise.all([...views].map(([name, js]) => writeFile(
       join(dir, name), js.replaceAll(rendererImport, ' from "./renderer.mjs";'),
     )));
+    const {takeFocus} = await import(pathToFileURL(join(dir, 'renderer.mjs')).href);
     const { default: main } = await import(pathToFileURL(join(dir, compiled.entry)).href);
     return {
       mount(options) {
@@ -160,7 +165,7 @@ export async function compileSolid(file, {palette} = {}) {
         const app = createApp(options);
         const dispose = app.mount(main(app));
         return {
-          root: app.root,
+          root: app.root, takeFocus,
           flush() {
             flush();
             if (app.asyncError) throw app.asyncError;

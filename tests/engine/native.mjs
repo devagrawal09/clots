@@ -36,7 +36,23 @@ export function nativeTrace(events) {
     } else throw Error(`unsupported event at step ${step}: ${event.kind}`);
     return `        ${step} => {\n${lines.map(line => `            ${line}`).join('\n')}\n        }`;
   });
-  return `fn native_steps() -> u64 { ${events.length}u64 }
+  const after = events.flatMap((event, step) => (event.after ?? []).map(request => {
+    assert.ok(uint(request));
+    return `if step == ${step} {
+        assert delivery.release(mut app, ${request}, .None, mut t)
+        return true
+    }`;
+  }));
+  const rejected = events.filter(e => e.kind === 'reply' && e.accept === false);
+  return `fn native_before(id: u64) -> Option<str> {
+    ${rejected.map(e=>`if id == ${e.request} { return .Some(${quote(e.error.message)}) }`).join('\n    ')}
+    .None
+}
+fn native_after(step: u64, mut delivery: Delivery, mut app: App, mut t: clots.Tape) -> bool {
+    ${after.join('\n    ')}
+    false
+}
+fn native_steps() -> u64 { ${events.length}u64 }
 
 fn native_step(step: u64, mut delivery: Delivery, mut app: App, mut w: clots.Loop, catalog: clots.Catalog, buttons: Vec<clots.Handle>, inputs: Vec<clots.Handle>, mut t: clots.Tape) -> bool needs { ui.WindowHost } {
     match step {

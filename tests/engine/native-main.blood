@@ -127,6 +127,16 @@ fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, ui.WindowHost } 
         }
         assert engine.ready()
         delivery.launch(mut app)
+        t = clots.Tape.new()
+        if native_after(step, mut delivery, mut app, mut t) {
+            assert engine.turn(catalog, t, limits, false) is .Ok
+            while app.more() {
+                t = clots.Tape.new()
+                assert app.emit(mut t)
+                assert engine.turn(catalog, t, limits, false) is .Ok
+            }
+            delivery.launch(mut app)
+        }
         buttons.clear()
         inputs.clear()
         let line = std.bytes.Bytes.new()
