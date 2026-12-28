@@ -44,14 +44,14 @@ function emitCell(r, cell, emit) {
     emit.ask(e,env,source,body);
     return [`if fresh ${block(body)}`, `app.heap.roots.push(${source}.ref_id)`];
   }
-  if (memo) body.push('app.heap.tracking = true');
+  if (memo) body.push('let outside_failure = app.heap.failure', 'app.heap.failure = Value {}', 'app.heap.tracking = true');
   let result = emit.expr(e, env, body);
   if (key) {
     body.push(`let old = if fresh { Value {} } else { app.heap.objects[${source}.ref_id].fields[0].value }`,
       `let projected = project(mut app.heap, old, ${result}, ${emit.key(key)})`);
     result = 'projected';
   }
-  if (memo) body.push('app.heap.tracking = false', `${reads} = std.mem.replace(mut app.heap.reads, [])`);
+  if (memo) body.push('app.heap.tracking = false', 'app.heap.failure = outside_failure', `${reads} = std.mem.replace(mut app.heap.reads, [])`);
   body.push(`if fresh ${block([`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`,
     ...(!memo ? [`app.heap.objects[${source}.ref_id].backed = ${result}.tag is .List | .Record`] : []),
     `put(mut app.heap, ${source}, 0, ${result})`])} else { store(mut app.heap, offset(${source}, 0), ${result}) }`);

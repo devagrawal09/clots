@@ -36,7 +36,7 @@ priv fn watch(mut h: Heap, output: Value, reads: Vec<Read>) {
         let o = h.objects[r.at.owner]
         loading = loading || o.loading
         waiting = waiting || o.waiting
-        if failure.ref_id == 0 { failure = o.failure }
+        if !r.caught && failure.ref_id == 0 { failure = o.failure }
     }
     h.objects[output.ref_id].loading = loading
     h.objects[output.ref_id].failure = failure

@@ -88,6 +88,22 @@ export function emitter(plan) {
         out.push(`app.heap.pending_read = ${prior} || app.heap.pending_read`);
         return test;
       }
+      case 'catch': {
+        need(!e.classes?.length, 'typed catch expression');
+        const prior = emit('app.heap.failure'), start = emit('app.heap.reads.len()');
+        out.push('app.heap.failure = Value {}');
+        const value = sub(e.e), reason = emit('app.heap.failure');
+        out.push(`app.heap.failure = ${prior}`,
+          `for i in ${start}..app.heap.reads.len() { app.heap.reads[i].caught = true }`);
+        const fallback = [], inner = new Map(env);
+        if (e.name) {
+          const err = letVar(fallback,'allocate(mut app.heap, .Record)');
+          fallback.push(`put(mut app.heap, ${err}, ${key('message')}, ${reason})`);
+          inner.set(e.name,{value:err});
+        }
+        fallback.push(expr(e.alt,inner,fallback,draft,active));
+        return emit(`if ${reason}.ref_id == 0 { ${value} } else ${block(fallback)}`);
+      }
       case 'peek': {
         const tracking = emit('app.heap.tracking');
         out.push('app.heap.tracking = false');

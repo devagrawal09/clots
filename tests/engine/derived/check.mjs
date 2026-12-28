@@ -46,9 +46,10 @@ async function run(file, turns) {
     for (const op of turns) await step(op);
     assert.equal(pending.size, 0);
   } finally { app.close(); }
-  if (process.argv.includes('--solid-only')) console.log(frames.map(f => f.nativeLeaves.slice(4)));
+  if (process.argv.includes('--solid-only')) console.log(frames.map(f => f.nativeLeaves));
   else compareNative(await generate(entry), {events,frames},entry);
   console.log(`${file}: ${frames.length} question frames on Solid 2.0.6`);
   return frames;
 }
 await run('app.rx', [null,-1,'Refresh',2,'Edit','Show','Refresh',3,'Edit','Save',-4,'Save',5]);
+await run('effects.rx', [null,-1,'Refresh',2,'Refresh',3,'Save',-4,'Save',5]);

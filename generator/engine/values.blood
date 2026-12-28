@@ -9,7 +9,7 @@ priv struct Value { tag: Tag = .Missing, n: i64 = 0, d: f64 = 0.0, ref_id: u64 =
 @derive(Copy)
 priv struct Place { owner: u64, index: u64, key: u64 = 0, draft: bool = false }
 @derive(Copy)
-priv struct Read { at: Place, version: u64, extent: bool = false, absent: bool = false }
+priv struct Read { at: Place, version: u64, caught: bool = false, failure: u64 = 0, extent: bool = false, absent: bool = false }
 @derive(Copy)
 priv struct Cell {
     value: Value
@@ -184,17 +184,17 @@ priv fn member(h: Heap, v: Value, key: u64) -> Place {
 priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
     let pending = at.draft || draft
     let o = h.objects[at.owner]
+    if at.index == 0 && o.failure.ref_id != 0 && h.failure.ref_id == 0 { h.failure = o.failure }
     if at.index == 0 && !h.tracking {
         if o.waiting { h.pending_read = true }
         if o.loading { h.loading = true }
-        if o.failure.ref_id != 0 && h.failure.ref_id == 0 { h.failure = o.failure }
     }
     if at.index >= o.fields.len() || (!pending && at.index >= o.fields.len() - o.added) {
         if h.tracking && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true }) }
         return Value {}
     }
     let c = o.fields[at.index]
-    if h.tracking { h.reads.push(Read { at, version: c.version }) }
+    if h.tracking { h.reads.push(Read { at, version: c.version, failure: o.failure.ref_id }) }
     let value = if pending { Value { draft: true, ..c.next } } else { c.value }
     // A field read through a store returns its nested proxy, not a fresh
     // object for the projection to reconcile. Identity follows the record.
@@ -235,6 +235,7 @@ priv fn store(mut h: Heap, at: Place, value: Value) {
 priv fn changed(h: Heap, reads: Vec<Read>) -> bool {
     for r in reads {
         let o = h.objects[r.at.owner]
+        if r.caught && r.at.index == 0 && r.failure != o.failure.ref_id { return true }
         if r.extent {
             if o.fields.len() != r.version { return true }
         } else if r.absent {
