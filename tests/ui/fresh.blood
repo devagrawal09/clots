@@ -35,6 +35,7 @@ extern service TestHost {
     fn reset(which: u32) -> u32 = "ui_checks_reset"
     fn differ(frame: u32) -> u32 = "ui_checks_differ"
     fn focus(id: u64) -> u32 = "ui_checks_focus"
+    fn ime(op: u32) -> u32 = "ui_checks_ime"
 }
 
 struct FreshRow {

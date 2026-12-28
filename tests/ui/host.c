@@ -91,10 +91,26 @@ uint64_t ui_checks_a11y_update(uint64_t host, const Node *nodes, uint64_t node_c
   return 1;
 }
 
+static int ime_on, ime_marked, ime_off;
+static uint32_t ime_blips;
 extern uint64_t blood_ui_set_ime_cursor(uint64_t, const void *, uint64_t);
 uint64_t ui_checks_set_ime_cursor(uint64_t host, const void *cursor, uint64_t count) {
   Window *w = window(host);
-  return w ? !refused(w, 2) : blood_ui_set_ime_cursor(host, cursor, count);
+  if (!w) return blood_ui_set_ime_cursor(host, cursor, count);
+  if (refused(w, 2)) return 0;
+  if (w != &windows[0]) return 1;
+  int on = ((const uint32_t *)cursor)[6] != 0;
+  if (ime_on && !on) { ime_marked = 0; ime_off = 1; }
+  if (!ime_on && on && ime_off) { ime_blips++; ime_off = 0; }
+  ime_on = on;
+  return 1;
+}
+// 0 the OS lost its mark, 1 the OS holds a mark, 2 does it, 3 off-on pairs since the last call, 4 new window
+uint32_t ui_checks_ime(uint32_t op) {
+  if (op == 4) { ime_on = ime_marked = ime_off = 0; ime_blips = 0; return 0; }
+  if (op < 2) { ime_marked = op; return op; }
+  if (op == 2) return ime_marked;
+  uint32_t n = ime_blips; ime_blips = 0; ime_off = 0; return n;
 }
 
 extern uint64_t blood_ui_present_frame(uint64_t, const void *, uint64_t, const void *, uint64_t,
