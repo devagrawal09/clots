@@ -236,13 +236,13 @@ function plainName(node) {
   return String(node.props.placeholder ?? '');
 }
 
-export function solidStyle(node, palette) {
+export function solidStyle(node, palette, dark) {
   if (node.props && Object.hasOwn(node.props, probeStyle)) {
     const style = structuredClone(node.props[probeStyle] ?? {});
     if (node.tag === 'button' && style.bg == null) {
       style.bg = {r: 0, g: 0, b: 0, a: 0};
-      style.pressedBg ??= style.hoverBg ?? {...palette.text, a: .11};
-      style.hoverBg ??= {...palette.text, a: .06};
+      style.pressedBg ??= style.hoverBg ?? {...palette.text, a: dark ? .065 : .11};
+      style.hoverBg ??= {...palette.text, a: dark ? .035 : .06};
     }
     return style;
   }
@@ -279,7 +279,7 @@ export async function traceFrames(file, clicks, palette, dark) {
           if (!rowIds.has(node)) rowIds.set(node, nextRow++);
           rows.push([depth++, rowIds.get(node)]);
         }
-        const style = solidStyle(node, palette);
+        const style = solidStyle(node, palette, dark);
         if (style) styles.push(style);
         for (const child of node.children ?? []) walk(child, depth);
       }

@@ -313,7 +313,7 @@ async function replay(compiled, memoryHost, turns, milestone, axRules, presentat
         const display = presentation && {
           dark: presentation.dark,
           styles: view.live.flatMap(node => {
-            const style = solidStyle(node, presentation.palette);
+            const style = solidStyle(node, presentation.palette, presentation.dark);
             return style ? [style] : [];
           }),
         };

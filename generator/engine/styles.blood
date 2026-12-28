@@ -216,9 +216,9 @@ priv fn typography(s: NativeStyle) -> NativeStyle {
 
 // No background specified means the enclosing surface remains visible.
 // An explicit hover/press color still wins; default tints are overlays.
-priv fn control_surface(s: ui.Style, ink: ui.Color) -> ui.Style {
+priv fn control_surface(s: ui.Style, ink: ui.Color, dark: bool) -> ui.Style {
     if s.bg is .Some(_) { return s }
     ui.Style { bg: .Some(ui.Color.clear()),
-        hover_bg: .Some(s.hover_bg ?? ui.Color { a: 0.06, ..ink }),
-        pressed_bg: .Some(s.pressed_bg ?? s.hover_bg ?? ui.Color { a: 0.11, ..ink }), ..s }
+        hover_bg: .Some(s.hover_bg ?? ui.Color { a: if dark { 0.035 } else { 0.06 }, ..ink }),
+        pressed_bg: .Some(s.pressed_bg ?? s.hover_bg ?? ui.Color { a: if dark { 0.065 } else { 0.11 }, ..ink }), ..s }
 }
