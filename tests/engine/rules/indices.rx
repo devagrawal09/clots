@@ -1,0 +1,16 @@
+export default component Indices() {
+  source xs := [4, 5]
+  <main>
+    <button onClick={() => { xs[-1] := 9 }}>Below</button>
+    <button onClick={() => { xs[0.5] := 7 }}>Half</button>
+    <button onClick={() => { xs[0 / 0] := 8 }}>NaN</button>
+    <button onClick={() => { xs[xs.findIndex(n => n == 55)] := 13 }}>Missing</button>
+    <button onClick={() => { xs[xs.length] := 11 }}>End</button>
+    <button onClick={() => { xs[xs.length + 2] := 12 }}>Grow</button>
+    <p>length={xs.length};first={xs[0]}</p>
+    {for n in xs {
+      source count := 0
+      <button onClick={() => { count := count + 1 }}>{n}:{count}</button>
+    }}
+  </main>
+}

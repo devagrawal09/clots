@@ -1,0 +1,7 @@
+export default component Tags() {
+  source i := 1
+  <main>
+    <button onClick={() => { i := i + 1 }}>Next</button>
+    <p>One<br/>Two</p><hr/><i>{i}</i>
+  </main>
+}

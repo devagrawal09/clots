@@ -1,4 +1,5 @@
 import { elements } from "./elements.ts";
+import { checkOperations, projectOperationPrelude } from "./operations.ts";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
@@ -10,8 +11,7 @@ import type { Plan, Type } from "./schema.ts";
 import { ProjectionMap, unwrap } from "./projection-map.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-// The pinned runtime/checker include indexOf; its TS projection omits the prelude entry.
-const indexOf = `declare function indexOf<T>(xs: readonly T[], test: (x: T) => unknown): number;`;
+const operationPrelude = projectOperationPrelude(PRELUDE);
 const THEME_FIELDS = ["bg", "surface", "border", "text", "muted", "subtle", "accent"];
 const STYLE_FIELDS = new Set([
   "direction", "scroll", "w", "h", "gap", "radius", "minW", "minH", "maxW", "maxH", "borderWidth", "opacity",
@@ -28,7 +28,7 @@ type ClotsStyle = {
   justify?: "start" | "center" | "end" | "space-between" | "space-around" | "space-evenly";
   pad?: number | { left: number; top: number; right: number; bottom: number };
   bg?: ClotsColor; hoverBg?: ClotsColor; pressedBg?: ClotsColor; border?: ClotsColor; color?: ClotsColor;
-  font?: number | { size: number; face?: "regular" | "bold" };
+  font?: number | { size: number; face?: string };
 };
 type ClotsUnknownStyleKeys<S> = S extends unknown ? Exclude<keyof S, keyof ClotsStyle> : never;
 // An RX memo can widen an enum literal to string. Keep literal diagnostics on
@@ -153,11 +153,11 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   const host = ts.createCompilerHost(options);
   const originalGetSource = host.getSourceFile.bind(host);
   const cache = new Map<string, ts.SourceFile>();
-  const projected = new Map<string, string>([[supplement, indexOf + " " + THEME]]);
+  const projected = new Map<string, string>([[supplement, operationPrelude.ambient + THEME]]);
   const projectedLines = new Map<string, number[]>();
   host.getSourceFile = (f, version, onError) => {
     if (projected.has(f)) return ts.createSourceFile(f, projected.get(f)!, version, true);
-    if (isPrelude(f)) return ts.createSourceFile(f, PRELUDE + NATIVE_STYLE + WRITE_SLOT, version, true);
+    if (isPrelude(f)) return ts.createSourceFile(f, operationPrelude.prelude + NATIVE_STYLE + WRITE_SLOT, version, true);
     if (cache.has(f)) return cache.get(f);
     const sf = originalGetSource(f, version, onError);
     if (sf) cache.set(f, sf);
@@ -257,6 +257,28 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
       continue;
     }
 
+    // Reject unknown native operations before expanding their callable
+    // types: overloaded TS library types can contain recursive signatures.
+    const unsupported: string[] = [];
+    for (const [name, map] of maps) {
+      const location = (n: ts.Node) => {
+        const f = n.getSourceFile();
+        const line = projectedLines.get(f.fileName)?.[f.getLineAndCharacterOfPosition(n.getStart(f)).line];
+        return `${name}${line ? `:${line}` : ""}`;
+      };
+      checkOperations(checker, map.expressions, (n, op, reason) => {
+        unsupported.push(`${location(n)}: unsupported operation ${op}${reason ? `: ${reason}` : ""}`);
+      });
+      // Keep literal face errors readable while admitting computed strings
+      // (for example words[index]), which the native style decoder validates.
+      for (const [m] of map.sites) if (/^[a-z]/.test(m.tag)) for (const a of m.attrs) if (a.name === "style") {
+        const n = map.expressions.get(a.e)!;
+        for (const face of fontFaces(checker, n)) if (face !== "regular" && face !== "bold") {
+          unsupported.push(`${location(n)}: RX type mismatch in view attribute style: unsupported font face ${JSON.stringify(face)}`);
+        }
+      }
+    }
+    if (unsupported.length) throw new Error([...new Set(unsupported)].join("\n"));
     const diagnostics = ts.getPreEmitDiagnostics(program);
     if (diagnostics.length) throw new Error(diagnostics.map(d => {
       const project = d.file && modules.get(d.file.fileName)?.p;
@@ -286,6 +308,16 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
     }
     return { entry, modules: set.programs, types, order, hosts };
   }
+}
+
+function fontFaces(c: ts.TypeChecker, node: ts.Node): string[] {
+  const alts = (t: ts.Type) => t.isUnion() ? t.types : [t];
+  const property = (t: ts.Type, name: string) => {
+    const p = c.getPropertyOfType(t, name);
+    return p ? alts(c.getTypeOfSymbolAtLocation(p, node)) : [];
+  };
+  return alts(c.getTypeAtLocation(node)).flatMap(t => property(t, "font")
+    .flatMap(f => property(f, "face").flatMap(v => v.isStringLiteral() ? [v.value] : [])));
 }
 
 function applyEdits(p: Projected, edits: Edit[]): Pick<Projected, "code" | "lines"> {
@@ -614,8 +646,12 @@ function validate(entry: string, p: Program) {
       case "text": break;
       case "read": expr(m.e); break;
       case "el":
-        if (/^[a-z]/.test(m.tag) && !elements.has(m.tag)) refuse("unknown-element", m.tag);
+        if (/^[a-z]/.test(m.tag) && !elements.has(m.tag)) {
+          if (["select", "option", "progress", "meter", "datalist", "img"].includes(m.tag)) refuse("element", m.tag);
+          refuse("unknown-element", m.tag);
+        }
         for (const a of m.attrs) {
+          if (/^[a-z]/.test(m.tag) && a.name === "title") refuse("attribute", `${m.tag}.${a.name}`);
           if (/^[a-z]/.test(m.tag) && a.name === "ref") refuse("dom-handle", a.name);
           if (/^[a-z]/.test(m.tag) && /^on(?::)?(?:drag|drop)/i.test(a.name)) refuse("browser-drag-payload", a.name);
           if (/^[a-z]/.test(m.tag) && a.name === "style" && a.e.k === "rec") {

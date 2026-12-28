@@ -3,15 +3,15 @@ import { assertSolidRuntime } from "../../frontend/solid-runtime.mjs";
 import { webViews } from "../../frontend/web-views.mjs";
 // Run the very same RX source through the pinned upstream compiler and its
 // universal string-tree renderer. No DOM or reimplementation of RX semantics.
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const ref = new URL("../../frontend/upstream/ref/", import.meta.url);
-const localDeps = new URL("./node_modules/", import.meta.url).href;
+const localDeps = pathToFileURL(realpathSync(new URL("./node_modules/", import.meta.url)) + sep).href;
 // Browser/development exports of the packages locked at Solid 2.0.6.
 const solidEntries = new Map([
   ["solid-js", "solid-js/dist/solid.dev.js"],
@@ -55,6 +55,8 @@ async function loadOracle() {
 }
 
 let oracle;
+const probeRow = "clots-probe-row";
+const probeStyle = "data-clots-probe-style";
 
 function textContent(node) {
   return node.kind === "text" ? node.text : node.children.map(textContent).join("");
@@ -75,7 +77,8 @@ export function visible(node, leaves, buttons) {
   }
   // Project DOM text runs to the UTF-8 labels exposed by the native UI.
   const prose = node.children.some(c => c.kind === 'text' && c.text !== '');
-  const isInline = c => c.kind === 'text' || (elements.get(c.tag)?.kind === 'inline' && c.children.every(isInline));
+  const isInline = c => c.kind === 'text' || (elements.get(c.tag)?.kind === 'inline' &&
+    !c.props[probeStyle] && c.children.every(isInline));
   let run = '';
   for (const child of node.children) {
     if (child.kind === 'text' || (prose && isInline(child))) run += textContent(child);
@@ -88,7 +91,33 @@ export function visible(node, leaves, buttons) {
   if (run) leaves.push(run);
 }
 
-export async function compileSolid(file) {
+function literal(value) {
+  return value && typeof value === 'object'
+    ? {k: 'rec', fields: Object.entries(value).map(([key, v]) => ({key, v: literal(v)}))}
+    : {k: 'lit', v: value};
+}
+
+// Only the differential build gets these decorations. No expression is
+// interpreted here: Solid evaluates the authored style and list operations.
+function frameProjection(set, palette) {
+  function mark(node) {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(mark);
+    const out = Object.fromEntries(Object.entries(node).map(([key, value]) => [key, mark(value)]));
+    if (out.k === 'el' && /^[a-z]/.test(out.tag)) {
+      out.attrs = out.attrs.map(attr => attr.name === 'style' ? {...attr, name: probeStyle} : attr);
+    }
+    if (out.k === 'mfor') out.body = [{k: 'el', tag: probeRow, attrs: [], children: out.body}];
+    if (out.k === 'import' && out.from === 'clots') {
+      if (out.names.length !== 1 || out.names[0].name !== 'theme') throw Error('unknown clots import in frame probe');
+      return {k: 'eq', name: out.names[0].alias, e: literal(palette), line: out.line};
+    }
+    return out;
+  }
+  return {...set, programs: new Map([...set.programs].map(([name, program]) => [name, mark(program)]))};
+}
+
+export async function compileSolid(file, {palette} = {}) {
   const { loadModules, checkModules, compileModules, lowerViews, STRING_RENDERER, createApp, flush, resetErrorHalt } =
     await (oracle ??= loadOracle());
   const entry = resolve(file);
@@ -103,7 +132,7 @@ export async function compileSolid(file) {
   if (diags.length) {
     throw new Error(diags.map(d => `${d.file ?? file}:${d.line}: ${d.code}: ${d.msg}`).join("\n"));
   }
-  const compiled = compileModules(webViews(modules));
+  const compiled = compileModules(palette ? frameProjection(modules, palette) : webViews(modules));
   const views = lowerViews(compiled.files, "universal");
   const dir = await mkdtemp(join(tmpdir(), "clots-solid-"));
   try {
@@ -151,6 +180,108 @@ export async function compileSolid(file) {
   }
 }
 
+export function effectivelyDisabled(node) {
+  if (node.props.disabled) return true;
+  let child = node;
+  for (let p = node.parent; p; child = p, p = p.parent) {
+    if (p.tag === 'fieldset' && p.props.disabled && child !== p.children.find(n => n.tag === 'legend')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function press(node) {
+  if (effectivelyDisabled(node)) return;
+  let prevented = false;
+  const event = {preventDefault() { prevented = true; }};
+  node.props.onClick?.(event);
+  if (prevented || (node.props.type ?? 'submit') !== 'submit') return;
+  for (let p = node.parent; p; p = p.parent) {
+    if (p.tag === 'form') {
+      p.props.onSubmit?.(event);
+      return;
+    }
+  }
+}
+
+function controls(root) {
+  const found = [];
+  function walk(node) {
+    if (node.tag === 'button' || node.tag === 'input' || node.tag === 'textarea') found.push(node);
+    for (const child of node.children ?? []) walk(child);
+  }
+  walk(root);
+  return found;
+}
+
+function plainName(node) {
+  const explicit = String(node.props['aria-label'] ?? '').replace(/[\t\n\r\f ]+/g, ' ');
+  if (explicit.trim()) return explicit;
+  if (node.tag === 'button') {
+    const name = child => {
+      if (child.kind === 'text') return child.text;
+      if (child.props.hidden || String(child.props['aria-hidden']) === 'true') return '';
+      const text = child.children.map(name).join('');
+      return (elements.get(child.tag)?.kind === 'inline' && !child.props[probeStyle]) || child.tag === probeRow
+        ? text : ` ${text} `;
+    };
+    return node.children.map(name).join('').replace(/[\t\n\r\f ]+/g, ' ').replace(/^ | $/g, '');
+  }
+  return String(node.props.placeholder ?? '');
+}
+
+export async function traceFrames(file, clicks, palette, dark) {
+  const compiled = await compileSolid(file, {palette});
+  // Forms also uses the Chromium-verified full control-name projection.
+  const axFile = new URL('./ax-names.mjs', import.meta.url);
+  const ax = existsSync(axFile) ? await import(axFile.href) : undefined;
+  const css = join(dirname(file), 'style.css');
+  const rules = ax?.axLayoutRules(existsSync(css) ? readFileSync(css, 'utf8') : '');
+  const app = compiled.mount();
+  const rowIds = new WeakMap();
+  let nextRow = 1;
+  try {
+    const frames = [];
+    let live;
+    function snapshot() {
+      app.flush();
+      const leaves = [], styles = [], rows = [];
+      visible(app.root, leaves, []);
+      const name = ax ? ax.axNameReader(app.root, rules) : plainName;
+      live = controls(app.root);
+      const controlStates = live.map(node => ({
+        kind: node.tag === 'button' ? 'button' : node.props.type === 'checkbox' ? 'checkbox' : 'field',
+        disabled: effectivelyDisabled(node), name: name(node).toWellFormed(),
+        ...(node.tag === 'button' ? {text: textContent(node).toWellFormed()} : node.props.type === 'checkbox'
+          ? {checked: !!node.props.checked} : {value: String(node.props.value ?? '').toWellFormed()}),
+      }));
+      function walk(node, depth) {
+        if (node.tag === probeRow) {
+          if (!rowIds.has(node)) rowIds.set(node, nextRow++);
+          rows.push([depth++, rowIds.get(node)]);
+        }
+        if (node.props && Object.hasOwn(node.props, probeStyle)) {
+          styles.push(structuredClone(node.props[probeStyle]));
+        } else if (node.tag === 'hr') styles.push({w:'fill',h:1,bg:palette.border});
+        for (const child of node.children ?? []) walk(child, depth);
+      }
+      walk(app.root, 0);
+      frames.push({dark, leaves: leaves.map(s => s.toWellFormed()), controls: controlStates, rows, styles});
+    }
+    snapshot();
+    for (const index of clicks) {
+      const button = live.filter(n => n.tag === 'button')[index];
+      if (!button) throw new RangeError(`No displayed button at index ${index}`);
+      press(button);
+      snapshot();
+    }
+    return frames;
+  } finally {
+    app.close();
+  }
+}
+
 export async function trace(file, clicks) {
   const compiled = await compileSolid(file);
   const app = compiled.mount();
@@ -168,8 +299,8 @@ export async function trace(file, clicks) {
       if (!Number.isInteger(index) || index < 0 || index >= buttons.length) {
         throw new RangeError(`No visible button at index ${index} (${buttons.length} visible)`);
       }
-      const { onClick, disabled } = buttons[index].props;
-      if (!disabled) onClick?.();
+      const button = buttons[index];
+      press(button);
       buttons = snapshot();
     }
     return frames;

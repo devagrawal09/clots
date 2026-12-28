@@ -53,9 +53,27 @@ export function emitter(plan) {
     if (parent) out.push(`app.heap.current = ${parent}`);
     return result;
   }
+  function domain(e) {
+    let type = plan.types.get(e);
+    while (type?.kind === 'optional') type = type.item;
+    return type?.kind;
+  }
   function expr(e, env, out, draft = false, active = new Set()) {
     const sub = (x, lines = out) => expr(x, env, lines, draft, active);
     const emit = code => letVar(out, code);
+    // Optional access guards every following member, call and index of
+    // this chain. Evaluate each receiver once and keep arguments lazy.
+    if (env.has(e)) return env.get(e).value;
+    let guard;
+    for (let at = e; at && !env.has(at); at = at.k === 'call' ? at.f : at.o) {
+      if (!['member','index','call'].includes(at.k)) break;
+      if (at.opt && !env.has(at.o)) guard = at.o;
+    }
+    if (guard) {
+      const value = sub(guard), inner = new Map(env).set(guard,{value}), lines = [];
+      lines.push(expr(e,inner,lines,draft,active));
+      return emit(`if ${value}.tag is .Missing | .Null { Value {} } else ${block(lines)}`);
+    }
     const b = binding(e, env);
     if (b?.source) return emit(`fetch(mut app.heap, offset(${b.source}, 0), ${draft})`);
     if (b?.value) return b.value;
@@ -80,10 +98,6 @@ export function emitter(plan) {
         out.push(`app.heap.tracking = ${tracking}`);
         return value;
       }
-      case 'status': {
-        const tests = e.sources.map(source => `fetch(mut app.heap, offset(${source}, 1), false).d ${e.kind === 'loading' ? '>' : '<'} 0.0`);
-        return emit(`flag(${tests.join(' || ') || 'false'})`);
-      }
       case 'lit': {
         if (e.v === null) return emit('Value { tag: .Null }');
         if (e.v === undefined) return emit('Value {}');
@@ -96,7 +110,7 @@ export function emitter(plan) {
       }
       case 'tpl': {
         let s = sub({k:'lit', v:''});
-        for (const p of e.parts) s = emit(`plus(mut app.heap, ${s}, ${sub(typeof p === 'string' ? {k:'lit',v:p} : p)})`);
+        for (const p of e.parts) s = emit(`plus(mut app.heap, ${s}, ${emit(`to_text(mut app.heap, ${sub(typeof p === 'string' ? {k:'lit',v:p} : p)})`)})`);
         return s;
       }
       case 'arr': case 'rec': {
@@ -110,8 +124,12 @@ export function emitter(plan) {
       }
       case 'index': case 'member': {
         const obj = sub(e.o);
-        if (e.k === 'index') return emit(`index_value(mut app.heap, ${obj}, ${sub(e.i)})`);
-        if (e.k === 'member' && e.p === 'length' && plan.types.get(e.o)?.kind !== 'record')
+        if (e.k === 'index') {
+          const index = sub(e.i);
+          if (domain(e.o) === 'record') return emit(`record_item(mut app.heap, ${obj}, ${index}, ${draft})`);
+          return emit(`index_value(mut app.heap, ${obj}, ${index})`);
+        }
+        if (e.k === 'member' && e.p === 'length' && domain(e.o) !== 'record')
           return emit(`length(mut app.heap, ${obj})`);
         const at = emit(`member(app.heap, ${obj}, ${key(e.p)})`);
         return emit(`fetch(mut app.heap, ${at}, ${draft})`);
@@ -150,42 +168,73 @@ export function emitter(plan) {
         const [seq, ...args] = method ? [e.f.o,...e.args] : e.args;
         if (!method && name === 'str') return emit(`to_text(mut app.heap, ${sub(seq)})`);
         if (!method && name === 'len') return emit(`length(mut app.heap, ${sub(seq)})`);
-        if (name === 'trim') return emit(`string_value(mut app.heap, std.text.trim(display(app.heap, ${sub(seq)})))`);
-        if (name === 'toLowerCase') return emit(`lower_text(mut app.heap, ${sub(seq)})`);
-        if (name === 'includes' && plan.types.get(seq)?.kind === 'string')
-          return emit(`flag(std.text.contains(display(app.heap, ${sub(seq)}), display(app.heap, ${sub(args[0])})))`);
-        if (name === 'slice' && plan.types.get(seq)?.kind === 'string') {
-          const value = sub(seq), bounds = args.map(x => `${sub(x)}.d`);
-          return emit(`slice_text(mut app.heap, ${value}, ${bounds[0] ?? '0.0'}, ${bounds[1] ?? 'std.f64.INFINITY'})`);
+        if (domain(seq) === 'string') {
+          const value = sub(seq), values = args.map(a => sub(a));
+          if (['trim','trimStart','trimEnd'].includes(name))
+            return emit(`trim_text(mut app.heap, ${value}, ${name !== 'trimEnd'}, ${name !== 'trimStart'})`);
+          if (['toLowerCase','toUpperCase'].includes(name))
+            return emit(`change_case(mut app.heap, ${value}, ${name === 'toUpperCase'})`);
+          if (['includes','indexOf','lastIndexOf'].includes(name)) {
+            const reverse = name === 'lastIndexOf';
+            const position = values[1] ? `numeric(${values[1]})` : '0.0';
+            const from = reverse ? values[1] ? `if ${position}.is_nan() { std.f64.INFINITY } else { ${position} }` : 'std.f64.INFINITY' : position;
+            const index = emit(`text_search(app.heap, ${value}, ${values[0]}, ${from}, ${reverse})`);
+            return emit(name === 'includes' ? `flag(${index} >= 0)` : `number(${index}.to_f64())`);
+          }
+          if (name === 'concat') return values.reduce((a,b) => emit(`plus(mut app.heap, ${a}, ${b})`), value);
+          const start = values[0] ? `numeric(${values[0]})` : '0.0';
+          const end = values[1] ? `slice_end(${values[1]})` : 'std.f64.INFINITY';
+          if (name === 'startsWith' || name === 'endsWith') {
+            const pos = name === 'endsWith' ? end : values[1] ? `numeric(${values[1]})` : '0.0';
+            return emit(`flag(text_edge(app.heap, ${value}, ${values[0]}, ${pos}, ${name === 'endsWith'}))`);
+          }
+          if (name === 'at' || name === 'charAt') return emit(`relative_item(mut app.heap, ${value}, ${start}, ${name === 'charAt'})`);
+          if (name === 'substring') return emit(`substring(mut app.heap, ${value}, ${start}, ${end})`);
+          if (name === 'slice') return emit(`slice_text(mut app.heap, ${value}, ${values[0] ? `numeric(${values[0]})` : '0.0'}, ${values[1] ? `slice_end(${values[1]})` : 'std.f64.INFINITY'})`);
+          need(false, `string operation ${name}`);
         }
-        need(['toSorted','map','filter','indexOf','findIndex','some','find','slice'].includes(name), `call ${name}`);
-        const xs = sub(seq), len = emit(`read_size(mut app.heap, ${xs})`);
-        const search = ['indexOf','findIndex','some','find'].includes(name);
-        const result = emit(search ? name === 'some' ? 'flag(false)' : name === 'find' ? 'Value {}' : 'number(-1.0)' : 'allocate(mut app.heap, .List)');
-        const i = temp(), body = [], row = letVar(body, `fetch(mut app.heap, offset(${xs}, ${i}), ${draft})`);
+        const xs = sub(seq);
+        if (name === 'at') return emit(`relative_item(mut app.heap, ${xs}, numeric(${sub(args[0])}), false)`);
+        if (name === 'join') return emit(`join_list(mut app.heap, ${xs}, ${args.length ? sub(args[0]) : 'Value {}'})`);
+        if (method && ['includes','indexOf','lastIndexOf'].includes(name)) {
+          const needle = sub(args[0]), reverse = name === 'lastIndexOf';
+          const start = args[1] ? `numeric(${sub(args[1])})` : reverse ? 'std.f64.INFINITY' : '0.0';
+          return emit(`list_position(mut app.heap, ${xs}, ${needle}, ${start}, ${reverse}, ${name === 'includes'})`);
+        }
+        need(['toSorted','map','filter','indexOf','findIndex','some','find','findLast','every','slice','toReversed'].includes(name), `call ${name}`);
+        const len = emit(`read_size(mut app.heap, ${xs})`);
+        const search = ['indexOf','findIndex','some','every','find','findLast'].includes(name);
+        const result = emit(!search ? 'allocate(mut app.heap, .List)' : name === 'some' ? 'flag(false)' : name === 'every' ? 'flag(true)' :
+          ['find','findLast'].includes(name) ? 'Value {}' : 'number(-1.0)');
+        const step = temp(), body = [];
+        const i = ['findLast','toReversed'].includes(name) ? letVar(body,`${len} - 1 - ${step}`) : step;
+        const row = letVar(body, `fetch(mut app.heap, offset(${xs}, ${i}), ${draft})`);
         let start = '0', end = len;
         if (name === 'toSorted') {
-          const fn = binding(args[0], env);
-          need(fn?.def, 'expected sort callback');
+          const fn = args[0] && binding(args[0], env);
+          need(fn?.def || !args.length || args[0]?.k === 'lit' && args[0].v === undefined, 'expected sort callback');
           const j = temp(), compare = [], prev = letVar(compare, `fetch(mut app.heap, offset(${result}, ${j}-1), false)`);
-          const order = apply(fn, [prev,row], compare, draft, active);
-          compare.push(`if !(${order}.d > 0.0) { break }`, `${j} -= 1`);
+          compare.push(`if ${row}.tag is .Missing { break }`, `if ${prev}.tag is .Missing { ${j} -= 1; continue }`);
+          const greater = fn ? `${apply(fn, [prev,row], compare, draft, active)}.d > 0.0`
+            : `lexical_order(mut app.heap, ${prev}, ${row}) > 0`;
+          compare.push(`if !(${greater}) { break }`, `${j} -= 1`);
           body.push(`let ${j} = ${i}`, `while ${j} > 0 ${block(compare)}`,
             `app.heap.objects[${result}.ref_id].fields.insert(${j}, Cell { value: ${row}, next: ${row} }) catch { std.NotFound => { assert false } }`);
-        } else if (name === 'slice') {
-          const bounds = args.map(x => emit(`bound(${sub(x)}.d, ${len})`));
+        } else if (name === 'slice' || name === 'toReversed') {
+          const bounds = args.map((x,i) => emit(`bound(${i ? 'slice_end' : 'numeric'}(${sub(x)}), ${len})`));
           start = bounds[0] ?? start;
           end = bounds[1] ?? end;
           body.push(`put(mut app.heap, ${result}, 0, ${row})`);
         } else {
           const fn = binding(args[0], env);
           need(fn?.def, `expected ${name} callback`);
-          const v = apply(fn, [row, `number(${i}.to_f64())`], body, draft, active);
-          if (search) body.push(`if truth(app.heap, ${v}) { ${result} = ${name === 'some' ? 'flag(true)' : name === 'find' ? row : `number(${i}.to_f64())`}; break }`);
+          const v = apply(fn, [row, `number(${i}.to_f64())`, xs], body, draft, active);
+          if (name === 'every') body.push(`if !truth(app.heap, ${v}) { ${result} = flag(false); break }`);
+          else if (search) body.push(`if truth(app.heap, ${v}) { ${result} = ${name === 'some' ? 'flag(true)' : ['find','findLast'].includes(name) ? row : `number(${i}.to_f64())`}; break }`);
           else if (name === 'filter') body.push(`if truth(app.heap, ${v}) { put(mut app.heap, ${result}, 0, ${row}) }`);
           else body.push(`put(mut app.heap, ${result}, 0, ${v})`);
         }
-        out.push(`for ${i} in ${start}..${end} ${block(body)}`);
+        out.push(`for ${step} in ${start}..${end} ${block(body)}`);
         return result;
       }
       default: need(false, `expression ${e.k} ${e.name ?? ''}`);
@@ -272,7 +321,7 @@ export function emitter(plan) {
         let place = `offset(${root}, 0)`;
         for (const part of s.target.path) {
           const obj = letVar(out, `fetch(mut app.heap, ${place}, true)`);
-          place = letVar(out, typeof part === 'string' ? `member(app.heap, ${obj}, ${key(part)})` : `offset(${obj}, ${sub(part)}.d.to_u64())`);
+          place = letVar(out, typeof part === 'string' ? `member(app.heap, ${obj}, ${key(part)})` : `index_place(${obj}, ${sub(part)})`);
         }
         const guess = s.k === 'optimistic';
         const previous = guess ? `preview(app.heap, ${place})` : `fetch(mut app.heap, ${place}, true)`;
@@ -288,7 +337,7 @@ export function emitter(plan) {
     const args = call.args.map(a=>expr(a,env,out,true));
     out.push('app.heap.tracking = false', `ask(mut app, ${target}, ${quote(host)}, [${args.join(', ')}], ${change})`);
   }
-  return {expr, key, ask, continuations, invoke(e, env, out) {
+  return {expr, key, fields, ask, continuations, invoke(e, env, out) {
     const fn = binding(e, env);
     need(fn?.def, 'expected event callback');
     const args = [];

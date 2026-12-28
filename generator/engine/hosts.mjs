@@ -171,7 +171,8 @@ export function hostPrelude(plan, emit) {
     `.Ok(result) => (true, ${m.result.helper}(mut h, result))`,
     '.Err(error) => (false, string_value(mut h, error))',
   ])}`);
-  return [...declarations,
+  const hosts = methods.map(({name, params, reply}) => ({name, params:params.map(p => p.blood), reply}));
+  const code = [...declarations,
     `priv fn to_call(mut h: Heap, req: Request) -> HostCall ${block([
       `match req.method ${block([...toCall, `_ => .${invalid}("unknown host method \${req.method}")`])}`,
     ])}`,
@@ -188,4 +189,5 @@ export function hostPrelude(plan, emit) {
       `match move reply ${block([...fromReply, `.${invalid}(error) => (false, string_value(mut h, error))`])}`,
     ])}`,
   ].join('\n\n');
+  return {hosts, code};
 }

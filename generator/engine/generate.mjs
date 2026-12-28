@@ -2,6 +2,7 @@ import {readFileSync} from 'node:fs';
 import {block, emitter, quote} from './expressions.mjs';
 import {styleCode, stylePrelude} from './styles.mjs';
 import {hostPrelude} from './hosts.mjs';
+import {unicodeTables} from './unicode.mjs';
 import {regions} from './regions.mjs';
 
 // Presentation is separate from instance lifetime and expression lowering.
@@ -9,6 +10,8 @@ function template(r) {
   const lines = ['let t = clots.Template {}'];
   for (const [i, n] of r.nodes.entries()) {
     const shape = {
+      Rule: 'kind: .Col { align: .Start }, decorative: true, box: ui.Box { w: .Fill, h: ui.Sizing.fixed(1.0) }',
+      Break: 'kind: .Col { align: .Start }, decorative: true, box: ui.Box { w: .Fill, h: .Hug }',
       Boundary: 'kind: .Col { align: .Start }, role: .Some(.Group), box: ui.Box.fill()',
       Pressable: 'kind: .Col { align: .Start }, role: .Some(.Button), action: .Press, box: ui.Box { w: .Fill, h: .Hug }',
       Col: `kind: .Col { align: .Start }, role: .Some(.${n.role ?? 'Group'}), box: ui.Box { w: .Fill, h: .Hug }`,
@@ -37,7 +40,7 @@ function emitCell(r, cell, emit) {
   const body = [];
   if (e.k === 'await') {
     body.push(`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`, `put(mut app.heap, ${source}, 0, Value {})`,
-      `put(mut app.heap, ${source}, 0, number(1.0))`);
+      `put(mut app.heap, ${source}, 0, number(1.0))`, `put(mut app.heap, ${source}, 0, Value {})`);
     emit.ask(e,env,source,body);
     return [`if fresh ${block(body)}`, `app.heap.roots.push(${source}.ref_id)`];
   }
@@ -49,7 +52,9 @@ function emitCell(r, cell, emit) {
     result = 'projected';
   }
   if (memo) body.push('app.heap.tracking = false', `${reads} = std.mem.replace(mut app.heap.reads, [])`);
-  body.push(`if fresh ${block([`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`, `put(mut app.heap, ${source}, 0, ${result})`])} else { store(mut app.heap, offset(${source}, 0), ${result}) }`);
+  body.push(`if fresh ${block([`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`,
+    ...(!memo ? [`app.heap.objects[${source}.ref_id].backed = ${result}.tag is .List | .Record`] : []),
+    `put(mut app.heap, ${source}, 0, ${result})`])} else { store(mut app.heap, offset(${source}, 0), ${result}) }`);
   return [`if fresh${memo ? ` || changed(app.heap, ${reads})` : ''} ${block(body)}`,
     `app.heap.roots.push(${source}.ref_id)`, ...(memo ? [`watch(mut app.heap, ${source}, ${reads})`, `for dep in ${reads} { app.heap.roots.push(dep.at.owner) }`] : [])];
 }
@@ -57,7 +62,8 @@ function emitCell(r, cell, emit) {
 function emitRows(p, hole) {
   const c = p.child, i = c.indices.at(-1), base = c.base, item = `Region${c.id} {}`;
   return [
-    `let xs = fetch(mut app.heap, offset(${p.each.source}, 0), false)`,
+    `let input = fetch(mut app.heap, offset(${p.each.source}, 0), false)`,
+    `let xs = text_items(mut app.heap, input, false)`, `app.heap.roots.push(xs.ref_id)`,
     'let old: Vec<clots.Inst> = []', 'let values: Vec<Value> = []',
     `for row in ${base} { old.push(row.id); values.push(row.item) }`,
     'let positions = matches(app.heap, values, xs)', `let rows: Vec<Region${c.id}> = []`,
@@ -94,6 +100,11 @@ function emitRegion(r, emit) {
   for (const p of r.ports) {
     const hole = `clots.Hole { instance: id, local: ${p.local} }`, c = p.child;
     if (p.type === 'Presentation') {
+      if (p.rule) {
+        update.push(`if fresh { t.present(${hole}, clots.Presentation { box: ui.Box { w: .Fill, h: ui.Sizing.fixed(1.0) },
+          light: ui.Style { bg: .Some(ui.Theme.light().border) }, dark: ui.Style { bg: .Some(ui.Theme.dark().border) } }) }`);
+        continue;
+      }
       const kind = r.nodes[p.node-1].kind, last = `${path}.last${p.local}`;
       const box = ['Col','Text','Pressable'].includes(kind) ? 'ui.Box { w: .Fill, h: .Hug }' : 'ui.Box.fixed(180.0, 32.0)';
       const style = p.heights ? `wrapper_${p.local}` : styleCode(p,emit,update,box);
@@ -113,16 +124,36 @@ function emitRegion(r, emit) {
       update.push(`let state = ${state}`, `if fresh || state != ${last} { t.state(${hole}, state); ${last} = state }`);
     }
     if (p.type === 'Text' || p.type === 'Field') {
-      const values = p.parts.map(part => emit.expr(part.e ?? {k:'lit',v:part.s},p.env,update));
+      // Scope temporary reads to their hole. Otherwise every temporary in
+      // every sibling remains nested in the same Blood lexical environment.
+      const body = [];
+      const values = p.parts.map(part => emit.expr(part.e ?? {k:'lit',v:part.s},p.env,body));
+      body.push(`label(app.heap, [${values.join(', ')}])`);
 
       const last = `${path}.last${p.local}`;
-      update.push(`let value = label(app.heap, [${values.join(', ')}])`, p.type === 'Field'
+      update.push(`let value = ${block(body)}`, p.type === 'Field'
         ? `if fresh || ${path}.ack${p.node} || value != ${last} { t.field(${hole}, ${path}.seen${p.node}, value); ${path}.ack${p.node} = false; ${last} = move value }`
         : `text(mut t, ${hole}, mut ${last}, move value, fresh)`);
     }
     if (p.type === 'Show') {
       release.push(`if ${c.path}.id.slot != 0 { ${drop(c)} }`);
-      const x = emit.expr(p.test,p.env,update);
+      if (p.boundary) {
+        const loading = p.boundary === 'loading';
+        const kind = loading ? 'loading' : 'failure';
+        update.push(`let previous_${c.id} = app.heap.${kind}`,
+          `app.heap.${kind} = ${loading ? 'false' : 'Value {}'}`,
+          `let entered_${c.id} = ${c.path}.id.slot == 0`, draw(c),
+          `if entered_${c.id} { t.show(${hole}, 1, ${c.path}.id) }`,
+          `let fallback_${c.id} = app.heap.${kind}${loading ? '' : '.ref_id != 0'}`);
+        if (p.error) update.push(`if fallback_${c.id} ${block([
+          `${p.error} = allocate(mut app.heap, .Record)`, `let reason = app.heap.failure`,
+          `put(mut app.heap, ${p.error}, ${emit.key('message')}, reason)`,
+          `app.heap.roots.push(${p.error}.ref_id)`])}`);
+        update.push(`app.heap.${kind} = previous_${c.id}`,
+          `if fallback_${c.id} { t.show(${hole}, 0, clots.Inst {}); ${drop(c)} }`);
+        continue;
+      }
+      const x = p.fallback ? `flag(fallback_${p.fallback})` : emit.expr(p.test,p.env,update);
       update.push(`if ${p.invert ? '!' : ''}truth(app.heap, ${x}) ${block([`let entering = ${c.path}.id.slot == 0`, draw(c),
         `if entering { t.show(${hole}, 1, ${c.path}.id) }`])} else if ${c.path}.id.slot != 0 ` +
         block([`t.show(${hole}, 0, clots.Inst {})`, drop(c)]));
@@ -157,12 +188,14 @@ function handler({r, env, event, node, eventKind, controlled}, index, emit) {
 
 export function generate(plan) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
-  const runtime = ['runtime.blood','styles.blood','questions.blood','changes.blood','values.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
-  const hosts = [...new Set([...plan.hosts].flatMap(([d,bindings]) => d.names.filter(n=>bindings.has(n.alias)).map(n=>n.name)))];
+  const runtime = ['runtime.blood','styles.blood','questions.blood','changes.blood','values.blood','text.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
+  const styles = stylePrelude(emit);
+  const {hosts, code:hostCode} = hostPrelude(plan,emit);
   const mailbox = hosts.length ? readFileSync(new URL('mailbox.blood',import.meta.url),'utf8').replace(/^namespace clots_app\n/, '') : '';
   return {hosts, code: `namespace clots_app\n${runtime}
-${stylePrelude(emit)}
-${hostPrelude(plan,emit)}
+${unicodeTables()}
+${styles}
+${hostCode}
 ${mailbox}
 pub struct App {
     priv root: Region1 = Region1 {}
@@ -193,6 +226,8 @@ priv fn render(mut app: App, mut t: clots.Tape) {
     app.revision += 1
     t.begin(app.revision)
     app.heap.computations.clear()
+    app.heap.loading = false
+    app.heap.failure = Value {}
     draw_1(mut app, mut t)
     t.commit()
     for request in app.requests {
@@ -232,6 +267,9 @@ priv fn resume_action(mut app: App, request: Request, ok: bool, answer: Value) {
         match request.site ${block([...emit.continuations, '_ => { assert false }'])}
         break
     }
+}
+priv fn field_name(id: u64) -> str {
+    match id ${block([...Array.from(emit.fields, ([name,id]) => `${id} => ${quote(name)}`), '_ => ""'])}
 }
 `};
 }

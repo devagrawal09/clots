@@ -46,7 +46,9 @@ export function regions(plan) {
       } else if (['component','fn','action'].includes(d.k)) env.set(d.name, {def:d, env});
       else if (d.k === 'source' || d.k === 'eq') {
         need(!d.deferred, `deferred value ${d.name}`);
-        env.set(d.name, cell(r, env, d.init ?? d.e, d.k === 'eq', d.key));
+        // `source x = expr` is writable, but unlike `:=` its derivation
+        // runs again when an observed input changes (including a reply).
+        env.set(d.name, cell(r, env, d.init ?? d.e, d.k === 'eq' || d.question, d.key));
       } else need(d.k === 'typedecl', `declaration ${d.k}`);
     }
     return env;
@@ -71,8 +73,18 @@ export function regions(plan) {
     for (let at = 0; at < content.length; at++) {
       const v = content[at];
       if (v.k === 'loading' || v.k === 'errored') {
-        const sources = [...env.values()].filter(b => b.question).map(b => b.source);
-        walk(r,parent,[{k:'mif',c:{k:'status',sources,kind:v.k},t:v.fallback,tDecls:[],f:v.body,fDecls:v.decls}],env,stack);
+        // Evaluate the body first. Only reads reached while drawing it can
+        // select this fallback; a nested boundary consumes its own condition.
+        const child = region(r), fallback = region(r);
+        child.nodes[0].kind = fallback.nodes[0].kind = 'Boundary';
+        const error = v.errName && `${fallback.path}.error`;
+        if (error) fallback.fields.push('error: Value = Value {}');
+        const inner = new Map(env);
+        if (v.errName) inner.set(v.errName, {value:error});
+        walk(child, 1, v.body, declare(child,env,v.decls), stack);
+        walk(fallback, 1, v.fallback, inner, stack);
+        port('Show',parent,{child,boundary:v.k,error,after:r.nodes.length});
+        port('Show',parent,{child:fallback,fallback:child.id,after:r.nodes.length});
       } else if (v.k === 'mfor' || v.k === 'mif') {
         const list = v.k === 'mfor';
         const each = list && cell(r, env, v.xs, true);
@@ -80,7 +92,6 @@ export function regions(plan) {
         for (const [body, decls, invert] of arms) {
           if (!body.length && !decls.length) continue;
           const child = region(r, list), inner = new Map(env);
-          if (v.c?.k === 'status') child.nodes[0].kind = 'Boundary';
           if (list) inner.set(v.name, {value:`${child.path}.item`});
           walk(child, 1, body, declare(child, inner, decls), stack);
           port(list ? 'Rows' : 'Show', parent, {child, each, test:v.c, invert, after:r.nodes.length});
@@ -94,7 +105,7 @@ export function regions(plan) {
           const node = r.nodes.push({parent,kind:'Text',role:r.nodes[parent-1].textRole});
           port('Text', node, {parts});
           const style = r.nodes[parent-1].style;
-          if (style) port('Presentation',node,{e:style,typography:true});
+          if (style) port('Presentation',node,{e:style,env:r.nodes[parent-1].styleEnv,typography:true});
         }
       } else {
         need(v.k === 'el', `view ${v.k}`);
@@ -120,16 +131,17 @@ export function regions(plan) {
         const hint = v.attrs.find(a=>a.name === 'placeholder')?.e;
         if (hint) need(hint.k === 'lit' && typeof hint.v === 'string','dynamic placeholder');
         const composite = button && v.children.some(x=>x.k === 'el');
-        const kind = composite ? 'Pressable' : button ? 'Button' : checkbox ? 'Check' : field ? 'Field' : 'Col';
+        const kind = v.tag === 'hr' ? 'Rule' : v.tag === 'br' ? 'Break' : composite ? 'Pressable' : button ? 'Button' : checkbox ? 'Check' : field ? 'Field' : 'Col';
         const style = v.attrs.find(a => a.name === 'style')?.e;
         const textual = ['inline','text'].includes(element.kind);
-        const node = r.nodes.push({parent,kind,style,form,checkbox,multiline,submit,hint:hint?.v,role:textual ? 'Group' : element.role,
+        const node = r.nodes.push({parent,kind,style,styleEnv:env,form,checkbox,multiline,submit,hint:hint?.v,role:textual ? 'Group' : element.role,
           textRole:textual ? element.role : 'Label'});
+        if (kind === 'Rule' && !style) port('Presentation',node,{rule:true});
         if (button) {
           function label(children) {
             return children.flatMap(x => {
               if (x.k === 'text' || x.k === 'read') return [x];
-              need(x.k === 'el' && !env.has(x.tag), `button label ${x.k}`);
+              need(x.k === 'el' && env.get(x.tag)?.def?.k !== 'component', `button label ${x.k}`);
               return label(x.children);
             });
           }

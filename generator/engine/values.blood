@@ -27,10 +27,13 @@ priv struct Object {
     fields: Vec<Cell> = []
     added: u64 = 0
     signal: bool = false
+    backed: bool = false
     influence: u64 = 0
     inputs: Vec<QuestionInput> = []
     waiting: bool = false
     ticket: u64 = 0
+    loading: bool = false
+    failure: Value = Value {}
     live: bool = false
     vacant: bool = false
 }
@@ -41,6 +44,8 @@ priv struct Heap {
     reads: Vec<Read> = []
     tracking: bool = false
     pending_read: bool = false
+    loading: bool = false
+    failure: Value = Value {}
     current: u64 = 0
     changes: Vec<Change> = [Change {}]
     computations: Vec<Computation> = []
@@ -98,7 +103,12 @@ priv fn same(h: Heap, a: Value, b: Value) -> bool {
     if a.tag is .Number && b.tag is .Number { return a.d == b.d }
     committed(a) == committed(b) || (a.tag is .String && b.tag is .String && compare_values(h, a, b) == 0)
 }
-// Solid's store fields use Object.is, unlike its default signals and RX ==.
+// Row keys and change detection use SameValueZero. A comparison written
+// in RX still uses JS equality: NaN is unequal to itself there.
+priv fn unchanged(h: Heap, a: Value, b: Value) -> bool {
+    same(h, a, b) || (a.tag is .Number && b.tag is .Number && a.d.is_nan() && b.d.is_nan())
+}
+// Store fields additionally distinguish signed zero.
 priv fn same_store_value(h: Heap, a: Value, b: Value) -> bool {
     if a.tag is .Number && b.tag is .Number {
         return a.d.to_bits() == b.d.to_bits() || (a.d.is_nan() && b.d.is_nan())
@@ -107,17 +117,39 @@ priv fn same_store_value(h: Heap, a: Value, b: Value) -> bool {
 }
 // The pinned RX runtime uses JSON formatting for a non-string read or
 // str(value). JavaScript + uses ordinary String conversion instead.
+priv fn json_value(h: Heap, v: Value) -> str {
+    if v.tag is .String { return std.json.encode(h.objects[v.ref_id].string) }
+    if v.tag is .Missing || (v.tag is .Number && !v.d.is_finite()) { return "null" }
+    if !(v.tag is .List | .Record) { return display(h, v) }
+    let list = v.tag is .List
+    let out: str = if list { "[" } else { "{" }
+    let comma = false
+    for i in 0..size(h, v) {
+        let c = h.objects[v.ref_id].fields[i]
+        let item = if v.draft { c.next } else { c.value }
+        if !list && item.tag is .Missing { continue }
+        if comma { out.push_byte(44) }
+        comma = true
+        if !list { out.push(std.json.encode(field_name(c.key))); out.push_byte(58) }
+        out.push(json_value(h, item))
+    }
+    out.push_byte(if list { 93u8 } else { 125u8 })
+    move out
+}
 priv fn append_value(h: Heap, v: Value, formatted: bool, mut units: Vec<u16>) {
     if v.tag is .String {
         for unit in h.objects[v.ref_id].units { units.push(unit) }
     } else {
-        let text = if formatted && v.tag is .Number && !v.d.is_finite() { "null" } else { display(h, v) }
+        let text = if formatted && !(v.tag is .Missing) { json_value(h, v) } else { display(h, v) }
         for unit in std.utf16.utf8_to_utf16(text) { units.push(unit) }
     }
 }
 priv fn label(h: Heap, parts: Vec<Value>) -> str {
     let units: Vec<u16> = []
-    for v in parts { append_value(h, v, true, mut units) }
+    for v in parts {
+        if v.tag is .List && size(h, v) == 0 { continue }
+        append_value(h, v, true, mut units)
+    }
     std.utf16.utf16_to_utf8_lossy(units.view_of())
 }
 priv fn plus(mut h: Heap, a: Value, b: Value) -> Value {
@@ -151,14 +183,22 @@ priv fn member(h: Heap, v: Value, key: u64) -> Place {
 priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
     let pending = at.draft || draft
     let o = h.objects[at.owner]
-    if o.waiting { h.pending_read = true }
+    if at.index == 0 && !h.tracking {
+        if o.waiting { h.pending_read = true }
+        if o.loading { h.loading = true }
+        if o.failure.ref_id != 0 && h.failure.ref_id == 0 { h.failure = o.failure }
+    }
     if at.index >= o.fields.len() || (!pending && at.index >= o.fields.len() - o.added) {
         if h.tracking && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true }) }
         return Value {}
     }
     let c = o.fields[at.index]
     if h.tracking { h.reads.push(Read { at, version: c.version }) }
-    if pending { Value { draft: true, ..c.next } } else { c.value }
+    let value = if pending { Value { draft: true, ..c.next } } else { c.value }
+    // A field read through a store returns its nested proxy, not a fresh
+    // object for the projection to reconcile. Identity follows the record.
+    if o.backed && (value.tag is .List | .Record) { h.objects[value.ref_id].backed = true }
+    value
 }
 priv fn put(mut h: Heap, v: Value, key: u64, value: Value) {
     let c = Cell { key, value: committed(value), next: committed(value) }
@@ -169,6 +209,11 @@ priv fn put(mut h: Heap, v: Value, key: u64, value: Value) {
     h.objects[v.ref_id].fields.push(c)
 }
 priv fn spread(mut h: Heap, to: Value, from: Value, draft: bool) {
+    if from.tag is .String {
+        let chars = text_items(mut h, from, true)
+        spread(mut h, to, chars, draft)
+        return
+    }
     let n = read_size(mut h, from)
     for i in 0..n {
         let key = h.objects[from.ref_id].fields[i].key
@@ -179,7 +224,7 @@ priv fn spread(mut h: Heap, to: Value, from: Value, draft: bool) {
 priv fn store(mut h: Heap, at: Place, value: Value) {
     let c = h.objects[at.owner].fields[at.index]
     let signal = h.objects[at.owner].signal
-    let equal = if signal { same(h, c.value, value) } else { same_store_value(h, c.value, value) }
+    let equal = if signal { unchanged(h, c.value, value) } else { same_store_value(h, c.value, value) }
     if !equal {
         h.objects[at.owner].fields[at.index] = Cell { key: c.key, value, next: value, version: c.version + 1 }
     } else {
@@ -243,14 +288,19 @@ priv fn project(mut h: Heap, old: Value, next: Value, key: u64) -> Value {
     let n = read_size(mut h, next)
     for i in 0..n {
         let row = fetch(mut h, offset(next, i), false)
+        if h.objects[row.ref_id].backed {
+            put(mut h, result, 0, row)
+            continue
+        }
         let id = member(h, row, key)
         let k = fetch(mut h, id, false)
         let copy = Value {}
         for j in 0..size(h, old) {
             if used[j] { continue }
             let prev = h.objects[old.ref_id].fields[j].value
+            if h.objects[prev.ref_id].backed { continue }
             let pk = member(h, prev, key)
-            if !same(h, k, h.objects[pk.owner].fields[pk.index].value) { continue }
+            if !unchanged(h, k, h.objects[pk.owner].fields[pk.index].value) { continue }
             copy = prev
             used[j] = true
             break
@@ -283,18 +333,18 @@ priv fn matches(h: Heap, old: Vec<Value>, next: Value) -> Vec<u64> {
     let a = 0u64
     let b = old.len()
     let c = count
-    while a < b && a < c && same(h, old[a], h.objects[next.ref_id].fields[a].value) {
+    while a < b && a < c && unchanged(h, old[a], h.objects[next.ref_id].fields[a].value) {
         result[a] = a
         a += 1
     }
-    while b > a && c > a && same(h, old[b - 1], h.objects[next.ref_id].fields[c - 1].value) {
+    while b > a && c > a && unchanged(h, old[b - 1], h.objects[next.ref_id].fields[c - 1].value) {
         b -= 1
         c -= 1
         result[c] = b
     }
     for i in a..c {
         for j in a..b {
-            if !used[j] && same(h, old[j], h.objects[next.ref_id].fields[i].value) {
+            if !used[j] && unchanged(h, old[j], h.objects[next.ref_id].fields[i].value) {
                 used[j] = true
                 result[i] = j
                 break
@@ -309,7 +359,7 @@ priv fn length(mut h: Heap, v: Value) -> Value {
 }
 priv fn to_text(mut h: Heap, v: Value) -> Value {
     if v.tag is .String { return v }
-    let s = label(h, [v])
+    let s = if v.tag is .Missing { "undefined" } else { json_value(h, v) }
     string_value(mut h, s)
 }
 priv fn compare_values(h: Heap, a: Value, b: Value) -> i64 {
@@ -327,17 +377,6 @@ priv fn compare_values(h: Heap, a: Value, b: Value) -> i64 {
     if left.len() == right.len() { 0 } else { -1 }
 }
 
-priv fn lower_text(mut h: Heap, value: Value) -> Value {
-    let input = display(h, value)
-    let at = 0u64
-    let result: str = ""
-    while at < input.len {
-        let ch = input.decode_char(at)
-        result.push_char(std.text.lower_char(ch.c))
-        at += ch.len
-    }
-    string_value(mut h, result)
-}
 priv fn slice_text(mut h: Heap, value: Value, start: f64, end: f64) -> Value {
     let units = h.objects[value.ref_id].units
     let lo = bound(start, units.len())
@@ -346,8 +385,17 @@ priv fn slice_text(mut h: Heap, value: Value, start: f64, end: f64) -> Value {
     unit_string(mut h, move part)
 }
 
+// Non-index property keys never address a list element. In particular,
+// converting NaN, fractional and negative numbers to u64 would hit row 0.
+priv fn index_place(obj: Value, index: Value) -> Place {
+    if !(index.tag is .Number) || !(index.d >= 0.0 && index.d < 4294967295.0) || std.f64.trunc(index.d) != index.d {
+        return Place { owner: 0, index: 0 }
+    }
+    offset(obj, index.d.to_u64())
+}
 priv fn index_value(mut h: Heap, obj: Value, index: Value) -> Value {
-    if !(index.d >= 0.0 && index.d < 4294967295.0) || std.f64.trunc(index.d) != index.d { return Value {} }
+    let at = index_place(obj, index)
+    if at.owner == 0 { return Value {} }
     if obj.tag is .String {
         let units = h.objects[obj.ref_id].units
         let i = index.d.to_u64()
@@ -355,5 +403,16 @@ priv fn index_value(mut h: Heap, obj: Value, index: Value) -> Value {
         let unit = units[i]
         return unit_string(mut h, [unit])
     }
-    fetch(mut h, offset(obj, index.d.to_u64()), false)
+    fetch(mut h, at, false)
+}
+
+priv fn record_item(mut h: Heap, value: Value, key: Value, draft: bool) -> Value {
+    let name = display(h, key)
+    let n = read_size(mut h, value)
+    for i in 0..n {
+        if field_name(h.objects[value.ref_id].fields[i].key) == name {
+            return fetch(mut h, offset(value, i), draft)
+        }
+    }
+    Value {}
 }

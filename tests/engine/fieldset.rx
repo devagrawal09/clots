@@ -1,0 +1,15 @@
+export default component Fieldset() {
+  source locked := true
+  source count := 0
+  <main>
+    <button onClick={() => { locked := !locked }}>{locked ? "Unlock" : "Lock"}</button>
+    <fieldset disabled={locked}>
+      <legend>Controls</legend>
+      <div>
+        <button onClick={() => { count := count + 1 }}>Inside</button>
+      </div>
+    </fieldset>
+    <button onClick={() => { count := count + 10 }}>Outside</button>
+    <p>Count {count}</p>
+  </main>
+}
