@@ -1,0 +1,21 @@
+import { settle } from "./api"
+
+export default component Checkout() {
+  source price := 1
+  source tax := 0
+  source journal := ""
+  pair = price * 2
+  effect (price) { journal := s => s + "P" }
+  effect (pair) { journal := s => s + "D" }
+  effect (tax) { journal := s => s + "T" }
+  action reserve() {
+    price := n => n + 1
+    try { await settle(1) } catch (error) { price := 1 }
+  }
+  <main>
+    <button onClick={() => { reserve() }}>Reserve</button>
+    <button onClick={() => { tax := n => n + 1; price := n => n + 1 }}>Tax first</button>
+    <button onClick={() => { price := n => n + 1; tax := n => n + 1 }}>Price first</button>
+    <p>Log {journal}</p>
+  </main>
+}

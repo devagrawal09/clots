@@ -80,3 +80,19 @@ before a drop. `property-order.rx` and `slots.rx` check the underlying rule:
 writes new own properties in enumeration order, including array length after
 indices. These are separate writes feeding the same subscriber FIFO, not a
 special priority for effects that read an index or a length.
+
+## Held queues
+
+`actions/held/overlap-order.rx` interleaves two actions and two joined plain
+writes, with a shared memo and both reply orders. `merge.rx`
+is the independent-hold control: joining writes in the other order changes
+which existing queue enters first. `turns.rx` compares a hold with one plain
+flush. `landing.rx` writes from the action continuation itself.
+
+In the pinned signals runtime, `GlobalQueue.settle` appends a parked flush's
+runs to its transaction, `merge` appends an adopted transaction's queues,
+and `releaseQueues` puts the held runs behind this landing's own runs. Within
+each queue the same heap height and FIFO rule applies. The retained generator
+keeps queue position on the actual written cell; a derived subscriber inherits
+the first notification that reaches it. The full-walk check remains independent
+of those ranks.

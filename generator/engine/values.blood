@@ -19,6 +19,9 @@ priv struct Cell {
     next: Value
     version: u64 = 0
     staged: u64 = 0
+    first_pass: u64 = 0
+    last_pass: u64 = 0
+    queue: u64 = 0
     notified: u64 = 0
     key: u64 = 0
     change: u64 = 0
@@ -60,6 +63,7 @@ priv struct Heap {
     recording: bool = false
     audience: Vec<Reader> = []
     sequence: u64 = 0
+    pass: u64 = 1
     pending_read: bool = false
     loading: bool = false
     failure: Value = Value {}
@@ -249,9 +253,9 @@ priv fn store(mut h: Heap, at: Place, value: Value) {
     let equal = if signal { unchanged(h, c.value, value) } else { same_store_value(h, c.value, value) }
     if !equal {
         let notified = if c.staged != 0 { c.staged } else { sequence(mut h) }
-        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value, next: value, version: c.version + 1, notified }
+        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value, next: value, version: c.version + 1, notified, queue: c.queue }
     } else {
-        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value: c.value, next: c.value, version: c.version, notified: c.notified }
+        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value: c.value, next: c.value, version: c.version, notified: c.notified, queue: c.queue }
     }
 }
 priv fn mark(mut h: Heap, i: u64) {

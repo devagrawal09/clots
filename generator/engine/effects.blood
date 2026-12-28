@@ -1,8 +1,9 @@
 namespace clots_app
 
 // An edge keeps its registration position while its owner and read survive.
-// Rank encodes the FIFO path through the dirty heap: a source write precedes
-// computed notifications, whose own heap order precedes the outgoing edge.
+// Rank starts with the flush queue, then the FIFO path through its dirty
+// heap. A source write precedes computed notifications, whose own heap
+// order precedes the outgoing edge.
 @derive(Copy)
 priv struct Link { read: Read, position: u64 }
 priv struct Observer {
@@ -37,8 +38,9 @@ priv fn creation(parent: Vec<u64>, creator: Observer, depth: u64) -> Vec<u64> {
     if creator.rank.is_empty() {
         for n in parent { rank.push(n) }
     } else {
+        rank.push(creator.rank[0])
         for i in 0..depth { rank.push(creator.height + depth - i) }
-        for n in creator.rank { rank.push(n) }
+        for i in 1..creator.rank.len() { rank.push(creator.rank[i]) }
     }
     move rank
 }
@@ -80,8 +82,8 @@ priv fn replacement_order(h: Heap, observer: Observer, old: Value, next: Value) 
     let before = size(h, old)
     let after = size(h, next)
     let first = before + after + 1
-    for link in observer.links {
-        let r = link.read
+    for edge in observer.links {
+        let r = edge.read
         if r.at.owner != old.ref_id { continue }
         if r.extent {
             if before != after && before + after < first { first = before + after }
@@ -120,14 +122,17 @@ priv fn notification(h: Heap, observer: Observer, future: bool) -> Vec<u64> {
         if !different && o.failure.ref_id == read.failure { continue }
         let rank: Vec<u64> = []
         if forecast && !o.forecast.observer.rank.is_empty() {
+            rank.push(o.forecast.observer.rank[0])
             rank.push(o.forecast.observer.height + 1)
-            for n in o.forecast.observer.rank { rank.push(n) }
+            for j in 1..o.forecast.observer.rank.len() { rank.push(o.forecast.observer.rank[j]) }
         } else if o.observer.computed && !o.observer.rank.is_empty() {
+            rank.push(o.observer.rank[0])
             rank.push(o.observer.height + 1)
-            for n in o.observer.rank { rank.push(n) }
+            for j in 1..o.observer.rank.len() { rank.push(o.observer.rank[j]) }
         } else {
-            rank.push(0)
             let index = if read.extent { read.version } else { i }
+            rank.push(if draft || index >= end { 0u64 } else { o.fields[index].queue })
+            rank.push(0)
             if index < end {
                 let cell = o.fields[index]
                 rank.push(if draft && cell.staged != 0 { cell.staged } else { cell.notified })
@@ -269,12 +274,11 @@ priv fn queue_effect(mut app: App, move next: Effect, floor: u64) {
     if next.inputs.ref_id == 0 { return }
     if !mounted {
         next.observer = subscribe(mut app.heap, next.observer, reads, floor)
-        if next.birth.is_empty() { next.observer.rank.push(0) }
+        if next.birth.is_empty() { next.observer.rank.push(0); next.observer.rank.push(0) }
         for n in next.birth { next.observer.rank.push(n) }
         next.observer.rank.push(sequence(mut app.heap))
     } else {
-        let rank: Vec<u64> = [next.observer.height + 1]
-        for n in next.observer.rank { rank.push(n) }
+        let rank = creation([], next.observer, 1)
         next.observer.rank = move rank
     }
     app.due = true
