@@ -308,7 +308,7 @@ fn Late.step(mut l: Late, mut d: Dice) needs { ui.WindowHost } {
             let t = l.s.tape()
             t.state(hole(l.s.rows[other].id, 2), off)
             l.publish(mut t, breaks)
-            if other == i { if off { l.m[i].text.anchor = l.m[i].text.caret } else { l.focus(i) } }
+            if other == i && !off { l.focus(i) }
         }
         20 | 21 => {
             if l.m[other].off { return }
