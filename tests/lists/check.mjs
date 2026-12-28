@@ -132,7 +132,7 @@ for (const line of lines) if (line.startsWith('pass ')) console.log(line.replace
 console.log('a deliberate mistake is noticed: topology, draw, a11y');
 for (const prefix of ['', 'warehouse-']) {
   const work = readWork(prefix + 'work', 5);
-  const ax = readWork(prefix + 'ax', 4);
+  const ax = readWork(prefix + 'ax', 5);
   const paint = readWork(prefix + 'paint', 6);
   for (const [key, [quads, runs]] of paint) {
     const [size, step] = key.split(' ');
@@ -141,9 +141,14 @@ for (const prefix of ['', 'warehouse-']) {
     assert.equal(runs, 2 + n * (prefix ? 3 : 2), `${prefix}${key}: unclipped glyph runs`);
   }
   const spans = readWork(prefix + 'span', 4);
-  for (const [key, [rebuilt, sent]] of ax) {
+  for (const [key, [rebuilt, sent, , , geometry]] of ax) {
     assert.ok(sent > 0, `${prefix}${key}: missing accessibility delta nodes`);
-    assert.equal(rebuilt, sent, `${prefix}${key}: accessibility records rebuilt but not sent`);
+    // Even a label edit can resize a node. The Warehouse label has a fixed
+    // box; make sure this still exercises the unchanged-geometry check.
+    if (prefix && key.endsWith(' patch')) assert.equal(geometry, 0, `${prefix}${key}: geometry changed`);
+    if (!geometry) {
+      assert.equal(rebuilt, sent, `${prefix}${key}: accessibility records rebuilt but not sent`);
+    }
   }
   // A single stable-geometry label edit may rewrite its own run and
   // text slot. Never walk an unchanged suffix just to rediscover that.
