@@ -33,11 +33,26 @@ priv fn rearmed(mut app: App, target: Value) -> bool {
         let reader = app.heap.audience[j]
         if reader.question != target.ref_id { continue }
         if reader.key == 0 { return false }
-        let (key, failure) = latest_value(mut app, Value { ref_id: reader.key })
-        if failure.ref_id != 0 || unchanged(app.heap, key, app.heap.objects[reader.key].fields[0].value) { return false }
+        // Solid re-arms on a run of the on-computation, not a change
+        // in its returned value. A named memo still has its own equality.
+        if !forecast_changed(mut app, reader.key, false) { return false }
         found = true
     }
     found
+}
+
+// A boundary dependency can invalidate independently of the request
+// inputs, even several turns after the request acquired its hold.
+priv fn rearm_waits(mut app: App) {
+    for i in 0..app.requests.len() {
+        let target = app.requests[i].target
+        if target.ref_id == 0 || app.requests[i].change == 0 || !rearmed(mut app, target) { continue }
+        let change = leader(app.heap, app.requests[i].change)
+        app.heap.changes[change].waiting -= 1
+        app.requests[i].change = 0
+        app.heap.objects[target.ref_id].waiting = false
+        app.heap.objects[target.ref_id].loading = true
+    }
 }
 
 priv fn input_value(mut h: Heap, at: Place, extent: bool) -> Value {
@@ -84,7 +99,7 @@ priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>, gro
         change = join_changes(mut app.heap, change, old)
     }
     if fetch(mut app.heap, offset(target, 1), false).d != 0.0 { change = 0 }
-    let fallback = change != 0 && rearmed(mut app, target)
+    let fallback = app.heap.objects[target.ref_id].loading
     if fallback { change = 0 }
     if change != 0 { app.heap.changes[change].waiting += 1 }
     app.heap.objects[target.ref_id].waiting = change != 0

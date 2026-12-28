@@ -111,6 +111,7 @@ function questions(r,emit) {
     const scan = `reconsider_${child.id}(mut app${args(child)})`;
     lines.push(child.list ? `for ${child.indices.at(-1)} in 0..${child.base}.len() { ${scan} }` : scan);
   }
+  if (!r.parent) lines.push('if !app.heap.audience.is_empty() { rearm_waits(mut app) }');
   if (!r.parent && r.initialize) lines.push('let change = app.heap.current', 'app.heap.current = 0',
     'let failure = app.heap.failure', 'app.heap.failure = Value {}', 'prepare_1(mut app)',
     'app.heap.failure = failure', 'app.heap.current = change');

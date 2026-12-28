@@ -11,8 +11,9 @@ export default component Shop() {
   amount = await quote(page)
   <main>
     <button onClick={() => { page := n => n + 1 }}>Next</button>
+    <button onClick={() => { page := n => n + 2 }}>Skip</button>
     {errored fallback(error) { <p>Unavailable</p> } {
-    {loading on(page) fallback { <p>Waiting</p> } {
+    {loading on(page % 2) fallback { <p>Waiting</p> } {
       <Slip amount={amount} />
     }}
     }}

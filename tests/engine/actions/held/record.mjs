@@ -18,7 +18,8 @@ const ref = resolve(here, '../../../../frontend/upstream/ref');
 
 export const scenarios = {
   'shipment/app': [[1], 'Next', [2]],
-  'rearm': [[1], 'Mark', 'Next', [2]],
+  'rearm': [[1], 'Mark', 'Next', [2], 'Skip', [3], 'Next', 'Next', [4], [5]],
+  'rearm-wait': [[1], 'Mark', 'Next', 'Rearm', [2]],
   'outside': [[1], 'Mark', 'Next', [2]],
   'birth': ['Open', 'Rename', [1]],
   'row-birth': ['Insert', 'Relocate', [1], 'Append', [2], 'Walk in'],
