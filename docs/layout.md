@@ -19,6 +19,7 @@ argument is a new directory for the build. No window opens and nothing is timed.
 ```sh
 node --conditions=browser scripts/check-tracker.mjs build/tracker
 node --conditions=browser tests/lists/check.mjs build/lists
+node --conditions=browser tests/window/check.mjs build/window
 ```
 
 The tracker check runs the same steps through the generated tracker and the hand-written one, and
@@ -34,3 +35,7 @@ The list check does the same for four small lists. It also counts the work done 
 list of 100 rows and of 10,000 rows, and fails if the counts grow with the list.
 
 Both also run once with a deliberate mistake, to show that they would notice one.
+
+The window check compares wheel offsets with stock UI for independent and nested scroll areas.
+It then uses the ready-made window offscreen to check resize, focus, text edits, themes, and PNG
+output.

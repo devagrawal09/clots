@@ -44,6 +44,41 @@ an old event cannot reach a new row.
 
 With `host: 0` in `Constraints` the library runs without a window. The checks use that.
 
+## The ready-made Mac window
+
+`build-app.mjs` adds the same [small entry point](../examples/window/main.blood) to each app.
+The entry point creates the app and its `Catalog`, adapts its two methods to `clots.WindowApp`,
+and calls `clots.run_window(app, catalog, options)`. An app can use the same window by hand.
+
+| App method | Contract |
+|---|---|
+| `emit_window(mut app, mut tape) -> bool` | Seal a full initial tape, then a new revision for each model update. Return false when there are no edits. |
+| `route_window(mut app, records, event, bytes) -> bool` | Handle a routed event against the displayed revision. `bytes` holds the event's text payload; the app may reject events it does not handle. |
+
+`WindowOptions` sets the title, starting width and height, and minimum width and height (points).
+For a built app, `app --title "My window" --size 900 600` overrides the title and starting size.
+The window owns input, focus, hover and scrolling; it doesn't inspect app state or know which
+controls are present. Resizes and interaction changes can publish without an app revision.
+The native appearance follows macOS and chooses the catalog's light or dark styles; the same
+appearance also applies to the window chrome. If delivery fails, the window retries the same
+frame without routing the input again. If layout or projection needs to be rebuilt, it rebuilds
+from the current records. A failure it cannot repair closes the window and reports an error.
+
+Run `app check` for the visible accessibility tree without showing a window. Commands run in
+order; a final tree is always printed:
+
+```sh
+app check size 900 600 theme light hover Done press Done resize 600 400 png todo.png
+app check focus 'Search titles' type task scroll 200 130 160 tree
+```
+
+Use `press LABEL` for the first visible enabled button with that label, `focus LABEL` for a text
+field, `hover LABEL` to move over a control, and `leave` to move away. `scroll X Y DELTA` takes
+points; positive values move down. `key` accepts `tab`, `shift-tab`, `enter`, `space`, `up`, `down`,
+`page-up`, `page-down`, `home`, `end`, and the text-edit shortcuts `select-all`, `copy`, `cut`,
+and `paste`. Clipboard shortcuts use the system clipboard. `png PATH` reads the real renderer's
+offscreen frame; it does not capture the desktop. The check can resize below the native minimum.
+
 ## Building only the visible rows
 
 Normally every row is built. A list can instead build only the rows on screen and keep the others as
