@@ -23,7 +23,31 @@ pub struct Loop {
     // A failed native call may have consumed entries, so retain the union
     // of possible IDs until it acknowledges the removals.
     priv ax_host: u64 = 0
+    priv host_outputs: HostOutputs = HostOutputs {}
     priv ax_sent: Map<u64, bool> = Map.new<u64, bool>()
+}
+
+@derive(Copy)
+priv struct HostOutputs {
+    ax: bool = false
+    ime: bool = false
+}
+
+priv fn host_outputs(host: u64) -> HostOutputs needs { ui.WindowHost } {
+    if host == 0 { return HostOutputs {} }
+    // Blood v25's Mac capability mask predates CAP_IME, but both
+    // publications are supported on native and offscreen Mac surfaces.
+    if std.os.target() is .MacOs { return HostOutputs { ax: true, ime: true } }
+    let caps = ui.host_capabilities()
+    let ime = caps.has(ui.CAP_IME)
+    if ime && std.os.linux() {
+        // CAP_IME describes the linked Wayland backend; a particular
+        // surface might be offscreen, X11, or lack a compositor text input.
+        // Probe the newly attached surface once, before any composition.
+        let inactive: [ui.ImeCursor; 1] = [ui.ImeCursor.inactive()]
+        ime = ui.WindowHost.set_ime_cursor(host, inactive) == 1
+    }
+    HostOutputs { ax: caps.has(ui.CAP_A11Y), ime }
 }
 
 pub fn Loop.new() -> Loop {
@@ -136,17 +160,19 @@ priv fn complete_access(ax: Semantics, sent: Map<u64, bool>) -> AxPacket {
     move packet
 }
 
-priv fn send_frame_access(mut sent: Map<u64, bool>, host: u64, packet: AxPacket, cursor: ui.ImeCursor)
+priv fn send_frame_access(mut sent: Map<u64, bool>, host: u64, outputs: HostOutputs, packet: AxPacket, cursor: ui.ImeCursor)
     -> bool needs { ui.WindowHost } {
-    if host != 0 && !deliver_access(host, packet) {
+    if outputs.ax && !deliver_access(host, packet) {
         for node in packet.nodes { sent.insert(node.id, true) }
         return false
     }
     for id in packet.removed { let _ = sent.remove(id) }
     for node in packet.nodes { sent.insert(node.id, true) }
-    if host == 0 { return true }
-    let one: [ui.ImeCursor; 1] = [cursor]
-    ui.WindowHost.set_ime_cursor(host, one) == 1
+    if outputs.ime {
+        let one: [ui.ImeCursor; 1] = [cursor]
+        return ui.WindowHost.set_ime_cursor(host, one) == 1
+    }
+    true
 }
 
 priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, force: bool, full_access: bool = false)
@@ -166,12 +192,13 @@ priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, forc
     let changed_host = w.ax_host != limits.host
     if changed_host {
         w.ax_host = limits.host
+        w.host_outputs = host_outputs(limits.host)
         w.ax_sent.clear()
     }
     if full_access || changed_host { w.ax.delta = complete_access(w.ax, w.ax_sent) }
-    if !send_frame_access(mut w.ax_sent, limits.host, w.ax.delta, w.editor.cursor) { return .Rebuild }
+    if !send_frame_access(mut w.ax_sent, limits.host, w.host_outputs, w.ax.delta, w.editor.cursor) { return .Rebuild }
     if limits.host != 0 {
-        if force || w.paint.changed || w.revision == 0 {
+        if force || changed_host || w.paint.changed || w.revision == 0 {
             if !submit(limits.host, w.fb, ui.PRESENT_SYNC_TX) { return .Rebuild }
         }
     }
@@ -189,7 +216,7 @@ priv fn publish(mut w: Loop) {
 pub fn Loop.retry(mut w: Loop) -> Status needs { ui.WindowHost } {
     if w.pending == 0 || w.pending_host == 0 { return .Invalid }
     let packet = complete_access(w.ax, w.ax_sent)
-    if !send_frame_access(mut w.ax_sent, w.pending_host, packet, w.editor.cursor) { return .Rebuild }
+    if !send_frame_access(mut w.ax_sent, w.pending_host, w.host_outputs, packet, w.editor.cursor) { return .Rebuild }
     if !submit(w.pending_host, w.fb, ui.PRESENT_SYNC_TX) { return .Rebuild }
     publish(mut w)
     .Ok
@@ -211,4 +238,32 @@ pub fn Loop.event(mut w: Loop, catalog: Catalog, host: u64, ev: ui.engine.HostEv
         return sync_editor(mut w, catalog, host)
     }
     .Ok
+}
+
+test "clots skips unsupported frame channels and preserves supported delivery failures" {
+    provide { ui.WindowHost } {
+        let sent = Map.new<u64, bool>()
+        let packet = AxPacket { focus_changed: true }
+        let cursor = ui.ImeCursor.inactive()
+        let missing = std.u64.MAX
+        assert send_frame_access(mut sent, missing, HostOutputs {}, packet, cursor)
+        assert !send_frame_access(mut sent, missing, HostOutputs { ax: true }, packet, cursor)
+        assert !send_frame_access(mut sent, missing, HostOutputs { ime: true }, packet, cursor)
+
+        let sh = ui.Window.open(80.0, 60.0, "delivery", .Light, .Headless { scale: .Scale1x })
+        if sh.is_open() {
+            defer { sh.close() }
+            // Model a host with a frame sink but no optional output channels.
+            let host = sh.host_handle()
+            let w = Loop.new()
+            w.ax_host = host
+            let c = Catalog { templates: [Template { nodes: [Spec { kind: .Text }] }] }
+            let tape = Tape.new()
+            tape.begin(1)
+            tape.mount(Inst { slot: 1, generation: 1 }, 1, 1, ui.key("root"))
+            tape.commit()
+            assert w.turn(c, tape, Constraints { width: 80.0, height: 60.0, host }, true) is .Ok
+            assert w.ready() && !w.needs_delivery()
+        }
+    }
 }
