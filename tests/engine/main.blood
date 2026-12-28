@@ -1,59 +1,198 @@
 namespace clots_app
 
-// Read the published tree, not the app's sources, caches or pending tape.
-fn visit(r: clots.Records, id: clots.Handle, mut buttons: Vec<clots.Handle>, mut line: std.bytes.Bytes) {
-    let n = r.nodes[id.slot.to_u64() - 1]
-    if n.action is .Press { buttons.push(id) }
-    if n.text.slot != 0 {
-        let bytes = r.strings[n.text.slot.to_u64() - 1].bytes
-        if !bytes.is_empty() {
-            for b in bytes { line.push_hex(b.to_u64(), 2, .Lower) }
-            line.push_byte(32)
-        }
+// Typed fields in a line protocol: text is UTF-8 hex, floats are f32 bits.
+// Report what the Loop published, never the generator's desired values.
+fn frame_text(mut line: std.bytes.Bytes, bytes: [u8]) {
+    for b in bytes { line.push_hex(b.to_u64(), 2, .Lower) }
+}
+
+fn frame_string(mut line: std.bytes.Bytes, r: clots.Records, text: clots.StringId) {
+    if text.slot == 0 { return }
+    let s = r.strings[text.slot.to_u64()-1]
+    assert s.id == text
+    frame_text(mut line, s.bytes.view_of())
+}
+
+fn frame_float(mut line: std.bytes.Bytes, value: f32) {
+    line.push_hex(value.to_bits().to_u64(), 8, .Lower)
+}
+
+fn frame_color(mut line: std.bytes.Bytes, value: ui.Color) {
+    for x in [value.r, value.g, value.b, value.a] { frame_float(mut line, x) }
+}
+
+fn frame_palette(mut line: std.bytes.Bytes, theme: ui.Theme) {
+    for color in [theme.bg, theme.surface, theme.border, theme.text, theme.muted, theme.subtle, theme.accent] {
+        line.push_byte(32)
+        frame_color(mut line, color)
     }
-    if n.action is .Press { return }
+    line.push_byte(10)
+}
+
+fn frame_size(mut line: std.bytes.Bytes, size: ui.Sizing) {
+    line.push_byte(32)
+    match size {
+        .Fill => line.push_str("fill")
+        .Hug => line.push_str("hug")
+        .Fixed { pt } => { line.push_byte(102); frame_float(mut line, pt) }
+    }
+}
+
+fn frame_presentation(mut line: std.bytes.Bytes, p: clots.Projection, n: clots.Node) {
+    let token = n.style_token.to_u64()
+    let s = if token == 0 { ui.Style.plain() } else { p.styles[token-1] }
+    let direction = if n.kind is .Row(_) { "row" } else { "col" }
+    let scroll = if n.kind is .Scroll { "1" } else { "0" }
+    line.push_str("S $direction $scroll")
+    frame_size(mut line, n.box.w)
+    frame_size(mut line, n.box.h)
+    for x in [n.box.gap, n.box.min_w, n.box.min_h, n.box.max_w, n.box.max_h,
+        n.box.pad.left, n.box.pad.top, n.box.pad.right, n.box.pad.bottom, s.radius, s.border_w,
+        s.opacity, s.font.size_pt] {
+        line.push_byte(32)
+        frame_float(mut line, x)
+    }
+    let align = match n.box.align { .Start => "start", .Center => "center", .End => "end", .Baseline => "baseline" }
+    let justify = match n.box.justify {
+        .Start => "start", .Center => "center", .End => "end", .SpaceBetween => "space-between",
+        .SpaceAround => "space-around", .SpaceEvenly => "space-evenly",
+    }
+    line.push_str(" $align $justify ")
+    line.push_str(if s.font.face == ui.FACE_BOLD { "bold" } else if s.font.face == ui.FACE_REGULAR { "regular" } else { "other" })
+    for color in [s.bg, s.hover_bg, s.pressed_bg, s.border, s.color] {
+        line.push_byte(32)
+        if color is .Some(c) { frame_color(mut line, c) }
+        else { line.push_byte(45) }
+    }
+    line.push_byte(10)
+}
+
+fn frame_is_row(r: clots.Records, catalog: clots.Catalog, id: clots.Handle, inst: clots.Instance) -> bool {
+    if inst.roots[0] != id { return false }
+    let .Some(range) = inst.range else { return false }
+    let owner = r.instances[range.instance.slot.to_u64()-1]
+    assert owner.id == range.instance
+    catalog.templates[owner.template.to_u64()-1].holes[range.local.to_u64()-1].port is .Rows
+}
+
+fn frame_semantic(packet: clots.AxPacket, key: u64) -> Option<ui.engine.A11yNode> {
+    for n in packet.nodes { if n.id == key { return .Some(n) } }
+    .None
+}
+
+fn frame_control(mut line: std.bytes.Bytes, r: clots.Records, packet: clots.AxPacket, n: clots.Node,
+    button: bool, checkbox: bool) -> bool {
+    let sem = frame_semantic(packet, n.key.bits)
+    let flags = if sem is .Some(ax) { ax.flags } else { n.flags }
+    let disabled = (flags & ui.DISABLED) != 0
+    line.push_str(if button { "B " } else if checkbox { "C " } else { "I " })
+    line.push_byte(if disabled { 49 } else { 48 })
+    line.push_byte(32)
+    if sem is .Some(ax) {
+        let lo = ax.label_at.to_u64()
+        let hi = lo + ax.label_len.to_u64()
+        frame_text(mut line, packet.bytes.view_of()[lo..hi])
+    } else { line.push_byte(45) }
+    line.push_byte(32)
+    if checkbox { line.push_byte(if (flags & ui.CHECKED) != 0 { 49 } else { 48 }) }
+    else { frame_string(mut line, r, if button { n.text } else { n.value }) }
+    line.push_byte(10)
+    disabled
+}
+
+@derive(Copy)
+struct FrameButton { id: clots.Handle, disabled: bool }
+
+fn frame_visit(e: clots.Loop, catalog: clots.Catalog, packet: clots.AxPacket, id: clots.Handle,
+    depth: u64, text_visible: bool, mut buttons: Vec<FrameButton>, mut line: std.bytes.Bytes) {
+    let n = e.r.nodes[id.slot.to_u64()-1]
+    assert n.id == id
+    let inst = e.r.instances[n.instance.slot.to_u64()-1]
+    let row = frame_is_row(e.r, catalog, id, inst)
+    if row { line.push_str("R $depth ${inst.id.slot}:${inst.id.generation}\n") }
+    let t = catalog.templates[inst.template.to_u64()-1]
+    let styled = false
+    for h in t.holes {
+        if h.node != n.local { continue }
+        if h.port is .Presentation { styled = true }
+    }
+    // The root of a template is a lifetime wrapper, not an authored style
+    // site. Text typography copies likewise have no separate RX attribute.
+    if styled && n.local != 1 && !(n.kind is .Text) { frame_presentation(mut line, e.p, n) }
+    let checkbox = n.role is .Some(.Switch)
+    let press = n.action is .Press && !checkbox
+    if press || n.action is .Field || checkbox {
+        let off = frame_control(mut line, e.r, packet, n, press, checkbox)
+        if press { buttons.push(FrameButton { id, disabled: off }) }
+    }
+    if text_visible && !(n.action is .Field) && !checkbox && n.text.slot != 0 {
+        line.push_str("T ")
+        frame_string(mut line, e.r, n.text)
+        line.push_byte(10)
+    }
     let child = n.first
     while child.slot != 0 {
-        visit(r, child, mut buttons, mut line)
-        child = r.nodes[child.slot.to_u64() - 1].next
+        frame_visit(e, catalog, packet, child, if row { depth+1 } else { depth }, text_visible && !press, mut buttons, mut line)
+        child = e.r.nodes[child.slot.to_u64()-1].next
     }
 }
 
 pub fn main() fails { std.sys.IoError } {
     provide { std.sys.SystemStdio, std.sys.SystemEnv, ui.WindowHost } {
+        let command = std.sys.Env.arg(0) ?? ""
+        if command == "palette" {
+            let line = std.bytes.Bytes.new()
+            frame_palette(mut line, ui.Theme.light())
+            frame_palette(mut line, ui.Theme.dark())
+            std.sys.Stdio.write_out(line.view_of())?
+            return
+        }
+        let dark = command == "dark"
+        assert dark || command == "light"
         let app = App {}
         let engine = clots.Loop.new()
         let t = clots.Tape.new()
         let catalog = app_catalog()
-        let limits = clots.Constraints { width: 480.0, height: 640.0, host: 0 }
+        let limits = clots.Constraints { width: 900.0, height: 1600.0, host: 0 }
         app.start(mut t)
+        assert engine.turn(catalog, t, limits, false, .Some(dark)) is .Ok
         let step = 0u64
         while true {
-            assert t.sealed_revision() == step + 1
-            assert engine.turn(catalog, t, limits, false) is .Ok
-            let buttons: Vec<clots.Handle> = []
+            assert engine.ready()
+            let buttons: Vec<FrameButton> = []
             let line = std.bytes.Bytes.new()
-            visit(engine.r, engine.r.instances[engine.r.root.slot.to_u64() - 1].roots[0], mut buttons, mut line)
+            line.push_str(if engine.r.dark { "D 1\n" } else { "D 0\n" })
+            let packet = clots.AxPacket {}
+            engine.ax.pack_full(mut packet)
+            for root in engine.r.instances[engine.r.root.slot.to_u64()-1].roots {
+                frame_visit(engine, catalog, packet, root, 0, true, mut buttons, mut line)
+            }
             line.push_byte(10)
             std.sys.Stdio.write_out(line.view_of())?
-            let .Some(arg) = std.sys.Env.arg(step) else { break }
+            let .Some(arg) = std.sys.Env.arg(step+1) else { break }
             let index = for i in 0..buttons.len() { if "$i" == arg { break i } } else { buttons.len() }
             assert index < buttons.len()
-            let id = buttons[index]
+            let target = buttons[index]
+            let id = target.id
             let n = engine.r.nodes[id.slot.to_u64()-1]
             let pick = clots.Pick { id, key: n.key.bits, action: 1, binding: n.binding }
             let revision = engine.r.revision
-            // A stale revision can still name a live handle. Conversely an
-            // old handle can point to a reused slot in the current revision.
+            // Independent rejection controls, including for a valid but disabled target.
             assert !app.route(engine.r, clots.Routed { revision: revision-1, target: pick, kind: .Activate }, [])
             let stale = clots.Pick { id: clots.Handle { slot: id.slot, generation: id.generation-1 }, ..pick }
             assert !app.route(engine.r, clots.Routed { revision, target: stale, kind: .Activate }, [])
             let unbound = clots.Pick { binding: clots.Binding {}, ..pick }
             assert !app.route(engine.r, clots.Routed { revision, target: unbound, kind: .Activate }, [])
             let event = clots.Routed { revision, target: pick, kind: .Activate }
-            assert app.route(engine.r, event, [])
-            assert !app.route(engine.r, event, [])
-            assert app.emit(mut t)
+            let accepted = app.route(engine.r, event, [])
+            if target.disabled || n.binding.site == 0 {
+                assert !accepted && !app.emit(mut t)
+            } else {
+                assert accepted && !app.route(engine.r, event, [])
+                assert app.emit(mut t)
+                assert t.sealed_revision() == revision+1
+                assert engine.turn(catalog, t, limits, false, .Some(dark)) is .Ok
+            }
             step += 1
         }
     }

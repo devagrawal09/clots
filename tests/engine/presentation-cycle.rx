@@ -1,0 +1,14 @@
+import { theme } from "clots"
+
+export default component Palette() {
+  source raised := false
+  paint = raised ?
+    { bg: theme.surface, color: theme.text, border: theme.accent, borderWidth: 2, radius: 5,
+      pad: { left: 1, top: 2, right: 3, bottom: 4 }, opacity: 0.75, font: 16 } :
+    { bg: theme.bg, color: theme.muted }
+  <main style={{ direction: "row", gap: 4.5, align: "center", justify: "space-between",
+    w: "fill", h: "hug", minW: 100, maxW: 800, minH: 40, maxH: 450 }}>
+    <button style={paint} onClick={() => { raised := !raised }}>Inspector</button>
+    <p style={{ color: theme.text, font: { size: 13, face: "bold" } }}>Stable sibling</p>
+  </main>
+}
