@@ -1,0 +1,165 @@
+namespace clots_app
+
+@derive(std.Json)
+struct DiskControl {
+    name: str
+    address: str
+    kind: str
+    value: str
+    checked: bool
+    disabled: bool
+}
+
+@derive(std.Json)
+struct DiskFrame { texts: Vec<str>, controls: Vec<DiskControl>, focus: str }
+
+fn disk_string(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot == 0 { return "" }
+    let s = r.strings[id.slot.to_u64()-1]
+    assert s.id == id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+
+fn disk_label(packet: clots.AxPacket, key: u64) -> str {
+    for item in packet.nodes {
+        if item.id != key { continue }
+        let start = item.label_at.to_u64()
+        let end = start + item.label_len.to_u64()
+        return std.text.from_utf8_lossy(packet.bytes.view_of()[start..end])
+    }
+    ""
+}
+
+fn disk_visit(r: clots.Records, packet: clots.AxPacket, at: clots.Handle, mut ids: Vec<clots.Handle>, mut frame: DiskFrame) {
+    let n = r.nodes[at.slot.to_u64()-1]
+    assert n.id == at
+    if n.action is .Press | .Field {
+        let kind = if n.checkbox { "checkbox" } else if n.action is .Field { "field" } else { "button" }
+        let index = 0u64
+        for control in frame.controls { if control.kind == kind { index += 1 } }
+        ids.push(at)
+        frame.controls.push(DiskControl { name: disk_label(packet, n.key.bits), address: "$kind:$index", kind,
+            value: disk_string(r, n.value), checked: (n.flags & ui.CHECKED) != 0,
+            disabled: (n.flags & ui.DISABLED) != 0 })
+    }
+    let text = disk_string(r, n.text)
+    if !text.is_empty() { frame.texts.push(text) }
+    let child = n.first
+    while child.slot != 0 {
+        disk_visit(r, packet, child, mut ids, mut frame)
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+}
+
+fn disk_read(w: clots.Loop, mut ids: Vec<clots.Handle>) -> DiskFrame {
+    ids.clear()
+    let packet = clots.AxPacket {}
+    w.ax.pack_full(mut packet)
+    let frame = DiskFrame { texts: [], controls: [], focus: "" }
+    for at in w.r.instances[w.r.root.slot.to_u64()-1].roots {
+        disk_visit(w.r, packet, at, mut ids, mut frame)
+    }
+    for i in 0..ids.len() {
+        if ids[i] == w.input.focus { frame.focus = frame.controls[i].address.clone() }
+    }
+    frame
+}
+
+fn disk_flush<A: clots.WindowApp>(mut app: A, mut w: clots.Loop, catalog: clots.Catalog,
+    limits: clots.Constraints) needs { ui.WindowHost } {
+    let t = clots.Tape.new()
+    let turns = 0u64
+    while app.emit_window(mut t) {
+        assert w.turn(catalog, t, limits, false) is .Ok
+        assert w.ready()
+        turns += 1
+        assert turns < 32
+        t = clots.Tape.new()
+    }
+}
+
+fn disk_route<A: clots.WindowApp>(mut app: A, mut w: clots.Loop, c: clots.Catalog, id: clots.Handle,
+    op: str, value: str) needs { ui.WindowHost } {
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let a = (key & 0xFFFFFFFFu64).to_u32().to_i32()
+    let b = (key >> 32).to_u32().to_i32()
+    let now = w.revision * 1_000_000_000
+    let events = clots.Events {}
+    let focus = ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_FOCUS, a, b, t_ns: now }
+    assert w.event(c, 0, focus, mut events) is .Ok
+    assert w.input.focus == id
+    if op == "input" {
+        assert w.editor.select(0, 0, w.editor.field.value.len)
+        if value.is_empty() {
+            let ev = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: ui.engine.HOST_KEY_BACKSPACE, b: 0, t_ns: now+1 }
+            assert w.event(c, 0, ev, mut events) is .Ok
+        } else {
+            let ev = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, mods: 0, a: 0, b: 0, t_ns: now+1 }
+            assert w.editor.ime(0, .None, ev, value, w.revision, mut events)
+        }
+    } else {
+        let ev = ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_PRESS, a, b, t_ns: now+1 }
+        assert w.event(c, 0, ev, mut events) is .Ok
+    }
+    let routed = false
+    for event in events.items {
+        if event.kind is .Focus | .Blur | .Scroll { continue }
+        assert !routed && app.route_window(w.r, event, events.bytes)
+        routed = true
+    }
+    assert routed
+}
+
+fn disk_ui<A: clots.WindowApp>(move app: A, move catalog: clots.Catalog)
+    needs { ui.WindowHost, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    // A real retained Loop and MailboxWindow, without Linux window creation.
+    let w = clots.Loop.new()
+    let width = disk_id(2)
+    let height = disk_id(3)
+    assert width >= 64.0 && height >= 64.0 && width <= 4096.0 && height <= 4096.0
+    let limits = clots.Constraints { width: width.to_f32(), height: height.to_f32(), host: 0 }
+    let ids: Vec<clots.Handle> = []
+    disk_flush(mut app, mut w, catalog, limits)
+    let at = 4u64
+    while std.sys.Env.arg(at) is .Some(op) {
+        at += 1
+        if op == "settle" {
+            let rounds = 0u64
+            while app.wait_window() is .Some(ready) {
+                assert ready
+                disk_flush(mut app, mut w, catalog, limits)
+                rounds += 1
+                assert rounds < 32
+            }
+        } else if op == "tree" {
+            let out = std.json.encode(disk_read(w, mut ids))
+            std.sys.Stdio.write_out("$out\n")?
+        } else {
+            assert op == "input" || op == "press"
+            let label = disk_arg(at)
+            at += 1
+            let value = if op == "input" { let s = disk_arg(at); at += 1; s } else { "" }
+            let frame = disk_read(w, mut ids)
+            let hits = 0u64
+            let target = clots.Handle {}
+            for i in 0..ids.len() {
+                if frame.controls[i].name == label || frame.controls[i].address == label {
+                    hits += 1
+                    target = ids[i]
+                }
+            }
+            if hits != 1 {
+                let message = std.bytes.of_str("Could not uniquely find control \"$label\"\n")
+                std.sys.Stdio.write_err_bytes(message.view_of())?
+            }
+            assert hits == 1
+            disk_route(mut app, mut w, catalog, target, op, value)
+            // Publish the routed action's own turn. Additional mailbox replies
+            // are collected by settle (or drained without UI on process exit).
+            let t = clots.Tape.new()
+            assert app.emit_window(mut t)
+            assert w.turn(catalog, t, limits, false) is .Ok
+            assert w.ready()
+        }
+    }
+}

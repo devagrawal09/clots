@@ -1,5 +1,5 @@
 import { theme } from "clots"
-import { Folder, Note } from "./types.rx"
+import { Folder, Note } from "./api"
 
 export component Sidebar(props: {
   folders: Folder[]

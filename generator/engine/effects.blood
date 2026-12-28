@@ -1,6 +1,7 @@
 namespace clots_app
 
 // Jobs capture values and source cells, never the index of a retained row.
+priv struct Command { target: clots.Hole, op: clots.RefAction }
 priv struct Callback { site: u64 = 0, saved: Vec<Value> = [] }
 priv struct Effect {
     owner: clots.Inst
@@ -12,19 +13,31 @@ priv struct Effect {
 
 // RX EF-2 snapshots a whole store. A later write to the same object must
 // not change the last delivered inputs (also used by cleanup).
+// A plain computed array is not itself a store. Its elements may still be
+// live proxies: equality sees the same row until it is replaced or removed.
 priv fn snapshot(mut h: Heap, value: Value) -> Value {
+    let plain = !h.objects[value.ref_id].backed && !value.draft
+    copy_input(mut h, value, plain)
+}
+priv fn copy_input(mut h: Heap, value: Value, plain: bool) -> Value {
     if !(value.tag is .Record | .List) { return committed(value) }
     let result = allocate(mut h, value.tag)
+    // A different proxy compares against the previous observation, not
+    // against a row that may have been edited in this very same change.
+    if plain && h.objects[value.ref_id].backed { h.objects[result.ref_id].observed = value.ref_id }
     for i in 0..size(h, value) {
         let cell = h.objects[value.ref_id].fields[i]
-        let child = snapshot(mut h, cell.value)
+        let child = copy_input(mut h, if value.draft { Value { draft: true, ..cell.next } } else { cell.value }, plain)
         put(mut h, result, cell.key, child)
     }
     result
 }
 priv fn same_input(h: Heap, a: Value, b: Value) -> bool {
     if same_store_value(h, a, b) { return true }
-    if a.tag != b.tag || !(a.tag is .Record | .List) || size(h, a) != size(h, b) { return false }
+    if a.tag != b.tag || !(a.tag is .Record | .List) { return false }
+    let origin = h.objects[a.ref_id].observed
+    if origin != 0 && origin == h.objects[b.ref_id].observed { return true }
+    if size(h, a) != size(h, b) { return false }
     for i in 0..size(h, a) {
         let cell = h.objects[a.ref_id].fields[i]
         let j = if a.tag is .List { i } else { member(h, b, cell.key).index }
@@ -37,6 +50,9 @@ priv fn queue_effect(mut app: App, move next: Effect) {
         if app.effects[i].owner != next.owner || app.effects[i].site != next.site { continue }
         let old = app.effects.remove(i) catch { std.NotFound => { assert false; return } }
         if next.inputs.ref_id == 0 || same_input(app.heap, old.inputs, next.inputs) {
+            // Keep the latest comparison sample even when no apply is due.
+            // Cleanup still captures the arguments of its actual apply.
+            if next.inputs.ref_id != 0 { old.inputs = next.inputs }
             app.live.push(move old)
             return
         }
@@ -62,6 +78,14 @@ priv fn keep_jobs(mut app: App) {
 priv fn run_effects(mut app: App, mut t: clots.Tape) {
     app.due = false
     begin_change(mut app.heap)
+    if !app.bindings.is_empty() {
+        let jobs = std.mem.replace(mut app.bindings, [])
+        for job in jobs { let _ = apply_job(mut app, job) }
+        reconsider_1(mut app)
+        publish(mut app.heap)
+        render(mut app, mut t)
+        return
+    }
     // Disposed owners are absent from the just-published tree. Run their
     // cleanups inside out before delivering changed inputs to live owners.
     while app.effects.try_pop() is .Some(old) {

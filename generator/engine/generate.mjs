@@ -44,14 +44,14 @@ function emitCell(r, cell, emit) {
     emit.ask(e,env,source,body);
     return [`if fresh ${block(body)}`, `app.heap.roots.push(${source}.ref_id)`];
   }
-  if (memo) body.push('app.heap.tracking = true');
+  if (memo) body.push('let outside_failure = app.heap.failure', 'app.heap.failure = Value {}', 'app.heap.tracking = true');
   let result = emit.expr(e, env, body);
   if (key) {
     body.push(`let old = if fresh { Value {} } else { app.heap.objects[${source}.ref_id].fields[0].value }`,
       `let projected = project(mut app.heap, old, ${result}, ${emit.key(key)})`);
     result = 'projected';
   }
-  if (memo) body.push('app.heap.tracking = false', `${reads} = std.mem.replace(mut app.heap.reads, [])`);
+  if (memo) body.push('app.heap.tracking = false', 'app.heap.failure = outside_failure', `${reads} = std.mem.replace(mut app.heap.reads, [])`);
   body.push(`if fresh ${block([`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`,
     ...(!memo ? [`app.heap.objects[${source}.ref_id].backed = ${result}.tag is .List | .Record`] : []),
     `put(mut app.heap, ${source}, 0, ${result})`])} else { store(mut app.heap, offset(${source}, 0), ${result}) }`);
@@ -92,6 +92,46 @@ function questions(r,emit) {
 }
 
 // Do not enqueue while drawing: a boundary may still dispose its body.
+function accessPlan(r,emit) {
+  const lines = [`if ${r.path}.id.slot == 0 { return }`];
+  const hole = p=>`clots.Hole { instance: ${r.path}.id, local: ${p.local} }`;
+  for (const {node,env,attrs,hidden,block:space,site,open,text,child:c} of r.access) {
+    if (text) { lines.push(`name_text(mut names, ${r.path}.last${text})`); continue; }
+    if (c) {
+      const visit = `names_${c.id}(mut app, mut names${args(c)})`;
+      lines.push(c.list ? `for ${c.indices.at(-1)} in 0..${c.base}.len() { ${visit} }` : visit);
+      continue;
+    }
+    if (open && hidden) lines.push(`let hidden${node} = display(app.heap, ${emit.expr(hidden,env,lines)}) == "true"`,
+      `if hidden${node} { names.hidden += 1 }`);
+    if (space) lines.push('name_text(mut names, " ")');
+    if (open && site) {
+      const port = type=>r.ports.find(p=>p.node===node && p.type===type);
+      const control = port('Bind'), attr = name=>attrs[name] ? `name_attr(app.heap, ${emit.expr(attrs[name],env,lines)})` : '""';
+      lines.push(`name_open(mut names, NameSite { port: ${hole(port('AccessName') ?? port('LabelFor'))}, ` +
+        `key: ${attr(control?'id':'for')}, explicit: ${attr('aria-label')}, hint: ${attr('placeholder')}, ` +
+        `control: ${control?`.Some(${hole(control)})`:'.None'} })`);
+    }
+    if (!open && site) lines.push('let _ = names.stack.try_pop()');
+    if (!open && hidden) lines.push(`if hidden${node} { names.hidden -= 1 }`);
+  }
+  return `priv fn names_${r.id}(mut app: App, mut names: Names${params(r)}) ${block(lines)}`;
+}
+function refPlan(r,emit) {
+  const lines = [`if ${r.path}.id.slot == 0 { return }`];
+  for (const p of r.ports) {
+    if (p.ref) lines.push(`if !${r.path}.bound${p.node} ${block([
+      `${r.path}.bound${p.node} = true`, 'let handle = allocate(mut app.heap, .Handle)',
+      `app.heap.objects[handle.ref_id].target = clots.Hole { instance: ${r.path}.id, local: ${p.local} }`,
+      `app.bindings.push(${emit.ref(p.ref,p.env)})`])}`);
+    const c = p.child;
+    if (c) {
+      const visit = `refs_${c.id}(mut app${args(c)})`;
+      lines.push(c.list ? `for ${c.indices.at(-1)} in 0..${c.base}.len() { ${visit} }` : visit);
+    }
+  }
+  return `priv fn refs_${r.id}(mut app: App${params(r)}) ${block(lines)}`;
+}
 function effectPlan(r, emit) {
   const lines = [`if ${r.path}.id.slot == 0 { return }`];
   for (const [index,{d,env}] of r.effects.entries()) {
@@ -145,7 +185,7 @@ function emitRegion(r, emit) {
         `t.present(${hole}, clots.Presentation { box: ${style}.box, light: ${style}.light, dark: ${style}.dark, row: ${style}.row, scroll: ${style}.scroll })`,
         `${last} = ${style}`])}`);
     }
-    if (p.type === 'Bind') update.push(`if fresh { t.bind(${hole}, ${p.site}, 0) }`);
+    if (p.type === 'Bind' && p.site) update.push(`if fresh { t.bind(${hole}, ${p.site}, 0) }`);
     if (['Checked','Disabled','Selected'].includes(p.type)) {
       const value = p.gates ? `flag(${p.gates.map(g => `truth(app.heap, ${emit.expr(g.e,g.env,update)})`).join(' || ')})`
         : emit.expr(p.e,p.env,update);
@@ -218,7 +258,7 @@ function handler({r, env, event, node, eventKind, controlled}, index, emit) {
 
 export function generate(plan) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
-  const runtime = ['runtime.blood','effects.blood','styles.blood','questions.blood','changes.blood','values.blood','text.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
+  const runtime = ['runtime.blood','names.blood','effects.blood','styles.blood','questions.blood','changes.blood','values.blood','text.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
   const styles = stylePrelude(emit);
   const {hosts, code:hostCode} = hostPrelude(plan,emit);
   const mailbox = hosts.length ? readFileSync(new URL('mailbox.blood',import.meta.url),'utf8').replace(/^namespace clots_app\n/, '') : '';
@@ -232,6 +272,9 @@ pub struct App {
     priv effects: Vec<Effect> = []
     priv live: Vec<Effect> = []
     priv due: bool = false
+    priv bindings: Vec<Callback> = []
+    priv commands: Vec<Command> = []
+    priv names: Names = Names {}
     priv requests: Vec<Request> = []
     priv serial: u64 = 0
     priv slots: Slots = Slots {}
@@ -260,6 +303,8 @@ pub fn App.route(mut app: App, records: clots.Records, event: clots.Routed, byte
 pub fn app_catalog() -> clots.Catalog ${block(['let c = clots.Catalog {}', ...templates.map(template), 'move c'])}
 ${templates.map(r => questions(r,emit)).join('\n')}
 ${templates.map(r => emitRegion(r,emit)).join('\n\n')}
+${templates.map(r => accessPlan(r,emit)).join('\n')}
+${templates.map(r => refPlan(r,emit)).join('\n')}
 ${templates.map(r => effectPlan(r,emit)).join('\n')}
 priv fn apply_job(mut app: App, request: Callback) -> Callback {
     let cleanup = Callback {}
@@ -276,9 +321,25 @@ priv fn render(mut app: App, mut t: clots.Tape) {
     app.heap.loading = false
     app.heap.failure = Value {}
     draw_1(mut app, mut t)
+    let names = Names {}
+    names_1(mut app, mut names)
+    resolve_names(mut t, mut names, app.names)
+    app.names = move names
+    for command in app.commands { t.ref_action(command.target, command.op) }
+    app.commands.clear()
     t.commit()
-    effects_1(mut app)
-    keep_jobs(mut app)
+    refs_1(mut app)
+    if app.bindings.is_empty() {
+        effects_1(mut app)
+        keep_jobs(mut app)
+    } else {
+        app.due = true
+        for job in app.bindings { for value in job.saved { app.heap.roots.push(value.ref_id) } }
+        for e in app.effects {
+            app.heap.roots.push(e.inputs.ref_id)
+            for value in e.cleanup.saved { app.heap.roots.push(value.ref_id) }
+        }
+    }
     for request in app.requests {
         app.heap.roots.push(request.target.ref_id)
         for arg in request.args { app.heap.roots.push(arg.ref_id) }

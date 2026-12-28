@@ -1,0 +1,76 @@
+{
+  "pin": [
+    [
+      "tick=0;same=true;other=false;nested=true",
+      "rows=1;record=3",
+      "list pending=false;record pending=false",
+      "latest list=1;record=3",
+      "latest leaf=1;nested=3"
+    ],
+    [
+      "tick=0;same=true;other=false;nested=true",
+      "rows=1;record=3",
+      "list pending=false;record pending=false",
+      "latest list=1;record=3",
+      "latest leaf=9;nested=11"
+    ],
+    [
+      "tick=1;same=true;other=false;nested=true",
+      "rows=1;record=3",
+      "list pending=false;record pending=false",
+      "latest list=1;record=3",
+      "latest leaf=9;nested=11"
+    ],
+    [
+      "tick=1;same=true;other=false;nested=true",
+      "rows=9;record=11",
+      "list pending=false;record pending=false",
+      "latest list=9;record=11",
+      "latest leaf=9;nested=11"
+    ],
+    [
+      "tick=1;same=true;other=false;nested=true",
+      "rows=2;record=11",
+      "list pending=false;record pending=false",
+      "latest list=2;record=11",
+      "latest leaf=2;nested=11"
+    ]
+  ],
+  "00d07749": [
+    [
+      "tick=0;same=true;other=false;nested=true",
+      "rows=1;record=3",
+      "list pending=false;record pending=false",
+      "latest list=1;record=3",
+      "latest leaf=1;nested=3"
+    ],
+    [
+      "tick=0;same=true;other=false;nested=true",
+      "rows=1;record=3",
+      "list pending=false;record pending=false",
+      "latest list=9;record=11",
+      "latest leaf=9;nested=11"
+    ],
+    [
+      "tick=1;same=true;other=false;nested=true",
+      "rows=1;record=3",
+      "list pending=false;record pending=false",
+      "latest list=9;record=11",
+      "latest leaf=9;nested=11"
+    ],
+    [
+      "tick=1;same=true;other=false;nested=true",
+      "rows=9;record=11",
+      "list pending=false;record pending=false",
+      "latest list=9;record=11",
+      "latest leaf=9;nested=11"
+    ],
+    [
+      "tick=1;same=true;other=false;nested=true",
+      "rows=2;record=11",
+      "list pending=false;record pending=false",
+      "latest list=2;record=11",
+      "latest leaf=2;nested=11"
+    ]
+  ]
+}

@@ -1,0 +1,94 @@
+# RX store inputs: pinned and corrected runtimes
+
+Run from the checkout after `scripts/setup.sh`,
+`npm ci --prefix tests/engine`, and `npm ci --prefix examples/notes`:
+
+```sh
+CHROMIUM=/path/to/chrome-headless-shell \
+  node --conditions=browser tests/engine/effects/stores/run.mjs > store-effects-pin.json
+```
+
+For both runtimes, unpack exact RX main `00d07749677398fa3ca0178d0d86c01c08e9c033`
+outside the checkout (no install needed) and pass its `ref` folder:
+
+```sh
+rx_main=$(mktemp -d)
+curl -fsSL https://codeload.github.com/solidjs/reactivescript/tar.gz/00d07749677398fa3ca0178d0d86c01c08e9c033 \
+  | tar -xz -C "$rx_main" --strip-components=1
+CHROMIUM=/path/to/chrome-headless-shell \
+  node --conditions=browser tests/engine/effects/stores/run.mjs \
+  --main-ref "$rx_main/ref" > store-effects.json
+```
+
+Run `node --conditions=browser tests/engine/effects/stores/native.mjs` with Blood configured to compare the 38 native-compatible frames to `reference.json`.
+The two-runtime command above also checks this compact recording against the newly observed Chromium frames.
+
+Observed on the Clots `a5e26a4` build route, RX compiler pin
+`fdbcad921c6bc1cae59cbebe9905eeabc480e88f`, Solid `2.0.6`, Chromium
+`161.0.8219.4`. Only the RX runtime changes between the two runs. The four
+upstream runtime file hashes are checked before using main. No compiler,
+package, or production pin is changed. The pinned universal development
+runtime may issue `STRICT_READ_UNTRACKED` diagnostics to stderr.
+
+The drivers reuse the Notes web and engine universal builders, not a
+hand-written Solid app. They run the unmodified fixtures and then compile
+temporary copies that activate the `// oracle-log:` RX calls. The staging
+harness exposes the runtime's existing `log()` buffer. Both runs must render
+the same values and journals; the Chromium checks also match each independent
+log call to its rendered journal and expected input value.
+
+Each trace has positional `mount` and `click` events, `nativeLeaves`, DOM
+outputs, independent RX logs, and a list of Chromium/universal discrepancies.
+Use `runs[variant=main].suites[].chromium` for native expectations; the old
+pin is kept as evidence of the compatibility bug, not a native oracle.
+`minimal.rx`, `matrix.rx`, and `computed.rx` generate natively.
+`drafts.rx` deliberately uses actual JS draft `push`/`pop`, not native
+operations; its trace has `nativeCompatible: false`. `matrix.rx` covers the
+comparison-friendly append-by-index and slice removal forms.
+
+## Observed rules
+
+| Input and operation | Pinned runtime | RX main runtime |
+|---|---|---|
+| `effect (bag)` / `effect (book)`, field or item write, append/remove, unequal whole replacement | Mount only | Re-runs on the unequal snapshot |
+| `effect (book.child)`, edits below the child value | No apply | Re-runs on the unequal snapshot |
+| `effect (book.child)`, unequal replacement of that child or its ancestor | Applies | Applies |
+| Equal whole, child or item replacement | No apply | No apply |
+| `effect (bag[0].n)`, scalar changes | Applies | Applies |
+| `effect (shown)` with `shown = bag.filter(...)`, or inline filter | Same rule below | Same rule below |
+| Mapped fresh records, equation or inline | Same rule below | Same rule below |
+
+The old runtime tries to identify stores using `$TARGET`. Ordinary Solid
+2.0.6 stores don't answer it, so the runtime skips its deep snapshot and
+sees unchanged root proxy identity. Main's `isStore` recognizes real stores
+using `$PROXY === value` and no `$RECORD`. It reads and copies the store
+during effect compute, then compares snapshots by content (EF-2). Applied
+to the minimal click, the DOM value is `2` in both cases, but the old journal
+and log stop at `1`; main records `1`, then `2`.
+
+`filter` returns a plain array containing row proxies, not a store. Neither
+runtime snapshots those proxies recursively through that array. Editing
+an existing selected proxy doesn't by itself apply the effect, even when
+a predicate field changes but keeps the same membership. An unequal row
+replacement can apply it, and adding/removing selected rows does. `map` to
+fresh plain records tracks the fields projected by the map and compares
+those new values, so editing a projected field applies it. An edit to an
+unprojected field doesn't. The equation and inline forms behaved the same.
+
+| Computed case (`computed.rx`) | Filter of row proxies | Map to fresh `{n}` records |
+|---|---|---|
+| In-place write to selected `n` | No apply | Applies |
+| In-place write to selected `mark` | No apply | No apply |
+| Replace selected item with an equal record | No apply | No apply |
+| Replace selected item, changing only `mark` | Applies | No apply |
+| Replace selected item, changing `n` | Applies | Applies |
+| Add or remove a selected item | Applies | Applies |
+| Edit an unselected item | No apply | No apply |
+| Swap selection to a different row with equal mapped output, different full record | Applies | No apply |
+| Swap selection to a different row with equal visible **full** record, while deselecting the former row in the same action | Old pin applies despite equal displayed JSON; main skips | No apply |
+
+The final swap is not a deep snapshot of filter members: the old selected
+array holds live proxies, and one of them is edited during the swap. Main
+also moved `sameInput` into reactive memo equality; the pin uses it in
+apply. This is an observed version difference, not a guarantee that either
+runtime tracks arbitrary reads through every computed container.

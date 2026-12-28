@@ -7,9 +7,10 @@ may still use an operation the native generator does not implement.
 - Components expand at their call sites. Recursive components are refused by name.
 - The native window is tested on macOS. The hostless tests run a real retained UI loop, not a
   browser, and do not verify system fonts, window appearance or text input methods.
-- The Notes comparison covers loading, an immediate successful reply, folder and note selection,
-  confirmation and deletion. Controlled text editing, submit, keyboard focus, delayed actions,
-  error handling and overlapping optimistic saves are not yet covered by the native comparison.
+- The Notes replay compares all 96 steps, including editing, keyboard focus, failed saves,
+  overlapping actions and retries. Disk and restart tests use temporary homes, not a power-loss simulation.
+- Typed control handles support focus and blur, plus select on text fields. They are not DOM nodes:
+  layout reads such as `offsetHeight`, container event targets and `scrollTo` are not supported.
 - Native styles use Blood boxes and light/dark palettes. Class names do not load CSS. Native
   markup does not provide DOM objects, browser drag data or arbitrary JavaScript evaluation.
 - `scripts/check-tracker.mjs` is still a separate legacy regression, not evidence that the RX

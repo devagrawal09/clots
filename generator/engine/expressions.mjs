@@ -88,6 +88,22 @@ export function emitter(plan) {
         out.push(`app.heap.pending_read = ${prior} || app.heap.pending_read`);
         return test;
       }
+      case 'catch': {
+        need(!e.classes?.length, 'typed catch expression');
+        const prior = emit('app.heap.failure'), start = emit('app.heap.reads.len()');
+        out.push('app.heap.failure = Value {}');
+        const value = sub(e.e), reason = emit('app.heap.failure');
+        out.push(`app.heap.failure = ${prior}`,
+          `for i in ${start}..app.heap.reads.len() { app.heap.reads[i].caught = true }`);
+        const fallback = [], inner = new Map(env);
+        if (e.name) {
+          const err = letVar(fallback,'allocate(mut app.heap, .Record)');
+          fallback.push(`put(mut app.heap, ${err}, ${key('message')}, ${reason})`);
+          inner.set(e.name,{value:err});
+        }
+        fallback.push(expr(e.alt,inner,fallback,draft,active));
+        return emit(`if ${reason}.ref_id == 0 { ${value} } else ${block(fallback)}`);
+      }
       case 'peek': {
         const tracking = emit('app.heap.tracking');
         out.push('app.heap.tracking = false');
@@ -154,6 +170,12 @@ export function emitter(plan) {
         return emit(`number(${e.op === '%' ? 'remainder' : 'divide'}(numeric(${a}), numeric(${b})))`);
       }
       case 'call': {
+        if (e.f.k === 'member' && domain(e.f.o) === 'handle') {
+          const target = sub(e.f.o), op = {focus:'Focus',blur:'Blur',select:'Select'}[e.f.p];
+          need(op, `DOM property ${e.f.p}`);
+          out.push(`if ${target}.tag is .Handle { app.commands.push(Command { target: app.heap.objects[${target}.ref_id].target, op: .${op} }) }`);
+          return emit('Value {}');
+        }
         // Native submission has no browser navigation default to cancel.
         if (e.f.k === 'member' && e.f.p === 'preventDefault' && binding(e.f.o,env)?.event) return emit('Value {}');
         const callee = binding(e.f, env);
@@ -264,11 +286,11 @@ export function emitter(plan) {
     const frame = f => f && ({...f,env:scope(f.env),tail:frame(f.tail),error:frame(f.error)});
     return {saved,scope,frame};
   }
-  function callback(def, env) {
+  function callback(def, env, arg) {
     const {saved,scope} = captures(), body = [];
     const inner = scope(env);
     if (def.k === 'effect') steps(def.body, inner, body, new Set(), 'cleanup');
-    else apply({def,env:inner}, [], body, false, new Set());
+    else apply({def,env:inner}, arg ? [inner.get(arg).value] : [], body, false, new Set());
     const site = jobs.push(`${jobs.length+1} => ${block(body)}`);
     return `Callback { site: ${site}, saved: [${[...saved.keys()].join(', ')}] }`;
   }
@@ -349,7 +371,13 @@ export function emitter(plan) {
     const args = call.args.map(a=>expr(a,env,out,true));
     out.push('app.heap.tracking = false', `ask(mut app, ${target}, ${quote(host)}, [${args.join(', ')}], ${change})`);
   }
-  return {expr, key, fields, ask, continuations, callback, jobs, invoke(e, env, out) {
+  function ref(e,env) {
+    const fn = binding(e,env);
+    need(fn?.def, 'ref callback');
+    const arg = Symbol('element');
+    return callback(fn.def,new Map(fn.env).set(arg,{value:'handle'}),arg);
+  }
+  return {expr, key, fields, ask, continuations, callback, jobs, ref, invoke(e, env, out) {
     const fn = binding(e, env);
     need(fn?.def, 'expected event callback');
     const args = [];

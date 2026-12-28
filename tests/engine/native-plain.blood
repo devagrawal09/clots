@@ -5,7 +5,7 @@ struct Delivery {}
 fn Delivery.launch(mut d: Delivery, mut app: App) { assert app.requests.is_empty() }
 
 pub fn main() fails { std.sys.IoError } {
-    provide { std.sys.SystemStdio, ui.WindowHost } {
+    provide { std.sys.SystemStdio, std.sys.SystemEnv, ui.WindowHost } {
         let delivery = Delivery {}
         native_replay(mut delivery)?
     }

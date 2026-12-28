@@ -8,6 +8,9 @@ const seed = [
 
 export function memoryHost({ automatic = false } = {}) {
   let notes = structuredClone(seed);
+  const folders = [{ id: 1, name: "Inbox" }, { id: 2, name: "Ideas" }];
+  let nextNote = Math.max(...notes.map(n => n.id)) + 1;
+  let nextFolder = 3;
   let sequence = 0;
   let clock = Math.max(...notes.map(n => n.updated));
   const requests = new Map();
@@ -24,20 +27,50 @@ export function memoryHost({ automatic = false } = {}) {
     const request = requests.get(number);
     if (!request) throw Error(`No pending request ${number}`);
     requests.delete(number);
-    if (ok) request.resolve(request.accept());
-    else request.reject(Error(`${request.kind} failed`));
+    try {
+      if (!ok) throw Error(`${request.kind} failed`);
+      request.resolve(request.accept());
+    } catch (error) {
+      request.reject(error);
+    }
+  }
+
+  function findNote(id) {
+    const note = notes.find(n => n.id === id);
+    if (!note) throw Error("That note does not exist.");
+    return note;
   }
 
   return {
     api: {
-      loadNotes: () => ask("load", [], () => structuredClone(notes)),
+      loadNotebook: () => ask("load", [], () => structuredClone({ folders, notes })),
       saveNote(id, title, body) {
         const updated = ++clock;
         return ask("save", [id, title, body], () => {
-          notes = notes.map(n => n.id === id && n.updated < updated ? { ...n, title, body, updated } : n);
+          const note = findNote(id);
+          if (note.updated < updated) Object.assign(note, { title, body, updated });
           return updated;
         });
       },
+      createNote: folderId => ask("createNote", [folderId], () => {
+        if (!folders.some(f => f.id === folderId)) throw Error("That folder does not exist.");
+        const note = { id: nextNote++, folderId, title: "", body: "", pinned: false, updated: ++clock };
+        notes.push(note);
+        return { ...note };
+      }),
+      pinNote: (id, pinned) => ask("pinNote", [id, pinned], () => {
+        findNote(id).pinned = pinned;
+      }),
+      deleteNote: id => ask("deleteNote", [id], () => {
+        findNote(id);
+        notes = notes.filter(n => n.id !== id);
+      }),
+      createFolder: name => ask("createFolder", [name], () => {
+        if (!name.trim()) throw Error("A folder needs a name.");
+        const folder = { id: nextFolder++, name };
+        folders.push(folder);
+        return { ...folder };
+      }),
     },
     pending: () => [...requests].map(([number, { kind, args }]) => [number, kind, ...args]),
     reply,

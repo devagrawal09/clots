@@ -120,7 +120,18 @@ const solidPalettes = [
 ].map(colors => palette(colors.map(rgb)));
 
 const size = word => word.startsWith('f') && word !== 'fill' ? float(word.slice(1)) : word;
-function decodeStyle(words) {
+export function decodePalettes(stdout) {
+  const palettes = stdout.trim().split('\n').map(line => {
+    const colors = line.trim().split(' ').map(rgba);
+    assert.equal(colors.length, paletteKeys.length, 'incomplete UI palette');
+    assert.ok(colors.every(Boolean), 'missing UI palette color');
+    return palette(colors);
+  });
+  assert.equal(palettes.length, 2, 'expected light and dark UI palettes');
+  return palettes;
+}
+
+export function decodeStyle(words) {
   const [direction, scroll, w, h, gap, minW, minH, maxW, maxH, left, top, right, bottom,
     radius, borderWidth, opacity, font, align, justify, face, bg, hoverBg, pressedBg, border, color] = words;
   assert.equal(words.length, 25);
@@ -160,6 +171,15 @@ function expectedStyle(style) {
     if (typeof v === 'object') return [k, Object.fromEntries(channels.map(c => [c, unit(v[c])]))];
     return [k, v];
   }))};
+}
+
+export function compareStyles(native, solid, at) {
+  assert.equal(native.length, solid.length, `${at} (styled node count)`);
+  for (const [n, style] of solid.entries()) {
+    const expected = expectedStyle(style);
+    const actual = Object.fromEntries(Object.keys(expected).map(k => [k, native[n][k]]));
+    assert.deepEqual(actual, expected, `${at} (style ${n})`);
+  }
 }
 
 function decodeFrames(stdout) {
@@ -202,12 +222,7 @@ function compare(binary, {clicks, frames, label}, dark) {
     const solid = frames[i];
     const at = `${label} ${mode} frame ${i}: ${i ? `button ${clicks[i-1]}` : 'mount'}`;
     for (const key of ['dark', 'leaves', 'controls', 'rows']) assert.deepEqual(native[key], solid[key], `${at} (${key})`);
-    assert.equal(native.styles.length, solid.styles.length, `${at} (styled node count)`);
-    for (const [n, style] of solid.styles.entries()) {
-      const expected = expectedStyle(style);
-      const actual = Object.fromEntries(Object.keys(expected).map(k => [k, native.styles[n][k]]));
-      assert.deepEqual(actual, expected, `${at} (style ${n})`);
-    }
+    compareStyles(native.styles, solid.styles, at);
   }
   assert.equal(run.status, 0, `${label} ${mode}: native exit ${run.status ?? run.signal} after ${got.length} frames\n${run.stderr}`);
   assert.equal(got.length, frames.length, `${label} ${mode}: frame count`);
@@ -233,6 +248,7 @@ export async function runFixtures({args = [], cases: ownCases = fixtures} = {}) 
       mkdirSync(app);
       writeFileSync(join(app, 'package.blood'), packageFile(appName));
       copyFileSync(join(here, 'main.blood'), join(app, 'main.blood'));
+      copyFileSync(join(here, 'presentation.blood'), join(app, 'presentation.blood'));
     }
     for (const [file, runs] of ownCases) {
       if (filters.length && !filters.some(arg => matches(file, arg))) continue;
@@ -242,9 +258,7 @@ export async function runFixtures({args = [], cases: ownCases = fixtures} = {}) 
           const {code} = await generate(file);
           writeFileSync(join(app, 'generated.blood'), code);
           build(out, appName, binary);
-          palettes = execFileSync(binary, ['palette'], {encoding: 'utf8'}).trim().split('\n')
-            .map(line => palette(line.trim().split(' ').map(rgba)));
-          assert.equal(palettes.length, 2);
+          palettes = decodePalettes(execFileSync(binary, ['palette'], {encoding: 'utf8'}));
         }
         let count = 0;
         for (const [i, colors] of palettes.entries()) {

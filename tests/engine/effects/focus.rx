@@ -6,7 +6,7 @@ component RowField(props: { id: string, target: string }) {
     if ($0 == props.id && $1) { $1.focus() }
   }
   <input id={"row-" + props.id} ref={bind} value={value}
-    onInput={event => { value := event.currentTarget.value }} />
+    onInput={event => { value := event.target.value }} />
 }
 
 export default component FocusEffects() {
@@ -86,7 +86,7 @@ export default component FocusEffects() {
     <button onClick={() => { rows := old => [old[1], old[0]]; target := "b" }}>Move and focus row</button>
     <button onClick={() => { command := "select-draft" }}>Select draft</button>
     <input id="title" ref={bindTitle} value={titleText} onInput={event => {
-      let next = event.currentTarget.value
+      let next = event.target.value
       titleText := next
       if (next == "blur me") { command := "blur" }
     }} />

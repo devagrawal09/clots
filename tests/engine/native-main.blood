@@ -52,6 +52,36 @@ fn native_control(mut app: App, mut w: clots.Loop, c: clots.Catalog, id: clots.H
     code != 0
 }
 
+fn find_labels(r: clots.Records, c: clots.Catalog, id: clots.Handle, mut matches: Vec<clots.Handle>) {
+    let n = r.nodes[id.slot.to_u64()-1]
+    let inst = r.instances[n.instance.slot.to_u64()-1]
+    for port in c.templates[inst.template.to_u64()-1].holes {
+        if port.node == n.local && port.port is .LabelFor { matches.push(id) }
+    }
+    let child = n.first
+    while child.slot != 0 {
+        find_labels(r, c, child, mut matches)
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+}
+fn native_label(mut app: App, mut w: clots.Loop, c: clots.Catalog, index: u64, mut t: clots.Tape) -> bool needs { ui.WindowHost } {
+    let labels: Vec<clots.Handle> = []
+    for root in w.r.instances[w.r.root.slot.to_u64()-1].roots { find_labels(w.r,c,root,mut labels) }
+    let .Some(pose) = w.p.resolve_pose(w.r,w.layout,labels[index]) else { return false }
+    let a = ((pose.presented.x + 4.0)*16.0).to_i32()
+    let b = ((pose.presented.y + 4.0)*16.0).to_i32()
+    let events = clots.Events {}
+    for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+        assert w.event(c, 0, ui.engine.HostEvent { kind, a, b, mods:0, t_ns:w.revision*1_000_000_000 }, mut events) is .Ok
+    }
+    for event in events.items {
+        if event.kind is .Focus | .Blur | .Scroll { continue }
+        if !app.route(w.r, event, events.bytes) { return false }
+        return app.emit(mut t)
+    }
+    true
+}
+
 fn native_focus(mut line: std.bytes.Bytes, controls: Vec<clots.Handle>, focus: clots.Handle, kind: str) {
     for i in 0..controls.len() {
         if controls[i] == focus {
@@ -68,6 +98,13 @@ fn native_visit(r: clots.Records, catalog: clots.Catalog, id: clots.Handle,
     mut buttons: Vec<clots.Handle>, mut inputs: Vec<clots.Handle>, mut line: std.bytes.Bytes) {
     let n = r.nodes[id.slot.to_u64() - 1]
     assert n.id == id
+    let inst = r.instances[n.instance.slot.to_u64()-1]
+    if inst.roots[0] == id && inst.range is .Some(range) {
+        let owner = r.instances[range.instance.slot.to_u64()-1]
+        if catalog.templates[owner.template.to_u64()-1].holes[range.local.to_u64()-1].port is .Rows {
+            line.push_str("L ${inst.id.slot}:${inst.id.generation}\n")
+        }
+    }
     let disabled = (n.flags & ui.DISABLED) != 0
     if n.action is .Press && !n.checkbox {
         buttons.push(id)
@@ -104,7 +141,49 @@ fn native_visit(r: clots.Records, catalog: clots.Catalog, id: clots.Handle,
     }
 }
 
-fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+fn native_ax(mut line: std.bytes.Bytes, r: clots.Records, ax: clots.AxPacket, id: clots.Handle) {
+    let key = r.nodes[id.slot.to_u64()-1].key.bits
+    line.push_str("A ${id.slot}:${id.generation} ")
+    for n in ax.nodes {
+        if n.id != key { continue }
+        let at = n.label_at.to_u64()
+        native_hex(mut line, ax.bytes.view_of()[at..at+n.label_len.to_u64()])
+        line.push_byte(10)
+        return
+    }
+    line.push_str("-\n")
+}
+
+fn native_settle(mut app: App, mut engine: clots.Loop, catalog: clots.Catalog, limits: clots.Constraints, dark: Option<bool>,
+    mut t: clots.Tape) needs { ui.WindowHost } {
+    let routes = 0u64
+    loop {
+        if t.sealed_revision() != 0 {
+            assert t.sealed_revision() == engine.revision + 1
+            assert engine.turn(catalog, t, limits, false, dark) is .Ok
+        }
+        assert engine.ready()
+        let events = engine.take_ref_events()
+        let routed = false
+        for event in events.items {
+            if app.route(engine.r, event, events.bytes) { routed = true }
+        }
+        if !routed && !app.more() { return }
+        routes += 1
+        assert routes <= 64
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+}
+
+fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, std.sys.Env, ui.WindowHost } fails { std.sys.IoError } {
+    let mode = std.sys.Env.arg(0) ?? ""
+    if mode == "palette" {
+        frame_palettes()?
+        return
+    }
+    assert mode == "" || mode == "light" || mode == "dark"
+    let dark: Option<bool> = if mode == "" { .None } else { .Some(mode == "dark") }
     let app = App {}
     let engine = clots.Loop.new()
     let t = clots.Tape.new()
@@ -116,24 +195,32 @@ fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, ui.WindowHost } 
         std.sys.Stdio.write_out("frame $step\n")?
         t = clots.Tape.new()
         assert native_step(step, mut delivery, mut app, mut engine, catalog, buttons, inputs, mut t)
-        if t.sealed_revision() != 0 {
-            assert t.sealed_revision() == engine.revision + 1
-            assert engine.turn(catalog, t, limits, false) is .Ok
-        }
-        while app.more() {
-            t = clots.Tape.new()
-            assert app.emit(mut t)
-            assert engine.turn(catalog, t, limits, false) is .Ok
-        }
-        assert engine.ready()
+        native_settle(mut app, mut engine, catalog, limits, dark, mut t)
         delivery.launch(mut app)
+        t = clots.Tape.new()
+        if native_after(step, mut delivery, mut app, mut t) {
+            native_settle(mut app, mut engine, catalog, limits, dark, mut t)
+            delivery.launch(mut app)
+        }
         buttons.clear()
         inputs.clear()
         let line = std.bytes.Bytes.new()
         let root = engine.r.instances[engine.r.root.slot.to_u64() - 1]
         for id in root.roots { native_visit(engine.r, catalog, id, mut buttons, mut inputs, mut line) }
+        if dark is .Some(_) {
+            line.push_str(if engine.r.dark { "D 1\n" } else { "D 0\n" })
+            for id in root.roots { frame_visit_presentation(engine, catalog, id, mut line) }
+        }
         native_focus(mut line, buttons, engine.input.focus, "button")
         native_focus(mut line, inputs, engine.input.focus, "input")
+        let ax = clots.AxPacket {}
+        engine.ax.pack_full(mut ax)
+        for id in buttons { native_ax(mut line, engine.r, ax, id) }
+        for id in inputs { native_ax(mut line, engine.r, ax, id) }
+        if engine.editor.active {
+            let s = engine.editor.field.selection
+            line.push_str("S ${s.anchor} ${s.caret}\n")
+        }
         for request in app.requests {
             line.push_str("R ")
             line.push_u64(request.id)

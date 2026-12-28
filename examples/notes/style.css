@@ -56,6 +56,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 }
 .sidebar { width: 146px; flex-shrink: 0; background: var(--panel); }
 .note-list { width: 200px; flex-shrink: 0; }
+.note-heading { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
 .editor { flex: 1; overflow-y: auto; }
 .load-state { align-items: start; }
 .scroller { overflow-y: auto; min-height: 0; }

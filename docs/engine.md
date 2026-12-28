@@ -82,6 +82,17 @@ light/dark theme, name unknown fields in errors. No CSS, JSON sheet or invented 
 Fields keep native revisions, selection, IME and undo until a controlled update. Checkbox change supplies
 checked. Submit button or single-line Enter dispatches submit unless canceled; textarea Enter inserts a line.
 
+A field handler can copy `e.target.value` or `e.target.checked`, just like `currentTarget`.
+A container's target can be a different element. Clots refuses that read by name.
+
+`effect (a, b)` runs after the first settled screen and when a listed value changes; `$0` and `$1` are its inputs.
+Its writes start a new change. Cleanup runs before the next apply or when the owning component or row leaves.
+A whole store reads every field. In computed lists the same row counts as equal; different rows compare by contents.
+[Store effects](../tests/engine/effects/stores/README.md) and whole-store `latest` use RX runtime `00d07749` for comparison because the pin misses Solid 2.0.6 store snapshots.
+
+`ref={bind}` passes a handle you can store or pass on. Buttons and fields have `focus()` and `blur()`; text fields also have `select()`.
+Commands on disabled, hidden or stale handles do nothing. Other DOM properties and methods are refused by name.
+
 ### Writing a native host
 
 In the entry's directory, put the imported declarations in `api.d.rx` (import `"./api"`)
@@ -230,9 +241,18 @@ it is deliberately not a gate while the app walks from the root.
 The [mutation checks](../tests/engine/mutations.md) list the distinguishing frames and rejected
 events. Use `node --conditions=browser tests/engine/notes.mjs all > notes.json` and
 `node --conditions=browser tests/engine/native.mjs examples/notes/app.rx notes.json`. The former
-records the 18-, 50- and 54-step Solid traces. The latter replays the first against the native
+records the 18-, 50- and 96-step Solid traces. The latter replays the first against the native
 loop. Append `m3` for the editing trace or `m4` for the full saving and failure trace.
-`tests/engine/chromium-ax.mjs` separately checks the Solid control names against Chromium.
+`tests/engine/chromium-ax.mjs` checks control names, lifetimes and linked label clicks against Chromium.
+`tests/engine/hosted-presentation.mjs` compares authored styles against native light and dark output for all three traces and the controls fixture.
+`tests/engine/disk/check.mjs` runs the [real mailbox and restart tests](../tests/engine/disk/README.md) in temporary homes.
+For effect, ref, lifetime and selection comparisons, run:
+
+```sh
+trace=$(mktemp)
+node --conditions=browser tests/engine/effects/chromium.mjs > "$trace"
+node --conditions=browser tests/engine/effects/native.mjs "$trace"
+```
 
 ## Milestones
 
@@ -240,6 +260,6 @@ loop. Append `m3` for the editing trace or `m4` for the full saving and failure 
    Build todo and list examples through the CLI, compare with Solid and delete `scalar*` and `plain-*`.
 2. Modules, memos, search, sorting, keyed projections and styles. Compare notes through immediate replies.
 3. Controlled fields, checkbox, submit, disabled and focus. Native multiline work runs in parallel in `ui/`.
-4. Delayed requests, errors, overlapping saves and guesses. Compare all 54 notes frames.
+4. Delayed requests, errors, overlapping saves and guesses. Compare all 96 Notes frames.
 5. Tracker through the same host and entry. Remove `core/`, old generator, old reader, TSX/eval,
    composed sheets, JSON styling and tracker commands. Rerun examples and unseen checks.

@@ -1,0 +1,88 @@
+type Row = { n: number, mark: number }
+type Group = { flag: number, item: Row, items: Row[] }
+type Book = { flag: number, item: Row, items: Row[], child: Group }
+
+export default component Matrix() {
+  source bag: Row[] := [{ n: 1, mark: 0 }, { n: 10, mark: 0 }]
+  source book: Book := {
+    flag: 1, item: { n: 1, mark: 0 }, items: [{ n: 1, mark: 0 }],
+    child: { flag: 1, item: { n: 1, mark: 0 }, items: [{ n: 1, mark: 0 }] }
+  }
+  source unrelated := 0
+  selected = bag.filter(row => row.n >= 10)
+  source listLog := ""
+  source bookLog := ""
+  source childLog := ""
+  source selectedLog := ""
+  source directLog := ""
+
+  effect (bag) {
+    let value = str($0)
+    // oracle-log: log("list", value)
+    listLog := old => old + "|" + value
+  }
+  effect (book) {
+    let value = str($0)
+    // oracle-log: log("book", value)
+    bookLog := old => old + "|" + value
+  }
+  effect (book.child) {
+    let value = str($0)
+    // oracle-log: log("child", value)
+    childLog := old => old + "|" + value
+  }
+  effect (selected) {
+    let value = str($0)
+    // oracle-log: log("selected", value)
+    selectedLog := old => old + "|" + value
+  }
+  effect (bag[0].n) {
+    let value = str($0)
+    // oracle-log: log("direct", value)
+    directLog := old => old + "|" + value
+  }
+
+  <main>
+    <button onClick={() => { bag[0].n := 2 }}>List field outside filter</button>
+    <button onClick={() => { bag[1].mark := 7 }}>Selected field not used by filter</button>
+    <button onClick={() => { bag[1].n := 11 }}>Selected field used by filter</button>
+    <button onClick={() => { bag[0] := { n: 12, mark: 0 } }}>List replace item</button>
+    <button onClick={() => { bag[len(bag)] := { n: 20, mark: 0 } }}>List push by index</button>
+    <button onClick={() => { bag := old => old.slice(0, -1) }}>List remove last</button>
+    <button onClick={() => { bag := [{ n: 30, mark: 1 }, { n: 31, mark: 2 }] }}>List replace whole</button>
+    <button onClick={() => { bag := [{ n: 30, mark: 1 }, { n: 31, mark: 2 }] }}>List replace with equal copy</button>
+    <button onClick={() => { bag[0] := { n: 30, mark: 1 } }}>List replace with equal item</button>
+    <button onClick={() => { book.flag := 2 }}>Record field</button>
+    <button onClick={() => { book.item.n := 2 }}>Record item field</button>
+    <button onClick={() => { book.item := { n: 3, mark: 0 } }}>Record replace item</button>
+    <button onClick={() => { book.items[len(book.items)] := { n: 4, mark: 0 } }}>Record push by index</button>
+    <button onClick={() => { book.items := book.items.slice(0, -1) }}>Record remove last</button>
+    <button onClick={() => { book.child.flag := 2 }}>Nested record field</button>
+    <button onClick={() => { book.child.item.n := 2 }}>Nested record item field</button>
+    <button onClick={() => { book.child.item := { n: 3, mark: 0 } }}>Nested record replace item</button>
+    <button onClick={() => { book.child.items[len(book.child.items)] := { n: 4, mark: 0 } }}>Nested record push by index</button>
+    <button onClick={() => { book.child.items := book.child.items.slice(0, -1) }}>Nested record remove last</button>
+    <button onClick={() => { book.child := { flag: 3, item: { n: 5, mark: 0 }, items: [{ n: 6, mark: 0 }] } }}>Nested record replace whole</button>
+    <button onClick={() => {
+      book := { flag: 7, item: { n: 8, mark: 0 }, items: [{ n: 9, mark: 0 }],
+        child: { flag: 10, item: { n: 11, mark: 0 }, items: [{ n: 12, mark: 0 }] } }
+    }}>Record replace whole</button>
+    <button onClick={() => {
+      book := { flag: 7, item: { n: 8, mark: 0 }, items: [{ n: 9, mark: 0 }],
+        child: { flag: 10, item: { n: 11, mark: 0 }, items: [{ n: 12, mark: 0 }] } }
+    }}>Record replace with equal copy</button>
+    <button onClick={() => { unrelated := unrelated + 1 }}>Unrelated write</button>
+    <button onClick={() => { book.child := { flag: 10, item: { n: 11, mark: 0 }, items: [{ n: 12, mark: 0 }] } }}>Nested record replace with equal copy</button>
+    <p id="list-now">{str(bag)}</p>
+    <p id="book-now">{str(book)}</p>
+    <p id="child-now">{str(book.child)}</p>
+    <p id="selected-now">{str(selected)}</p>
+    <p id="direct-now">{bag[0].n}</p>
+    <p id="unrelated">{unrelated}</p>
+    <p id="list">{listLog}</p>
+    <p id="book">{bookLog}</p>
+    <p id="child">{childLog}</p>
+    <p id="selected">{selectedLog}</p>
+    <p id="direct">{directLog}</p>
+  </main>
+}

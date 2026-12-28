@@ -7,8 +7,9 @@ import {quote} from '../../generator/engine/expressions.mjs';
 import {spawnSync} from 'node:child_process';
 import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {basename, join, resolve} from 'node:path';
+import {basename, dirname, join, resolve} from 'node:path';
 import {build, checkSetup, generate, packageFile, read, workspace, writeHost} from '../../scripts/blood.mjs';
+import {compareStyles, decodeStyle} from './check.mjs';
 
 const appName = 'clots_app';
 const utf8 = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
@@ -20,7 +21,10 @@ export function nativeTrace(events) {
   const arms = events.map((event, step) => {
     let lines;
     if (step === 0) lines = ['app.start(mut t)', 'true'];
-    else if (['click','input','change','key'].includes(event.kind)) {
+    else if (event.kind==='label') {
+      assert.ok(uint(event.label));
+      lines = [`native_label(mut app, mut w, catalog, ${event.label}, mut t)`];
+    } else if (['click','input','change','key'].includes(event.kind)) {
       const key = event.kind === 'key';
       const type = key ? event.target.kind : event.kind === 'click' ? 'button' : 'input';
       const index = key ? event.target.index : event[type];
@@ -36,7 +40,23 @@ export function nativeTrace(events) {
     } else throw Error(`unsupported event at step ${step}: ${event.kind}`);
     return `        ${step} => {\n${lines.map(line => `            ${line}`).join('\n')}\n        }`;
   });
-  return `fn native_steps() -> u64 { ${events.length}u64 }
+  const after = events.flatMap((event, step) => (event.after ?? []).map(request => {
+    assert.ok(uint(request));
+    return `if step == ${step} {
+        assert delivery.release(mut app, ${request}, .None, mut t)
+        return true
+    }`;
+  }));
+  const rejected = events.filter(e => e.kind === 'reply' && e.accept === false);
+  return `fn native_before(id: u64) -> Option<str> {
+    ${rejected.map(e=>`if id == ${e.request} { return .Some(${quote(e.error.message)}) }`).join('\n    ')}
+    .None
+}
+fn native_after(step: u64, mut delivery: Delivery, mut app: App, mut t: clots.Tape) -> bool {
+    ${after.join('\n    ')}
+    false
+}
+fn native_steps() -> u64 { ${events.length}u64 }
 
 fn native_step(step: u64, mut delivery: Delivery, mut app: App, mut w: clots.Loop, catalog: clots.Catalog, buttons: Vec<clots.Handle>, inputs: Vec<clots.Handle>, mut t: clots.Tape) -> bool needs { ui.WindowHost } {
     match step {
@@ -59,13 +79,22 @@ function addLeaf(frame, text) {
 export function nativeFrames(stdout) {
   const blocks = stdout.split('\n\n');
   assert.equal(blocks.pop(), '', 'missing native frame terminator');
+  const identities = new Map();
   return blocks.map((block, i) => {
     const [head, ...rows] = block.split('\n');
     assert.equal(head, `frame ${i}`, 'unexpected native frame header');
-    const frame = {focus:null, leaves: [], buttons: [], inputs: [], pending: []};
+    const frame = {rows:[], names:[], nodes:[], focus:null, leaves: [], buttons: [], inputs: [], pending: []};
     for (const row of rows) {
       let m;
       if ((m = /^F (button|input) (\d+)$/u.exec(row))) frame.focus = {kind:m[1], index:Number(m[2])};
+      else if ((m = /^L (\d+:\d+)$/u.exec(row))) frame.rows.push(m[1]);
+      else if ((m = /^D ([01])$/u.exec(row))) frame.dark = m[1] === '1';
+      else if (/^S (?:row|col) /u.test(row)) (frame.styles ??= []).push(decodeStyle(row.slice(2).split(' ')));
+      else if ((m = /^A (\d+:\d+) (.*)$/u.exec(row))) {
+        if (!identities.has(m[1])) identities.set(m[1],identities.size + 1);
+        frame.nodes.push(identities.get(m[1]));
+        frame.names.push(m[2] === '-' ? null : unhex(m[2]));
+      } else if ((m = /^S (\d+) (\d+)$/u.exec(row))) frame.selection = [+m[1],+m[2]].sort((a,b)=>a-b);
       else if ((m = /^T (.*)$/u.exec(row))) addLeaf(frame, unhex(m[1]));
       else if ((m = /^B ([01]) (.*)$/u.exec(row))) {
         const text = unhex(m[2]);
@@ -100,26 +129,41 @@ function expectedFrame(frame) {
   };
 }
 
-export function compareNative({code,hosts}, suite, entry) {
-  const label = basename(entry);
-  const {events, frames} = suite;
+export function buildNative({code,hosts}, events, entry, out) {
   const trace = nativeTrace(events);
-  assert.equal(frames.length, events.length);
-  const expected = frames.map(expectedFrame);
   checkSetup();
-  const out = mkdtempSync(join(tmpdir(), 'clots-native-'));
+  workspace(out);
+  const app = join(out, 'apps', appName), binary = join(out, 'native-parity');
+  mkdirSync(app);
+  writeHost(app, entry, hosts);
+  writeFileSync(join(app, 'package.blood'), packageFile(appName, hosts.length > 0));
+  const delivery = read(join(import.meta.dirname, hosts.length ? 'native-host.blood' : 'native-plain.blood')).replace(/^namespace clots_app/, '');
+  writeFileSync(join(app, 'generated.blood'), `${code}\n${delivery}\n${trace}`);
+  copyFileSync(join(import.meta.dirname, 'native-main.blood'), join(app, 'main.blood'));
+  copyFileSync(join(import.meta.dirname, 'presentation.blood'), join(app, 'presentation.blood'));
+  build(out, appName, binary);
+  return binary;
+}
+
+export function runNative(binary, args = []) {
+  // Each replay (and palette probe) opens a fresh real host with an isolated
+  // notebook. Never let one mode see the other mode's writes or the user's.
+  const home = mkdtempSync(join(dirname(binary), 'home-'));
   try {
-    workspace(out);
-    const app = join(out, 'apps', appName), binary = join(out, 'native-parity');
-    mkdirSync(app);
-    writeHost(app, entry, hosts);
-    writeFileSync(join(app, 'package.blood'), packageFile(appName, hosts.length > 0));
-    const delivery = read(join(import.meta.dirname, hosts.length ? 'native-host.blood' : 'native-plain.blood')).replace(/^namespace clots_app/, '');
-    writeFileSync(join(app, 'generated.blood'), `${code}\n${delivery}\n${trace}`);
-    copyFileSync(join(import.meta.dirname, 'native-main.blood'), join(app, 'main.blood'));
-    build(out, appName, binary);
-    const run = spawnSync(binary, [], {cwd:out, env:{...process.env, HOME:out}, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024});
+    const run = spawnSync(binary, args, {cwd:home, env:{...process.env, HOME:home}, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024});
     if (run.error) throw run.error;
+    return run;
+  } finally {
+    rmSync(home, {recursive: true, force: true});
+  }
+}
+
+export function compareReplay(binary, suite, entry, mode) {
+    const label = [basename(entry), mode].filter(Boolean).join(' ');
+    const {events, frames} = suite;
+    assert.equal(frames.length, events.length);
+    const expected = frames.map(expectedFrame);
+    const run = runNative(binary, mode ? [mode] : []);
     const startedFrame = [...run.stdout.matchAll(/^frame (\d+)$/gm)].at(-1)?.[1];
     // Report the first published mismatch even if it also causes a later
     // positional click to fail. The aborted frame itself is not comparable.
@@ -129,13 +173,29 @@ export function compareNative({code,hosts}, suite, entry) {
     assert.ok(actual.length <= expected.length, `${label}: too many native frames`);
     for (const [i, frame] of actual.entries()) {
       const context = `${label} frame ${i} (recorded step ${frames[i].recordedStep ?? '?'}, ${events[i].kind})`;
+      if (frames[i].nodes) assert.deepEqual(frame.nodes,frames[i].nodes,`${context}: retained control identity`);
+      const controls = frames[i].buttons.concat(frames[i].inputs);
+      if (controls.some(c=>c.accessibleName != null)) {
+        assert.deepEqual(frame.names, controls.map(c=>c.accessibleName), `${context}: AX names`);
+      }
       for (const channel of ['leaves', 'buttons', 'inputs', 'pending', ...(expected[i].focus === undefined ? [] : ['focus'])]) {
         assert.deepEqual(frame[channel], expected[i][channel], `${context}: ${channel}`);
+      }
+      if (mode) {
+        assert.equal(frames[i].dark, mode === 'dark', `${context}: Solid palette`);
+        assert.equal(frame.dark, frames[i].dark, `${context}: published theme`);
+        compareStyles(frame.styles ?? [], frames[i].styles, context);
       }
     }
     assert.equal(run.status, 0, `${label}: exit ${run.status ?? run.signal} at frame ${startedFrame ?? '?'}\n${run.stderr}`);
     assert.equal(actual.length, expected.length, `${label}: native frame count`);
     return actual;
+}
+
+export function compareNative(program, suite, entry) {
+  const out = mkdtempSync(join(tmpdir(), 'clots-native-'));
+  try {
+    return compareReplay(buildNative(program, suite.events, entry, out), suite, entry);
   } finally {
     rmSync(out, {recursive: true, force: true});
   }

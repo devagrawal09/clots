@@ -1,0 +1,88 @@
+namespace clots_app
+
+// Shared by the click fixture and hosted replay. Report the published Loop
+// projection, not the style object that the generated app asked it to apply.
+fn frame_float(mut line: std.bytes.Bytes, value: f32) {
+    line.push_hex(value.to_bits().to_u64(), 8, .Lower)
+}
+
+fn frame_color(mut line: std.bytes.Bytes, value: ui.Color) {
+    for x in [value.r, value.g, value.b, value.a] { frame_float(mut line, x) }
+}
+
+fn frame_palette(mut line: std.bytes.Bytes, theme: ui.Theme) {
+    for color in [theme.bg, theme.surface, theme.border, theme.text, theme.muted, theme.subtle, theme.accent] {
+        line.push_byte(32)
+        frame_color(mut line, color)
+    }
+    line.push_byte(10)
+}
+
+fn frame_palettes() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let line = std.bytes.Bytes.new()
+    frame_palette(mut line, ui.Theme.light())
+    frame_palette(mut line, ui.Theme.dark())
+    std.sys.Stdio.write_out(line.view_of())?
+}
+
+fn frame_size(mut line: std.bytes.Bytes, size: ui.Sizing) {
+    line.push_byte(32)
+    match size {
+        .Fill => line.push_str("fill")
+        .Hug => line.push_str("hug")
+        .Fixed { pt } => { line.push_byte(102); frame_float(mut line, pt) }
+    }
+}
+
+fn frame_presentation(mut line: std.bytes.Bytes, p: clots.Projection, n: clots.Node) {
+    let token = n.style_token.to_u64()
+    let s = if token == 0 { ui.Style.plain() } else { p.styles[token-1] }
+    let direction = if n.kind is .Row(_) { "row" } else { "col" }
+    let scroll = if n.kind is .Scroll { "1" } else { "0" }
+    line.push_str("S $direction $scroll")
+    frame_size(mut line, n.box.w)
+    frame_size(mut line, n.box.h)
+    for x in [n.box.gap, n.box.min_w, n.box.min_h, n.box.max_w, n.box.max_h,
+        n.box.pad.left, n.box.pad.top, n.box.pad.right, n.box.pad.bottom, s.radius, s.border_w,
+        s.opacity, s.font.size_pt] {
+        line.push_byte(32)
+        frame_float(mut line, x)
+    }
+    let align = match n.box.align { .Start => "start", .Center => "center", .End => "end", .Baseline => "baseline" }
+    let justify = match n.box.justify {
+        .Start => "start", .Center => "center", .End => "end", .SpaceBetween => "space-between",
+        .SpaceAround => "space-around", .SpaceEvenly => "space-evenly",
+    }
+    line.push_str(" $align $justify ")
+    line.push_str(if s.font.face == ui.FACE_BOLD { "bold" } else if s.font.face == ui.FACE_REGULAR { "regular" } else { "other" })
+    for color in [s.bg, s.hover_bg, s.pressed_bg, s.border, s.color] {
+        line.push_byte(32)
+        if color is .Some(c) { frame_color(mut line, c) }
+        else { line.push_byte(45) }
+    }
+    line.push_byte(10)
+}
+
+fn frame_has_presentation(catalog: clots.Catalog, n: clots.Node, inst: clots.Instance) -> bool {
+    // The local root is a lifetime wrapper; leaf typography is a copy, not a
+    // separate authored site.
+    if n.local == 1 || n.kind is .Text { return false }
+    for h in catalog.templates[inst.template.to_u64()-1].holes {
+        if h.node == n.local && h.port is .Presentation { return true }
+    }
+    false
+}
+
+fn frame_visit_presentation(e: clots.Loop, catalog: clots.Catalog, id: clots.Handle, mut line: std.bytes.Bytes) {
+    let n = e.r.nodes[id.slot.to_u64()-1]
+    assert n.id == id
+    let inst = e.r.instances[n.instance.slot.to_u64()-1]
+    if frame_has_presentation(catalog, n, inst) { frame_presentation(mut line, e.p, n) }
+    // Unlike the text/control walk, don't flatten a composite button's
+    // descendants: each of them can have its own style.
+    let child = n.first
+    while child.slot != 0 {
+        frame_visit_presentation(e, catalog, child, mut line)
+        child = e.r.nodes[child.slot.to_u64()-1].next
+    }
+}

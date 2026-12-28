@@ -1,12 +1,20 @@
 namespace clots_app
 
-// Delay *delivery*, never the worker or the launching action. A scripted
-// transport error substitutes the correct typed error after consuming the
-// worker's reply. The worker still sees every invocation exactly once.
+// A rejection before dispatch must not mutate the disk. A transport error
+// after dispatch, in contrast, consumes an actual worker reply below.
 struct Delivery { links: u64, sent: u64 = 0, ready: Vec<HostMessage> = [] }
 
 fn Delivery.launch(mut d: Delivery, mut app: App) {
-    submit_jobs(mut app, d.links, .None, mut d.sent)
+    for req in app.requests {
+        if req.id <= d.sent { continue }
+        let call = to_call(mut app.heap, req)
+        if native_before(req.id) is .Some(error) {
+            d.ready.push(HostMessage { id: req.id, reply: host_failure(req.method, error) })
+        } else {
+            assert post_job(d.links, HostJob { id: req.id, call: move call, wake: .None })
+        }
+        d.sent = req.id
+    }
 }
 
 priv fn Delivery.release(mut d: Delivery, mut app: App, id: u64, failure: Option<str>, mut t: clots.Tape) -> bool {

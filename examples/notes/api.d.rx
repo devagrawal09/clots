@@ -1,2 +1,11 @@
-export pure fn loadNotes(): Promise<{ id: number; folderId: number; title: string; body: string; pinned: boolean; updated: number }[]>
+export type Folder = { id: number; name: string }
+export type Note = {
+  id: number; folderId: number; title: string; body: string; pinned: boolean; updated: number
+}
+
+export pure fn loadNotebook(): Promise<{ folders: Folder[]; notes: Note[] }>
 export fn saveNote(id: number, title: string, body: string): Promise<number>
+export fn createNote(folderId: number): Promise<Note>
+export fn pinNote(id: number, pinned: boolean): Promise<void>
+export fn deleteNote(id: number): Promise<void>
+export fn createFolder(name: string): Promise<Folder>

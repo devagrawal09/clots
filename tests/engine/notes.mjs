@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {setImmediate} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
-import {compileSolid} from './solid.mjs';
+import {compileSolid, solidStyle, visible} from './solid.mjs';
 import {axLayoutRules, axNameReader} from './ax-names.mjs';
 
 const defaultDir = resolve(import.meta.dirname, '../../examples/notes');
@@ -50,13 +50,10 @@ const rawText = node => node.kind === 'text' ? node.text : node.children.map(raw
 
 // Native flattens a button's text subtree to a single label. Keep that
 // projection apart from the individual leaves used by the browser recording.
-function* nativeLeaves(node) {
-  if (node.kind === 'text' || isButton(node)) {
-    const text = rawText(node);
-    if (folded(text)) yield text;
-  } else {
-    for (const child of node.children) yield* nativeLeaves(child);
-  }
+function nativeLeaves(node) {
+  const leaves = [];
+  visible(node,leaves,[]);
+  return leaves.filter(text=>folded(text));
 }
 const submitButton = node => isButton(node) && (node.props.type ?? 'submit') === 'submit';
 
@@ -137,6 +134,13 @@ function positional(previous, authored) {
 
 function dispatch(previous, event) {
   const {kind, button, input, target, value, checked, key} = event;
+  if (kind === 'label') {
+    const label = previous.live.filter(n=>n.tag==='label')[event.label];
+    const control = label.props.for ? previous.live.find(n=>n.props.id===label.props.for) : [...walk(label)].find(isInput);
+    assert.ok(control && !disabled(control));
+    if (isCheckbox(control)) fire(control,'onChange',{checked:!control.props.checked});
+    return control;
+  }
   const node = kind === 'key'
     ? (target.kind === 'button' ? previous.buttons : previous.inputs)[target.index]
     : kind === 'click' ? previous.buttons[button] : previous.inputs[input];
@@ -194,6 +198,10 @@ function snapshot(root, focused, identities, axRules) {
   const parts = [];
   const rows = [];
   const accessibleName = axNameReader(main, axRules);
+  const nodes = [...view.buttons,...view.inputs].map(node=>{
+    if (!identities.controls.has(node)) identities.controls.set(node,++identities.control);
+    return identities.controls.get(node);
+  });
   function visit(node, depth) {
     const indent = '  '.repeat(depth);
     if (node.kind === 'text') {
@@ -237,7 +245,7 @@ function snapshot(root, focused, identities, axRules) {
     view, focused, tree: parts.join('\n'),
     frame: {
       leaves: textNodes(main).map(node => node.text), nativeLeaves: [...nativeLeaves(main)],
-      buttons, clickable: buttons.filter(button => button.clickable).map(button => button.index),
+      buttons, nodes, clickable: buttons.filter(button => button.clickable).map(button => button.index),
       inputs, focus: focused ? nativeTarget(view, focused) : null, rows,
     },
   };
@@ -262,10 +270,10 @@ async function settle(app) {
 
 // Run positional events against the same renderer, control defaults and
 // host observation, whether decoded from a recording or authored directly.
-async function replay(compiled, memoryHost, turns, milestone, axRules) {
+async function replay(compiled, memoryHost, turns, milestone, axRules, presentation) {
   const wire = observedHost(memoryHost);
   const app = compiled.mount({api: wire.api});
-  const identities = {nodes: new WeakMap(), next: 1};
+  const identities = {nodes: new WeakMap(), next: 1, controls:new WeakMap(), control:0};
   const events = [], frames = [];
   let previous, focused, requestCount = 0;
   try {
@@ -278,12 +286,23 @@ async function replay(compiled, memoryHost, turns, milestone, axRules) {
           await settle(app);
           const reply = wire.replies.get(request);
           assert.ok(reply, `request ${request} did not settle`);
-          assert.equal(reply.ok, ok, `request ${request} settled differently than scripted`);
-          event = {kind: 'reply', request, ...reply};
+          assert.ok(!reply.ok || ok, `request ${request} succeeded despite scripted failure`);
+          event = {kind:'reply', request, ...reply, accept:ok};
         } else {
           if (event.kind !== 'mount') focused = dispatch(previous, event);
           await settle(app);
         }
+        const accepted = turns[index].accepted ?? [];
+        for (const expected of accepted) {
+          const actual = wire.host.pending().find(p=>p[0]===expected[0]) ?? (!verify && wire.host.pending().at(-1));
+          assert.ok(actual, `missing request for ${expected[1]}`);
+          if (verify) assert.deepEqual(actual,expected);
+          else assert.equal(actual[1],expected[1]);
+          (event.after ??= []).push(actual[0]);
+          wire.host.reply(actual[0],true);
+          await settle(app);
+        }
+        for (const next of app.takeFocus()) focused = next;
         const {view, focused: liveFocus, tree, frame} = snapshot(app.root, focused, identities, axRules);
         focused = liveFocus;
         previous = view;
@@ -291,7 +310,14 @@ async function replay(compiled, memoryHost, turns, milestone, axRules) {
         assert.ok(pending.every(Boolean));
         verify?.(tree, wire.host.pending());
         events.push(event);
-        frames.push({...frame, recordedStep, requests: wire.requests.slice(requestCount), pending});
+        const display = presentation && {
+          dark: presentation.dark,
+          styles: view.live.flatMap(node => {
+            const style = solidStyle(node, presentation.palette, presentation.dark);
+            return style ? [style] : [];
+          }),
+        };
+        frames.push({...frame, ...display, recordedStep, requests: wire.requests.slice(requestCount), pending});
         requestCount = wire.requests.length;
       } catch (error) {
         throw Error(`${milestone} event ${index + 1}: ${JSON.stringify(authored)}`, {cause: error});
@@ -309,13 +335,21 @@ function notesTurns(scenario, recording, milestone) {
   const recorded = milestone === 'm4';
   return steps.map((recordedStep, index) => {
     const authored = scenario[recordedStep - 1];
+    const acknowledged = recording[recordedStep-1].match(/^accepted (.+)$/m)?.[1];
     return {
-      authored, recordedStep,
+      authored, recordedStep, accepted: acknowledged ? JSON.parse(acknowledged) : [],
       prepare(previous, pending, last) {
         const [op, id, ok] = authored;
         if (op === 'mount') return {kind: 'mount'};
         if (op !== 'reply') return positional(previous, authored);
-        if (recorded) return {kind: 'reply', request: id, ok};
+        if (recorded) {
+          // Legacy scenarios identify explicit replies by ordinal. Inline
+          // acknowledgments in the recording advance the host IDs too.
+          const remaining = JSON.parse(recording[index].split('\n')[1].slice(8));
+          const released = pending.filter(([n])=>!remaining.some(([k])=>k===n));
+          assert.equal(released.length,1,`expected one pending request to settle at ${recordedStep}`);
+          return {kind:'reply',request:released[0][0],ok};
+        }
         assert.equal(pending.length, 1, 'immediate reply must follow the only pending request');
         const request = pending[0][0];
         assert.deepEqual(last.requests.map(r => r.request), [request],
@@ -324,7 +358,7 @@ function notesTurns(scenario, recording, milestone) {
       },
       verify: recorded ? (tree, pending) => {
         const header = `${String(recordedStep).padStart(2, '0')} ${JSON.stringify(authored)}`;
-        checkRecorded(recording[index], `${header}\npending ${JSON.stringify(pending)}\n${tree}`, recordedStep);
+        checkRecorded(recording[index], `${header}\npending ${JSON.stringify(pending)}${acknowledged ? `\naccepted ${acknowledged}` : ''}\n${tree}`, recordedStep);
       } : undefined,
     };
   });
@@ -338,32 +372,32 @@ function readLayoutRules(dir) {
   }
 }
 
-export async function notesOracles(dir, selected = milestones) {
+export async function notesOracles(dir, selected = milestones, presentation) {
   dir = resolve(dir);
   assert.ok(selected.length && selected.every(m => milestones.includes(m)));
   const read = file => readFileSync(join(dir, file), 'utf8');
   const scenario = JSON.parse(read('scenario.json'));
   const recording = read('recording.txt').trimEnd().split('\n\n');
-  assert.equal(scenario.length, 54, 'expected the 54-step Notes scenario');
+  assert.ok(scenario.length >= Math.max(...m2Steps,...m3Steps));
   assert.equal(recording.length, scenario.length);
   const {memoryHost} = await import(pathToFileURL(join(dir, 'host.mjs')).href);
-  const compiled = await compileSolid(join(dir, 'app.rx'));
+  const compiled = await compileSolid(join(dir, 'app.rx'), {palette: presentation?.palette, markRows: false});
   const axRules = readLayoutRules(dir);
   const suites = [];
   for (const milestone of selected) suites.push(await replay(compiled, memoryHost,
-    notesTurns(scenario, recording, milestone), milestone, axRules));
+    notesTurns(scenario, recording, milestone), milestone, axRules, presentation));
   return {version: 1, solid: '2.0.6', suites};
 }
 
-export async function controlsOracle(dir = controlsDir) {
+export async function controlsOracle(dir = controlsDir, presentation) {
   dir = resolve(dir);
   const events = JSON.parse(readFileSync(join(dir, 'events.json'), 'utf8'));
   assert.equal(events[0]?.kind, 'mount', 'control trace must begin at mount');
   assert.ok(events.slice(1).every(e => e.kind !== 'mount'), 'control trace may mount only once');
   const {memoryHost} = await import(pathToFileURL(join(dir, 'host.mjs')).href);
-  const compiled = await compileSolid(join(dir, 'app.rx'));
+  const compiled = await compileSolid(join(dir, 'app.rx'), {palette: presentation?.palette, markRows: false});
   const suite = await replay(compiled, memoryHost,
-    events.map((event, i) => ({authored: event, recordedStep: i + 1, prepare: () => event})), 'm3', readLayoutRules(dir));
+    events.map((event, i) => ({authored: event, recordedStep: i + 1, prepare: () => event})), 'm3', readLayoutRules(dir), presentation);
   return {version: 1, solid: '2.0.6', suites: [suite]};
 }
 
