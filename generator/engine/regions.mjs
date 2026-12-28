@@ -93,7 +93,7 @@ export function regions(plan) {
           const node = r.nodes.push({parent,kind:'Text',role:r.nodes[parent-1].textRole});
           port('Text', node, {parts});
           const style = r.nodes[parent-1].style;
-          if (style) port('Presentation',node,{e:style,typography:true});
+          if (style) port('Presentation',node,{e:style,env:r.nodes[parent-1].styleEnv,typography:true});
         }
       } else {
         need(v.k === 'el', `view ${v.k}`);
@@ -117,7 +117,7 @@ export function regions(plan) {
         const kind = composite ? 'Pressable' : button ? 'Button' : field ? 'Field' : 'Col';
         const style = v.attrs.find(a => a.name === 'style')?.e;
         const textual = ['inline','text'].includes(element.kind);
-        const node = r.nodes.push({parent,kind,style,role:textual ? 'Group' : element.role,
+        const node = r.nodes.push({parent,kind,style,styleEnv:env,role:textual ? 'Group' : element.role,
           textRole:textual ? element.role : 'Label'});
         if (button) {
           function label(children) {

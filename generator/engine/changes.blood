@@ -55,6 +55,7 @@ priv fn preview(h: Heap, at: Place) -> Value {
     if c.guessed { c.guess } else { c.value }
 }
 priv fn stage(mut h: Heap, at: Place, value: Value, optimistic: bool) {
+    if at.owner == 0 { return }
     // Grow only the unpublished suffix until this change settles.
     while h.objects[at.owner].fields.len() <= at.index {
         h.objects[at.owner].fields.push(Cell { key: at.key, value: Value {}, next: Value {} })

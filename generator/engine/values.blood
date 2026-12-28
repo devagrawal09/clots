@@ -346,8 +346,17 @@ priv fn slice_text(mut h: Heap, value: Value, start: f64, end: f64) -> Value {
     unit_string(mut h, move part)
 }
 
+// Non-index property keys never address a list element. In particular,
+// converting NaN, fractional and negative numbers to u64 would hit row 0.
+priv fn index_place(obj: Value, index: Value) -> Place {
+    if !(index.tag is .Number) || !(index.d >= 0.0 && index.d < 4294967295.0) || std.f64.trunc(index.d) != index.d {
+        return Place { owner: 0, index: 0 }
+    }
+    offset(obj, index.d.to_u64())
+}
 priv fn index_value(mut h: Heap, obj: Value, index: Value) -> Value {
-    if !(index.d >= 0.0 && index.d < 4294967295.0) || std.f64.trunc(index.d) != index.d { return Value {} }
+    let at = index_place(obj, index)
+    if at.owner == 0 { return Value {} }
     if obj.tag is .String {
         let units = h.objects[obj.ref_id].units
         let i = index.d.to_u64()
@@ -355,5 +364,5 @@ priv fn index_value(mut h: Heap, obj: Value, index: Value) -> Value {
         let unit = units[i]
         return unit_string(mut h, [unit])
     }
-    fetch(mut h, offset(obj, index.d.to_u64()), false)
+    fetch(mut h, at, false)
 }

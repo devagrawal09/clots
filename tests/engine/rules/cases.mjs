@@ -1,0 +1,5 @@
+export default [
+  ['optional', [0, 1, 2]],
+  ['indices', [6, 0, 1, 2, 3, 4, 5]],
+  ['style-scope', [0]],
+];

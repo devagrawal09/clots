@@ -53,9 +53,27 @@ export function emitter(plan) {
     if (parent) out.push(`app.heap.current = ${parent}`);
     return result;
   }
+  function domain(e) {
+    let type = plan.types.get(e);
+    while (type?.kind === 'optional') type = type.item;
+    return type?.kind;
+  }
   function expr(e, env, out, draft = false, active = new Set()) {
     const sub = (x, lines = out) => expr(x, env, lines, draft, active);
     const emit = code => letVar(out, code);
+    // Optional access guards every following member, call and index of
+    // this chain. Evaluate each receiver once and keep arguments lazy.
+    if (env.has(e)) return env.get(e).value;
+    let guard;
+    for (let at = e; at && !env.has(at); at = at.k === 'call' ? at.f : at.o) {
+      if (!['member','index','call'].includes(at.k)) break;
+      if (at.opt && !env.has(at.o)) guard = at.o;
+    }
+    if (guard) {
+      const value = sub(guard), inner = new Map(env).set(guard,{value}), lines = [];
+      lines.push(expr(e,inner,lines,draft,active));
+      return emit(`if ${value}.tag is .Missing | .Null { Value {} } else ${block(lines)}`);
+    }
     const b = binding(e, env);
     if (b?.source) return emit(`fetch(mut app.heap, offset(${b.source}, 0), ${draft})`);
     if (b?.value) return b.value;
@@ -111,7 +129,7 @@ export function emitter(plan) {
       case 'index': case 'member': {
         const obj = sub(e.o);
         if (e.k === 'index') return emit(`index_value(mut app.heap, ${obj}, ${sub(e.i)})`);
-        if (e.k === 'member' && e.p === 'length' && plan.types.get(e.o)?.kind !== 'record')
+        if (e.k === 'member' && e.p === 'length' && domain(e.o) !== 'record')
           return emit(`length(mut app.heap, ${obj})`);
         const at = emit(`member(app.heap, ${obj}, ${key(e.p)})`);
         return emit(`fetch(mut app.heap, ${at}, ${draft})`);
@@ -150,9 +168,9 @@ export function emitter(plan) {
         if (!method && name === 'len') return emit(`length(mut app.heap, ${sub(seq)})`);
         if (name === 'trim') return emit(`string_value(mut app.heap, std.text.trim(display(app.heap, ${sub(seq)})))`);
         if (name === 'toLowerCase') return emit(`lower_text(mut app.heap, ${sub(seq)})`);
-        if (name === 'includes' && plan.types.get(seq)?.kind === 'string')
+        if (name === 'includes' && domain(seq) === 'string')
           return emit(`flag(std.text.contains(display(app.heap, ${sub(seq)}), display(app.heap, ${sub(args[0])})))`);
-        if (name === 'slice' && plan.types.get(seq)?.kind === 'string') {
+        if (name === 'slice' && domain(seq) === 'string') {
           const value = sub(seq), bounds = args.map(x => `${sub(x)}.d`);
           return emit(`slice_text(mut app.heap, ${value}, ${bounds[0] ?? '0.0'}, ${bounds[1] ?? 'std.f64.INFINITY'})`);
         }
@@ -270,7 +288,7 @@ export function emitter(plan) {
         let place = `offset(${root}, 0)`;
         for (const part of s.target.path) {
           const obj = letVar(out, `fetch(mut app.heap, ${place}, true)`);
-          place = letVar(out, typeof part === 'string' ? `member(app.heap, ${obj}, ${key(part)})` : `offset(${obj}, ${sub(part)}.d.to_u64())`);
+          place = letVar(out, typeof part === 'string' ? `member(app.heap, ${obj}, ${key(part)})` : `index_place(${obj}, ${sub(part)})`);
         }
         const guess = s.k === 'optimistic';
         const previous = guess ? `preview(app.heap, ${place})` : `fetch(mut app.heap, ${place}, true)`;
