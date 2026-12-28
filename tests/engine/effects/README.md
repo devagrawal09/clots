@@ -72,3 +72,11 @@ creator's pending child chain. `disposeChildren` walks that chain head first
 and runs returned cleanup after the children. Removing a row therefore unwinds
 the **removal** stack; losing the whole parent instead unwinds the **owner**
 stack that survived a move. Both use the same creator ranks as effect mounting.
+
+`twins.rx` retires two branches subscribed to one flag. `length-first.rx`
+and `parts.rx` change declaration order and whether the head was edited
+before a drop. `property-order.rx` and `slots.rx` check the underlying rule:
+`@solidjs/signals` `dev.js` `replace` deletes absent old properties, then
+writes new own properties in enumeration order, including array length after
+indices. These are separate writes feeding the same subscriber FIFO, not a
+special priority for effects that read an index or a length.

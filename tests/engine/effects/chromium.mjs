@@ -148,6 +148,18 @@ export function assertEffects({suites}) {
     'disposing an ancestor unwinds registrations, not the moved screen order');
   assert.deepEqual(appended(named('unwind:clear')), ['O123', '', '-2-1-3', 'o'],
     'clearing a retained list instead unwinds the creator’s removal stack');
+  assert.deepEqual(appended(named('twins')), ['AC', 'acBD', 'bdAC'],
+    'one flag retires siblings in subscriber order before the replacements run');
+  assert.deepEqual(appended(named('slots')), ['nbacNCBA', 'CABNcabn', 'CNcn'],
+    'removed index, remaining indices and length each notify direct readers before memo readers');
+  assert.deepEqual(appended(named('parts:direct')), ['HL', 'HL']);
+  assert.deepEqual(appended(named('property-order')), ['NHTLR', 'THNRL', 'LRHTN', 'RTLH'],
+    'replacement deletes absent properties first, then writes own keys; path edits retain write order');
+  assert.deepEqual(appended(named('length-first')), ['LH', 'H', 'HL', 'HL']);
+  assert.deepEqual(appended(named('length-first:direct')), ['LH', 'HL', 'L', 'HL']);
+  assert.deepEqual(appended(named('parts')), ['HL', 'H', 'HL', 'HL']);
+  assert.deepEqual(appended(named('parts:reverse')), ['HL', 'L', 'HL', 'H', 'HL'],
+    'replacing a store notifies changed indices before length, independent of registration order');
   const start = 'FA1B1A2B2A3B3L';
   assert.deepEqual(appended(named('dispose')), [start, '', 'b1a1b3a3fl', 'b2a2'],
     'a move retains effects; a removal unwinds the displaced owners');

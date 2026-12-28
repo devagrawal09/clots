@@ -1,0 +1,16 @@
+export default component Boarding() {
+  source line := [1, 2, 3]
+  source desk := { left: 1, right: 1 }
+  source journal := ""
+  effect (line.length) { journal := s => s + "N" }
+  effect (line[0]) { journal := s => s + "H" }
+  effect (line[2]) { journal := s => s + "T" }
+  effect (desk.left) { journal := s => s + "L" }
+  effect (desk.right) { journal := s => s + "R" }
+  <main>
+    <button onClick={() => { line := [2, 3]; desk := { right: 2, left: 2 } }}>Shrink</button>
+    <button onClick={() => { desk := { left: 4, right: 4 }; line := [3, 4, 5] }}>Grow</button>
+    <button onClick={() => { desk.right := 7; line[2] := 6; desk.left := 7; line[0] := 7 }}>Edit</button>
+    <p id="journal">{journal}</p>
+  </main>
+}

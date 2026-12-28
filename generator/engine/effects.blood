@@ -71,6 +71,36 @@ priv fn precedes(a: Vec<u64>, b: Vec<u64>) -> bool {
     }
     a.len() < b.len()
 }
+// A store setter replaces keys in place, even when RX assigns a fresh
+// object to the source. Solid replace() deletes missing old keys first,
+// then writes the replacement's own keys (array length follows indices).
+// Locate the first changed key this subscriber actually read. Unobserved
+// writes need no edge, but keep their position in the setter's sequence.
+priv fn replacement_order(h: Heap, observer: Observer, old: Value, next: Value) -> u64 {
+    let before = size(h, old)
+    let after = size(h, next)
+    let first = before + after + 1
+    for link in observer.links {
+        let r = link.read
+        if r.at.owner != old.ref_id { continue }
+        if r.extent {
+            if before != after && before + after < first { first = before + after }
+            continue
+        }
+        let i = r.at.index
+        let j = i
+        if old.tag is .Record {
+            let key = if i < before { h.objects[old.ref_id].fields[i].key } else { r.at.key }
+            j = member(h, next, key).index
+        }
+        if j >= after {
+            if !r.absent && i < first { first = i }
+        } else if before + j < first && (r.absent || !same_store_value(h, r.seen, h.objects[next.ref_id].fields[j].value)) {
+            first = before + j
+        }
+    }
+    first
+}
 priv fn notification(h: Heap, observer: Observer, future: bool) -> Vec<u64> {
     let first: Vec<u64> = []
     for link in observer.links {
@@ -101,6 +131,10 @@ priv fn notification(h: Heap, observer: Observer, future: bool) -> Vec<u64> {
             if index < end {
                 let cell = o.fields[index]
                 rank.push(if draft && cell.staged != 0 { cell.staged } else { cell.notified })
+                let next = if draft { cell.next } else { cell.value }
+                if o.signal && o.backed && read.seen.tag == next.tag && (next.tag is .List | .Record) {
+                    rank.push(replacement_order(h, observer, read.seen, next))
+                }
             } else { rank.push(0) }
         }
         rank.push(link.position)

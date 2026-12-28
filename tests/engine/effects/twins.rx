@@ -1,0 +1,22 @@
+export default component Twins() {
+  source day := true
+  source journal := ""
+  <main>
+    <button onClick={() => { day := !day }}>Flip</button>
+    <p id="journal">{journal}</p>
+    {if day {
+      effect () { journal := s => s + "A"; return () => { journal := s => s + "a" } }
+      <span></span>
+    } else {
+      effect () { journal := s => s + "B"; return () => { journal := s => s + "b" } }
+      <span></span>
+    }}
+    {if day {
+      effect () { journal := s => s + "C"; return () => { journal := s => s + "c" } }
+      <span></span>
+    } else {
+      effect () { journal := s => s + "D"; return () => { journal := s => s + "d" } }
+      <span></span>
+    }}
+  </main>
+}

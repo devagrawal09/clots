@@ -1,0 +1,21 @@
+export default component Seats() {
+  source line := [1, 2, 3]
+  source journal := ""
+  amount = line.length
+  second = line[1]
+  first = line[0]
+  last = line[2]
+  effect (amount) { journal := s => s + "n" }
+  effect (second) { journal := s => s + "b" }
+  effect (first) { journal := s => s + "a" }
+  effect (last) { journal := s => s + "c" }
+  effect (line.length) { journal := s => s + "N" }
+  effect (line[2]) { journal := s => s + "C" }
+  effect (line[1]) { journal := s => s + "B" }
+  effect (line[0]) { journal := s => s + "A" }
+  <main>
+    <button onClick={() => { line := line.slice(1) }}>Drop</button>
+    <button onClick={() => { line := [...line, 9] }}>Append</button>
+    <p id="journal">{journal}</p>
+  </main>
+}
