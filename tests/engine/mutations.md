@@ -41,3 +41,21 @@ the first dark frame to fail on style 0. The published dark flag and
 both palette samples remain correct; text, controls, and requests still
 agree before the style assertion. Run without `--mutation` for all
 Notes milestones and the control helper in light and dark.
+
+## Frame and dependency checks
+
+These temporary generator edits were each built and replayed separately. Frame 0 is the mount.
+
+| Deliberate edit | First failure |
+| --- | --- |
+| Track a `peek` read | `observed`, frame 1, text |
+| Drop a read of a not-yet-present list index | `observed`, frame 3, text |
+| Always pass callback index 0 | `values`, frame 0, text |
+| Insert equal ranks before earlier rows | `sort-ties`, frame 1, row identity |
+| Send styles at mount only | `presentation-cycle`, light frame 1, style 1 |
+| Resolve both palettes as light | `presentation-cycle`, dark frame 0, style 1 |
+| Ignore the disabled gate | `fieldset`, frame 0, controls |
+| Leave a rejected question marked loading | `derived/effects`, frame 1, missing `answers=\|Failed` |
+
+The last edit also kept the error, so a surrounding error fallback alone did not distinguish it.
+The caught effect must receive the failure, not wait forever for a value that has already arrived.
