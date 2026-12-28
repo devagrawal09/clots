@@ -240,11 +240,13 @@ pub fn Editor.handle(mut e: Editor, host: u64, target: Option<Pick>, event: ui.e
     let .Some(current) = e.pick else { return false }
     if !e.active || (target is .Some(hit) && !editor_target(hit, current)) { return false }
     if event.kind == ui.engine.EV_SCROLL { return false }
-    if event.kind == ui.engine.EV_KEY && e.area.mark is .Some(_)
-        && event.a != ui.engine.HOST_KEY_TAB {
+    if event.kind == ui.engine.EV_KEY && event.a == ui.engine.HOST_KEY_ESCAPE &&
+        (e.area.mark is .Some(_) || e.area.cleared is .Some(_)) {
         e.area.dismiss()
+        e.area.last_group = .Separate
+        e.composing = .None
         editor_chrome(mut e, host)
-        if event.a == ui.engine.HOST_KEY_ESCAPE { return true }
+        return true
     }
     let before = e.area.selection
     let action = e.area.key(host, event, e.viewport, e.multiline)
@@ -404,12 +406,12 @@ pub fn Editor.sync(mut e: Editor, host: u64, r: Records, catalog: Catalog, p: Pr
     if !(check is .Ok) { return check }
     if replaced {
         e.unclamped_selection = .None
-        if rebound && same_revision {
+        if rebound && same_revision && e.area.mark is .None && e.area.cleared is .None {
             e.area.select(selection.anchor, selection.caret)
             if e.area.selection.anchor != selection.anchor || e.area.selection.caret != selection.caret {
                 e.unclamped_selection = .Some(selection)
             }
-        } else if rebound { e.area.select(0, 0) }
+        } else if rebound && e.area.mark is .None && e.area.cleared is .None { e.area.select(0, 0) }
     }
     if updated && node.field_revision >= e.field.rev {
         e.prior_edit_selection = .None

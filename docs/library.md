@@ -124,7 +124,8 @@ and the app has seen everything typed so far. An echo or an unchanged app value 
 selection and undo. These rules apply while the field is focused, blurred, or disabled.
 
 Input-method marked text is only displayed until it commits. Its choice goes to the field
-where the composition started, even if focus has already moved elsewhere.
+where the composition started, even if focus has already moved elsewhere. If the field
+takes a new app value while composing, the composition continues at the end of that value.
 
 ## Building only the visible rows
 
