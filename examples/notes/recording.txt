@@ -1,0 +1,3121 @@
+01 ["mount"]
+pending [[1,"load"]]
+main
+  h1
+    text "Notebook"
+  p role="status"
+    text "Loading notes…"
+
+02 ["reply",1,false]
+pending []
+main
+  h1
+    text "Notebook"
+  div role="alert"
+    p
+      text "Could not load notes."
+    button disabled=false
+      text "Retry"
+
+03 ["click","Retry"]
+pending [[2,"load"]]
+main
+  h1
+    text "Notebook"
+  div role="alert"
+    p
+      text "Could not load notes."
+    button disabled=false focus
+      text "Retry"
+
+04 ["reply",2,true]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=12 node=3
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
+        li data-note=11 node=4
+          button disabled=false
+            strong
+              text "Packing list"
+            span
+              text "Notebook, charger, and a warm layer."
+          input type="checkbox" aria-label="Pin Packing list" checked=false disabled=false
+        li data-note=13 node=5
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+05 ["note",11]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=12 node=3
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
+        li data-note=11 node=4 selected=
+          button selected= disabled=false focus
+            strong
+              text "Packing list"
+            span
+              text "Notebook, charger, and a warm layer."
+          input type="checkbox" aria-label="Pin Packing list" checked=false disabled=false
+        li data-note=13 node=5
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing list" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook, charger, and a warm layer." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+
+06 ["field","Title","Packing for the coast"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=12 node=3
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
+        li data-note=11 node=4 selected=
+          button selected= disabled=false
+            strong
+              text "Packing list"
+            span
+              text "Notebook, charger, and a warm layer."
+          input type="checkbox" aria-label="Pin Packing list" checked=false disabled=false
+        li data-note=13 node=5
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false focus
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook, charger, and a warm layer." disabled=false
+        div
+          button type="submit" disabled=false
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+
+07 ["field","Body","Notebook and charger.\nAdd a raincoat."]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=12 node=3
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
+        li data-note=11 node=4 selected=
+          button selected= disabled=false
+            strong
+              text "Packing list"
+            span
+              text "Notebook, charger, and a warm layer."
+          input type="checkbox" aria-label="Pin Packing list" checked=false disabled=false
+        li data-note=13 node=5
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat." disabled=false focus
+        div
+          button type="submit" disabled=false
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+
+08 ["click","Save"]
+pending [[3,"save",11,"Packing for the coast","Notebook and charger.\nAdd a raincoat."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=12 node=3
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
+        li data-note=11 node=4 selected=
+          button selected= disabled=false
+            strong
+              text "Packing for the coast"
+            span
+              text "Notebook and charger. Add a raincoat."
+          input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
+        li data-note=13 node=5
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+09 ["field","Body","Notebook and charger.\nAdd a raincoat and boots."]
+pending [[3,"save",11,"Packing for the coast","Notebook and charger.\nAdd a raincoat."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=12 node=3
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
+        li data-note=11 node=4 selected=
+          button selected= disabled=false
+            strong
+              text "Packing for the coast"
+            span
+              text "Notebook and charger. Add a raincoat."
+          input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
+        li data-note=13 node=5
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false focus
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+10 ["folder",2]
+pending [[3,"save",11,"Packing for the coast","Notebook and charger.\nAdd a raincoat."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected= disabled=false focus
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=22 node=6
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
+        li data-note=21 node=7
+          button disabled=false
+            strong
+              text "Garden ideas"
+            span
+              text "Try herbs in the kitchen window."
+          input type="checkbox" aria-label="Pin Garden ideas" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+11 ["note",21]
+pending [[3,"save",11,"Packing for the coast","Notebook and charger.\nAdd a raincoat."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=22 node=6
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
+        li data-note=21 node=7 selected=
+          button selected= disabled=false focus
+            strong
+              text "Garden ideas"
+            span
+              text "Try herbs in the kitchen window."
+          input type="checkbox" aria-label="Pin Garden ideas" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Garden ideas" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Try herbs in the kitchen window." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+
+12 ["field","Title","Kitchen garden"]
+pending [[3,"save",11,"Packing for the coast","Notebook and charger.\nAdd a raincoat."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=22 node=6
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
+        li data-note=21 node=7 selected=
+          button selected= disabled=false
+            strong
+              text "Garden ideas"
+            span
+              text "Try herbs in the kitchen window."
+          input type="checkbox" aria-label="Pin Garden ideas" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Kitchen garden" disabled=false focus
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Try herbs in the kitchen window." disabled=false
+        div
+          button type="submit" disabled=false
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+
+13 ["click","Save"]
+pending [[3,"save",11,"Packing for the coast","Notebook and charger.\nAdd a raincoat."],[4,"save",21,"Kitchen garden","Try herbs in the kitchen window."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=22 node=6
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
+        li data-note=21 node=7 selected=
+          button selected= disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Try herbs in the kitchen window."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Kitchen garden" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Try herbs in the kitchen window." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+14 ["reply",4,true]
+pending [[3,"save",11,"Packing for the coast","Notebook and charger.\nAdd a raincoat."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=22 node=6
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
+        li data-note=21 node=7 selected=
+          button selected= disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Try herbs in the kitchen window."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Kitchen garden" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Try herbs in the kitchen window." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+15 ["folder",1]
+pending [[3,"save",11,"Packing for the coast","Notebook and charger.\nAdd a raincoat."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false focus
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=22 node=6
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
+        li data-note=21 node=7 selected=
+          button selected= disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Try herbs in the kitchen window."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Kitchen garden" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Try herbs in the kitchen window." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+16 ["reply",3,false]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false focus
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=12 node=8
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
+        li data-note=11 node=9
+          button disabled=false
+            strong
+              text "Packing list"
+            span
+              text "Notebook, charger, and a warm layer."
+          input type="checkbox" aria-label="Pin Packing list" checked=false disabled=false
+        li data-note=13 node=10
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+17 ["note",11]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=12 node=8
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
+        li data-note=11 node=9 selected=
+          button selected= disabled=false focus
+            strong
+              text "Packing list"
+            span
+              text "Notebook, charger, and a warm layer."
+          input type="checkbox" aria-label="Pin Packing list" checked=false disabled=false
+        li data-note=13 node=10
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=false
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Could not save. Your draft is still here."
+
+18 ["click","Save"]
+pending [[5,"save",11,"Packing for the coast","Notebook and charger.\nAdd a raincoat and boots."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=12 node=8
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
+        li data-note=11 node=9 selected=
+          button selected= disabled=false
+            strong
+              text "Packing for the coast"
+            span
+              text "Notebook and charger. Add a raincoat and boots."
+          input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
+        li data-note=13 node=10
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+19 ["reply",5,true]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=12 node=8
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
+        li data-note=11 node=9 selected=
+          button selected= disabled=false
+            strong
+              text "Packing for the coast"
+            span
+              text "Notebook and charger. Add a raincoat and boots."
+          input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
+        li data-note=13 node=10
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+20 ["pin",13]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=10
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=true disabled=false focus
+        li data-note=12 node=8
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
+        li data-note=11 node=9 selected=
+          button selected= disabled=false
+            strong
+              text "Packing for the coast"
+            span
+              text "Notebook and charger. Add a raincoat and boots."
+          input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+21 ["pin",12]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=10
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=true disabled=false
+        li data-note=11 node=9 selected=
+          button selected= disabled=false
+            strong
+              text "Packing for the coast"
+            span
+              text "Notebook and charger. Add a raincoat and boots."
+          input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
+        li data-note=12 node=8
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false focus
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+22 ["pin",13]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=11 node=9 selected=
+          button selected= disabled=false
+            strong
+              text "Packing for the coast"
+            span
+              text "Notebook and charger. Add a raincoat and boots."
+          input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
+        li data-note=13 node=10
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false focus
+        li data-note=12 node=8
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+23 ["field","Search notes","  RAINCOAT "]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="  RAINCOAT " disabled=false focus
+      ul
+        li data-note=11 node=9 selected=
+          button selected= disabled=false
+            strong
+              text "Packing for the coast"
+            span
+              text "Notebook and charger. Add a raincoat and boots."
+          input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+24 ["field","Search notes","no such note"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="no such note" disabled=false focus
+      p
+        text "No matching notes."
+      ul
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+25 ["field","Search notes",""]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false focus
+      ul
+        li data-note=11 node=11 selected=
+          button selected= disabled=false
+            strong
+              text "Packing for the coast"
+            span
+              text "Notebook and charger. Add a raincoat and boots."
+          input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
+        li data-note=13 node=12
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=13
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+26 ["note",11]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=11 node=11 selected=
+          button selected= disabled=false focus
+            strong
+              text "Packing for the coast"
+            span
+              text "Notebook and charger. Add a raincoat and boots."
+          input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
+        li data-note=13 node=12
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=13
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+27 ["click","Delete"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=11 node=11 selected=
+          button selected= disabled=false
+            strong
+              text "Packing for the coast"
+            span
+              text "Notebook and charger. Add a raincoat and boots."
+          input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
+        li data-note=13 node=12
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=13
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false focus
+            text "Delete"
+        p role="status"
+          text "Saved"
+        div
+          p
+            text "Delete this note?"
+          button type="button" disabled=false
+            text "Confirm delete"
+          button type="button" disabled=false
+            text "Cancel"
+
+28 ["click","Cancel"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=11 node=11 selected=
+          button selected= disabled=false
+            strong
+              text "Packing for the coast"
+            span
+              text "Notebook and charger. Add a raincoat and boots."
+          input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
+        li data-note=13 node=12
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=13
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Packing for the coast" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+29 ["field","Title","Coast trip"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=11 node=11 selected=
+          button selected= disabled=false
+            strong
+              text "Packing for the coast"
+            span
+              text "Notebook and charger. Add a raincoat and boots."
+          input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
+        li data-note=13 node=12
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=13
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Coast trip" disabled=false focus
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=false
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+30 ["click","Save"]
+pending [[6,"save",11,"Coast trip","Notebook and charger.\nAdd a raincoat and boots."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=11 node=11 selected=
+          button selected= disabled=false
+            strong
+              text "Coast trip"
+            span
+              text "Notebook and charger. Add a raincoat and boots."
+          input type="checkbox" aria-label="Pin Coast trip" checked=false disabled=false
+        li data-note=13 node=12
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=13
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Coast trip" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+31 ["click","Delete"]
+pending [[6,"save",11,"Coast trip","Notebook and charger.\nAdd a raincoat and boots."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=11 node=11 selected=
+          button selected= disabled=false
+            strong
+              text "Coast trip"
+            span
+              text "Notebook and charger. Add a raincoat and boots."
+          input type="checkbox" aria-label="Pin Coast trip" checked=false disabled=false
+        li data-note=13 node=12
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=13
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Coast trip" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false focus
+            text "Delete"
+        p role="status"
+          text "Saving"
+        div
+          p
+            text "Delete this note?"
+          button type="button" disabled=false
+            text "Confirm delete"
+          button type="button" disabled=false
+            text "Cancel"
+
+32 ["click","Confirm delete"]
+pending [[6,"save",11,"Coast trip","Notebook and charger.\nAdd a raincoat and boots."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=12
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=13
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+33 ["reply",6,true]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=12
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=13
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+34 ["field","Folder name","  "]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="  " disabled=false focus
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=12
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=13
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+35 ["press","Folder name","Enter"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="  " disabled=false focus
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=12
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=13
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+36 ["field","Folder name","   Archive  "]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="   Archive  " disabled=false focus
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=12
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=13
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+37 ["press","Folder name","Enter"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+        button data-folder=3 node=14 selected= disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false focus
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      p
+        text "This folder is empty."
+      ul
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+38 ["field","Search notes","anything"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+        button data-folder=3 node=14 selected= disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="anything" disabled=false focus
+      p
+        text "This folder is empty."
+      ul
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+39 ["field","Search notes",""]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+        button data-folder=3 node=14 selected= disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false focus
+      p
+        text "This folder is empty."
+      ul
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+40 ["folder",2]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected= disabled=false focus
+          span
+            text "Ideas"
+          span
+            text "2"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=21 node=15
+          button disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Try herbs in the kitchen window."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+        li data-note=22 node=16
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+41 ["note",21]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=21 node=15 selected=
+          button selected= disabled=false focus
+            strong
+              text "Kitchen garden"
+            span
+              text "Try herbs in the kitchen window."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+        li data-note=22 node=16
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Kitchen garden" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Try herbs in the kitchen window." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+42 ["field","Body","Basil on the sill.\nMint in a separate pot."]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=21 node=15 selected=
+          button selected= disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Try herbs in the kitchen window."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+        li data-note=22 node=16
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Kitchen garden" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Basil on the sill.\nMint in a separate pot." disabled=false focus
+        div
+          button type="submit" disabled=false
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+43 ["press","Body","Tab"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=21 node=15 selected=
+          button selected= disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Try herbs in the kitchen window."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+        li data-note=22 node=16
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Kitchen garden" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Basil on the sill.\nMint in a separate pot." disabled=false
+        div
+          button type="submit" disabled=false focus
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+44 ["press","Save","Enter"]
+pending [[7,"save",21,"Kitchen garden","Basil on the sill.\nMint in a separate pot."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=21 node=15 selected=
+          button selected= disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Basil on the sill. Mint in a separate pot."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+        li data-note=22 node=16
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Kitchen garden" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Basil on the sill.\nMint in a separate pot." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+45 ["reply",7,false]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=21 node=15 selected=
+          button selected= disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Try herbs in the kitchen window."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+        li data-note=22 node=16
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Kitchen garden" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Basil on the sill.\nMint in a separate pot." disabled=false
+        div
+          button type="submit" disabled=false
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Could not save. Your draft is still here."
+
+46 ["click","Save"]
+pending [[8,"save",21,"Kitchen garden","Basil on the sill.\nMint in a separate pot."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=21 node=15 selected=
+          button selected= disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Basil on the sill. Mint in a separate pot."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+        li data-note=22 node=16
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Kitchen garden" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Basil on the sill.\nMint in a separate pot." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+47 ["reply",8,true]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=21 node=15 selected=
+          button selected= disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Basil on the sill. Mint in a separate pot."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+        li data-note=22 node=16
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Kitchen garden" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Basil on the sill.\nMint in a separate pot." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+48 ["pin",22]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=22 node=16
+          button disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=true disabled=false focus
+        li data-note=21 node=15 selected=
+          button selected= disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Basil on the sill. Mint in a separate pot."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Kitchen garden" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Basil on the sill.\nMint in a separate pot." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+49 ["note",22]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=22 node=16 selected=
+          button selected= disabled=false focus
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=true disabled=false
+        li data-note=21 node=15
+          button disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Basil on the sill. Mint in a separate pot."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Reading corner" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Find a small lamp with a warm bulb." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+
+50 ["click","Delete"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "2"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=22 node=16 selected=
+          button selected= disabled=false
+            strong
+              text "Reading corner"
+            span
+              text "Find a small lamp with a warm bulb."
+          input type="checkbox" aria-label="Pin Reading corner" checked=true disabled=false
+        li data-note=21 node=15
+          button disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Basil on the sill. Mint in a separate pot."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Reading corner" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Find a small lamp with a warm bulb." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false focus
+            text "Delete"
+        p role="status"
+        div
+          p
+            text "Delete this note?"
+          button type="button" disabled=false
+            text "Confirm delete"
+          button type="button" disabled=false
+            text "Cancel"
+
+51 ["click","Confirm delete"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=21 node=15
+          button disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Basil on the sill. Mint in a separate pot."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+52 ["field","Folder name","Later"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected= disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="Later" disabled=false focus
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=21 node=15
+          button disabled=false
+            strong
+              text "Kitchen garden"
+            span
+              text "Basil on the sill. Mint in a separate pot."
+          input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+53 ["click","Add"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected= disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false focus
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      p
+        text "This folder is empty."
+      ul
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+54 ["folder",1]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected= disabled=false focus
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      h2
+        text "Notes"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=18
+          button disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19
+          button disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."

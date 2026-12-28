@@ -28,7 +28,7 @@ export component Sidebar(props: {
       props.onAdd(next)
       name := ""
     }}>
-      <input aria-label="Folder name" placeholder="New folder" value={name}
+      <input aria-label="Folder name" placeholder="Folder" value={name}
         onInput={e => { name := e.currentTarget.value }} />
       <button type="submit">Add</button>
     </form>
