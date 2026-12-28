@@ -52,7 +52,7 @@ fn idle_paint() needs { ui.WindowHost } {
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.SystemStdio, ui.WindowHost } {
+    provide { std.sys.SystemStdio, ui.WindowHost, TestHost } {
         idle_paint()
         displaced_accessibility()
         accessibility_set_size()

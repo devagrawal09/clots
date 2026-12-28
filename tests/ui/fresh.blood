@@ -1,8 +1,8 @@
 namespace ui_checks
 
 // Make random edits and input on one kept screen. After every turn, compare it with a screen built
-// from nothing in the same state: drawing, hit tests, the accessibility tree, and the tree a host
-// would hold after receiving only the updates.
+// from nothing in the same state: drawing, hit tests, the accessibility tree, and what the window
+// holds after receiving only the updates. The window sometimes refuses an update first.
 const CAPTION_TEXT: u32 = 1
 const PANEL_STYLE: u32 = 2
 const PANEL_OFF: u32 = 3
@@ -24,7 +24,18 @@ const WRAPPED_ROW: u32 = 7
 const SIDE_NAMES: [str; 9] = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9"]
 
 const STYLES: u64 = 11
+// The style with no opacity.
+const HIDDEN: u32 = 3
 const NONE: clots.Inst = clots.Inst {}
+
+/// The pretend windows in host.c: this one for the kept screen, and the next for the new screen.
+const HOST: u64 = 0xF000000000000000u64
+extern service TestHost {
+    fn refuse(step: u32, times: u32) -> u32 = "ui_checks_refuse"
+    fn reset(which: u32) -> u32 = "ui_checks_reset"
+    fn differ(frame: u32) -> u32 = "ui_checks_differ"
+    fn focus(id: u64) -> u32 = "ui_checks_focus"
+}
 
 struct FreshRow {
     key: u64
@@ -61,17 +72,24 @@ struct FreshRun {
     random: u64
     s: FreshScreen
     w: clots.Loop = clots.Loop.new()
-    limits: clots.Constraints = VIEW
+    limits: clots.Constraints = clots.Constraints { width: 400.0, height: 400.0, host: HOST }
     revision: u64 = 0
     keys: u64 = 0
     alike: bool = false
     slots: u32 = 1
     free: Vec<clots.Inst> = []
     notice: clots.Inst = clots.Inst {}
-    host: Map<u64, str> = Map.new<u64, str>()
     did: str = ""
     // How often accessibility and drawing could keep their previous records.
     short: [u64; 2] = [0, 0]
+    // The focused control after the last turn, and whether it was hidden.
+    focus: clots.Handle = clots.Handle {}
+    focus_key: u64 = 0
+    hidden: bool = false
+    rebuilt: bool = false
+    refused: bool = false
+    // How often focus was shown again, moved while hidden, put back, rebuilt while hidden, and refused while hidden.
+    seen: [u64; 5] = [0; 5]
 }
 
 fn screen_hole(local: u32) -> clots.Hole { clots.Hole { instance: ROOT, local } }
@@ -287,7 +305,7 @@ fn FreshRun.add_rows(mut f: FreshRun, mut t: clots.Tape, at: u64, count: u64) {
 fn FreshRun.edit(mut f: FreshRun, mut t: clots.Tape) {
     let n = f.s.rows.len()
     let at = if n == 0 { 0 } else { f.next(n) }
-    let kind = f.next(23)
+    let kind = f.next(27)
     f.did.push(" edit$kind")
     match kind {
         0 => { f.s.caption = f.words(); t.text(screen_hole(CAPTION_TEXT), f.s.caption) }
@@ -316,6 +334,10 @@ fn FreshRun.edit(mut f: FreshRun, mut t: clots.Tape) {
         18 => { if n != 0 && f.s.row == 0 { f.s.rows[at].off = !f.s.rows[at].off; t.state(row_hole(f.s.rows[at].id, 4), f.s.rows[at].off) } }
         21 => { if n < 160 { let count = f.next(if f.next(4) == 0 { 48 } else { 12 })+2; let to = f.next(n+1); f.add_rows(mut t, to, count) } }
         22 => { let count = std.num.min(n-at, f.next(12)+1); for _ in 0..count { let _ = f.drop_row(mut t, at) } }
+        // Hide or show the whole list, and put the focused row back under the same key.
+        23 => { f.s.list_style = if f.s.list_style == HIDDEN { 1 } else { HIDDEN }
+            t.style(screen_hole(LIST_STYLE), f.s.list_style) }
+        24 | 25 | 26 => { if n != 0 { let from = f.focused_row(at); let key = f.drop_row(mut t, from); f.add_row(mut t, key, from) } }
         19 => { f.s.lead_style = f.token(); t.style(screen_hole(LEAD_STYLE), f.s.lead_style) }
         _ => { if n != 0 { f.s.rows[at].checked = !f.s.rows[at].checked
             t.state(row_hole(f.s.rows[at].id, if f.s.row != 0 { 3 } else { 5 }), f.s.rows[at].checked) } }
@@ -330,23 +352,23 @@ fn FreshRun.tape(mut f: FreshRun) -> clots.Tape {
     move t
 }
 
-fn FreshRun.input(mut f: FreshRun, c: clots.Catalog, fields: bool) needs { ui.WindowHost } {
+fn FreshRun.input(mut f: FreshRun, c: clots.Catalog, fields: bool) needs { ui.WindowHost, TestHost } {
     let ev = ui.engine.HostEvent { kind: ui.engine.EV_MOVE, a: f.next(300).to_i32()*16, b: f.next(400).to_i32()*16, mods: 0, t_ns: 0 }
     let kind = f.next(5)
     f.did.push(" input$kind")
     let out = clots.Events {}
-    assert f.w.event(c, 0, ev, mut out) is .Ok
+    assert f.w.event(c, HOST, ev, mut out) is .Ok
     if kind == 1 || kind == 2 {
         let wheel = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, a: 0, b: (f.next(160).to_i32()-80)*16, mods: 0, t_ns: 0 }
-        assert f.w.event(c, 0, wheel, mut out) is .Ok
+        assert f.w.event(c, HOST, wheel, mut out) is .Ok
     }
     if kind == 3 && fields {
         let tab = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 9, b: 0, mods: 0, t_ns: 0 }
-        assert f.w.event(c, 0, tab, mut out) is .Ok
+        assert f.w.event(c, HOST, tab, mut out) is .Ok
     }
     if kind == 4 && fields && f.w.editor.active {
         let commit = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: 0, t_ns: 0 }
-        let _ = f.w.editor.ime(0, .None, commit, "typed", f.w.revision, mut out)
+        let _ = f.w.editor.ime(HOST, .None, commit, "typed", f.w.revision, mut out)
     }
     let typed = false
     for item in out.items {
@@ -362,8 +384,14 @@ fn FreshRun.input(mut f: FreshRun, c: clots.Catalog, fields: bool) needs { ui.Wi
         if typed { t.field(screen_hole(FIELD_VALUE), f.s.value_revision, f.s.value) }
         for _ in 1..edits { f.edit(mut t) }
         t.commit()
-        assert f.w.turn(c, t, f.limits, false) is .Ok
-    } else { assert f.w.refresh(c, f.limits) is .Ok }
+        f.maybe_refuse()
+        let status = f.w.turn(c, t, f.limits, false)
+        assert f.delivered(c, status)
+    } else {
+        f.maybe_refuse()
+        let status = f.w.refresh(c, f.limits)
+        assert f.delivered(c, status)
+    }
 }
 
 fn ax_line(p: clots.AxPacket, n: ui.engine.A11yNode) -> str {
@@ -374,11 +402,62 @@ fn ax_line(p: clots.AxPacket, n: ui.engine.A11yNode) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
-fn FreshRun.receive(mut f: FreshRun) -> bool {
-    let ok = true
-    for id in f.w.ax.delta.removed { if !(f.host.remove(id) is .Some(_)) { ok = false } }
-    for n in f.w.ax.delta.nodes { f.host.insert(n.id, ax_line(f.w.ax.delta, n)) }
-    ok
+// Often refuse the next delivery at one step, up to three times.
+fn FreshRun.maybe_refuse(mut f: FreshRun) needs { TestHost } {
+    let step = f.next(8).to_u32()
+    let times = f.next(3).to_u32()+1
+    let _ = TestHost.refuse(step, times)
+}
+
+// Retry a refused delivery, as the window does. The screen is already prepared and must not change.
+fn FreshRun.delivered(mut f: FreshRun, c: clots.Catalog, first: clots.Status) -> bool needs { ui.WindowHost, TestHost } {
+    let status = first
+    if status is .Rebuild && f.w.needs_delivery() {
+        f.refused = true
+        f.did.push(" refused")
+        assert f.w.recover(c, f.limits) is .Invalid
+        let shown = f.w.revision
+        for _ in 0..3 {
+            assert f.w.revision == shown
+            status = f.w.retry()
+            if status is .Ok { break }
+        }
+    }
+    let _ = TestHost.refuse(4, 0)
+    status is .Ok
+}
+
+// Check the window's focus against the focused control, and count the cases that matter.
+fn FreshRun.focused(mut f: FreshRun) -> str needs { TestHost } {
+    let at = f.w.input.focus
+    let live = at.slot != 0 && f.w.r.nodes[at.slot.to_u64()-1].id == at
+    let key = if live { f.w.r.nodes[at.slot.to_u64()-1].key.bits } else { 0u64 }
+    let got = TestHost.focus(key)
+    if got == 2 { return "the window's focus" }
+    if got == 3 { return "focus was sent again" }
+    let hidden = got == 1
+    let same = key != 0 && key == f.focus_key
+    if same && f.hidden && !hidden { f.seen[0] += 1 }
+    if !same && f.hidden && key != 0 { f.seen[1] += 1 }
+    if same && at != f.focus { f.seen[2] += 1 }
+    if f.hidden && f.rebuilt { f.seen[3] += 1 }
+    if (f.hidden || hidden) && f.refused { f.seen[4] += 1 }
+    f.focus = at
+    f.focus_key = key
+    f.hidden = hidden
+    f.rebuilt = false
+    f.refused = false
+    ""
+}
+
+// The row that holds focus, or `other`.
+fn FreshRun.focused_row(f: FreshRun, other: u64) -> u64 {
+    if f.focus_key == 0 { return other }
+    for i in 0..f.s.rows.len() {
+        let row = ui.key("root").child("rows").index(f.s.rows[i].key)
+        if row.child("press").bits == f.focus_key || row.child("within").child("press").bits == f.focus_key { return i }
+    }
+    other
 }
 
 fn same_key(from: clots.Loop, id: clots.Handle, to: clots.Loop) -> clots.Handle {
@@ -389,7 +468,7 @@ fn same_key(from: clots.Loop, id: clots.Handle, to: clots.Loop) -> clots.Handle 
     clots.Handle {}
 }
 
-fn FreshRun.built(f: FreshRun, c: clots.Catalog) -> clots.Loop needs { ui.WindowHost } {
+fn FreshRun.built(f: FreshRun, c: clots.Catalog) -> clots.Loop needs { ui.WindowHost, TestHost } {
     let t = clots.Tape.new()
     t.begin(f.w.revision)
     if f.s.count != 0 { t.window.lists.push(clots.ListSemantics { hole: screen_hole(LIST_ROWS), count: f.s.count }) }
@@ -405,13 +484,15 @@ fn FreshRun.built(f: FreshRun, c: clots.Catalog) -> clots.Loop needs { ui.Window
     }
     t.commit()
     let w = clots.Loop.new()
-    assert w.turn(c, t, f.limits, false) is .Ok
+    let _ = TestHost.reset(1)
+    let limits = clots.Constraints { host: HOST+1, ..f.limits }
+    assert w.turn(c, t, limits, false) is .Ok
     w.input.x = f.w.input.x
     w.input.y = f.w.input.y
     w.input.focus = same_key(f.w, f.w.input.focus, w)
     w.input.hover = same_key(f.w, f.w.input.hover, w)
     w.input.focus_visible = f.w.input.focus_visible
-    assert w.refresh(c, f.limits) is .Ok
+    assert w.refresh(c, limits) is .Ok
     move w
 }
 
@@ -463,8 +544,7 @@ fn FreshRun.placed(f: FreshRun) -> str {
 }
 
 /// The first thing that differs from a screen built from nothing, or an empty string.
-fn FreshRun.compare(mut f: FreshRun, c: clots.Catalog) -> str needs { ui.WindowHost } {
-    let known = f.receive()
+fn FreshRun.compare(mut f: FreshRun, c: clots.Catalog) -> str needs { ui.WindowHost, TestHost } {
     if f.w.ax.rebuilt < f.s.rows.len() { f.short[0] += 1 }
     if f.w.paint.poses_visited == 0 { f.short[1] += 1 }
     let misplaced = f.placed()
@@ -480,14 +560,15 @@ fn FreshRun.compare(mut f: FreshRun, c: clots.Catalog) -> str needs { ui.WindowH
         let d = ax_line(want, want.nodes[i])
         if a != d { return "accessibility record $i\n kept $a\n built $d" }
     }
-    if !known { return "removed an unknown accessibility record" }
-    if f.host.len() != want.nodes.len() { return "host has ${f.host.len()} records, wanted ${want.nodes.len()}" }
-    for n in want.nodes { if (f.host.get_cloned(n.id) ?? "") != ax_line(want, n) { return "host record ${n.id}" } }
-    if hit_keys(f.w) != hit_keys(b) { return "hit test" }
     // A field's caret is history, not state. A control can also keep its hover color for one frame
     // as it disappears, which a new screen cannot know.
-    if f.w.editor.id.slot != 0 || f.w.p.hover_lag.slot != 0 { return "" }
-    if !std.bytes.eq(drawn(f.w).view_of(), drawn(b).view_of()) { return "drawing" }
+    let drawing = f.w.editor.id.slot == 0 && f.w.p.hover_lag.slot == 0
+    let held = TestHost.differ(if drawing { 1 } else { 0 })
+    if held != 0 { return "the window holds something else, code $held" }
+    let focus = f.focused()
+    if focus.len != 0 { return focus }
+    if hit_keys(f.w) != hit_keys(b) { return "hit test" }
+    if drawing && !std.bytes.eq(drawn(f.w).view_of(), drawn(b).view_of()) { return "drawing" }
     ""
 }
 
@@ -520,7 +601,7 @@ fn FreshRun.interrupt(mut f: FreshRun, c: clots.Catalog, phase: u64) needs { ui.
             let n = f.w.r.nodes[id.slot.to_u64()-1]
             if n.id == id && n.action is .Field { let _ = f.w.p.keep_editor_pose(f.w.r, f.w.layout, id) }
         }
-        assert f.w.editor.sync(0, f.w.r, c, f.w.p, f.w.input) is .Ok
+        assert f.w.editor.sync(HOST, f.w.r, c, f.w.p, f.w.input) is .Ok
     }
     if phase >= 6 {
         assert f.w.ax.sync_with_catalog(f.w.r, c, f.w.layout, f.w.p, f.w.input, f.w.editor, f.w.changes) is .Ok
@@ -530,8 +611,8 @@ fn FreshRun.interrupt(mut f: FreshRun, c: clots.Catalog, phase: u64) needs { ui.
     }
 }
 
-fn fresh_run(seed: u64, turns: u64, mut short: [u64; 2], mut interrupted: [u64; 8])
-    -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+fn fresh_run(seed: u64, turns: u64, mut short: [u64; 2], mut interrupted: [u64; 8], mut seen: [u64; 5])
+    -> bool needs { std.sys.Stdio, ui.WindowHost, TestHost } fails { std.sys.IoError } {
     let shape = seed % 5
     let c = fresh_catalog(shape)
     let kinds: [u32; 4] = [0, PLAIN_ROW, FLAT_ROW, WRAPPED_ROW]
@@ -547,7 +628,10 @@ fn fresh_run(seed: u64, turns: u64, mut short: [u64; 2], mut interrupted: [u64; 
             let first = seed % 9 + if long { 90u64 } else { 0u64 }
             f.add_rows(mut t, 0, first)
             t.commit()
-            assert f.w.turn(c, t, f.limits, false) is .Ok
+            let _ = TestHost.reset(0)
+            f.maybe_refuse()
+            let status = f.w.turn(c, t, f.limits, false)
+            assert f.delivered(c, status)
         } else {
             match f.next(10) {
                 0 | 1 | 2 => f.input(c, fields)
@@ -557,7 +641,9 @@ fn fresh_run(seed: u64, turns: u64, mut short: [u64; 2], mut interrupted: [u64; 
                     f.limits.height = 200.0 + f.next(3).to_f32()*100.0
                     if f.next(4) == 0 { f.limits.font_revision += 1 }
                     f.s.dark = f.next(2) == 0
-                    assert f.w.refresh(c, f.limits, true, .Some(f.s.dark)) is .Ok
+                    f.maybe_refuse()
+                    let status = f.w.refresh(c, f.limits, true, .Some(f.s.dark))
+                    assert f.delivered(c, status)
                 }
                 4 => {
                     let phase = stops % 8
@@ -565,15 +651,19 @@ fn fresh_run(seed: u64, turns: u64, mut short: [u64; 2], mut interrupted: [u64; 
                     interrupted[phase] += 1
                     f.did.push(" failed phase $phase")
                     f.interrupt(c, phase)
-                    assert f.w.recover(c, f.limits) is .Ok
+                    f.rebuilt = true
+                    f.maybe_refuse()
+                    let status = f.w.recover(c, f.limits)
+                    assert f.delivered(c, status)
                 }
                 _ => {
                     if f.next(12) == 0 { f.s.count = f.next(3)*20; f.did.push(" count") }
                     let t = f.tape()
                     for _ in 0..f.next(4) { f.edit(mut t) }
                     t.commit()
+                    f.maybe_refuse()
                     let status = f.w.turn(c, t, f.limits, false)
-                    if !(status is .Ok) {
+                    if !f.delivered(c, status) {
                         std.sys.Stdio.write_out("seed $seed turn $turn:${f.did}: refused\n")?
                         return false
                     }
@@ -587,15 +677,19 @@ fn fresh_run(seed: u64, turns: u64, mut short: [u64; 2], mut interrupted: [u64; 
         }
     }
     for i in 0..2u64 { short[i] += f.short[i] }
+    for i in 0..5u64 { seen[i] += f.seen[i] }
     true
 }
 
-fn fresh_screens(seeds: u64, turns: u64) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+fn fresh_screens(seeds: u64, turns: u64) -> bool needs { std.sys.Stdio, ui.WindowHost, TestHost } fails { std.sys.IoError } {
     let bad = 0u64
     let short: [u64; 2] = [0, 0]
     let interrupted: [u64; 8] = [0; 8]
-    for seed in 1..(seeds+1) { if !fresh_run(seed, turns, mut short, mut interrupted)? { bad += 1 } }
+    let seen: [u64; 5] = [0; 5]
+    for seed in 1..(seeds+1) { if !fresh_run(seed, turns, mut short, mut interrupted, mut seen)? { bad += 1 } }
     std.sys.Stdio.write_out("kept screens against new ones: $seeds runs of $turns turns, $bad wrong; short accessibility ${short[0]}, short drawing ${short[1]}\n")?
+    std.sys.Stdio.write_out("focused control: shown again ${seen[0]}, moved while hidden ${seen[1]}, put back ${seen[2]}, rebuilt while hidden ${seen[3]}, refused while hidden ${seen[4]}\n")?
+    for count in seen { if count == 0 { return false } }
     for count in interrupted { if count == 0 { return false } }
     bad == 0 && short[0] != 0 && short[1] != 0
 }
