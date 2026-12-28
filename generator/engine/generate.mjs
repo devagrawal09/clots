@@ -10,6 +10,8 @@ function template(r) {
   const lines = ['let t = clots.Template {}'];
   for (const [i, n] of r.nodes.entries()) {
     const shape = {
+      Rule: 'kind: .Col { align: .Start }, decorative: true, box: ui.Box { w: .Fill, h: ui.Sizing.fixed(1.0) }',
+      Break: 'kind: .Col { align: .Start }, decorative: true, box: ui.Box { w: .Fill, h: .Hug }',
       Boundary: 'kind: .Col { align: .Start }, role: .Some(.Group), box: ui.Box.fill()',
       Pressable: 'kind: .Col { align: .Start }, role: .Some(.Button), action: .Press, box: ui.Box { w: .Fill, h: .Hug }',
       Col: `kind: .Col { align: .Start }, role: .Some(.${n.role ?? 'Group'}), box: ui.Box { w: .Fill, h: .Hug }`,
@@ -95,6 +97,11 @@ function emitRegion(r, emit) {
   for (const p of r.ports) {
     const hole = `clots.Hole { instance: id, local: ${p.local} }`, c = p.child;
     if (p.type === 'Presentation') {
+      if (p.rule) {
+        update.push(`if fresh { t.present(${hole}, clots.Presentation { box: ui.Box { w: .Fill, h: ui.Sizing.fixed(1.0) },
+          light: ui.Style { bg: .Some(ui.Theme.light().border) }, dark: ui.Style { bg: .Some(ui.Theme.dark().border) } }) }`);
+        continue;
+      }
       const kind = r.nodes[p.node-1].kind, last = `${path}.last${p.local}`;
       const box = ['Col','Text','Pressable'].includes(kind) ? 'ui.Box { w: .Fill, h: .Hug }' : 'ui.Box.fixed(180.0, 32.0)';
       const style = styleCode(p,emit,update,box);

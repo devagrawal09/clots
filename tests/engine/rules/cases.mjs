@@ -4,4 +4,6 @@ export default [
   ['style-scope', [0]],
   ['values', [0]],
   ['row-values', [2, 3, 4, 5, 6, 0, 1]],
+  ['sort', [0]],
+  ['tags', [0]],
 ];

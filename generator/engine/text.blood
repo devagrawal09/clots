@@ -109,3 +109,14 @@ priv fn text_search(h: Heap, value: Value, query: Value, start: f64, reverse: bo
     }
     -1
 }
+
+priv fn js_string(mut h: Heap, value: Value) -> Value {
+    if value.tag is .String { return value }
+    let text = display(h, value)
+    string_value(mut h, text)
+}
+priv fn lexical_order(mut h: Heap, a: Value, b: Value) -> i64 {
+    let x = js_string(mut h, a)
+    let y = js_string(mut h, b)
+    compare_values(h, x, y)
+}

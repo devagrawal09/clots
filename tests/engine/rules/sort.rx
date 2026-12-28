@@ -1,0 +1,8 @@
+export default component Sort() {
+  source xs := [3, 12, 2, 3, 10]
+  source i := 1
+  <main>
+    <button onClick={() => { i := 0; xs := [...xs, 11] }}>Sort <i>{i}</i></button>
+    <p>{xs.toSorted()}</p>
+  </main>
+}

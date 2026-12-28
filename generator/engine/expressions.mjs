@@ -185,11 +185,13 @@ export function emitter(plan) {
         const i = temp(), body = [], row = letVar(body, `fetch(mut app.heap, offset(${xs}, ${i}), ${draft})`);
         let start = '0', end = len;
         if (name === 'toSorted') {
-          const fn = binding(args[0], env);
-          need(fn?.def, 'expected sort callback');
+          const fn = args[0] && binding(args[0], env);
+          need(fn?.def || !args.length || args[0]?.k === 'lit' && args[0].v === undefined, 'expected sort callback');
           const j = temp(), compare = [], prev = letVar(compare, `fetch(mut app.heap, offset(${result}, ${j}-1), false)`);
-          const order = apply(fn, [prev,row], compare, draft, active);
-          compare.push(`if !(${order}.d > 0.0) { break }`, `${j} -= 1`);
+          compare.push(`if ${row}.tag is .Missing { break }`, `if ${prev}.tag is .Missing { ${j} -= 1; continue }`);
+          const greater = fn ? `${apply(fn, [prev,row], compare, draft, active)}.d > 0.0`
+            : `lexical_order(mut app.heap, ${prev}, ${row}) > 0`;
+          compare.push(`if !(${greater}) { break }`, `${j} -= 1`);
           body.push(`let ${j} = ${i}`, `while ${j} > 0 ${block(compare)}`,
             `app.heap.objects[${result}.ref_id].fields.insert(${j}, Cell { value: ${row}, next: ${row} }) catch { std.NotFound => { assert false } }`);
         } else if (name === 'slice') {

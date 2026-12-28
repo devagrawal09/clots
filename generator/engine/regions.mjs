@@ -128,16 +128,17 @@ export function regions(plan) {
         need(!v.attrs.some(a => a.name === 'onSubmit'), 'unsupported control: onSubmit');
         need(!button || !v.attrs.some(a => a.name === 'type' && a.e.v === 'submit'), 'unsupported control: submit');
         const composite = button && v.children.some(x=>x.k === 'el');
-        const kind = composite ? 'Pressable' : button ? 'Button' : field ? 'Field' : 'Col';
+        const kind = v.tag === 'hr' ? 'Rule' : v.tag === 'br' ? 'Break' : composite ? 'Pressable' : button ? 'Button' : field ? 'Field' : 'Col';
         const style = v.attrs.find(a => a.name === 'style')?.e;
         const textual = ['inline','text'].includes(element.kind);
         const node = r.nodes.push({parent,kind,style,styleEnv:env,role:textual ? 'Group' : element.role,
           textRole:textual ? element.role : 'Label'});
+        if (kind === 'Rule' && !style) port('Presentation',node,{rule:true});
         if (button) {
           function label(children) {
             return children.flatMap(x => {
               if (x.k === 'text' || x.k === 'read') return [x];
-              need(x.k === 'el' && !env.has(x.tag), `button label ${x.k}`);
+              need(x.k === 'el' && env.get(x.tag)?.def?.k !== 'component', `button label ${x.k}`);
               return label(x.children);
             });
           }

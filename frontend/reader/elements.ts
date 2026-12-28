@@ -13,4 +13,5 @@ define('p pre label output', 'text', 'Label');
 define('h1 h2 h3 h4 h5 h6', 'text', 'Heading');
 define('a abbr b bdi bdo cite code data del dfn em i ins kbd mark q rp rt ruby s samp small span strong sub sup time u var wbr', 'inline', 'Label');
 define('button', 'button', 'Button');
+define('br hr', 'container', 'Group');
 define('input textarea', 'field', 'TextField');
