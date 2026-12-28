@@ -1,0 +1,686 @@
+namespace control_checks
+
+// An app that answers when it likes: late, twice, or with an old answer after a newer one.
+//
+// The rule: a field takes the app's value when that value is different from the last one it took, and
+// the app has seen everything typed so far. The model below is only that rule and an undo list.
+struct Heard { revision: u64, text: str }
+
+struct Before { value: str, anchor: u64, caret: u64 }
+
+struct Mirror {
+    key: u64
+    kind: u32
+    off: bool = false
+    text: Text = Text {}
+    // Edits the field has made, and what it last took from the app.
+    edits: u64 = 1
+    took: str = ""
+    undo: Vec<Before> = []
+    redo: Vec<Before> = []
+    // Half-typed text: which part it replaces, and whether the app has pulled the text from under it.
+    mark: Option<(u64, u64)> = .None
+    void: bool = false
+    moved: bool = false
+    // The app's side: reports it has not looked at, its own text, and everything it ever sent.
+    inbox: Vec<Heard> = []
+    seen: u64 = 1
+    app: str = ""
+    sent: Vec<Heard> = []
+    on_screen: Heard = Heard { revision: 1, text: "" }
+}
+
+fn Mirror.edit(mut m: Mirror, from: u64, to: u64, text: str) -> bool {
+    if m.text.value[from..to] == text {
+        if from != to { m.text.caret = to; m.text.anchor = to }
+        return false
+    }
+    m.undo.push(Before { value: m.text.value.clone(), anchor: m.text.anchor, caret: m.text.caret })
+    m.redo.clear()
+    m.text.put(from, to, text)
+    m.report()
+    true
+}
+
+fn Mirror.report(mut m: Mirror) {
+    m.edits += 1
+    m.inbox.push(Heard { revision: m.edits, text: m.text.value.clone() })
+}
+
+fn Mirror.travel(mut m: Mirror, redo: bool) -> bool {
+    let from = if redo { m.redo.pop() catch { std.NotFound => return false } } else { m.undo.pop() catch { std.NotFound => return false } }
+    let now = Before { value: m.text.value.clone(), anchor: m.text.anchor, caret: m.text.caret }
+    if redo { m.undo.push(move now) } else { m.redo.push(move now) }
+    m.text.anchor = from.anchor
+    m.text.caret = from.caret
+    m.text.value = from.value.clone()
+    m.report()
+    true
+}
+
+/// The rule itself.
+fn Mirror.answer(mut m: Mirror, revision: u64, text: str) {
+    m.on_screen = Heard { revision, text: text.clone() }
+    if revision < m.edits || text == m.took { return }
+    m.took = text.clone()
+    m.edits = revision
+    if text == m.text.value { return }
+    m.text = Text { value: text.clone(), anchor: text.len, caret: text.len }
+    m.undo.clear()
+    m.redo.clear()
+    if m.mark is .Some(_) { m.void = true }
+}
+
+fn late_words(mut d: Dice) -> str {
+    let some: [str; 8] = ["a", "same", "é", "👩‍💻", "two words", "日本", "b", "same"]
+    some[d.next(8)].clone()
+}
+
+struct Late {
+    s: Screen
+    m: Vec<Mirror> = []
+    at: u64 = 0
+    keys: u64 = 0
+    did: str = ""
+    problem: str = ""
+    refused: u64 = 0
+}
+
+fn Late.send(mut l: Late, reported: Option<u64>, ev: ui.engine.HostEvent, text: str = "") needs { ui.WindowHost } {
+    let out = clots.Events {}
+    if ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT {
+        let _ = l.s.w.editor.ime(l.s.limits.host, .None, ev, text, l.s.w.revision, mut out)
+    } else { assert l.s.w.event(l.s.c, l.s.limits.host, ev, mut out) is .Ok }
+    let reports = 0u64
+    for item in out.items {
+        if !(item.kind is .Field) { continue }
+        reports += 1
+        let got = std.text.from_utf8_lossy(out.bytes.view_of()[item.value.at..(item.value.at+item.value.len)])
+        if reported is .Some(i) {
+            let last = l.m[i].inbox[l.m[i].inbox.len()-1]
+            if item.target.binding.occurrence != l.m[i].key || item.field_revision != last.revision || got != last.text {
+                l.problem = "reported [$got] as ${item.field_revision} for ${item.target.binding.occurrence}, wanted [${last.text}] as ${last.revision} for ${l.m[i].key}"
+            }
+        }
+    }
+    let want = if reported is .Some(_) { 1u64 } else { 0u64 }
+    if reports != want { l.problem = "$reports reports, wanted $want" }
+    assert l.s.w.refresh(l.s.c, l.s.limits) is .Ok
+}
+
+fn Late.host_event(mut l: Late, kind: u32, a: i32, b: i32, mods: u32) -> ui.engine.HostEvent {
+    l.s.clock += 1_000_000_000
+    ui.engine.HostEvent { kind, a, b, mods, t_ns: l.s.clock }
+}
+
+/// Send tape edits, sometimes with every step after the records failing.
+fn Late.publish(mut l: Late, mut t: clots.Tape, breaks: bool) needs { ui.WindowHost } {
+    t.commit()
+    if !breaks {
+        let status = l.s.w.turn(l.s.c, t, l.s.limits, false)
+        if status is .Ok { return }
+        // The window rebuilds after this. That must not cost any text.
+        l.refused += 1
+        let first = if status is .Rebuild { "rebuild" } else if status is .Invalid { "invalid" } else { "other" }
+        let again = l.s.w.recover(l.s.c, l.s.limits)
+        if !(again is .Ok) { l.problem = "an update was refused ($first) and the rebuild too, needs delivery ${l.s.w.needs_delivery()}" }
+        return
+    }
+    let status = l.s.w.measure(l.s.c, t, l.s.limits)
+    let again = l.s.w.recover(l.s.c, l.s.limits)
+    if !(status is .Ok) || !(again is .Ok) {
+        l.problem = "measure ${status is .Ok} ${status is .Rebuild} ${status is .Invalid}, rebuild ${again is .Ok} ${again is .Rebuild} ${again is .Invalid}, needs delivery ${l.s.w.needs_delivery()}"
+    }
+}
+
+fn Late.look(l: Late) -> str {
+    if l.problem.len != 0 { return l.problem.clone() }
+    for i in 0..l.m.len() {
+        let m = l.m[i]
+        let spoken = l.s.spoken(i)
+        if spoken != m.text.value { return "field ${m.key} reads [$spoken] wanted [${m.text.value}]" }
+        // Longer text can wrap, and then it is drawn in pieces.
+        if m.text.value.len != 0 && m.text.value.len < 20 && m.mark is .None && !l.s.drawn(m.text.value) { return "field ${m.key} does not draw [${m.text.value}]" }
+    }
+    let m = l.m[l.at]
+    let e = l.s.w.editor
+    if m.off { return if e.active { "a disabled field is still active" } else { "" } }
+    if !e.active || e.id != l.s.control(l.at) { return "field ${m.key} lost focus" }
+    if e.field.value != m.text.value { return "holds [${e.field.value}] wanted [${m.text.value}]" }
+    if e.field.selection.anchor != m.text.anchor || e.field.selection.caret != m.text.caret {
+        return "selection ${e.field.selection.anchor}-${e.field.selection.caret} wanted ${m.text.anchor}-${m.text.caret} in [${m.text.value}]"
+    }
+    ""
+}
+
+fn Late.focus(mut l: Late, to: u64) needs { ui.WindowHost } {
+    l.at = to
+    let box = l.s.box(to)
+    let (x, y) = (((box.x+20.0)*16.0).to_i32(), ((box.y+12.0)*16.0).to_i32())
+    let down = l.host_event(ui.engine.EV_DOWN, x, y, 0)
+    l.send(.None, down)
+    let up = l.host_event(ui.engine.EV_UP, x, y, 0)
+    l.send(.None, up)
+    if l.m[to].mark is .Some(_) {
+        // Selecting would drop the half-typed text, so take the caret the click gave.
+        let at = l.s.w.editor.field.selection
+        l.m[to].text.anchor = at.anchor
+        l.m[to].text.caret = at.caret
+        l.m[to].moved = true
+        return
+    }
+    let n = l.m[to].text.value.len
+    assert l.s.pick(n, n)
+    l.m[to].text.anchor = n
+    l.m[to].text.caret = n
+    assert l.s.w.refresh(l.s.c, l.s.limits) is .Ok
+}
+
+fn Late.choose(mut l: Late, owner: u64, text: str) needs { ui.WindowHost } {
+    let ev = l.host_event(ui.engine.EV_COMMIT, 0, 0, ui.engine.COMMIT_COMPOSED)
+    let changed = false
+    if l.m[owner].mark is .Some((from, to)) && !l.m[owner].void { changed = l.m[owner].edit(from, to, text) }
+    l.m[owner].mark = .None
+    l.m[owner].void = false
+    l.m[owner].moved = false
+    l.send(if changed { Option<u64>.Some(owner) } else { Option<u64>.None }, ev, text)
+}
+
+fn Late.half(l: Late) -> Option<u64> {
+    for i in 0..l.m.len() { if l.m[i].mark is .Some(_) { return .Some(i) } }
+    .None
+}
+
+fn Late.step(mut l: Late, mut d: Dice) needs { ui.WindowHost } {
+    let op = d.next(26)
+    let i = l.at
+    let other = d.next(l.m.len())
+    let breaks = d.next(4) == 0
+    l.did = ""
+    let half = l.half()
+    match op {
+        0 | 1 | 2 | 3 | 4 => {
+            if half is .Some(_) || l.m[i].off { return }
+            let text = late_words(mut d)
+            l.did.push(" type [$text] over ${l.m[i].text.anchor}-${l.m[i].text.caret}")
+            let (lo, hi) = (l.m[i].text.lo(), l.m[i].text.hi())
+            let changed = l.m[i].edit(lo, hi, text)
+            let ev = l.host_event(ui.engine.EV_COMMIT, 0, 0, 0)
+            l.send(if changed { Option<u64>.Some(i) } else { Option<u64>.None }, ev, text)
+        }
+        5 => {
+            if half is .Some(_) || l.m[i].off { return }
+            let (lo, hi) = (l.m[i].text.lo(), l.m[i].text.hi())
+            l.did.push(" Backspace")
+            if lo == hi && lo > 0 { lo = edge_before(l.m[i].text.value, lo-1) }
+            let changed = lo != hi && l.m[i].edit(lo, hi, "")
+            let ev = l.host_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_BACKSPACE, 0, 0)
+            l.send(if changed { Option<u64>.Some(i) } else { Option<u64>.None }, ev)
+        }
+        6 | 7 => {
+            if half is .Some(_) || l.m[i].off { return }
+            let changed = l.m[i].travel(op == 7)
+            l.did.push(if op == 7 { " redo" } else { " undo" })
+            let ev = l.host_event(ui.engine.EV_KEY, 122, 0, if op == 7 { CMD | SHIFT } else { CMD })
+            l.send(if changed { Option<u64>.Some(i) } else { Option<u64>.None }, ev)
+        }
+        8 => {
+            if half is .Some(_) || l.m[i].off { return }
+            let n = l.m[i].text.value.len+1
+            let (a, b) = (d.next(n), d.next(n))
+            l.did.push(" select $a-$b")
+            assert l.s.pick(a, b)
+            l.m[i].text.anchor = edge_before(l.m[i].text.value, a)
+            l.m[i].text.caret = edge_before(l.m[i].text.value, b)
+            assert l.s.w.refresh(l.s.c, l.s.limits) is .Ok
+        }
+        9 | 10 => {
+            // Start or go on with half-typed text.
+            if l.m[i].off || (half is .Some(h) && (h != i || l.m[h].void)) { return }
+            l.did.push(" compose")
+            // After a click, what is typed next goes to the new caret, as the Mac keeps composing.
+            if l.m[i].mark is .None || l.m[i].moved { l.m[i].mark = .Some((l.m[i].text.lo(), l.m[i].text.hi())) }
+            l.m[i].moved = false
+            let ev = l.host_event(ui.engine.EV_PREEDIT, 3, 3, 3)
+            l.send(.None, ev, "に")
+        }
+        11 | 12 => {
+            let .Some(owner) = half else { return }
+            let text = late_words(mut d)
+            l.did.push(" choose [$text] for ${l.m[owner].key}")
+            if d.next(2) == 0 && owner == i && !l.m[i].off {
+                let clear = l.host_event(ui.engine.EV_PREEDIT, 0, 0, 0)
+                l.send(.None, clear)
+            }
+            l.choose(owner, text)
+        }
+        13 | 14 | 15 => {
+            // The app looks at some of its reports and sends the text back, perhaps with changes.
+            let some = d.next(l.m[other].inbox.len()+1)
+            if some == 0 { return }
+            for _ in 0..some {
+                let next = l.m[other].inbox.remove(0) catch { std.NotFound => { assert false; return } }
+                l.m[other].seen = next.revision
+                l.m[other].app = next.text.clone()
+            }
+            let how = d.next(6)
+            if how == 0 { l.m[other].app = "" }
+            if how == 1 { l.m[other].app = late_words(mut d) }
+            let (revision, text) = (l.m[other].seen, l.m[other].app.clone())
+            l.did.push(" app has seen $revision of ${l.m[other].key} and sends [$text]")
+            l.answer(other, revision, text, breaks)
+        }
+        16 => {
+            l.m[other].app = if d.next(3) == 0 { "" } else { late_words(mut d) }
+            let (revision, text) = (l.m[other].seen, l.m[other].app.clone())
+            l.did.push(" app writes [$text] to ${l.m[other].key} having seen $revision")
+            l.answer(other, revision, text, breaks)
+        }
+        17 => {
+            // An answer from before, out of order.
+            let n = l.m[other].sent.len()
+            if n == 0 { return }
+            let k = d.next(n)
+            // Going below the revision last sent refuses the whole update, a probe of its own.
+            if l.m[other].sent[k].revision < l.m[other].on_screen.revision { return }
+            let (revision, text) = (l.m[other].sent[k].revision, l.m[other].sent[k].text.clone())
+            l.did.push(" old answer [$text] $revision again to ${l.m[other].key}")
+            l.answer(other, revision, text, breaks)
+        }
+        18 => {
+            // The same value to every field at once.
+            let text = late_words(mut d)
+            l.did.push(" [$text] to all")
+            let t = l.s.tape()
+            for k in 0..l.m.len() {
+                l.m[k].app = text.clone()
+                let revision = l.m[k].seen
+                t.field(hole(l.s.rows[k].id, 3), revision, text)
+                l.m[k].answer(revision, text)
+            }
+            l.publish(mut t, breaks)
+        }
+        19 => {
+            l.did.push(" disable or enable")
+            l.m[other].off = !l.m[other].off
+            let off = l.m[other].off
+            let t = l.s.tape()
+            t.state(hole(l.s.rows[other].id, 2), off)
+            l.publish(mut t, breaks)
+            if other == i { if off { l.m[i].text.anchor = l.m[i].text.caret } else { l.focus(i) } }
+        }
+        20 | 21 => {
+            if l.m[other].off { return }
+            l.did.push(" focus ${l.m[other].key}")
+            // Clicking the field that holds half-typed text is a probe of its own.
+            if other == i { return }
+            l.focus(other)
+        }
+        22 => {
+            let to = d.next(l.m.len())
+            l.did.push(" move ${l.m[other].key}")
+            if to == other { return }
+            let t = l.s.tape()
+            t.moveBefore(hole(ROOT, 1), l.s.rows[other].id, l.s.rows[to].id)
+            l.publish(mut t, breaks)
+        }
+        23 => { l.did.push(" broken update"); let t = l.s.tape(); t.theme(l.s.revision % 2 == 0); l.publish(mut t, true) }
+        24 => {
+            // Take a field away, perhaps with an answer still waiting, and put a new one in its slot.
+            if other == i || half is .Some(_) { return }
+            l.did.push(" replace ${l.m[other].key} with a new field")
+            l.keys += 1
+            let old = l.s.rows[other].id
+            let t = l.s.tape()
+            t.remove(hole(ROOT, 1), old)
+            if d.next(2) == 0 { l.publish(mut t, breaks); t = l.s.tape() }
+            let kind = l.m[other].kind
+            l.s.rows[other] = Row { key: l.keys, id: clots.Inst { slot: old.slot, generation: old.generation+1 }, kind }
+            mount_row(mut t, l.s.rows[other])
+            l.publish(mut t, false)
+            l.m[other] = Mirror { key: l.keys, kind }
+        }
+        _ => {
+            // The focused row is rebuilt under its own key, holding what the app has.
+            if half is .Some(_) || l.m[i].off { return }
+            l.did.push(" rebuild the focused row")
+            let old = l.s.rows[i].id
+            let (revision, text) = (l.m[i].on_screen.revision, l.m[i].on_screen.text.clone())
+            let t = l.s.tape()
+            t.remove(hole(ROOT, 1), old)
+            l.s.slots += 1
+            l.s.rows[i].id = clots.Inst { slot: l.s.slots, generation: 1 }
+            l.s.rows[i].value = text.clone()
+            l.s.rows[i].revision = revision
+            mount_row(mut t, l.s.rows[i])
+            // Together with a broken update this is a probe of its own.
+            l.publish(mut t, false)
+        }
+    }
+}
+
+fn Late.answer(mut l: Late, to: u64, revision: u64, text: str, breaks: bool) needs { ui.WindowHost } {
+    l.m[to].sent.push(Heard { revision, text: text.clone() })
+    let t = l.s.tape()
+    t.field(hole(l.s.rows[to].id, 3), revision, text)
+    l.publish(mut t, breaks)
+    l.m[to].answer(revision, text)
+}
+
+fn random_answers(mut r: Report, seeds: u64, host: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let bad = 0u64
+    let shown = 0u64
+    // How often each interesting thing happened, so that a quiet run cannot pass for a good one.
+    let ops = 0u64
+    for seed in 1..(seeds+1) {
+        let d = Dice { random: (seed+7_000_003).wrapping_mul(0xd1342543de82ef95u64) | 1 }
+        let kinds: Vec<u32> = []
+        for _ in 0..(d.next(3)+2) { kinds.push(if d.next(2) == 0 { SINGLE } else { MULTI }) }
+        let s = Screen.open(kinds, 300.0, 40.0, false, host)
+        let l = Late { s: move s, keys: kinds.len() }
+        for i in 0..kinds.len() { l.m.push(Mirror { key: i+1, kind: kinds[i] }) }
+        l.focus(0)
+        let log = ""
+        for step in 0..80u64 {
+            l.step(mut d)
+            ops += 1
+            if l.did.len != 0 { log.push("\n      $step on ${l.m[l.at].key}:${l.did}") }
+            let problem = l.look()
+            if problem.len == 0 { continue }
+            bad += 1
+            if shown < 6 {
+                shown += 1
+                let from = if log.len > 700 { log.floor_char_boundary(log.len-700) } else { 0u64 }
+                std.sys.Stdio.write_out("  seed $seed step $step: $problem\n   ...${log[from..]}\n")?
+            }
+            break
+        }
+    }
+    r.say("$seeds random runs with an app that answers late, ${if host == 0 { "fixed widths" } else { "real fonts" }}", 0, "$bad wrong", "0 wrong")?
+}
+
+/// The same keys and clicks to a one-line field and to Blood's own `ui.TextField`.
+fn random_stock(mut r: Report, seeds: u64, host: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let bad = 0u64
+    let shown = 0u64
+    for seed in 1..(seeds+1) {
+        let d = Dice { random: (seed+90_001).wrapping_mul(0xd1342543de82ef95u64) | 1 }
+        let s = Screen.open([SINGLE], 900.0, 40.0, true, host)
+        s.enter(0)
+        let f = ui.TextField {}
+        let style = s.c.light[0]
+        let font = ui.FieldFont { size: style.font.effective_pt(), face: ui.engine.effective_face(style.font, style) }
+        let log = ""
+        for step in 0..80u64 {
+            // From quick typing to a long pause.
+            let gaps: [u64; 5] = [60_000_000, 200_000_000, 440_000_000, 749_000_000, 1_200_000_000]
+            s.clock += gaps[d.next(5)]
+            let ev = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 0, b: 0, mods: 0, t_ns: s.clock }
+            let text = ""
+            let op = d.next(12)
+            if op < 4 {
+                ev.kind = ui.engine.EV_TEXT
+                let letters: [i32; 5] = [97, 98, 233, 46, 0x65e5]
+                ev.b = letters[d.next(5)]
+            } else if op == 4 { ev.a = ui.engine.HOST_KEY_SPACE }
+            else if op == 5 {
+                ev.kind = ui.engine.EV_COMMIT
+                let (raw, _, _) = d.words()
+                if f.value.len < 40 { text = raw }
+                // Giving up half-typed text is a probe of its own.
+                ev.mods = if text.len != 0 && d.next(2) == 0 { ui.engine.COMMIT_COMPOSED } else { 0u32 }
+            } else if op == 6 || op == 7 {
+                ev.a = if d.next(3) == 0 { ui.engine.HOST_KEY_DELETE } else { ui.engine.HOST_KEY_BACKSPACE }
+                ev.mods = if d.next(5) == 0 { 4u32 } else { 0u32 }
+            } else if op == 8 {
+                ev.a = 122
+                // A redo with nothing to redo is a probe of its own.
+                ev.mods = if d.next(3) == 0 && f.redo_stack.entries.len() != 0 { CMD | SHIFT } else { CMD }
+            } else if op == 9 {
+                let keys: [i32; 4] = [ui.engine.HOST_KEY_LEFT, ui.engine.HOST_KEY_RIGHT, ui.engine.HOST_KEY_HOME, ui.engine.HOST_KEY_END]
+                ev.a = keys[d.next(4)]
+                ev.mods = (if d.next(2) == 0 { SHIFT } else { 0u32 }) | (if d.next(3) == 0 { 4u32 } else { 0u32 })
+            } else {
+                ev.kind = ui.engine.EV_DOWN
+                let box = s.w.editor.viewport
+                ev.a = ((box.x+d.next(90).to_f32()*1.5)*16.0).to_i32()
+                ev.b = ((box.y+8.0)*16.0).to_i32()
+                ev.mods = if d.next(4) == 0 { SHIFT } else { 0u32 }
+            }
+            f.layout(host, font, s.w.editor.viewport.w)
+            // Blood picks the word by a glyph's half only while the line runs left to right.
+            let presses = if ev.kind == ui.engine.EV_DOWN && f.line.ordered { d.next(3)+1 } else { 1u64 }
+            for k in 0..presses {
+                ev.t_ns = s.clock
+                let out = clots.Events {}
+                if ev.kind == ui.engine.EV_COMMIT {
+                    let composed = ev.mods != 0
+                    let _ = if composed { f.preedit(text, 0, 0); f.commit_ime(text, ev.t_ns) } else { f.commit(text, ev.t_ns) }
+                    if composed && text.len != 0 {
+                        let mark = ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, a: 0, b: 0, mods: text.len.to_u32(), t_ns: s.clock }
+                        let _ = s.w.editor.ime(host, .None, mark, text, s.w.revision, mut out)
+                    }
+                    let _ = s.w.editor.ime(host, .None, ev, text, s.w.revision, mut out)
+                } else if ev.kind == ui.engine.EV_DOWN {
+                    let _ = f.pointer_event(s.w.editor.viewport, ev)
+                    assert s.w.event(s.c, host, ev, mut out) is .Ok
+                    s.hear(out)
+                    let up = ui.engine.HostEvent { kind: ui.engine.EV_UP, ..ev }
+                    // Drag a little now and then.
+                    if k+1 == presses && d.next(3) == 0 {
+                        let to = ui.engine.HostEvent { kind: ui.engine.EV_MOVE, a: ev.a+d.next(1200).to_i32()-600, ..ev }
+                        let _ = f.pointer_event(s.w.editor.viewport, to)
+                        let dragged = clots.Events {}
+                        assert s.w.event(s.c, host, to, mut dragged) is .Ok
+                        up.a = to.a
+                    }
+                    let _ = f.pointer_event(s.w.editor.viewport, up)
+                    out = clots.Events {}
+                    assert s.w.event(s.c, host, up, mut out) is .Ok
+                    s.clock += 120_000_000
+                } else {
+                    let _ = f.handle(host, ev)
+                    assert s.w.event(s.c, host, ev, mut out) is .Ok
+                }
+                s.hear(out)
+            }
+            f.layout(host, font, s.w.editor.viewport.w)
+            let e = s.w.editor
+            log.push("\n      $step op$op kind ${ev.kind} a ${ev.a} b ${ev.b} mods ${ev.mods} x$presses [$text]")
+            let problem = ""
+            if e.field.value != f.value { problem = "holds [${e.field.value}], Blood holds [${f.value}]" }
+            else if e.field.selection.anchor != f.selection.anchor || e.field.selection.caret != f.selection.caret {
+                problem = "selects ${e.field.selection.anchor}-${e.field.selection.caret}, Blood ${f.selection.anchor}-${f.selection.caret} in [${f.value}]"
+            } else if host != 0 && std.f32.abs(e.cursor.x-f.ime_cursor(e.viewport).x) > 0.05 && f.line.width < 800.0 {
+                problem = "caret at ${e.cursor.x}, Blood ${f.ime_cursor(e.viewport).x} in [${f.value}]"
+            }
+            if problem.len == 0 { continue }
+            bad += 1
+            if shown < 4 {
+                shown += 1
+                let from = if log.len > 500 { log.floor_char_boundary(log.len-500) } else { 0u64 }
+                std.sys.Stdio.write_out("  seed $seed step $step: $problem\n   ...${log[from..]}\n")?
+            }
+            break
+        }
+    }
+    r.say("$seeds random runs next to Blood's own field, ${if host == 0 { "fixed widths" } else { "real fonts" }}", SINGLE, "$bad wrong", "0 wrong")?
+}
+
+fn late_probes(mut r: Report, kind: u32) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    // The usual "add" form: type, Enter, the app clears the field, go on typing.
+    let s = Screen.open([kind, SUBMIT], 300.0, 60.0, true)
+    s.enter(0)
+    for item in ["milk", "milk", "eggs"] {
+        s.kind_in(item)
+        if kind == SINGLE { s.key(ui.engine.HOST_KEY_ENTER) } else { s.click(1); s.enter(0) }
+        let revision = s.w.editor.field.rev
+        s.write_as(0, "", revision)
+        r.say("the field is empty after adding $item", kind, s.shown(), "")?
+    }
+    s.kind_in("x")
+    r.say("typing right after adding", kind, s.shown(), "x")?
+
+    // The app clears late: two more letters were typed first. It then hears about them.
+    let s = Screen.open([kind], 300.0, 60.0, false)
+    s.enter(0)
+    s.kind_in("milk")
+    let sent = s.w.editor.field.rev
+    s.write_as(0, "milk", sent)
+    s.kind_in("br")
+    s.write_as(0, "", sent)
+    r.say("a late clear does not take the letters typed since", kind, s.shown(), "milkbr")?
+
+    // Its answer to everything typed is one it gave before: the field already took it.
+    let s = Screen.open([kind], 300.0, 60.0, false)
+    s.enter(0)
+    s.kind_in("a")
+    s.write_as(0, "same", s.w.editor.field.rev)
+    s.kind_in("b")
+    s.write_as(0, "same", s.w.editor.field.rev)
+    r.say("an unchanged value never resets typing", kind, s.shown(), "sameb")?
+    s.write_as(0, "sameb", s.w.editor.field.rev)
+    s.key(122, CMD)
+    r.say("a value that is exactly what is typed keeps undo", kind, s.shown(), "same")?
+
+    // The next expectations were read from Solid 2.0.6 in Chrome.
+    // A limit of five letters: the sixth does not change the signal, so nothing takes it back.
+    let s = Screen.open([kind], 300.0, 60.0, false)
+    s.enter(0)
+    for letter in ["a", "b", "c", "d", "e", "f", "g"] {
+        s.kind_in(letter)
+        let five = s.shown()
+        if five.len > 5 { five = five[..5].clone() }
+        s.write_as(0, five, s.w.editor.field.rev)
+    }
+    r.say("a five-letter limit", kind, s.shown(), "abcdefg")?
+    s.key(ui.engine.HOST_KEY_BACKSPACE)
+    s.write_as(0, "abcde", s.w.editor.field.rev)
+    r.say("Backspace past a five-letter limit", kind, s.shown(), "abcdef")?
+
+    // An app that changes each letter: the caret goes to the end when the text differs.
+    let s = Screen.open([kind], 300.0, 60.0, false)
+    s.enter(0)
+    s.kind_in("AC")
+    s.write_as(0, "AC", s.w.editor.field.rev)
+    assert s.pick(1, 1)
+    s.kind_in("b")
+    s.write_as(0, "ABC", s.w.editor.field.rev)
+    r.say("capitals typed in the middle", kind, "${s.shown()} ${s.w.editor.field.selection.caret}", "ABC 3")?
+
+    // Live search: unrelated updates and results that come later leave the box and caret alone.
+    let s = Screen.open([kind, SINGLE], 300.0, 60.0, false)
+    s.enter(0)
+    s.kind_in("cat")
+    s.write_as(0, "cat", s.w.editor.field.rev)
+    assert s.pick(1, 1)
+    s.write(1, "2 results")
+    s.kind_in("h")
+    s.write_as(0, "chat", s.w.editor.field.rev)
+    s.write(1, "1 result")
+    r.say("live search", kind, "${s.shown()} ${s.w.editor.field.selection.caret}", "chat 2")?
+
+    // A shortcut in the middle of half-typed text.
+    let s = Screen.open([kind], 300.0, 60.0, true)
+    s.enter(0)
+    s.kind_in("ab")
+    s.compose("に")
+    s.key(115, CMD)
+    s.choose("日")
+    r.say("half-typed text is kept through a window shortcut", kind, s.shown(), "ab日")?
+
+    // A clear that comes while the next word is only half typed.
+    let s = Screen.open([kind], 300.0, 60.0, false)
+    s.enter(0)
+    s.kind_in("milk")
+    let sent = s.w.editor.field.rev
+    s.write_as(0, "milk", sent)
+    s.compose("に")
+    s.write_as(0, "", sent)
+    s.choose("日")
+    r.say("a word half typed when the app clears the field", kind, s.shown(), "日")?
+
+    // The Mac keeps composing after a click in the field; the first part must not appear twice.
+    let s = Screen.open([kind], 300.0, 60.0, true)
+    s.enter(0)
+    s.kind_in("ab")
+    s.compose("に")
+    let box = s.box(0)
+    s.click_at(box.x+box.w-4.0, box.y+12.0)
+    s.compose("にほ")
+    s.choose("日本")
+    r.say("composition that goes on after a click", kind, s.shown(), "ab日本")?
+
+    // A focused row rebuilt under its key with a new text, by an app that has seen the typing.
+    let s = Screen.open([kind], 300.0, 60.0, true)
+    s.enter(0)
+    s.kind_in("old")
+    s.kind_in("er")
+    let seen = s.w.editor.field.rev
+    let t = s.tape()
+    t.remove(hole(ROOT, 1), s.rows[0].id)
+    s.slots += 1
+    s.rows[0] = Row { key: 1, id: clots.Inst { slot: s.slots, generation: 1 }, kind, value: "new", revision: seen }
+    mount_row(mut t, s.rows[0])
+    s.apply(mut t)
+    r.say("a new row under an old key shows its own text", kind, s.shown(), "new")?
+
+    // The same rebuild in an update whose later steps fail, so the window rebuilds everything.
+    let s = Screen.open([kind], 300.0, 60.0, false)
+    s.enter(0)
+    s.kind_in("typed")
+    let t = s.tape()
+    t.remove(hole(ROOT, 1), s.rows[0].id)
+    s.slots += 1
+    s.rows[0] = Row { key: 1, id: clots.Inst { slot: s.slots, generation: 1 }, kind }
+    mount_row(mut t, s.rows[0])
+    t.commit()
+    assert s.w.measure(s.c, t, s.limits) is .Ok
+    assert s.w.recover(s.c, s.limits) is .Ok
+    r.say("a focused row rebuilt in a failed update keeps typing", kind, s.spoken(0), "typed")?
+
+    // An answer with an older revision than the one before it is late, not wrong.
+    let s = Screen.open([kind], 300.0, 60.0, false)
+    s.enter(0)
+    s.kind_in("a")
+    let first = s.w.editor.field.rev
+    s.kind_in("b")
+    s.write_as(0, "ab", s.w.editor.field.rev)
+    let t = s.tape()
+    t.field(hole(s.rows[0].id, 3), first, "a")
+    t.commit()
+    let status = s.w.turn(s.c, t, s.limits, false)
+    r.say("answers out of order are accepted", kind, if status is .Ok { "yes" } else if status is .Invalid { "invalid" } else { "other" }, "yes")?
+    r.say("answers out of order change nothing", kind, s.shown(), "ab")?
+
+    // Undo grouping around a redo that has nothing to do.
+    let s = Screen.open([kind], 300.0, 60.0, true)
+    s.enter(0)
+    // Quick enough to be one step.
+    s.event(ui.engine.EV_TEXT, 0, 97)
+    s.clock -= 900_000_000
+    s.key(122, CMD | SHIFT)
+    s.clock -= 900_000_000
+    s.event(ui.engine.EV_TEXT, 0, 98)
+    s.key(122, CMD)
+    r.say("a redo with nothing to redo ends an undo step, as in Blood", kind, s.shown(), "a")?
+    let s = Screen.open([kind], 300.0, 60.0, true)
+    s.enter(0)
+    s.event(ui.engine.EV_TEXT, 0, 97)
+    s.clock -= 900_000_000
+    s.compose("に")
+    s.choose("")
+    s.event(ui.engine.EV_TEXT, 0, 98)
+    s.key(122, CMD)
+    r.say("a word given up half typed ends an undo step, as in Blood", kind, s.shown(), "a")?
+
+    // Blood's own field, for the shortcut above.
+    if kind == SINGLE {
+        let f = ui.TextField {}
+        let _ = f.commit("ab", 1)
+        f.preedit("に", 3, 3)
+        let _ = f.key(ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 115, b: 0, mods: CMD, t_ns: 2 })
+        let _ = f.commit_ime("日", 3)
+        r.say("Blood's own field keeps half-typed text through a shortcut", kind, f.value, "ab日")?
+    }
+}

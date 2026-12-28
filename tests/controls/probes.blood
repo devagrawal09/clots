@@ -316,7 +316,7 @@ fn form_probes(mut r: Report) needs { std.sys.Stdio, ui.WindowHost } fails { std
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.SystemEnv, std.sys.SystemStdio, ui.WindowHost } {
         let r = Report {}
-        for kind in [SINGLE, MULTI] { text_probes(mut r, kind)? }
+        for kind in [SINGLE, MULTI] { text_probes(mut r, kind)?; late_probes(mut r, kind)? }
         area_probes(mut r)?
         form_probes(mut r)?
         let seeds = std.num.parse_u64(std.sys.Env.arg(0) ?? "200") catch { _ => 200u64 }
@@ -329,6 +329,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 caret_places(mut r, kind, host)?
                 random_edits(mut r, kind, seeds, host)?
             }
+            random_answers(mut r, seeds, host)?
+            // Without a font the two guess widths differently.
+            if host != 0 { random_stock(mut r, seeds, host)? }
         }
         random_tabs(mut r, seeds)?
         std.sys.Stdio.write_out("${r.run} checks, ${r.bad} wrong\n")?
