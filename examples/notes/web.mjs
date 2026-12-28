@@ -1,6 +1,5 @@
 import { assertSolidRuntime } from "../../frontend/solid-runtime.mjs";
 import { webViews } from "../../frontend/web-views.mjs";
-import { legacyGuesses } from "../../frontend/rx-source.mjs";
 import { createServer } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, join } from "node:path";
@@ -13,14 +12,13 @@ const repo = resolve(here, "../..");
 
 export async function serveNotes(ref = process.env.RX_REF ?? join(repo, "frontend/upstream/ref")) {
   const rx = file => import(pathToFileURL(join(ref, file)));
-  const [{ loadModules }, { checkModules }, { compileModules }, { parseProgram }] = await Promise.all([
-    rx("src/modules.ts"), rx("src/check.ts"), rx("compile/emit.ts"), rx("src/parse.ts"),
+  const [{ loadModules }, { checkModules }, { compileModules }] = await Promise.all([
+    rx("src/modules.ts"), rx("src/check.ts"), rx("compile/emit.ts"),
   ]);
   const entryFile = join(here, "app.rx");
   const set = loadModules(entryFile, file => {
     if (!existsSync(file)) return;
-    const source = readFileSync(file, "utf8");
-    return file.endsWith(".rx") && !file.endsWith(".d.rx") ? legacyGuesses(source, parseProgram) : source;
+    return readFileSync(file, "utf8");
   });
   const { diags } = checkModules(set);
   if (diags.length) throw Error(diags.map(d => `${d.file}:${d.line} ${d.code}: ${d.msg}`).join("\n"));

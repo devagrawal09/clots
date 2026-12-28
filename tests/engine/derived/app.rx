@@ -12,7 +12,7 @@ export default component Derived() {
   source open := false
   action reload() { refresh answer }
   action write() {
-    optimistic preview := "Sending"
+    guess preview := "Sending"
     try { let result = await save(title); preview := result } catch (error) {}
   }
   <main>

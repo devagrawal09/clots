@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readPlan} from '../../frontend/reader/read.ts';
-import {legacyGuesses} from '../../frontend/rx-source.mjs';
 
 const entry = join(import.meta.dirname, 'inline.rx');
 const plan = source => readPlan(entry, path => {
@@ -73,14 +72,6 @@ rejects(() => declared('Badge', 'export component Badge(props: {}) fails()', '<B
 rejects(() => declared('derive', 'export pure fn derive(ref input: number): number',
   'source input := 0\n value = derive(input)\n <p>{value}</p>'), /JavaScript reactive host import: derive/);
 
-const legacy = `export default component Root() {
-  source count = 0
-  action older() { optimistic count := 2 }
-  action newer() { guess count := 3 }
-  // optimistic count := 4
-  <main>optimistic count := 5<p>{"optimistic count := 6"}</p></main>
-}`;
-assert.equal(legacyGuesses(legacy), legacy.replace('optimistic count := 2', 'guess      count := 2'));
 
 const guarded = app(`
   source open := true

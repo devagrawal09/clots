@@ -9,7 +9,6 @@ import { PRELUDE, projectModules, type Projected } from "#rx/types/project.ts";
 import type { Decl, Expr, Markup, Program, Stmt } from "#rx/src/ast.ts";
 import type { Plan, Type } from "./schema.ts";
 import { ProjectionMap, unwrap } from "./projection-map.ts";
-import { legacyGuesses } from "../rx-source.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const operationPrelude = projectOperationPrelude(PRELUDE);
@@ -96,10 +95,7 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   if (!entry.endsWith(".rx") || entry.endsWith(".d.rx")) throw new Error(`${entry}: rx-entry-required`);
   const set = loadModules(entry, p => {
     if (!/\.rx$/.test(p)) return undefined;
-    try {
-      const source = read(p);
-      return source === undefined || p.endsWith(".d.rx") ? source : legacyGuesses(source);
-    }
+    try { return read(p); }
     catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw e;

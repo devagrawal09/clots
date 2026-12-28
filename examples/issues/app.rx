@@ -22,7 +22,7 @@ export default component Issues() {
   action retryLoad() { refresh issues }
 
   action take(id: number) {
-    optimistic taking := ids => [...ids, id]
+    guess taking := ids => [...ids, id]
     try {
       let assignee = await assignIssue(id)
       // Find by ID in the current list, not by a saved position or row proxy.

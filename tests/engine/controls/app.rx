@@ -27,7 +27,7 @@ export default component Desk() {
     pinned(a) == pinned(b) ? titleOf(a).length - titleOf(b).length : pinned(a) ? -1 : 1)
 
   action save(body: string) {
-    optimistic saving := true
+    guess saving := true
     try {
       let receipt = await saveMemo(body)
       status := "Saved " + str(receipt)

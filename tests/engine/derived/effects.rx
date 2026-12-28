@@ -6,7 +6,7 @@ export default component Delivery() {
   source preview = "Original"
   action reload() { refresh answer }
   action send() {
-    optimistic preview := "Sending"
+    guess preview := "Sending"
     try { let result = await save("Saved"); preview := result } catch (error) {}
   }
   effect (answer.title) { stamp := old => old + "|" + $0 }

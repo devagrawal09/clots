@@ -20,7 +20,7 @@ export default component Transfers() {
   watched = cells.find(cell => cell.position == watch)
 
   action send(position: number, ticket: number) {
-    optimistic guesses := pending => [...pending, { position: position, ticket: ticket }]
+    guess guesses := pending => [...pending, { position: position, ticket: ticket }]
     try {
       let quantity = await deliver(position, ticket)
       cells := rows => rows.map(row => row.position == position ?
@@ -44,7 +44,7 @@ export default component Transfers() {
   }
 
   action relayed(position: number, ticket: number) {
-    optimistic guesses := pending => [...pending, { position: position, ticket: ticket }]
+    guess guesses := pending => [...pending, { position: position, ticket: ticket }]
     try {
       let first = await deliver(position, ticket)
       history := h => h + " relayed:" + str(first)

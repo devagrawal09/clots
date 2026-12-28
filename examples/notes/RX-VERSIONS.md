@@ -1,9 +1,9 @@
 # RX version check
 
 This is the original version investigation, before Clots moved to `00d07749`.
-The current checkout uses a source adapter for the old `optimistic` spelling.
-The 54-frame trace, command lines, and conclusions below describe that older
-checkout; the current Notes recording has 96 frames.
+The current app uses `guess`. The 54-frame trace, command lines, and
+conclusions below describe that older checkout; the current recording has
+96 frames.
 
 | RX checkout | Result with this app |
 | --- | --- |
