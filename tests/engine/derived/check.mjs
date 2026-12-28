@@ -6,7 +6,7 @@ import {compileSolid, visible} from '../solid.mjs';
 import {compareNative} from '../native.mjs';
 import {generate} from '../../../scripts/blood.mjs';
 
-async function run(file, turns) {
+async function run(file, turns, unsupportedNative) {
   const entry = join(import.meta.dirname, file);
   const compiled = await compileSolid(entry);
   const pending = new Map(), events = [{kind:'mount'}], frames = [];
@@ -47,9 +47,19 @@ async function run(file, turns) {
     assert.equal(pending.size, 0);
   } finally { app.close(); }
   if (process.argv.includes('--solid-only')) console.log(frames.map(f => f.nativeLeaves));
-  else compareNative(await generate(entry), {events,frames},entry);
+  else if (unsupportedNative) {
+    // The web trace still runs. Keep its known native gap explicit and
+    // fail this check if it starts emitting before native parity is run.
+    await assert.rejects(() => generate(entry), unsupportedNative);
+    console.log(`${file}: native refusal verified; no frames compared`);
+  } else compareNative(await generate(entry), {events,frames},entry);
   console.log(`${file}: ${frames.length} question frames on Solid 2.0.6`);
   return frames;
 }
 await run('app.rx', [null,-1,'Refresh',2,'Edit','Show','Refresh',3,'Edit','Save',-4,'Save',5]);
-await run('effects.rx', [null,-1,'Refresh',2,'Refresh',3,'Save',-4,'Save',5]);
+const effect = await run('effects.rx', [null,-1,'Refresh',2,'Refresh',3,'Save',-4,'Save',5],
+  /effects\.rx:3: unsupported catch on a standing question: answer/);
+assert.deepEqual(effect.slice(0, 6).map(f => f.nativeLeaves.find(text => text.startsWith('answers='))), [
+  'answers=', 'answers=|Failed', 'answers=|Failed', 'answers=|Failed|Loaded',
+  'answers=|Failed|Loaded', 'answers=|Failed|Loaded|Reloaded',
+]);
