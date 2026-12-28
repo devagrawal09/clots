@@ -226,12 +226,12 @@ the row inside the list, Solid gives it to issue 1. clots always acts like the n
 You need:
 
 - a Mac with Xcode
-- Blood 0.0.19, and a git checkout of Blood at tag v0.0.19 (`2d107f1`)
+- Blood 0.0.25 and its source at tag v0.0.25 (`427981f4d5a53da52eaa1f70b75170bd23c2de46`)
 - Node 22.18 or newer, with npm, and git
 
 ```sh
-export BLOOD_SRC=/path/to/blood-checkout
-export BLOOD_BIN="$HOME/.local/share/blood/0.0.19/blood"
+export BLOOD_SRC=/path/to/blood-v0.0.25
+export BLOOD_BIN="$HOME/.local/share/blood/0.0.25/blood"
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 
 sh scripts/setup.sh     # fetch the RX compiler and npm packages
@@ -239,6 +239,10 @@ node --conditions=browser scripts/build-app.mjs examples/todo/todo.rx build/todo
 build/todo/app          # opens a window
 build/todo/app check    # no window: presses each button and prints the text on screen
 ```
+
+`BLOOD_SRC` can point to a separate Blood checkout that has the tag, or to a plain export.
+To make a plain export, run `git -C /path/to/blood-checkout archive v0.0.25 | tar -xf - -C "$BLOOD_SRC"`
+with `BLOOD_SRC` set to an existing empty directory outside this repo.
 
 The generated Blood is in `build/todo/apps/clots_app/generated.blood`. To print it without building:
 
@@ -310,7 +314,7 @@ a feature. The build here refuses, among others:
 ## Status
 
 clots is an experiment. It is not affiliated with or endorsed by Blood, Solid or ReactiveScript.
-It is built against Blood v0.0.19 and a November 2026 snapshot of the RX compiler. RX has moved on
+It is built against Blood v0.0.25 and a November 2026 snapshot of the RX compiler. RX has moved on
 since then, so current RX code may not work.
 
 ## Licence
