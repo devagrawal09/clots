@@ -10,4 +10,5 @@ export default [
   ['legend', [1, 2, 0, 1, 0, 2]],
   ['style-words', [0, 0]],
   ['style-numbers', [0, 0, 0, 0, 0]],
+  ['maxima', [0, 1, 1, 0]],
 ];

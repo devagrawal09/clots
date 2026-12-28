@@ -1,0 +1,9 @@
+export default component Maxima() {
+  source w := 71
+  source h := 43
+  <main>
+    <button onClick={() => { w := w + 9 }}>Width {w}</button>
+    <button onClick={() => { h := h + 11 }}>Height {h}</button>
+    <div style={{w:"fill", h:"fill", minW:3, minH:7, maxW:w, maxH:h}} />
+  </main>
+}

@@ -9,6 +9,13 @@ try {
     await page.goto(url + '/?test');
     await page.waitForFunction(()=>window.notesTest);
     const main = page.locator('main');
+    if (name === 'maxima') {
+      for (const [i, expected] of [[0,'Width 80'],[1,'Height 54'],[1,'Height 65'],[0,'Width 89']]) {
+        const button = main.locator('button').nth(i);
+        await button.click();
+        assert.equal(await button.textContent(), expected);
+      }
+    }
     if (name === 'types') {
       assert.deepEqual(await main.locator('input').evaluateAll(xs=>xs.map(x=>x.type)),inputTypes);
       const email = main.locator('input[type=email]');
