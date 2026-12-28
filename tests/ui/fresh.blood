@@ -16,8 +16,12 @@ const NOTICE: u32 = 10
 const LIST_STYLE: u32 = 11
 const CAPTION_STYLE: u32 = 12
 const LEAD_STYLE: u32 = 13
-// A row with fixed-height children alongside the other row templates.
+const SIDE_SCROLL: u32 = 14
+// From here on, row templates have no style or disabled port.
 const PLAIN_ROW: u32 = 5
+const FLAT_ROW: u32 = 6
+const WRAPPED_ROW: u32 = 7
+const SIDE_NAMES: [str; 9] = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9"]
 
 const STYLES: u64 = 11
 const NONE: clots.Inst = clots.Inst {}
@@ -40,7 +44,8 @@ struct FreshScreen {
     panel_style: u32 = 1
     list_style: u32 = 1
     lead_style: u32 = 1
-    plain: bool = false
+    // One template for every row, or 0 for a mix.
+    row: u32 = 0
     panel_off: bool = false
     panel: str = "Panel"
     foot: str = "Foot"
@@ -59,6 +64,7 @@ struct FreshRun {
     limits: clots.Constraints = VIEW
     revision: u64 = 0
     keys: u64 = 0
+    alike: bool = false
     slots: u32 = 1
     free: Vec<clots.Inst> = []
     notice: clots.Inst = clots.Inst {}
@@ -95,6 +101,7 @@ fn fresh_styles(dark: bool) -> Vec<ui.Style> {
 }
 
 // Shape 0: rows directly in a scroll area. 1: in a column inside one. 2: a plain column that can overflow.
+// 3: a plain column beside a scroll area. 4: two scroll areas side by side.
 fn fresh_catalog(shape: u64) -> clots.Catalog {
     let c = clots.Catalog { light: fresh_styles(false), dark: fresh_styles(true) }
     let col: ui.engine.Kind = .Col(.Start)
@@ -106,10 +113,18 @@ fn fresh_catalog(shape: u64) -> clots.Catalog {
     let panel = part(mut t, root, "panel", col, ui.Box { w: .Fixed(150.0), h: .Fixed(44.0) }, 1)
     let panel_text = part(mut t, panel, "text", .Text, hug)
     let press = part(mut t, panel, "press", .Button, ui.Box.fixed(60.0, 30.0), 7, .Press)
-    let area = part(mut t, root, "area", if shape == 2 { col } else { ui.engine.Kind.Scroll },
-        ui.Box { w: .Fill, h: .Fixed(150.0) }, 1)
+    let beside = shape >= 3
+    let panes = if beside {
+        part(mut t, root, "panes", .Row { align: .Start }, ui.Box { w: .Fill, h: .Fixed(150.0) })
+    } else { root }
+    let area = part(mut t, panes, "area", if shape == 2 || shape == 3 { col } else { ui.engine.Kind.Scroll },
+        ui.Box { w: if shape == 3 { .Hug } else if beside { .Fixed(150.0) } else { .Fill }, h: .Fixed(150.0), gap: if beside { 2.5 } else { 0.0 } }, 1)
     let list = if shape == 1 { part(mut t, area, "list", col, wide, 0) } else { area }
     let lead = part(mut t, list, "lead", .Button, ui.Box { w: .Fixed(80.0), h: .Hug }, 1, .Press)
+    let side = if beside { part(mut t, panes, "side", .Scroll, ui.Box.fixed(90.0, 110.0), 1) } else { 0u32 }
+    if beside {
+        for name in SIDE_NAMES { let _ = part(mut t, side, name, .Button, ui.Box.fixed(70.0, 24.0), 7, .Press) }
+    }
     let foot = part(mut t, root, "foot", .Text, hug, 1)
     let field = part(mut t, root, "field", .Button, ui.Box.fixed(120.0, 24.0), 7, .Field)
     port(mut t, caption, .Text)
@@ -117,7 +132,7 @@ fn fresh_catalog(shape: u64) -> clots.Catalog {
     port(mut t, panel, .Disabled)
     port(mut t, panel_text, .Text)
     port(mut t, list, .Rows)
-    port(mut t, area, if shape == 2 { clots.Port.Style } else { clots.Port.Scroll })
+    port(mut t, area, if shape == 2 || shape == 3 { clots.Port.Style } else { clots.Port.Scroll })
     port(mut t, foot, .Text)
     port(mut t, field, .Field)
     port(mut t, field, .Bind)
@@ -125,6 +140,7 @@ fn fresh_catalog(shape: u64) -> clots.Catalog {
     port(mut t, area, .Style)
     port(mut t, caption, .Style)
     port(mut t, lead, .Style)
+    if beside { port(mut t, side, .Scroll) }
     let _ = press
     c.templates.push(move t)
     for nested in [false, true] {
@@ -133,7 +149,8 @@ fn fresh_catalog(shape: u64) -> clots.Catalog {
             if nested { wide } else { ui.Box { w: .Fill, h: .Fixed(28.0) } }, 1)
         let within = if nested { part(mut t, row, "within", col, ui.Box { w: .Fixed(130.0), h: .Hug }, 1) } else { row }
         let text = part(mut t, within, "text", .Text, if nested { ui.Box { w: .Fill, h: .Hug } } else { hug }, 0)
-        let button = part(mut t, within, "press", .Button, ui.Box.fixed(70.0, 24.0), 7, .Press)
+        // Taller than a fixed row, so it reaches over the rows below.
+        let button = part(mut t, within, "press", .Button, ui.Box.fixed(70.0, if nested { 24.0 } else { 94.0 }), 7, .Press)
         port(mut t, text, .Text)
         port(mut t, button, .Text)
         port(mut t, row, .Style)
@@ -155,6 +172,20 @@ fn fresh_catalog(shape: u64) -> clots.Catalog {
     port(mut t, button, .Checked)
     port(mut t, button, .Bind)
     c.templates.push(move t)
+    // Flat rows whose parts all have a fixed width. In the second, the text can wrap and set the height.
+    for wraps in [false, true] {
+        let t = clots.Template {}
+        let row = part(mut t, 0, "", .Row { align: .Start },
+            ui.Box { w: .Fixed(145.0), h: if wraps { .Hug } else { .Fixed(28.25) }, gap: 3.0 }, 0)
+        let text = part(mut t, row, "text", .Text, ui.Box { w: .Fixed(54.0), h: if wraps { .Hug } else { .Fixed(20.0) } }, 0)
+        let button = part(mut t, row, "press", .Button, ui.Box.fixed(70.0, 24.0), 7, .Press)
+        let _ = part(mut t, row, "dot", col, ui.Box.fixed(8.0, 8.0), 5)
+        port(mut t, text, .Text)
+        port(mut t, button, .Text)
+        port(mut t, button, .Checked)
+        port(mut t, button, .Bind)
+        c.templates.push(move t)
+    }
     move c
 }
 
@@ -188,7 +219,7 @@ fn mount_row(mut t: clots.Tape, row: FreshRow, id: clots.Inst, before: clots.Ins
     t.mount(id, row.template, id.slot.to_u64(), ui.key("root").child("rows").index(row.key))
     t.text(row_hole(id, 1), row.text)
     t.text(row_hole(id, 2), row.label)
-    if row.template == PLAIN_ROW {
+    if row.template >= PLAIN_ROW {
         t.state(row_hole(id, 3), row.checked)
         t.bind(row_hole(id, 4), 1, row.key)
     } else {
@@ -225,7 +256,8 @@ fn show_notice(mut t: clots.Tape, id: clots.Inst) {
 
 fn FreshRun.add_row(mut f: FreshRun, mut t: clots.Tape, key: u64, at: u64) {
     let row = FreshRow { key, id: f.instance(), template: f.next(2).to_u32() + 2, text: f.words(), label: f.words() }
-    if f.s.plain { row.template = PLAIN_ROW }
+    if f.s.row != 0 { row.template = f.s.row }
+    if f.alike { row.text = "Same"; row.label = "Row" }
     if f.next(3) == 0 { row.style = f.token() }
     row.off = f.next(5) == 0
     let before = if at < f.s.rows.len() { f.s.rows[at].id } else { NONE }
@@ -240,10 +272,22 @@ fn FreshRun.drop_row(mut f: FreshRun, mut t: clots.Tape, at: u64) -> u64 {
     row.key
 }
 
+// Put many rows in at one place, first to last or last to first.
+fn FreshRun.add_rows(mut f: FreshRun, mut t: clots.Tape, at: u64, count: u64) {
+    let backwards = f.next(2) == 0
+    f.alike = f.next(2) == 0
+    for i in 0..count {
+        f.keys += 1
+        let key = f.keys
+        f.add_row(mut t, key, if backwards { at } else { at+i })
+    }
+    f.alike = false
+}
+
 fn FreshRun.edit(mut f: FreshRun, mut t: clots.Tape) {
     let n = f.s.rows.len()
     let at = if n == 0 { 0 } else { f.next(n) }
-    let kind = f.next(21)
+    let kind = f.next(23)
     f.did.push(" edit$kind")
     match kind {
         0 => { f.s.caption = f.words(); t.text(screen_hole(CAPTION_TEXT), f.s.caption) }
@@ -268,11 +312,13 @@ fn FreshRun.edit(mut f: FreshRun, mut t: clots.Tape) {
             t.moveBefore(screen_hole(LIST_ROWS), row.id, if to < f.s.rows.len() { f.s.rows[to].id } else { NONE })
             f.s.rows.insert(to, move row) catch { std.NotFound => { assert false } } } }
         15 | 16 => { if n != 0 { f.s.rows[at].text = f.words(); t.text(row_hole(f.s.rows[at].id, 1), f.s.rows[at].text) } }
-        17 => { if n != 0 && !f.s.plain { f.s.rows[at].style = f.token(); t.style(row_hole(f.s.rows[at].id, 3), f.s.rows[at].style) } }
-        18 => { if n != 0 && !f.s.plain { f.s.rows[at].off = !f.s.rows[at].off; t.state(row_hole(f.s.rows[at].id, 4), f.s.rows[at].off) } }
+        17 => { if n != 0 && f.s.row == 0 { f.s.rows[at].style = f.token(); t.style(row_hole(f.s.rows[at].id, 3), f.s.rows[at].style) } }
+        18 => { if n != 0 && f.s.row == 0 { f.s.rows[at].off = !f.s.rows[at].off; t.state(row_hole(f.s.rows[at].id, 4), f.s.rows[at].off) } }
+        21 => { if n < 160 { let count = f.next(if f.next(4) == 0 { 48 } else { 12 })+2; let to = f.next(n+1); f.add_rows(mut t, to, count) } }
+        22 => { let count = std.num.min(n-at, f.next(12)+1); for _ in 0..count { let _ = f.drop_row(mut t, at) } }
         19 => { f.s.lead_style = f.token(); t.style(screen_hole(LEAD_STYLE), f.s.lead_style) }
         _ => { if n != 0 { f.s.rows[at].checked = !f.s.rows[at].checked
-            t.state(row_hole(f.s.rows[at].id, if f.s.plain { 3 } else { 5 }), f.s.rows[at].checked) } }
+            t.state(row_hole(f.s.rows[at].id, if f.s.row != 0 { 3 } else { 5 }), f.s.rows[at].checked) } }
     }
 }
 
@@ -353,7 +399,10 @@ fn FreshRun.built(f: FreshRun, c: clots.Catalog) -> clots.Loop needs { ui.Window
     let notice = clots.Inst { slot: 2, generation: 1 }
     if !f.s.notice { for i in 0..ids.len() { ids[i].slot -= 1 } }
     mount_screen(mut t, f.s, ids, notice)
-    for s in f.w.p.scrolls { t.scroll(screen_hole(LIST_SCROLL), s.offset) }
+    for s in f.w.p.scrolls {
+        let side = f.w.r.nodes[s.id.slot.to_u64()-1].key == ui.key("root").child("panes").child("side")
+        t.scroll(screen_hole(if side { SIDE_SCROLL } else { LIST_SCROLL }), s.offset)
+    }
     t.commit()
     let w = clots.Loop.new()
     assert w.turn(c, t, f.limits, false) is .Ok
@@ -375,7 +424,7 @@ fn drawn(w: clots.Loop) -> std.bytes.Bytes {
 fn hit_keys(w: clots.Loop) -> Vec<u64> {
     let out: Vec<u64> = []
     for y in 0..60u64 {
-        for x in [5.0f32, 45.0, 100.0] {
+        for x in [5.0f32, 45.0, 100.0, 170.0] {
             for lane in [ui.authority.Lane.Control, ui.authority.Lane.Scroll] {
                 let hit = w.p.pick_layout(w.r, w.layout, lane, x, y.to_f32()*7.0+0.5)
                 out.push(if hit is .Some(h) { h.key } else { 0 })
@@ -385,11 +434,41 @@ fn hit_keys(w: clots.Loop) -> Vec<u64> {
     move out
 }
 
+// A new screen uses the same code, so it can repeat a mistake. Check positions another way: rows follow
+// each other in the model's order, and an element is drawn exactly where its own ancestors put it.
+fn FreshRun.placed(f: FreshRun) -> str {
+    let next = 0.0f32
+    for i in 0..f.s.rows.len() {
+        let root = f.w.r.instances[f.s.rows[i].id.slot.to_u64()-1].roots[0]
+        let .Some((pose, _)) = f.w.p.resolve_geometry(f.w.r, f.w.layout, root) else { return "row $i has no place" }
+        let off = pose.presented.y-next
+        if i != 0 && (off > 0.02 || off < -0.02) { return "row $i is at ${pose.presented.y}, wanted $next" }
+        let gap = f.w.r.nodes[f.w.r.nodes[root.slot.to_u64()-1].parent.slot.to_u64()-1].box.gap
+        next = pose.presented.y+pose.presented.h+ui.nonneg_f32(gap)
+    }
+    let shown = Vec.filled(f.w.r.nodes.len(), false)
+    for id in f.w.p.visible { shown[id.slot.to_u64()-1] = true }
+    for n in f.w.r.nodes {
+        if n.id.slot == 0 { continue }
+        let k = n.id.slot.to_u64()-1
+        let .Some((pose, clip)) = f.w.p.resolve_geometry(f.w.r, f.w.layout, n.id) else { return "element $k has no place" }
+        if shown[k] {
+            if f.w.p.poses[k].presented != pose.presented { return "element $k is not drawn where it belongs" }
+            continue
+        }
+        let part = if pose.clip == 0 { pose.presented } else { ui.engine.clip_to(clip.rect, pose.presented) }
+        if part.w > 0.0 && part.h > 0.0 { return "element $k is on screen but not drawn" }
+    }
+    ""
+}
+
 /// The first thing that differs from a screen built from nothing, or an empty string.
 fn FreshRun.compare(mut f: FreshRun, c: clots.Catalog) -> str needs { ui.WindowHost } {
     let known = f.receive()
     if f.w.ax.rebuilt < f.s.rows.len() { f.short[0] += 1 }
     if f.w.paint.poses_visited == 0 { f.short[1] += 1 }
+    let misplaced = f.placed()
+    if misplaced.len != 0 { return misplaced }
     let b = f.built(c)
     let want = clots.AxPacket {}
     b.ax.pack_full(mut want)
@@ -453,9 +532,10 @@ fn FreshRun.interrupt(mut f: FreshRun, c: clots.Catalog, phase: u64) needs { ui.
 
 fn fresh_run(seed: u64, turns: u64, mut short: [u64; 2], mut interrupted: [u64; 8])
     -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
-    let shape = seed % 3
+    let shape = seed % 5
     let c = fresh_catalog(shape)
-    let f = FreshRun { random: seed.wrapping_mul(0x9e3779b97f4a7c15u64) | 1, s: FreshScreen { shape, plain: seed % 4 < 2 } }
+    let kinds: [u32; 4] = [0, PLAIN_ROW, FLAT_ROW, WRAPPED_ROW]
+    let f = FreshRun { random: seed.wrapping_mul(0x9e3779b97f4a7c15u64) | 1, s: FreshScreen { shape, row: kinds[(seed / 5) % 4] } }
     let fields = seed % 2 == 0
     let stops = seed % 8
     for turn in 0..turns {
@@ -463,7 +543,9 @@ fn fresh_run(seed: u64, turns: u64, mut short: [u64; 2], mut interrupted: [u64; 
         if turn == 0 {
             let t = f.tape()
             mount_screen(mut t, f.s, [], NONE)
-            for i in 0..(seed % 9) { f.keys += 1; let key = f.keys; f.add_row(mut t, key, i) }
+            let long = (seed / 20) % 3 == 0
+            let first = seed % 9 + if long { 90u64 } else { 0u64 }
+            f.add_rows(mut t, 0, first)
             t.commit()
             assert f.w.turn(c, t, f.limits, false) is .Ok
         } else {

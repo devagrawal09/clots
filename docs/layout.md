@@ -39,7 +39,9 @@ accessibility records each update sends.
 
 The library check makes random edits and input on one kept screen. After every turn it compares the
 drawing, hit tests and accessibility tree with a screen built from nothing in the same state, and
-checks that the updates sent to the host add up to the same tree.
+checks that the updates sent to the host add up to the same tree. It also checks every element's
+position against its row's place in the list, since both screens could share a mistake. The screens
+include long and wrapped rows, rows added in bulk, and a list beside a scroll area.
 
 The tracker and list checks also run once with a deliberate mistake, to show that they would notice one.
 

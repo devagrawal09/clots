@@ -3,7 +3,7 @@ namespace ui_checks
 fn recover_loses_removals() needs { ui.WindowHost } {
     let c = fresh_catalog(1)
     let w = clots.Loop.new()
-    let s = FreshScreen { shape: 1, plain: true }
+    let s = FreshScreen { shape: 1, row: PLAIN_ROW }
     for i in 0..2u64 {
         s.rows.push(FreshRow { key: i+1, id: clots.Inst { slot: i.to_u32()+2, generation: 1 },
             template: PLAIN_ROW, text: "row", label: "Open" })
@@ -26,7 +26,7 @@ fn recover_loses_removals() needs { ui.WindowHost } {
 fn refused_delivery_keeps_the_prepared_frame() needs { ui.WindowHost } {
     let c = fresh_catalog(1)
     let w = clots.Loop.new()
-    let s = FreshScreen { shape: 1, plain: true }
+    let s = FreshScreen { shape: 1, row: PLAIN_ROW }
     let t = clots.Tape.new()
     t.begin(1)
     mount_screen(mut t, s, [], NONE)
