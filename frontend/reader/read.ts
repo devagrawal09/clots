@@ -28,7 +28,7 @@ type ClotsStyle = {
   justify?: "start" | "center" | "end" | "space-between" | "space-around" | "space-evenly";
   pad?: number | { left: number; top: number; right: number; bottom: number };
   bg?: ClotsColor; hoverBg?: ClotsColor; pressedBg?: ClotsColor; border?: ClotsColor; color?: ClotsColor;
-  font?: number | { size: number; face: number };
+  font?: number | { size: number; face?: "regular" | "bold" };
 };
 type ClotsUnknownStyleKeys<S> = S extends unknown ? Exclude<keyof S, keyof ClotsStyle> : never;
 // An RX memo can widen an enum literal to string. Keep literal diagnostics on

@@ -92,9 +92,12 @@ priv fn native_style_pad(mut h: Heap, v: Value) -> ui.Insets {
 priv fn native_style_font(mut h: Heap, v: Value) -> ui.Font {
     if !(v.tag is .Record) { return ui.Font { size_pt: native_style_points(v) } }
     let size = native_style_points(native_style_member(mut h, v, STYLE_SIZE))
-    let face = native_style_number(native_style_member(mut h, v, STYLE_FACE))
-    assert face >= 0.0 && face <= 255.0 && std.f64.trunc(face) == face
-    ui.Font.sized(size, face.to_u8())
+    // These are built-in system faces on both window and offscreen hosts.
+    let face = native_style_member(mut h, v, STYLE_FACE)
+    if face.tag is .Missing { return ui.Font.sized(size, ui.FACE_REGULAR) }
+    let name = display(h, face)
+    assert name == "regular" || name == "bold"
+    ui.Font.sized(size, if name == "bold" { ui.FACE_BOLD } else { ui.FACE_REGULAR })
 }
 
 // Channel tokens preserve both palettes inside ordinary records. Spreading or

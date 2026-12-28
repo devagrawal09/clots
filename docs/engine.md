@@ -67,6 +67,7 @@ light/dark theme, name unknown fields in errors. No CSS, JSON sheet or invented 
 | Style | Meaning |
 |---|---|
 | `direction: "row"` or `"col"` | Child layout; every container defaults to a column. |
+| `font: 16` or `font: { size: 16, face: "bold" }` | System font in points. Face defaults to `"regular"`. |
 | `scroll: true` | Vertical scroll container. |
 | `w`, `h` | A number in points, `"fill"` or `"hug"`, as in Blood. |
 
