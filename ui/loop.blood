@@ -213,10 +213,18 @@ priv fn send_frame_access(mut sent: Map<u64, bool>, mut sent_focus: Option<ui.Id
 priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, force: bool, full_access: bool = false)
     -> Status needs { ui.WindowHost } {
     w.rebuilding = true
+    let previous_focus = Option<Pick>.None
+    if !w.changes.ref_actions.is_empty() {
+        // Match the same surviving focus projection would repair. A modal
+        // can release it during that repair, before refs see the new scene.
+        project_rebind_focus(mut w.input, w.r, w.changes)
+        previous_focus = if w.input.focused is .Some(pick) && pick.id == w.input.focus { Option<Pick>.Some(pick) }
+            else { project_default_pick(w.r, w.input.focus) }
+    }
     let projected = w.p.project_indexed(w.r, catalog, w.layout, w.changes, mut w.input)
     if !(projected is .Ok) { return projected }
     if !w.changes.ref_actions.is_empty() {
-        if apply_refs(mut w, catalog) {
+        if apply_refs(mut w, catalog, previous_focus) {
             // Reconcile only the resulting interaction; records/geometry
             // already reached projection. The two projection epochs rule
             // out a one-turn paint or AX shortcut against the old frame.
@@ -261,23 +269,30 @@ priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, forc
     .Ok
 }
 
-priv fn apply_refs(mut w: Loop, catalog: Catalog) -> bool {
+priv fn apply_refs(mut w: Loop, catalog: Catalog, previous_focus: Option<Pick>) -> bool {
     let start = w.input.focus
     let target = w.input.focused
-    let id = start
+    // Repair only drops a still-valid focused pick when it is covered.
+    // Keep it as the initial address for Blur, not as a focus candidate.
+    let covered = if start.slot == 0 && previous_focus is .Some(pick) && project_pick_live(w.r, pick) {
+        Option<Pick>.Some(pick)
+    } else { Option<Pick>.None }
+    let id = if covered is .Some(pick) { pick.id } else { start }
     let plan: Vec<ProjectTabScroll> = []
     let reveal: Vec<ProjectTabScroll> = []
     let requested = false
+    let blur_covered = false
     for request in w.changes.ref_actions {
         let .Some(next) = w.r.resolve(catalog, request.hole) else { continue }
         if !(record_port(w.r, catalog, request.hole).port is .Bind) { continue }
-        if request.action is .Blur && next != id { continue }
-        let .Some(pick) = project_tab_plan(w.p, w.r, w.layout, next, mut plan, false) else { continue }
         if request.action is .Blur {
+            if next != id { continue }
+            if covered is .Some(pick) && pick.id == id && !requested { blur_covered = true }
             target = .None
             id = Handle {}
             reveal.clear()
         } else {
+            let .Some(pick) = project_tab_plan(w.p, w.r, w.layout, next, mut plan, false) else { continue }
             let node = w.r.nodes[next.slot.to_u64()-1]
             if request.action is .Select && !(node.action is .Field) { continue }
             if request.action is .Select {
@@ -294,6 +309,10 @@ priv fn apply_refs(mut w: Loop, catalog: Catalog) -> bool {
     }
     w.changes.ref_actions.clear()
     if !requested { return false }
+    if blur_covered && covered is .Some(pick) {
+        project_event(mut w.ref_events, w.p, pick, .Blur)
+        w.ref_finish = true
+    }
     if id != start || !w.ref_selected.is_empty() { w.ref_finish = true }
     let before = w.ref_events.items.len()
     // Preserve the user's focus-visible modality for app requests.

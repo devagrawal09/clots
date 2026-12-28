@@ -1,0 +1,66 @@
+namespace clots
+
+priv fn ref_blur_while_layout_changes(covered: bool) needs { ui.WindowHost } {
+    let root = Inst { slot: 1, generation: 1 }
+    let bind = Hole { instance: root, local: 1 }
+    let style = Hole { instance: root, local: if covered { 3u32 } else { 2u32 } }
+    let template = Template {
+        nodes: [
+            Spec { kind: .Stack, box: ui.Box.fill() },
+            Spec { parent_local: 1, name: Span { at: 0, len: 5 }, kind: .Button,
+                action: .Field, box: ui.Box.fixed(80.0, 28.0) },
+            Spec { parent_local: 1, name: Span { at: 5, len: 5 }, kind: .Stack,
+                box: ui.Box.fill(), tier: 2, blocks_input: true, style_token: 1 }
+        ],
+        holes: [
+            HoleSpec { node: 2, port: .Bind },
+            HoleSpec { node: 2, port: .Style },
+            HoleSpec { node: 3, port: .Style }
+        ]
+    }
+    template.bytes.push_str("fieldmodal")
+    let styles: Vec<ui.Style> = [ui.Style { opacity: 0.0 }, ui.Style {}]
+    let c = Catalog { templates: [move template], light: styles.clone(), dark: move styles }
+    let view = Constraints { width: 160.0, height: 80.0 }
+    let t = Tape.new()
+    let w = Loop.new()
+    t.begin(1)
+    t.mount(root, 1, 1, ui.key("ref-blur"))
+    t.bind(bind, 1, 1)
+    t.ref_action(bind, .Focus)
+    t.commit()
+    assert w.turn(c, t, view, false) is .Ok
+    let .Some(field) = w.r.resolve(c, bind) else { assert false; return }
+    assert w.input.focus == field && w.editor.active
+    assert w.take_ref_events().items.len() == 1
+
+    t.begin(2)
+    t.style(style, if covered { 2u32 } else { 1u32 })
+    t.ref_action(bind, .Blur)
+    t.ref_action(bind, .Blur)
+    t.ref_action(bind, .Focus) // Cannot reacquire focus while hidden or covered.
+    t.commit()
+    assert w.turn(c, t, view, false) is .Ok
+    let .Some(pose) = w.p.resolve_pose(w.r, w.layout, field) else { assert false; return }
+    if covered { assert pose.blocked } else { assert pose.alpha == 0.0 }
+    assert w.input.focus.slot == 0 && !w.editor.active && w.ax.delta.focus.is_none()
+    let out = w.take_ref_events()
+    assert out.items.len() == 1
+    assert out.items[0].kind is .Blur && out.items[0].target.id == field
+    assert w.p.admits(w.r, out.items[0])
+
+    t.begin(3)
+    t.style(style, if covered { 1u32 } else { 2u32 })
+    t.ref_action(bind, .Blur) // This ref no longer owns focus.
+    t.commit()
+    assert w.turn(c, t, view, false) is .Ok
+    assert w.input.focus.slot == 0 && w.take_ref_events().items.is_empty()
+}
+
+test "clots ref blur releases a field hidden in the same tape" {
+    provide { ui.WindowHost } { ref_blur_while_layout_changes(false) }
+}
+
+test "clots ref blur releases a field covered in the same tape" {
+    provide { ui.WindowHost } { ref_blur_while_layout_changes(true) }
+}
