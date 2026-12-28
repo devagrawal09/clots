@@ -167,6 +167,16 @@ function emitRegion(r, emit) {
   const release = [];
   for (const p of r.ports) {
     const hole = `clots.Hole { instance: id, local: ${p.local} }`, c = p.child;
+    let propUpdate = 'false';
+    if (p.propReads?.length) {
+      const seen = `${path}.props${p.local}`, reads = ['app.heap.tracking = true'];
+      for (const e of p.propReads) reads.push(`let _ = ${emit.expr(e,p.env,reads)}`);
+      reads.push('app.heap.tracking = false', `${seen} = std.mem.replace(mut app.heap.reads, [])`);
+      propUpdate = `dom_props_${p.local}`;
+      update.push(`let ${propUpdate} = fresh || changed(app.heap, ${seen})`,
+        `if ${propUpdate} ${block(reads)}`,
+        `for dep in ${seen} { app.heap.roots.push(dep.at.owner) }`);
+    }
     if (p.type === 'Presentation') {
       if (p.rule) {
         update.push(`if fresh { t.present(${hole}, clots.Presentation { box: ui.Box { w: .Fill, h: ui.Sizing.fixed(1.0) },
@@ -191,7 +201,12 @@ function emitRegion(r, emit) {
         : emit.expr(p.e,p.env,update);
       const last = `${path}.last${p.local}`;
       const state = p.type === 'Selected' ? `display(app.heap, ${value}) == "true"` : `truth(app.heap, ${value})`;
-      update.push(`let state = ${state}`, `if fresh || state != ${last} { t.state(${hole}, state); ${last} = state }`);
+      update.push(`let state = ${state}`);
+      if (p.type === 'Checked') {
+        update.push(`let edited = std.mem.replace(mut ${path}.edit${p.node}, .None)`,
+          `if fresh || ${propUpdate} || state != ${last} { t.state(${hole}, state); ${last} = state }
+          else if edited is .Some(checked) { t.state(${hole}, checked) }`);
+      } else update.push(`if fresh || state != ${last} { t.state(${hole}, state); ${last} = state }`);
     }
     if (p.type === 'Text' || p.type === 'Field') {
       // Scope temporary reads to their hole. Otherwise every temporary in
@@ -201,7 +216,12 @@ function emitRegion(r, emit) {
       body.push(`label(app.heap, [${values.join(', ')}])`);
 
       const last = `${path}.last${p.local}`;
-      update.push(`let value = ${block(body)}`, p.type === 'Field'
+      update.push(`let value = ${block(body)}`);
+      if (p.localEdit) {
+        update.push(`let edited = std.mem.replace(mut ${path}.edit${p.node}, .None)`,
+          `if fresh || ${propUpdate} || value != ${last} { t.field(${hole}, ${path}.seen${p.node}, value); ${last} = move value }
+          else if edited is .Some(draft) { t.field(${hole}, ${path}.seen${p.node}, draft) }`);
+      } else update.push(p.type === 'Field'
         ? `if fresh || ${path}.ack${p.node} || value != ${last} { t.field(${hole}, ${path}.seen${p.node}, value); ${path}.ack${p.node} = false; ${last} = move value }`
         : `text(mut t, ${hole}, mut ${last}, move value, fresh)`);
     }
@@ -249,7 +269,7 @@ function emitRegion(r, emit) {
       `app.slots.retired.push(${path}.id.slot)`, `${path} = Region${id} {}`])}`].join('\n');
 }
 
-function handler({r, env, event, node, eventKind, controlled}, index, emit) {
+function handler({r, env, event, node, eventKind, controlled, localEdit}, index, emit) {
   const lines = [`if n.local != ${node} || !(event.kind is .${eventKind}) { return false }`];
   for (let a = r; a.parent; a = a.parent) {
     lines.push('let .Some(h) = records.instances[owner.slot.to_u64() - 1].range else { return false }');
@@ -257,12 +277,15 @@ function handler({r, env, event, node, eventKind, controlled}, index, emit) {
     lines.push('owner = h.instance');
   }
   lines.push(`if ${r.path}.id != n.instance { return false }`);
-  if (eventKind === 'Field' && controlled) {
+  if (eventKind === 'Field' && (controlled || localEdit)) {
     lines.push(`if event.field_revision <= ${r.path}.seen${node} { return false }`,
-      `${r.path}.seen${node} = event.field_revision`, `${r.path}.ack${node} = true`);
+      `${r.path}.seen${node} = event.field_revision`, localEdit
+        ? `${r.path}.edit${node} = .Some(std.text.from_utf8_lossy(bytes.view_of()[event.value.at..event.value.at+event.value.len]))`
+        : `${r.path}.ack${node} = true`);
   }
+  if (eventKind === 'Checked') lines.push(`${r.path}.edit${node} = .Some(event.checked)`);
   if (eventKind === 'Submit') lines.push(`submit_site_${index+1}(mut app, event${args(r)})`);
-  else {
+  else if (event) {
     lines.push('begin_change(mut app.heap)');
     emit.invoke(event,env,lines);
   }

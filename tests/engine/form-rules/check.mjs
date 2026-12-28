@@ -19,9 +19,12 @@ const scenarios = {
     click(4), click(0), enter(0)],
   ownership: [
     input(0, 'Local edit'), click(2), click(0),
+    input(0, 'Same resulting label'), click(0),
     input(0, 'Another edit'), click(1),
     change(1, true), change(2, true), click(2),
     change(1, false), change(2, false),
+    change(3, true), click(3), click(3),
+    input(4, 'Unbound draft'), input(5, 'Static draft'), click(0),
   ],
 };
 

@@ -62,7 +62,10 @@ export function regions(plan) {
       if (type === 'Text' && r.nodes[node-1].kind !== 'Pressable') r.access.push({text:local});
       if (['Disabled','Selected','Checked'].includes(type)) r.fields.push(`last${local}: bool = false`);
       if (type === 'Presentation') r.fields.push(`last${local}: NativeStyle = NativeStyle {}`);
-      if (type === 'Field') r.fields.push(`seen${node}: u64 = 0`, `ack${node}: bool = false`);
+      if (type === 'Field') r.fields.push(`seen${node}: u64 = 0`, ...(data.localEdit
+        ? [`edit${node}: Option<str> = .None`] : [`ack${node}: bool = false`]));
+      if (type === 'Checked') r.fields.push(`edit${node}: Option<bool> = .None`);
+      if (data.propReads?.length) r.fields.push(`props${local}: Vec<Read> = []`);
       if (type === 'Text' || type === 'Field') r.fields.push(`last${local}: str = ""`);
     };
     // Keep adjacent text and expression runs on one native line. Plain inline
@@ -172,9 +175,18 @@ export function regions(plan) {
           }
         } else if (!field) walk(r, node, v.children, env, stack, gates, insideForm || form);
         const value = v.attrs.find(a=>a.name === 'value')?.e;
-        if (field && !checkbox && value) port('Field',node,{parts:[{e:value}]});
         const eventName = form ? 'onSubmit' : checkbox ? 'onChange' : field ? 'onInput' : button ? 'onClick' : null;
         const eventKind = form ? 'Submit' : checkbox ? 'Checked' : field ? 'Field' : 'Activate';
+        const event = attrs[eventName];
+        const localEdit = field && !checkbox && !event;
+        // DOM owns edits between prop updates. Dynamic value/checked is
+        // written again when a reactive attribute update reruns.
+        const propReads = e => e && e.k !== 'lit' ? v.attrs
+          .filter(a => a.e.k !== 'lit' && !['style','ref',eventName].includes(a.name))
+          .map(a => a.e) : [];
+        if (field && !checkbox && (value || localEdit))
+          port('Field',node,{parts:value ? [{e:value}] : [],localEdit,propReads:localEdit ? propReads(value) : []});
+        if (checkbox) port('Checked',node,{e:attrs.checked ?? {k:'lit',v:false},propReads:propReads(attrs.checked)});
         const ref = v.attrs.find(a=>a.name === 'ref')?.e;
         if (ref) {
           need(button || field, `ref on ${v.tag}`);
@@ -183,13 +195,14 @@ export function regions(plan) {
         for (const {name,e} of v.attrs) {
           if (name === 'style') port('Presentation',node,{e});
           else if (name === 'disabled' || name === 'ref') continue;
-          else if (name === 'checked') port('Checked',node,{e});
+          else if (name === 'checked' && checkbox) continue;
           else if (name === 'aria-pressed') port('Selected',node,{e});
           else if (name === eventName) port('Bind',node,{ref,site:sites.push({r,env,event:e,node,eventKind,controlled:!!value})});
           else need(['class','type','for','id','role','placeholder','value'].includes(name)
             || name.startsWith('aria-') || name.startsWith('data-'), `attribute ${name}`);
         }
-        if ((button || field) && !v.attrs.some(a=>a.name === eventName)) port('Bind',node,{ref});
+        if (localEdit || checkbox && !event) port('Bind',node,{ref,site:sites.push({r,env,node,eventKind,localEdit})});
+        else if ((button || field) && !event) port('Bind',node,{ref});
         r.access.push({node,hidden,block,site,open:false});
       }
     }
