@@ -152,9 +152,9 @@ fn project_remove_scroll(mut p: Projection, id: Handle) {
 
 fn project_clip_has_area(clip: ui.Rect) -> bool { clip.w > 0.0 && clip.h > 0.0 }
 
-// A control partly clipped on any side remains in the stock hit/Tab lanes
-// whenever its presented rectangle has a positive inherited intersection.
-// Rounded corners refine point hits, not this rectangular eligibility.
+// Visible hits and the displayed Tab lane require a positive rectangular
+// intersection. Keyboard traversal can also reveal an offscreen control
+// through its scroll ancestors; it does not add that control to these hits.
 fn project_visible_area(frame: ProjectFrame) -> ui.Rect {
     ui.engine.clip_to(frame.clip.rect, frame.pose.presented)
 }

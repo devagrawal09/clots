@@ -12,19 +12,21 @@ if (existsSync(out) && readdirSync(out).length) throw Error(`${out} is not empty
 workspace(out);
 const app = join(out, 'apps/clots_app');
 mkdirSync(app);
-for (const file of ['fixture.blood', 'stock.blood']) {
+for (const file of ['fixture.blood', 'stock.blood', 'focus_tab.blood']) {
   writeFileSync(join(app, file), read(join(import.meta.dirname, file)));
 }
 const main = read(join(root, 'examples/window/main.blood'));
 const entry = '        clots.run_window(App.new(0), app_catalog())?';
 assert.ok(main.includes(entry));
 writeFileSync(join(app, 'main.blood'), main.replace(entry,
-  `        if (std.sys.Env.arg(0) ?? "") == "parity" { parity()? } else {\n${entry}\n        }`));
+  `        if (std.sys.Env.arg(0) ?? "") == "parity" { parity()? }
+        else if (std.sys.Env.arg(0) ?? "") == "focus-tab" { focus_tab()? } else {\n${entry}\n        }`));
 writeFileSync(join(app, 'package.blood'), packageFile('clots_app'));
 const binary = join(out, 'app');
 build(out, 'clots_app', binary);
 const run = args => execFileSync(binary, args, {encoding: 'utf8'});
 console.log(run(['parity']).trim());
+console.log(run(['focus-tab']).trim());
 for (const [w, h] of [[900, 600], [600, 400], [160, 120]]) {
   for (const theme of ['light', 'dark']) {
     const png = join(out, `${w}x${h}-${theme}.png`);

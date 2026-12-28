@@ -1,0 +1,170 @@
+/// Keyboard order follows the live tree, not the painted scroll slice.
+namespace clots
+
+@derive(Copy)
+struct ProjectTabScroll {
+    index: u64
+    before: ui.Rect
+    offset: f32
+}
+
+fn project_tab_edge(r: Records, reverse: bool) -> Handle {
+    if !project_instance(r, r.root) { return Handle {} }
+    let roots = r.instances[r.root.slot.to_u64()-1].roots
+    if roots.is_empty() { return Handle {} }
+    let id = roots[if reverse { roots.len()-1 } else { 0u64 }]
+    if reverse { project_tab_last(r, id) } else { id }
+}
+
+fn project_tab_last(r: Records, id: Handle) -> Handle {
+    let h = id
+    while project_live(r, h) {
+        let last = r.nodes[h.slot.to_u64()-1].last
+        if !project_live(r, last) { break }
+        h = last
+    }
+    h
+}
+
+fn project_tab_next(r: Records, id: Handle, reverse: bool) -> Handle {
+    let h = id
+    if reverse {
+        let n = r.nodes[h.slot.to_u64()-1]
+        if project_live(r, n.prev) { return project_tab_last(r, n.prev) }
+        if n.parent.slot != 0 { return n.parent }
+    } else {
+        let first = r.nodes[h.slot.to_u64()-1].first
+        if project_live(r, first) { return first }
+        while project_live(r, h) {
+            let n = r.nodes[h.slot.to_u64()-1]
+            if project_live(r, n.next) { return n.next }
+            if n.parent.slot == 0 { break }
+            h = n.parent
+        }
+    }
+    // Instance roots need not be linked as siblings.
+    if project_instance(r, r.root) {
+        let roots = r.instances[r.root.slot.to_u64()-1].roots
+        for i in 0..roots.len() {
+            if roots[i] != h { continue }
+            if reverse && i > 0 { return project_tab_last(r, roots[i-1]) }
+            if !reverse && i+1 < roots.len() { return roots[i+1] }
+            break
+        }
+    }
+    Handle {}
+}
+
+fn project_tab_shift(at: ui.Rect, dy: f32) -> ui.Rect {
+    ui.Rect { y: at.y-dy, ..at }
+}
+
+fn project_tab_delta(at: ui.Rect, port: ui.Rect) -> f32 {
+    if at.y < port.y { at.y-port.y }
+    else { std.num.max<f32>(0.0, at.y+std.num.min<f32>(at.h, port.h)-port.y-port.h) }
+}
+
+/// First compute the region the target can reach at each clip, moving
+/// only along scroll axes. Then work from the outside in to choose actual
+/// offsets. An inner port can be partly masked by an immovable outer
+/// clip: in that case its own nearest-edge offset may not suffice.
+fn project_tab_plan(p: Projection, r: Records, l: Layout, id: Handle, mut plan: Vec<ProjectTabScroll>) -> Option<Pick> {
+    plan.clear()
+    if !project_live(r, id) { return .None }
+    let node = r.nodes[id.slot.to_u64()-1]
+    if !node.tab_stop || !project_control(node) { return .None }
+    let .Some(pick) = project_default_pick(r, id) else { return .None }
+    let .Some(frame) = project_exact(p, r, l, id) else { return .None }
+    if !(frame.pose.alpha > 0.0 && std.f32.is_finite(frame.pose.alpha)) { return .None }
+    let reach = ui.engine.clip_to(ui.Rect.zero(), frame.pose.presented)
+    if !project_clip_has_area(reach) { return .None }
+    let shown = project_visible_area(frame)
+    if project_clip_has_area(shown) && project_covered(p, r, frame, shown, std.u64.MAX, true) { return .None }
+    let best = reach
+    let h = id
+    while project_live(r, h) {
+        let n = r.nodes[h.slot.to_u64()-1]
+        if project_window_pin_only(p, n.instance) { return .None }
+        if h != id {
+            let style = project_style(p, n.style_token)
+            if project_clips(n, style) {
+                let .Some(owner) = project_exact(p, r, l, h) else { return .None }
+                let (port, _) = ui.engine.inner_clip_box(style, owner.pose.presented)
+                if !project_clip_has_area(port) { return .None }
+                let at = project_scroll_ix(p, h)
+                // Virtual list navigation is app-owned; this lane cannot
+                // move its displayed range without realizing new rows.
+                if at != 0 && p.window_scrolls.get_cloned(h.slot) != .Some(h) {
+                    let k = at.to_u64()-1
+                    let s = p.scrolls[k]
+                    if s.limit > 0.0 {
+                        let want = if project_clip_has_area(best) {
+                            project_clamp(s.offset+project_tab_delta(best, port), s.limit)
+                        } else { s.offset }
+                        plan.push(ProjectTabScroll { index: k, before: reach, offset: want })
+                        best = project_tab_shift(best, want-s.offset)
+                        reach.y += s.offset-s.limit
+                        reach.h += s.limit
+                    }
+                }
+                reach = ui.engine.clip_to(port, reach)
+                if !project_clip_has_area(reach) { return .None }
+                if project_clip_has_area(best) { best = ui.engine.clip_to(port, best) }
+            }
+        }
+        h = n.parent
+    }
+    let goal = reach
+    let dy: f32 = 0.0
+    let k = plan.len()
+    while k > 0 {
+        k -= 1
+        let step = plan[k]
+        let s = p.scrolls[step.index]
+        let moved = project_tab_shift(step.before, step.offset-s.offset)
+        let wanted = if project_clip_has_area(ui.engine.clip_to(goal, moved)) { step.offset }
+            else { project_clamp(step.offset+project_tab_delta(moved, goal), s.limit) }
+        let shift = wanted-s.offset
+        goal = ui.engine.clip_to(step.before, project_tab_shift(goal, -shift))
+        if !project_clip_has_area(goal) { return .None }
+        plan[k].offset = wanted
+        dy += shift
+    }
+    if project_covered(p, r, frame, project_tab_shift(goal, dy), std.u64.MAX, true) { return .None }
+    .Some(pick)
+}
+
+fn project_tab_route(p: Projection, r: Records, l: Layout, mut i: Interaction, mut out: Events, reverse: bool) {
+    // Keep the existing fast path for unclipped projections and for the
+    // compatibility route API, which has no Layout to resolve hidden boxes.
+    if p.scrolls.is_empty() || l.boxes.is_empty() {
+        let next = project_tab_layout(p, r, l, i.focus, reverse)
+        project_focus(p, r, mut i, mut out, next, true)
+        return
+    }
+    let plan: Vec<ProjectTabScroll> = []
+    let anchor = if project_tab_plan(p, r, l, i.focus, mut plan) is .Some(_) { i.focus } else { Handle {} }
+    let h = if anchor.slot == 0 { project_tab_edge(r, reverse) } else { project_tab_next(r, anchor, reverse) }
+    let next: Option<Pick> = .None
+    loop {
+        if !project_live(r, h) {
+            if anchor.slot == 0 { break }
+            h = project_tab_edge(r, reverse)
+            if !project_live(r, h) { break }
+        }
+        next = project_tab_plan(p, r, l, h, mut plan)
+        if next is .Some(_) || h == anchor { break }
+        h = project_tab_next(r, h, reverse)
+    }
+    project_focus(p, r, mut i, mut out, next, true)
+    if next is .None { return }
+    for step in plan {
+        let s = p.scrolls[step.index]
+        let old = if step.index < i.scrolls.len() && i.scrolls[step.index].id == s.id {
+            i.scrolls[step.index].offset
+        } else { s.offset }
+        if step.offset == old { continue }
+        let pick = project_pick(r.nodes[s.id.slot.to_u64()-1])
+        let _ = project_scroll_delta(p, mut i, mut out, pick, step.index, step.offset-old)
+    }
+}
