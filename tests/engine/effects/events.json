@@ -64,6 +64,8 @@
   "slots": [{"kind":"mount"}, {"kind":"click","button":0}, {"kind":"click","button":1} ],
   "parts:direct": [{"kind":"mount"}, {"kind":"click","button":1}],
   "copies": [{"kind":"mount"}, {"kind":"input","input":2,"value":"local"}, {"kind":"click","button":0}, {"kind":"click","button":2}, {"kind":"click","button":1}, {"kind":"click","button":3}, {"kind":"click","button":3}],
+  "positional": [{"kind":"mount"}, {"kind":"input","input":0,"value":"first slot"}, {"kind":"click","button":0}, {"kind":"click","button":0}, {"kind":"click","button":1}],
+  "tree": [{"kind":"mount"}, {"kind":"input","input":0,"value":"label draft"}, {"kind":"input","input":2,"value":"local"}, {"kind":"input","input":4,"value":"stays"}, {"kind":"click","button":0}, {"kind":"click","button":1}, {"kind":"click","button":0}, {"kind":"click","button":1}, {"kind":"click","button":2}, {"kind":"click","button":2}],
   "reveal": [{"kind":"mount"}, {"kind":"click","button":0}, {"kind":"click","button":1}, {"kind":"click","button":2}],
   "parts": [{"kind":"mount"}, {"kind":"click","button":0}, {"kind":"click","button":1}, {"kind":"click","button":1}],
   "parts:reverse": [{"kind":"mount"}, {"kind":"click","button":2}, {"kind":"click","button":1}, {"kind":"click","button":0}, {"kind":"click","button":1}],

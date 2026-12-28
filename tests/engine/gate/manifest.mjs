@@ -31,7 +31,7 @@ function split(inventory, ...shards) {
   return [[...keys], ...shards];
 }
 const [base, owners, stores] = split(events,
-  ['twins', 'copies', 'reveal', 'unwind', 'unwind:clear', 'dispose', 'dispose:forward', 'dispose:reverse'],
+  ['twins', 'copies', 'tree', 'positional', 'reveal', 'unwind', 'unwind:clear', 'dispose', 'dispose:forward', 'dispose:reverse'],
   ['length-first', 'length-first:direct', 'parts', 'parts:reverse', 'parts:direct', 'property-order', 'slots']);
 const [held, order, writes] = split(scenarios,
   ['overlap-order', 'merge', 'landing', 'turns', 'joined-waits', 'rates', 'rates-update', 'latest-effect'],

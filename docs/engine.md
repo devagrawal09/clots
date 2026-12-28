@@ -38,7 +38,9 @@ region constructor instead of expanding it. Store its child by handle, so state 
 2. Publish final writes together. One rule for lists: store the new value, then match occurrences
    by RX identity. Test equivalent writes with different spellings. Keep record handles across moves;
    spread builds a new record. Scalars match by value and occurrence. Only a declared projection key
-   reconciles new records by field, including successful awaited lists. Removal destroys state; re-entry starts fresh.
+   reconciles new records by field, including successful awaited lists. Within each retained parent,
+   nested lists use that same key field; missing keys pair by position, not by a different field.
+   Moving to a different parent starts a new lifetime. Removal destroys state; re-entry starts fresh.
    A held branch or row initializes its local sources when the change creates it, not on the reply that reveals it.
    An untracked initializer sees the turn's signal writes but not memo updates still queued behind its creator.
 3. Track changed sources. Recompute a memo only if an input it **actually read last time** changed;

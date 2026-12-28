@@ -78,3 +78,6 @@ The caught effect must receive the failure, not wait forever for a value that ha
 - Dropping the retained read edges in `notification` trips `verify_jobs` at
   `ordering` frame 1. The full-walk comparison checks owner and site, not
   just the number of pending jobs.
+- `chromium-owners` omits recursive reconciliation when replacing a projected
+  record's fields. The first parent reversal in `tree` (frame 4) must replace
+  `label draft` with `Group 3`; losing input identity elsewhere is not enough.

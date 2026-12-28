@@ -91,5 +91,14 @@
     "after": "walk(r, parent, def.view, declare(r,inner,def.decls), [...stack,def], gates, insideForm, domGroups);",
     "expect": "app.rx frame 3 (recorded step ?, click): inputs",
     "difference": "+     value: 'South model'\n-     value: 'South draft'"
+  },
+  {
+    "group": "chromium-owners",
+    "fixture": "tree",
+    "file": "generator/engine/values.blood",
+    "before": "let child = project(mut h, cell.value, val, key)",
+    "after": "let child = val",
+    "expect": "tree.rx frame 4 (recorded step ?, click): inputs",
+    "difference": "+     value: 'Group 3'\n-     value: 'label draft'"
   }
 ]

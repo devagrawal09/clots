@@ -36,7 +36,7 @@ Do not combine parallel lanes with a shared build lock.
 - `frame0`–`frame6` compare against Solid's universal renderer. `record` compares
   fresh Chromium output byte-for-byte with Notes. The hosted checks replay
   [Solid traces](../notes.md) in both themes. `chromium` checks accessibility
-  names and replays seven fresh effect traces. `chromium-owners` (eight) and
+  names and replays seven fresh effect traces. `chromium-owners` (ten) and
   `chromium-stores` (seven) cover the rest, each from its own fresh capture.
   `held` (nine), `held-order` (eight) and `held-writes` (eight) split the
   original held suite. `--list` prints every case for all six groups. Each
@@ -55,7 +55,8 @@ Do not combine parallel lanes with a shared build lock.
   and require the exact expected failure. `drop-wait` and `--mutation` cover
   lost waits (both, then just the second) and a stale palette. `forms` also plants a reset group shared
   across component instances and checks that the other instance's rejected
-  draft is incorrectly reset. See [mutation checks](../mutations.md).
+  draft is incorrectly reset. `chromium-owners` drops recursive key matching and
+  must lose the edited child at the first parent reversal. See [mutation checks](../mutations.md).
 - No group requires a visible window. `focus-loop` also has a Linux-only path:
   in its temporary build it skips the surface-open guard and supplies a synthetic
   wake host. On Mac it uses the unmodified native offscreen surface. Real Mac

@@ -22,6 +22,7 @@ try {
   writeFileSync(target, text.replace(before, () => after));
   const args = fixture === 'question' ? ['tests/engine/derived/check.mjs'] :
     fixture === 'ordering' ? ['tests/engine/effects/native.mjs', join(process.env.OUT, 'effects.json'), 'ordering'] :
+    group === 'chromium-owners' ? ['tests/engine/effects/native.mjs', join(process.env.OUT, 'owners.json'), fixture] :
     group === 'forms' ? ['tests/engine/form-rules/check.mjs', 'native', fixture] :
     ['tests/engine/check.mjs', fixture];
   const result = spawnSync(process.execPath, ['--conditions=browser', ...args], {cwd: dir, encoding: 'utf8'});

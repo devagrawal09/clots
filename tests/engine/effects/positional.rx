@@ -1,0 +1,17 @@
+component Editor(props: { title: string }) {
+  source draft := peek(props.title)
+  <input value={draft} onInput={e => { draft := e.target.value }} />
+}
+export default component Archive() {
+  source reversed := false
+  source swapped := false
+  parents = reversed ? [2, 1] : [1, 2]
+  catalog key code = parents.map(p => ({ code: p, box: { contents: (swapped ? [8, 7] : [7, 8]).map(i => ({ id: i, title: str(p) + "/" + str(i) })) } }))
+  <main>
+    <button onClick={() => { reversed := !reversed }}>Reverse parents</button>
+    <button onClick={() => { swapped := !swapped }}>Reverse children</button>
+    {for parent in catalog {
+      {for child in parent.box.contents { <Editor title={child.title} /> }}
+    }}
+  </main>
+}

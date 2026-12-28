@@ -1591,50 +1591,62 @@ priv fn bound(n: f64, len: u64) -> u64 {
     if i > len.to_f64() { len } else { i.to_u64() }
 }
 
-// Only an explicit projection key reconciles fresh records by field.
+// A projection carries the same key through every child. Each list pairs
+// only within its retained parent; an absent key stays at its own position.
+// Read the previous projection without subscribing the memo to its output.
+priv fn projection_key(h: Heap, row: Value, key: u64) -> Value {
+    if !(row.tag is .Record) { return Value {} }
+    let at = member(h, row, key)
+    if at.index >= size(h, row) { return Value {} }
+    h.objects[at.owner].fields[at.index].value
+}
 priv fn project(mut h: Heap, old: Value, next: Value, key: u64) -> Value {
-    // The projection owns the copies it updates. An element returned by
-    // filter/sort may still be visible through the caller's original source.
-    let result = allocate(mut h, .List)
-    let used = Vec.filled<bool>(size(h, old), false)
-    let n = read_size(mut h, next)
-    for i in 0..n {
-        let row = fetch(mut h, offset(next, i), false)
-        if h.objects[row.ref_id].backed {
-            put(mut h, result, 0, row)
-            continue
-        }
-        let id = member(h, row, key)
-        let k = fetch(mut h, id, false)
-        let copy = Value {}
-        for j in 0..size(h, old) {
-            if used[j] { continue }
-            let prev = h.objects[old.ref_id].fields[j].value
-            if h.objects[prev.ref_id].backed { continue }
-            let pk = member(h, prev, key)
-            if !unchanged(h, k, h.objects[pk.owner].fields[pk.index].value) { continue }
-            copy = prev
-            used[j] = true
-            break
-        }
-        if copy.tag is .Missing { copy = allocate(mut h, .Record) }
-        for j in 0..size(h, copy) {
-            let name = h.objects[copy.ref_id].fields[j].key
-            let src = member(h, row, name)
-            let val = fetch(mut h, src, false)
-            store(mut h, offset(copy, j), val)
-        }
-        let count = read_size(mut h, row)
-        for j in 0..count {
-            let name = h.objects[row.ref_id].fields[j].key
-            if member(h, copy, name).index == size(h, copy) {
-                let val = fetch(mut h, offset(row, j), false)
-                put(mut h, copy, name, val)
+    // A nested store proxy belongs to the source. Never merge into it.
+    if !(next.tag is .List | .Record) || h.objects[next.ref_id].backed { return next }
+    let previous = if old.tag == next.tag && !h.objects[old.ref_id].backed { old } else { Value {} }
+    if next.tag is .List {
+        let result = allocate(mut h, .List)
+        let used = Vec.filled<bool>(size(h, previous), false)
+        let n = read_size(mut h, next)
+        for i in 0..n {
+            let row = fetch(mut h, offset(next, i), false)
+            let k = projection_key(h, row, key)
+            let prior = Value {}
+            for j in 0..size(h, previous) {
+                if used[j] || (k.tag is .Missing && i != j) { continue }
+                let prev = h.objects[previous.ref_id].fields[j].value
+                if h.objects[prev.ref_id].backed || !unchanged(h, k, projection_key(h, prev, key)) { continue }
+                prior = prev
+                used[j] = true
+                break
             }
+            let child = project(mut h, prior, row, key)
+            put(mut h, result, 0, child)
         }
-        put(mut h, result, 0, copy)
+        return result
     }
-    result
+    let copy = previous
+    let prior_key = projection_key(h, previous, key)
+    if copy.tag is .Missing || (!(prior_key.tag is .Missing) && !unchanged(h, prior_key, projection_key(h, next, key))) {
+        copy = allocate(mut h, .Record)
+    }
+    for j in 0..size(h, copy) {
+        let cell = h.objects[copy.ref_id].fields[j]
+        let src = member(h, next, cell.key)
+        let val = fetch(mut h, src, false)
+        let child = project(mut h, cell.value, val, key)
+        store(mut h, offset(copy, j), child)
+    }
+    let count = read_size(mut h, next)
+    for j in 0..count {
+        let name = h.objects[next.ref_id].fields[j].key
+        if member(h, copy, name).index == size(h, copy) {
+            let val = fetch(mut h, offset(next, j), false)
+            let child = project(mut h, Value {}, val, key)
+            put(mut h, copy, name, child)
+        }
+    }
+    copy
 }
 
 // Match equal ends first, then remaining occurrences left-to-right.

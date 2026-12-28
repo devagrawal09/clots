@@ -148,6 +148,16 @@ export function assertEffects({suites}) {
     'disposing an ancestor unwinds registrations, not the moved screen order');
   assert.deepEqual(appended(named('unwind:clear')), ['O123', '', '-2-1-3', 'o'],
     'clearing a retained list instead unwinds the creator’s removal stack');
+  const tree = named('tree').map(f => f.inputs);
+  assert.equal(tree[4][3].node, tree[0][0].node, 'reversing parents retains each keyed child');
+  assert.equal(tree[4][5].value, 'local', 'the grandchild keeps its edit too');
+  assert.notEqual(tree[5][3].node, tree[4][3].node, 'a different parent starts a new lifetime');
+  assert.equal(tree[5][3].value, 'Group 3');
+  assert.equal(tree[8][2].node, tree[0][4].node, 'nested child and grandchild reorder by key');
+  assert.equal(tree[8][2].value, 'stays');
+  const slots = named('positional').map(f => f.inputs);
+  assert.equal(slots[4][0].node, slots[0][0].node, 'a different field named id does not override key code');
+  assert.equal(slots[4][0].value, 'first slot');
   const copies = named('copies');
   assert.deepEqual(copies.map(f => f.focus), [null, input(2), input(2), button(2), input(4), button(3), input(4)]);
   assert.deepEqual(copies[3].inputs.map(el => el.value), ['A2','A1','B2','local','C2','C1','D2','D1']);

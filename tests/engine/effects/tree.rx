@@ -1,0 +1,29 @@
+export default component Catalog() {
+  source reverse := false
+  source moved := false
+  source inverted := false
+  parents = reverse ? [2, 1] : [1, 2]
+  catalog key id = parents.map(p => ({
+    id: p,
+    groups: (p == 1 ? (moved ? [4] : (inverted ? [4, 3] : [3, 4])) : (moved ? [5, 3] : [5])).map(g => ({
+      id: g,
+      label: "Group " + str(g),
+      entries: (inverted ? [7, 6] : [6, 7]).map(n => ({ id: n, title: str(g) + "/" + str(n) }))
+    }))
+  }))
+  <main>
+    <button onClick={() => { reverse := !reverse }}>Reverse parents</button>
+    <button onClick={() => { moved := !moved }}>Transfer group</button>
+    <button onClick={() => { inverted := !inverted }}>Reverse inside</button>
+    {for parent in catalog {
+      {for group in parent.groups {
+        source caption := peek(group.label)
+        <input value={caption} onInput={e => { caption := e.target.value }} />
+        {for item in group.entries {
+          source draft := peek(item.title)
+          <input value={draft} onInput={e => { draft := e.target.value }} />
+        }}
+      }}
+    }}
+  </main>
+}

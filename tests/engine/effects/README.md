@@ -102,3 +102,18 @@ registers each effect when its declaration executes, before the subsequent
 view creates its list observer; their common dependency therefore queues the
 existing length effect before the creator that mounts the rows (`ML234`).
 This changes on RX `09a772b7` (`234ML`); keep the pin's order until the update.
+
+## Nested projection identity
+
+RX `keyed` passes the declared name into `createProjection`; Solid's
+`reconcileTarget` and `merge` pass the same key function down through each
+record and list. Pair only within the retained parent. A missing key uses
+its position, not another field named `id`. Borrowed store proxies keep
+their own identity instead of being mutated as projection-owned copies.
+
+`tree.rx` reverses parents, transfers a child to another parent and reorders
+both children and grandchildren. It checks typed drafts and DOM identity at
+each depth, including repeated grandchild keys in separate parents.
+`positional.rx` uses `key code`, a record wrapper and `id`-only descendants
+with an editor component: group reversal preserves the keyed parent, while
+reversing these children leaves the child drafts in their prior slots.
