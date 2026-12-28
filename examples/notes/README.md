@@ -62,4 +62,4 @@ emits an empty attribute for true and omits it for false. The app uses the
 strings `"true"` and `"false"` for ARIA, and real booleans for DOM `checked`
 and `disabled`.
 
-The web and Solid reference builds check the RX, then drop native style attributes and use a stand-in for the imported palette. The browser uses `style.css`.
+The web and Solid reference builds check the RX, then drop native style attributes and their unused palette import. The browser uses `style.css`.

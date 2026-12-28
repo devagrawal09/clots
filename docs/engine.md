@@ -119,7 +119,14 @@ variant or hand-edited plan; all four list inputs are now checked RX files. Grou
 required by RX for its map to fresh records. After M5 restore the 100 vs 10,000 row work-count check;
 it is deliberately not a gate while the app walks from the root.
 
-## Sealed steps
+The [mutation checks](../tests/engine/mutations.md) list the distinguishing frames and rejected
+events. For Notes, use `node --conditions=browser tests/engine/notes.mjs all > notes.json` and
+`node --conditions=browser tests/engine/native.mjs examples/notes/app.rx notes.json`. The former
+replays the 18-, 50- and 54-step Solid traces. At M2 only the 18-step trace runs natively: mount
+shows loading and the next turn consumes the real typed host result. Automatic wake for background
+replies, user edits and focus are not covered by that trace.
+
+## Milestones
 
 1. One-file typed reader, values, list replacement and identity, branches, callbacks and sync functions.
    Build todo and list examples through the CLI, compare with Solid and delete `scalar*` and `plain-*`.

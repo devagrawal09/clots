@@ -1,3 +1,4 @@
+import { elements } from "../../frontend/reader/elements.ts";
 import { assertSolidRuntime } from "../../frontend/solid-runtime.mjs";
 import { webViews } from "../../frontend/web-views.mjs";
 // Run the very same RX source through the pinned upstream compiler and its
@@ -74,7 +75,7 @@ function visible(node, leaves, buttons) {
   }
   // Project DOM text runs to the UTF-8 labels exposed by the native UI.
   const prose = node.children.some(c => c.kind === 'text' && c.text !== '');
-  const isInline = c => c.kind === 'text' || (/^(?:a|abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|q|rp|rt|ruby|s|samp|small|span|strong|sub|sup|time|u|var|wbr)$/.test(c.tag) && c.children.every(isInline));
+  const isInline = c => c.kind === 'text' || (elements.get(c.tag)?.kind === 'inline' && c.children.every(isInline));
   let run = '';
   for (const child of node.children) {
     if (child.kind === 'text' || (prose && isInline(child))) run += textContent(child);
