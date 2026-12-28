@@ -185,6 +185,34 @@ fn textarea_trace() needs { ui.WindowHost } {
     assert w.editor.field.value == "external change" && w.editor.display.is_empty()
 }
 
+fn composition_owner() needs { ui.WindowHost } {
+    let c = textarea_catalog()
+    let t = std.mem.replace(mut c.templates[0], clots.Template {})
+    let _ = node(mut t, 1, "other-field", .Button, fixture_box(32.0), 4, "Other field", .Some(.TextField), .Field)
+    c.templates[0] = move t
+    let tape = clots.Tape.new()
+    let app = App.new(0)
+    let w = clots.Loop.new()
+    let limits = clots.Constraints { width: 600.0, height: 400.0 }
+    assert app.emit(mut tape) && w.turn(c, tape, limits, false) is .Ok
+    let out = clots.Events {}
+    let tab = fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB, 0)
+    assert w.event(c, 0, tab, mut out) is .Ok
+    let original = w.input.focus
+    controlled_commit(mut w, "ab", mut out)
+    let mark = ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, a: 3, b: 3, mods: 3, t_ns: 0 }
+    assert w.editor.ime(0, .None, mark, "に", w.revision, mut out)
+    assert w.event(c, 0, tab, mut out) is .Ok
+    assert w.input.focus != original && w.editor.field.value.is_empty()
+    let committed = clots.Events {}
+    let commit = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: ui.engine.COMMIT_COMPOSED, t_ns: 0 }
+    assert w.editor.ime(0, .None, commit, "日", w.revision, mut committed)
+    assert committed.items.len() == 1 && committed.items[0].target.id == original
+    assert std.text.from_utf8_lossy(committed.bytes.view_of()) == "ab日"
+    assert w.editor.ime(0, .None, commit, "日", w.revision, mut committed)
+    assert committed.items.len() == 1 && w.editor.field.value.is_empty()
+}
+
 fn stationary_hover() needs { ui.WindowHost } {
     let c = app_catalog()
     let t = std.mem.replace(mut c.templates[0], clots.Template {})
@@ -227,6 +255,7 @@ fn stationary_hover() needs { ui.WindowHost } {
 fn parity() -> u8 needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     controlled_field()
     textarea_trace()
+    composition_owner()
     stationary_hover()
     let c = app_catalog()
     let app = App.new(0)

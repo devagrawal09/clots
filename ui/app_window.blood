@@ -222,6 +222,12 @@ priv fn run_native_window<A: WindowApp>(move app: A, move catalog: Catalog, move
                 return window_error("could not update window")?
             }
         }
+        let finished = Events {}
+        w.engine.editor.finish_interrupted(w.limits.host, ui.WindowHost.now_ns(), mut finished)
+        if !finished.items.is_empty() {
+            window_route(mut w, mut app, finished)
+            if !update_window(mut w, mut app, false) { return window_error("could not finish text composition")? }
+        }
         if AppearanceHost.wake_take(token, APP_PENDING) != 0 && !emit_window(mut w, mut app, false) {
             return window_error("could not update window")?
         }

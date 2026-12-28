@@ -111,17 +111,20 @@ For IME replay, `preedit TEXT START END` shows a transient mark and `commit TEXT
 
 ## Text controls
 
-Use a `.Button` spec with `action: .Field`, a `.Bind` hole for its handler, and a `.Field` hole for
-its value. `multiline: true` on that same spec allows newlines, wraps text to the field's width,
-and scrolls the text to keep the caret visible. With a bounded box, the field scrolls internally;
-with a hugging height it can grow with the text. A multiline edit lays out the text again, even
-in a long note.
+Use a `.Button` spec with `action: .Field` and a `.Bind` hole for its handler. Both modes use
+the same document and edit history. The default is one line: pasted breaks become spaces,
+text scrolls sideways, and Enter submits the form. `multiline: true` allows newlines, wraps at
+the field's width, and scrolls vertically in a bounded box. A hugging field can grow with the text.
 
-`Tape.field(hole, revision, text)` publishes the model value. `.Field` events carry the new
-complete text in their `value` byte span and name its `field_revision`. Echo the text with that
-revision. A new app value replaces local text; an unchanged app value or an echo preserves
-the local selection and undo history. The same rules apply to single-line fields.
-IME marked text changes the frame but not the value or edit history until commit.
+Omit the model value for a field that owns its own text. To control it, declare a `.Field` hole
+and call `Tape.field(hole, revision, text)`. A `.Field` event carries the complete committed text
+in its `value` byte span and names its `field_revision`. Echo that revision to acknowledge the
+edit. Older values cannot replace later typing. A different value at the latest edit revision
+or newer replaces local text; an echo or an unchanged app value preserves selection and undo.
+These rules apply while the field is focused, blurred, or disabled.
+
+Input-method marked text is only displayed until it commits. Its choice goes to the field
+where the composition started, even if focus has already moved elsewhere.
 
 ## Building only the visible rows
 

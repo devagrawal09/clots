@@ -365,24 +365,24 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
         let align: u8 = if multiline || stretch { 0 } else { match st.text_align ?? f.align { .Left => 0, .Center => 1, .Right => 2 } }
         let flags = align | (if layer { 128u8 } else { 0u8 }) |
             (if luminance(ink) < base { ui.engine.RUN_ON_LIGHT } else { ui.engine.RUN_ON_DARK })
+        let label = r.nodes[i].text
+        let cached = e.cached_value(pose.id)
         let shown = if composed { std.text.from_utf8_lossy(e.display.view_of()) }
-            else if active && (multiline || !e.field.value.is_empty()) { e.field.value.clone() }
-            else if text.slot == 0 { "" }
-            else { std.text.from_utf8_lossy(r.strings[text.slot.to_u64()-1].bytes.view_of()) }
+            else if cached is .Some(typed) {
+                if !typed.is_empty() { typed.clone() }
+                else if label.slot != 0 { std.text.from_utf8_lossy(r.strings[label.slot.to_u64()-1].bytes.view_of()) }
+                else { "" }
+            } else if text.slot == 0 { "" }
+                else { std.text.from_utf8_lossy(r.strings[text.slot.to_u64()-1].bytes.view_of()) }
         let scroll = if active { e.area.scroll } else { 0.0 }
         if !active && multiline {
-            for saved in e.parked {
-                if saved.multiline && saved.pick.id == pose.id && saved.model_stamp == value {
-                    shown = saved.field.value.clone()
-                    scroll = saved.area.scroll
-                    break
-                }
-            }
+            if e.parked_at(pose.id) is .Some(old) { scroll = e.parked[old].area.scroll }
         }
         if !shown.is_empty() && f.effective_pt() > 0.0 &&
             (multiline || paint_touches(box, clip, 16.0*f.effective_scale())) {
             let lines = if !multiline { EditorLines {} }
-                else if active { e.area.rows } else { editor_lines(shown, tr.w, font, l.limits.host) }
+                else if active && (composed || !e.field.value.is_empty()) { e.area.rows }
+                else { editor_lines(shown, tr.w, font, l.limits.host) }
             a.field_lines(shown, lines, scroll, pose, ui.Rect { w: if stretch { min_w } else { tr.w }, ..tr },
                 if multiline { ui.engine.clip_to(rc, tr) } else { rc }, rr, font, ink, flags,
                 multiline, if active { e.slide } else { 0.0 }, mut band, mut fb)

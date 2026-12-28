@@ -6,9 +6,23 @@ struct EditorMark {
     clause: ui.doc.Selection
 }
 
+@derive(Copy, Eq)
+enum EditGroup { Separate, Typing, Backspace, Delete }
+
+@derive(Copy)
+struct EditStop {
+    group: u64
+    before: ui.doc.Selection
+    after: ui.doc.Selection
+}
+
+fn editor_document(value: str) -> ui.doc.Document {
+    ui.doc.Document.new(value.clone(), ui.doc.HistoryLimit { edits: 512 })
+}
+
 /// `Document` owns edits and history; visual rows describe the displayed text.
 struct EditorArea {
-    doc: ui.doc.Document = ui.doc.Document.new("", ui.doc.HistoryLimit {})
+    doc: ui.doc.Document = editor_document("")
     rows: EditorLines = EditorLines {}
     selection: ui.doc.Selection = ui.doc.Selection {}
     affinity: Option<u64> = .None
@@ -19,8 +33,14 @@ struct EditorArea {
     size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
     mark: Option<EditorMark> = .None
     // AppKit may clear the mark immediately before delivering its commit.
-    cleared: Option<ui.doc.Selection> = .None
+    cleared: Option<EditorMark> = .None
+    finish_pending: bool = false
     reject_composed: bool = false
+    history: Vec<EditStop> = []
+    past: u64 = 0
+    group: u64 = 0
+    last_group: EditGroup = .Separate
+    last_edit_ns: u64 = 0
 }
 
 fn ordered_selection(s: ui.doc.Selection) -> (u64, u64) {
@@ -30,7 +50,7 @@ fn ordered_selection(s: ui.doc.Selection) -> (u64, u64) {
 fn EditorArea.set(mut a: EditorArea, value: str) {
     let len = value.len
     let reject_composed = a.reject_composed || a.mark is .Some(_) || a.cleared is .Some(_)
-    a = EditorArea { doc: ui.doc.Document.new(move value.clone(), ui.doc.HistoryLimit {}),
+    a = EditorArea { doc: editor_document(value),
         selection: ui.doc.Selection { anchor: len, caret: len }, reject_composed }
 }
 
@@ -38,36 +58,89 @@ fn EditorArea.dismiss(mut a: EditorArea) {
     if a.mark is .Some(_) || a.cleared is .Some(_) { a.reject_composed = true }
     a.mark = .None
     a.cleared = .None
+    a.finish_pending = false
+}
+
+fn EditorArea.defer_mark(mut a: EditorArea) {
+    if a.mark is .Some(_) {
+        a.cleared = std.mem.replace(mut a.mark, Option<EditorMark>.None)
+    }
+    if a.cleared is .Some(_) { a.finish_pending = true }
 }
 
 fn EditorArea.select(mut a: EditorArea, anchor: u64, caret: u64) {
     a.dismiss()
+    a.place(anchor, caret)
+}
+
+fn EditorArea.place(mut a: EditorArea, anchor: u64, caret: u64) {
     a.selection = ui.doc.Selection { anchor: ui.doc.boundary(a.doc.text(), anchor, .Before),
         caret: ui.doc.boundary(a.doc.text(), caret, .Before) }
     a.affinity = .None
     a.preferred_x = .None
     a.reveal = true
+    a.last_group = .Separate
 }
 
-fn EditorArea.apply(mut a: EditorArea, move edit: ui.doc.Edit) -> ui.FieldAction {
+fn EditorArea.edit(mut a: EditorArea, selection: ui.doc.Selection, text: str,
+    kind: EditGroup = .Separate, now: u64 = 0) -> ui.FieldAction {
+    let before = a.selection
+    let (lo, hi) = ordered_selection(selection)
+    let (start, end) = ordered_selection(before)
+    let group = if kind != .Separate && a.last_group == kind && start == end
+        && now >= a.last_edit_ns && now-a.last_edit_ns <= 750_000_000 { a.group } else { a.group+1 }
+    if a.doc.text()[lo..hi] == text {
+        a.select(hi, hi)
+        return .Handled
+    }
     let base = a.doc.rev()
-    let .Some(delta) = a.doc.apply(base, edit) else { return .Handled }
+    let .Some(delta) = a.doc.apply(base, .Replace { selection, text: text.clone() }) else { return .Handled }
     let byte = ui.doc.boundary(a.doc.text(), delta.at+delta.inserted_len, .After)
     a.select(byte, byte)
+    a.history.truncate(a.past)
+    let kept = a.doc.undo_len()
+    while a.past >= kept && a.past != 0 {
+        let _ = a.history.remove_copy(0) catch { std.NotFound => return .Changed }
+        a.past -= 1
+    }
+    if kept != 0 {
+        a.history.push(EditStop { group, before, after: a.selection })
+        a.past += 1
+    }
+    a.group = group
+    a.last_group = kind
+    a.last_edit_ns = now
     .Changed
+}
+
+fn EditorArea.travel(mut a: EditorArea, redo: bool) -> ui.FieldAction {
+    let changed = false
+    let group = 0u64
+    while (redo && a.past < a.history.len()) || (!redo && a.past != 0) {
+        let at = if redo { a.past } else { a.past-1 }
+        let step = a.history[at]
+        if changed && step.group != group { break }
+        if !(a.doc.apply(a.doc.rev(), if redo { .Redo } else { .Undo }) is .Some(_)) { break }
+        a.past = if redo { at+1 } else { at }
+        let selection = if redo { step.after } else { step.before }
+        a.select(selection.anchor, selection.caret)
+        group = step.group
+        changed = true
+    }
+    if changed { .Changed } else { .Handled }
 }
 
 fn EditorArea.replace(mut a: EditorArea, value: str, multiline: bool) -> ui.FieldAction {
     let selection = a.selection
-    a.apply(.Replace { selection, text: editor_text(value, multiline) })
+    let clean = editor_text(value, multiline)
+    a.edit(selection, clean)
 }
 
 fn EditorArea.mark_text(mut a: EditorArea, value: str, start: u64, end: u64, clear: bool, multiline: bool) {
     if clear {
-        if a.mark is .Some(m) { a.cleared = .Some(m.replace) }
-        a.mark = .None
+        if a.mark is .Some(_) { a.cleared = std.mem.replace(mut a.mark, Option<EditorMark>.None) }
     } else {
-        let range = if a.mark is .Some(m) { m.replace } else { a.cleared ?? a.selection }
+        let range = if a.mark is .Some(m) { m.replace } else { a.selection }
         let text = editor_text(value, multiline)
         let lo = ui.doc.boundary(value, start, .Before)
         let hi = ui.doc.boundary(value, end, .Before)
@@ -77,21 +150,25 @@ fn EditorArea.mark_text(mut a: EditorArea, value: str, start: u64, end: u64, cle
         a.mark = .Some(EditorMark { replace: range, text: move text, clause })
         a.cleared = .None
         a.reject_composed = false
+        a.finish_pending = false
         a.reveal = true
     }
 }
 
-fn EditorArea.commit_text(mut a: EditorArea, value: str, composed: bool, multiline: bool) -> ui.FieldAction {
+fn EditorArea.commit_text(mut a: EditorArea, value: str, composed: bool, multiline: bool, now: u64) -> ui.FieldAction {
     if composed && a.reject_composed { return .Handled }
     let range = if composed {
-        if a.mark is .Some(m) { m.replace } else { a.cleared ?? a.selection }
+        if a.mark is .Some(m) { m.replace }
+        else if a.cleared is .Some(m) { m.replace } else { a.selection }
     } else { a.selection }
     a.mark = .None
     a.cleared = .None
     a.reject_composed = false
+    a.finish_pending = false
     let text = editor_text(value, multiline)
     if text.len == 0 { return .Handled }
-    a.apply(.Replace { selection: range, text: move text })
+    let group = if !composed && text.next_grapheme(0) == text.len { EditGroup.Typing } else { EditGroup.Separate }
+    a.edit(range, text, group, now)
 }
 
 fn EditorArea.display_text(a: EditorArea) -> str {
@@ -138,7 +215,7 @@ fn EditorArea.point(mut a: EditorArea, viewport: ui.Rect, x: f32, y: f32, extend
     let j = std.num.min(a.rows.rows.len()-1, line)
     let byte = a.document_byte(editor_hit_line(a.rows.rows[j], x-viewport.x))
     let anchor = if extend { a.selection.anchor } else { byte }
-    a.select(anchor, byte)
+    a.place(anchor, byte)
     a.affinity = .Some(j)
 }
 
@@ -148,6 +225,7 @@ fn EditorArea.pointer(mut a: EditorArea, viewport: ui.Rect, ev: ui.engine.HostEv
     if ev.kind == ui.engine.EV_DOWN {
         a.dragging = true
         a.point(viewport, x, y, ui.engine.mac_mods(ev.mods).shift)
+        a.defer_mark()
     } else if a.dragging && (ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_UP) {
         if ev.kind == ui.engine.EV_UP { a.dragging = false }
         else { a.point(viewport, x, y, true) }
@@ -181,7 +259,7 @@ fn EditorArea.key(mut a: EditorArea, host: u64, ev: ui.engine.HostEvent, viewpor
     let mods = ui.engine.mac_mods(ev.mods)
     if ev.kind == ui.engine.EV_TEXT && !mods.cmd && !mods.ctrl && ev.b >= 32 && ev.b != 127 &&
         ev.b <= 0x10ffff && (ev.b < 0xd800 || ev.b > 0xdfff) {
-        return a.commit_text(std.text.from_scalar(ev.b.to_u32()), false, multiline)
+        return a.commit_text(std.text.from_scalar(ev.b.to_u32()), false, multiline, ev.t_ns)
     }
     if ev.kind != ui.engine.EV_KEY { return .Pass }
     let key = ui.engine.mac_key(ev.a)
@@ -198,7 +276,9 @@ fn EditorArea.key(mut a: EditorArea, host: u64, ev: ui.engine.HostEvent, viewpor
         }
         .Delete { unit, right } => {
             let selection = if lo != hi { sel } else { ui.doc.Selection { anchor: sel.caret, caret: a.step(unit, right) } }
-            a.apply(.Replace { selection, text: "" })
+            let group = if unit is .Grapheme { if right { EditGroup.Delete } else { EditGroup.Backspace } }
+                else { EditGroup.Separate }
+            a.edit(selection, "", group, ev.t_ns)
         }
         .SelectAll => { let len = a.doc.len(); a.select(0, len); .Handled }
         .Copy | .Cut => {
@@ -210,12 +290,12 @@ fn EditorArea.key(mut a: EditorArea, host: u64, ev: ui.engine.HostEvent, viewpor
             let .Some(text) = ui.engine.host_clipboard_read(host) else { return .Handled }
             a.replace(text, multiline)
         }
-        .Undo => a.apply(.Undo)
-        .Redo => a.apply(.Redo)
+        .Undo => a.travel(false)
+        .Redo => a.travel(true)
         .Pass => {
+            if key is .Space && !mods.cmd && !mods.ctrl { return a.commit_text(" ", false, multiline, ev.t_ns) }
             if !mods.cmd && !mods.ctrl && !mods.opt {
                 if key is .Enter && multiline { return a.replace("\n", multiline) }
-                if key is .Space { return a.replace(" ", multiline) }
                 if multiline && (key is .Up | .Down | .PageUp | .PageDown) {
                     let page = std.num.max<f32>(1.0, viewport.h/a.rows.height).to_i64()
                     let by = match key { .Up => -1i64, .Down => 1i64, .PageUp => -page, _ => page }
