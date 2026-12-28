@@ -98,10 +98,6 @@ export function emitter(plan) {
         out.push(`app.heap.tracking = ${tracking}`);
         return value;
       }
-      case 'status': {
-        const tests = e.sources.map(source => `fetch(mut app.heap, offset(${source}, 1), false).d ${e.kind === 'loading' ? '>' : '<'} 0.0`);
-        return emit(`flag(${tests.join(' || ') || 'false'})`);
-      }
       case 'lit': {
         if (e.v === null) return emit('Value { tag: .Null }');
         if (e.v === undefined) return emit('Value {}');

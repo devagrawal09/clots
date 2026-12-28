@@ -34,7 +34,7 @@ function emitCell(r, cell, emit) {
   const body = [];
   if (e.k === 'await') {
     body.push(`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`, `put(mut app.heap, ${source}, 0, Value {})`,
-      `put(mut app.heap, ${source}, 0, number(1.0))`);
+      `put(mut app.heap, ${source}, 0, number(1.0))`, `put(mut app.heap, ${source}, 0, Value {})`);
     emit.ask(e,env,source,body);
     return [`if fresh ${block(body)}`, `app.heap.roots.push(${source}.ref_id)`];
   }
@@ -115,7 +115,23 @@ function emitRegion(r, emit) {
     }
     if (p.type === 'Show') {
       release.push(`if ${c.path}.id.slot != 0 { ${drop(c)} }`);
-      const x = emit.expr(p.test,p.env,update);
+      if (p.boundary) {
+        const loading = p.boundary === 'loading';
+        const kind = loading ? 'loading' : 'failure';
+        update.push(`let previous_${c.id} = app.heap.${kind}`,
+          `app.heap.${kind} = ${loading ? 'false' : 'Value {}'}`,
+          `let entered_${c.id} = ${c.path}.id.slot == 0`, draw(c),
+          `if entered_${c.id} { t.show(${hole}, 1, ${c.path}.id) }`,
+          `let fallback_${c.id} = app.heap.${kind}${loading ? '' : '.ref_id != 0'}`);
+        if (p.error) update.push(`if fallback_${c.id} ${block([
+          `${p.error} = allocate(mut app.heap, .Record)`, `let reason = app.heap.failure`,
+          `put(mut app.heap, ${p.error}, ${emit.key('message')}, reason)`,
+          `app.heap.roots.push(${p.error}.ref_id)`])}`);
+        update.push(`app.heap.${kind} = previous_${c.id}`,
+          `if fallback_${c.id} { t.show(${hole}, 0, clots.Inst {}); ${drop(c)} }`);
+        continue;
+      }
+      const x = p.fallback ? `flag(fallback_${p.fallback})` : emit.expr(p.test,p.env,update);
       update.push(`if ${p.invert ? '!' : ''}truth(app.heap, ${x}) ${block([`let entering = ${c.path}.id.slot == 0`, draw(c),
         `if entering { t.show(${hole}, 1, ${c.path}.id) }`])} else if ${c.path}.id.slot != 0 ` +
         block([`t.show(${hole}, 0, clots.Inst {})`, drop(c)]));
@@ -188,6 +204,8 @@ priv fn render(mut app: App, mut t: clots.Tape) {
     app.revision += 1
     t.begin(app.revision)
     app.heap.computations.clear()
+    app.heap.loading = false
+    app.heap.failure = Value {}
     draw_1(mut app, mut t)
     t.commit()
     for request in app.requests {

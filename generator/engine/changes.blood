@@ -27,7 +27,20 @@ priv fn join_changes(mut h: Heap, left: u64, right: u64) -> u64 {
 }
 priv fn watch(mut h: Heap, output: Value, reads: Vec<Read>) {
     let c = Computation { output: output.ref_id }
-    for r in reads { c.inputs.push(r.at) }
+    let loading = false
+    let failure = Value {}
+    let waiting = false
+    for r in reads {
+        c.inputs.push(r.at)
+        if r.at.index != 0 { continue }
+        let o = h.objects[r.at.owner]
+        loading = loading || o.loading
+        waiting = waiting || o.waiting
+        if failure.ref_id == 0 { failure = o.failure }
+    }
+    h.objects[output.ref_id].loading = loading
+    h.objects[output.ref_id].failure = failure
+    h.objects[output.ref_id].waiting = waiting
     h.computations.push(move c)
 }
 // Only plain, changed truth creates a hold through a memo. A visible

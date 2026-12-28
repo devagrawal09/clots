@@ -31,6 +31,8 @@ priv struct Object {
     inputs: Vec<QuestionInput> = []
     waiting: bool = false
     ticket: u64 = 0
+    loading: bool = false
+    failure: Value = Value {}
     live: bool = false
     vacant: bool = false
 }
@@ -41,6 +43,8 @@ priv struct Heap {
     reads: Vec<Read> = []
     tracking: bool = false
     pending_read: bool = false
+    loading: bool = false
+    failure: Value = Value {}
     current: u64 = 0
     changes: Vec<Change> = [Change {}]
     computations: Vec<Computation> = []
@@ -151,7 +155,11 @@ priv fn member(h: Heap, v: Value, key: u64) -> Place {
 priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
     let pending = at.draft || draft
     let o = h.objects[at.owner]
-    if o.waiting { h.pending_read = true }
+    if at.index == 0 && !h.tracking {
+        if o.waiting { h.pending_read = true }
+        if o.loading { h.loading = true }
+        if o.failure.ref_id != 0 && h.failure.ref_id == 0 { h.failure = o.failure }
+    }
     if at.index >= o.fields.len() || (!pending && at.index >= o.fields.len() - o.added) {
         if h.tracking && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true }) }
         return Value {}

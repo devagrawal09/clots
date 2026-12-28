@@ -70,8 +70,18 @@ export function regions(plan) {
     for (let at = 0; at < content.length; at++) {
       const v = content[at];
       if (v.k === 'loading' || v.k === 'errored') {
-        const sources = [...env.values()].filter(b => b.question).map(b => b.source);
-        walk(r,parent,[{k:'mif',c:{k:'status',sources,kind:v.k},t:v.fallback,tDecls:[],f:v.body,fDecls:v.decls}],env,stack);
+        // Evaluate the body first. Only reads reached while drawing it can
+        // select this fallback; a nested boundary consumes its own condition.
+        const child = region(r), fallback = region(r);
+        child.nodes[0].kind = fallback.nodes[0].kind = 'Boundary';
+        const error = v.errName && `${fallback.path}.error`;
+        if (error) fallback.fields.push('error: Value = Value {}');
+        const inner = new Map(env);
+        if (v.errName) inner.set(v.errName, {value:error});
+        walk(child, 1, v.body, declare(child,env,v.decls), stack);
+        walk(fallback, 1, v.fallback, inner, stack);
+        port('Show',parent,{child,boundary:v.k,error,after:r.nodes.length});
+        port('Show',parent,{child:fallback,fallback:child.id,after:r.nodes.length});
       } else if (v.k === 'mfor' || v.k === 'mif') {
         const list = v.k === 'mfor';
         const each = list && cell(r, env, v.xs, true);
@@ -79,7 +89,6 @@ export function regions(plan) {
         for (const [body, decls, invert] of arms) {
           if (!body.length && !decls.length) continue;
           const child = region(r, list), inner = new Map(env);
-          if (v.c?.k === 'status') child.nodes[0].kind = 'Boundary';
           if (list) inner.set(v.name, {value:`${child.path}.item`});
           walk(child, 1, body, declare(child, inner, decls), stack);
           port(list ? 'Rows' : 'Show', parent, {child, each, test:v.c, invert, after:r.nodes.length});
