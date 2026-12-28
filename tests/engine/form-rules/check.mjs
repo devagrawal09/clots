@@ -22,6 +22,8 @@ const scenarios = {
   ],
   legends: [click(0), click(1), click(0), click(1)],
   'legend-sources': [click(0), click(0), click(1), click(2), click(2)],
+  'absent-button-type': [enter(0), click(0), click(1), enter(0)],
+  'unadmitted-button-type': [click(0), click(1), click(2)],
   submit: [click(0), enter(0), enter(1), enter(2), click(3), enter(0), click(1), click(3),
     click(4), click(0), enter(0), click(4), click(5), click(0)],
   'submit-effect': [click(0), click(0)],
@@ -51,6 +53,7 @@ const scenarios = {
   ],
 };
 const refusals = {
+  'unadmitted-button-type': /view attribute type: Type 'null'.*view attribute type: Type '""'.*view attribute type: Type '"other"'/s,
   'reset-button': /clots: button type: reset$/,
   'reset-constant': /clots: button type: reset$/,
   'reset-dynamic': /clots: dynamic button type \(can be reset\)$/,
