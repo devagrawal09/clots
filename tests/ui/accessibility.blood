@@ -68,7 +68,6 @@ fn displaced_accessibility() needs { ui.WindowHost } {
     let c = caption_page()
     let w = clots.Loop.new()
     assert w.turn(c, caption_tape(1, true, 1), VIEW, false) is .Ok
-    assert w.p.has_spans
     let before = clots.AxPacket {}
     w.ax.pack_full(mut before)
     assert w.turn(c, caption_tape(2, false, 2), VIEW, false) is .Ok

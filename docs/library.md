@@ -118,6 +118,10 @@ list. Screen readers then see only the rows that are built, so the policy has to
   label check used to count 4 visits at both 100 and 10,000 rows. It now counts 1,618 and
   160,018 in the Board fixture and 2,118 and 210,018 in Warehouse. The check on how many bytes
   are rewritten still applies.
+- Keep projected output and hit indexes by subtree, so scrolling a pane does not walk an
+  unrelated unclipped list and still accounts for overlap, overflow and hover.
+- Avoid comparing every offscreen accessibility record on a scroll. Keep their positions and
+  screen-reader access correct without recomputing the same scroll translation for each record.
 
 The [README](../README.md) lists the known defects, and [GAPS.md](../GAPS.md) lists what the generator
 cannot do yet.

@@ -57,14 +57,9 @@ pub struct Paint {
     changed: bool = false
     repacked: u64 = 0
     rewritten: u64 = 0
-    span_expanded: u64 = 0
-    span_resolved: u64 = 0
-    // Includes expansion, address/index scans, focus, emit, backdrop and
-    // the root-to-leaf path of every extra layout-aware resolution.
+    // Includes focus, emission, and ancestor visits for glyph backdrops.
     poses_visited: u64 = 0
     priv edited: bool = false
-    priv expanded: Vec<ProjectionVisible> = []
-    priv expanded_at: Vec<u32> = []
     priv valid: bool = false
     priv drawn: PaintTurn = PaintTurn {}
     priv quads: Vec<SurfaceSlot> = []
@@ -111,33 +106,14 @@ fn paint_fill(st: ui.Style, state: u8, button: bool, pal: ui.Theme, chrome: bool
 
 fn luminance(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
 
-fn paint_depth(r: Records, id: Handle) -> u64 {
-    let h = id
-    let depth = 0u64
-    while h.slot != 0 { depth += 1; h = r.nodes[h.slot.to_u64()-1].parent }
-    depth
-}
-
-fn Paint.backdrop(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, start: Handle, pal: ui.Theme) -> Option<f32> {
+fn Paint.backdrop(mut a: Paint, r: Records, c: Catalog, p: Projection, start: Handle, pal: ui.Theme) -> Option<f32> {
     let h = start
     while h.slot != 0 {
         let i = h.slot.to_u64() - 1
         let kind = r.nodes[i].kind
         if !(kind is .Text | .Spacer | .Icon | .Surface { slot: _ }) {
             a.poses_visited += 1
-            let pose = if !p.has_spans { p.poses[i] } else {
-                // expanded_at is scratch. A previous entry is usable only
-                // if this frame has the same generation at that index.
-                let at = if i < a.expanded_at.len() { a.expanded_at[i].to_u64() } else { 0u64 }
-                if at != 0 && at <= a.expanded.len() && a.expanded[at-1].pose.id == h {
-                    a.expanded[at-1].pose
-                } else {
-                    a.span_resolved += 1
-                    a.poses_visited += paint_depth(r, h)-1
-                    let .Some((up, _)) = p.resolve_geometry(r, l, h) else { return .None }
-                    up
-                }
-            }
+            let pose = p.poses[i]
             let fill = paint_fill(output_style(r, c, i), paint_state(pose), kind is .Button, pal, a.window_chrome)
             if fill.a * pose.alpha >= 0.5 { return .Some(luminance(fill)) }
         }
@@ -208,19 +184,19 @@ fn Paint.glyph(mut a: Paint, recipe: GlyphRecipe, at: Placement, bytes: [u8], mu
     a.rewritten += 64
 }
 
-fn paint_anchor(r: Records, c: Catalog, p: Projection, expanded: Vec<ProjectionVisible>, mut visits: u64) -> Handle {
+fn paint_anchor(r: Records, c: Catalog, p: Projection, mut visits: u64) -> Handle {
     let focus = ui.Id.none()
-    let count = if p.has_spans { expanded.len() } else { p.visible.len() }
+    let count = p.visible.len()
     for j in 0..count {
         visits += 1
-        let h = if p.has_spans { expanded[j].pose.id } else { p.visible[j] }
-        if !output_live(r, h) || (!p.has_spans && h.slot.to_u64() > p.poses.len()) { continue }
+        let h = p.visible[j]
+        if !output_live(r, h) || h.slot.to_u64() > p.poses.len() { continue }
         let i = h.slot.to_u64() - 1
-        let pose = if p.has_spans { expanded[j].pose } else { p.poses[i] }
+        let pose = p.poses[i]
         if !pose.focus_visible || (pose.state & ui.engine.FOCUS) == 0 || pose.blocked || !(pose.alpha > 0.0) { continue }
         if pose.clip != 0 {
-            if !p.has_spans && pose.clip.to_u64() > p.clips.len() { continue }
-            let clip = if p.has_spans { expanded[j].clip } else { p.clips[pose.clip.to_u64()-1] }
+            if pose.clip.to_u64() > p.clips.len() { continue }
+            let clip = p.clips[pose.clip.to_u64()-1]
             let cut = ui.engine.clip_to(clip.rect, pose.presented)
             if !(cut.w > 0.0 && cut.h > 0.0) { continue }
         }
@@ -231,9 +207,9 @@ fn paint_anchor(r: Records, c: Catalog, p: Projection, expanded: Vec<ProjectionV
     if !focus.is_none() {
         for j in 0..count {
             visits += 1
-            let h = if p.has_spans { expanded[j].pose.id } else { p.visible[j] }
+            let h = p.visible[j]
             let i = h.slot.to_u64() - 1
-            let alpha = if p.has_spans { expanded[j].pose.alpha } else { p.poses[i].alpha }
+            let alpha = p.poses[i].alpha
             if output_style(r, c, i).focus_for == focus && alpha > 0.0 { anchor = h }
         }
     }
@@ -315,7 +291,7 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
         paint_touches(if button { box } else { tr }, clip, 16.0 * f.effective_scale()) {
         fb.glyph_layers |= if layer { 2u8 } else { 1u8 }
         let ink = paint_color(state, st.color, st.hover_color, st.pressed_color, pal.text)
-        let .Some(base) = a.backdrop(r, c, l, p, if button { pose.id } else { r.nodes[i].parent }, pal) else { return false }
+        let .Some(base) = a.backdrop(r, c, p, if button { pose.id } else { r.nodes[i].parent }, pal) else { return false }
         let align: u8 = match st.text_align ?? f.align { .Left => 0, .Center => 1, .Right => 2 }
         // Stock emits a TextSlide for every field, including unfocused
         // values wider than their viewport. Recycling the previous editor
@@ -367,8 +343,7 @@ fn Paint.drew(mut a: Paint, r: Records, l: Layout, p: Projection) {
     a.drawn = PaintTurn { records: r.turn, layout: l.epoch, project: p.turn_stamp, limits: l.limits }
 }
 
-/// Projection owns viewport seek and edge overdraw. Never walk all dirty
-/// handles, all rows or all clips here, even when a theme invalidates them.
+/// Draw the projected scene; Projection handles viewport clipping and edge overdraw.
 pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout, p: Projection,
     editor: Editor, changes: Changes, mut fb: ui.engine.FrameBuffers) -> Status {
     a.changed = !a.valid
@@ -376,8 +351,6 @@ pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout
     a.repacked = 0
     a.rewritten = 0
     a.poses_visited = 0
-    a.span_expanded = 0
-    a.span_resolved = 0
     // Projection walks at least the root for a theme, move, height, scroll,
     // window or interaction change. No walk and no dirty node: same frame.
     if a.follows(r, layout, p) && changes.dirty.is_empty() && p.nodes_visited == 0 &&
@@ -394,31 +367,18 @@ pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout
     let overlay = InkBand {}
     let pal = if r.dark { ui.Theme.dark() } else { ui.Theme.light() }
     a.edited = editor.id.slot != 0
-    if p.has_spans {
-        a.expanded.clear()
-        p.expand_visible(r, layout, mut a.expanded)
-        a.span_expanded += a.expanded.len()
-        a.poses_visited += 2*a.expanded.len()
-        for j in 0..a.expanded.len() {
-            let id = a.expanded[j].pose.id
-            if !output_live(r, id) { return .Rebuild }
-            while a.expanded_at.len() < id.slot.to_u64() { a.expanded_at.push(0) }
-            a.expanded_at[id.slot.to_u64()-1] = (j+1).to_u32()
-        }
-    }
-    let anchor = paint_anchor(r, catalog, p, a.expanded, mut a.poses_visited)
+    let anchor = paint_anchor(r, catalog, p, mut a.poses_visited)
     fb.glyph_layers = 0
-    let count = if p.has_spans { a.expanded.len() } else { p.visible.len() }
+    let count = p.visible.len()
     let empty = Clip { parent: 0, rect: ui.Rect.zero(), radii: ui.CornerRadii {} }
     for j in 0..count {
         a.poses_visited += 1
-        let id = if p.has_spans { a.expanded[j].pose.id } else { p.visible[j] }
-        if !p.has_spans && (!output_live(r, id) || id.slot.to_u64() > p.poses.len()) { return .Rebuild }
+        let id = p.visible[j]
+        if !output_live(r, id) || id.slot.to_u64() > p.poses.len() { return .Rebuild }
         let i = id.slot.to_u64() - 1
-        let pose = if p.has_spans { a.expanded[j].pose } else { p.poses[i] }
-        if pose.id != id || (!p.has_spans && pose.clip.to_u64() > p.clips.len()) { return .Rebuild }
-        let clip = if p.has_spans { a.expanded[j].clip }
-            else if pose.clip == 0 { empty } else { p.clips[pose.clip.to_u64()-1] }
+        let pose = p.poses[i]
+        if pose.id != id || pose.clip.to_u64() > p.clips.len() { return .Rebuild }
+        let clip = if pose.clip == 0 { empty } else { p.clips[pose.clip.to_u64()-1] }
         if pose.overlay {
             if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut overlay, mut fb) { return .Rebuild }
         } else if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut base, mut fb) { return .Rebuild }

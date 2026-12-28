@@ -454,28 +454,47 @@ fn project_walk(mut p: Projection, r: Records, l: Layout, id: Handle, parent: Pr
             continue
         }
         if project_order_root(r, c) && r.instances[c.instance.slot.to_u64()-1].range is .Some(range) {
-            if frame.child.clip_id == 0 {
-                if p.span_mode && r.row_run(range) is .Some((order, first, last))
-                    && first == child && project_live(r, last)
-                    && project_add_span(mut p, r, l, n, order, first, last, frame.child) {
-                    child = r.nodes[last.slot.to_u64()-1].next
-                    continue
-                }
-                // Stock has no effective viewport here. Unclipped overflow
-                // remains both paintable and pickable outside the root box.
-                p.unclipped_rows += 1
-            } else if r.row_run(range) is .Some((order, first, last)) && first == child && project_live(r, last) {
+            if r.row_run(range) is .Some((order, first, last)) && first == child && project_live(r, last) {
                 let after = r.nodes[last.slot.to_u64()-1].next
-                project_rows(mut p, r, l, order, first, after, frame.child, win, ui.nonneg_f32(n.box.gap))
+                let gap = ui.nonneg_f32(n.box.gap)
+                if frame.child.clip_id == 0 {
+                    project_unclipped_rows(mut p, r, l, first, after, frame.child, gap)
+                } else {
+                    project_rows(mut p, r, l, order, first, after, frame.child, win, gap)
+                }
                 child = after
                 continue
             } else {
-                p.unindexed_rows += 1
+                if frame.child.clip_id == 0 { p.unclipped_rows += 1 }
+                else { p.unindexed_rows += 1 }
             }
             p.row_lookups += 1
         }
         project_walk(mut p, r, l, child, frame.child, project_row_prefix(r, c))
         child = c.next
+    }
+}
+
+// Unclipped overflow is still paintable and pickable. Walk the range using
+// the same exact prefixes as the order index without seeking each row.
+fn project_unclipped_rows(mut p: Projection, r: Records, l: Layout, first: Handle, after: Handle,
+    parent: ProjectContext, gap: f32) {
+    let child = first
+    let instance = Inst {}
+    let prefix = RowSum {}
+    let rank = 0u64
+    let top = 0.0f32
+    while child != after && project_live(r, child) {
+        let n = r.nodes[child.slot.to_u64()-1]
+        if n.instance != instance {
+            instance = n.instance
+            top = row_sum_round(prefix) + rank.to_f32()*gap
+            prefix = row_sum_height(prefix, row_height(r, instance))
+            rank += 1
+        }
+        p.unclipped_rows += 1
+        project_walk(mut p, r, l, child, parent, top)
+        child = n.next
     }
 }
 
@@ -724,7 +743,6 @@ fn project_build_hits(mut p: Projection, r: Records) {
     p.backdrop.clear()
     // Capture tabs in authoritative sibling order before sorting paint.
     for e in p.entries {
-        if e.span != 0 { continue }
         let n = r.nodes[e.id.slot.to_u64()-1]
         if !project_control(n) || !n.tab_stop { continue }
         let .Some(frame) = project_saved_frame(p, e.id) else { continue }
@@ -735,7 +753,6 @@ fn project_build_hits(mut p: Projection, r: Records) {
     project_sort(mut p)
     for i in 0..p.entries.len() {
         let entry = p.entries[i]
-        if entry.span != 0 { continue }
         let n = r.nodes[entry.id.slot.to_u64()-1]
         let .Some(frame) = project_saved_frame(p, entry.id) else { continue }
         p.visible.push(entry.id)
@@ -757,7 +774,6 @@ fn project_build_hits(mut p: Projection, r: Records) {
         }
     }
     for e in p.entries {
-        if e.span != 0 { continue }
         let k = e.id.slot.to_u64()-1
         let .Some(frame) = project_saved_frame(p, e.id) else { continue }
         let blocked = project_frame_covered_at(p, r, frame, e.sequence)
@@ -807,7 +823,6 @@ fn project_build_hits(mut p: Projection, r: Records) {
 fn project_collect(mut p: Projection, r: Records, l: Layout) {
     p.walk_pass = p.walk_pass.wrapping_add(1)
     p.entries.clear()
-    p.spans.clear()
     p.has_spans = false
     if project_instance(r, r.root) {
         let root = r.instances[r.root.slot.to_u64()-1]
@@ -890,11 +905,11 @@ fn project_restyle(mut p: Projection, r: Records, catalog: Catalog, full: bool) 
 
 pub fn Projection.project(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
     changes: Changes, mut input: Interaction) -> Status {
-    project_turn(mut p, r, catalog, layout, changes, mut input, false)
+    project_turn(mut p, r, catalog, layout, changes, mut input)
 }
 
 fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
-    changes: Changes, mut input: Interaction, indexed: bool) -> Status {
+    changes: Changes, mut input: Interaction) -> Status {
     // Epochs avoid a dense reset on the next unrelated, sparse turn.
     if p.turn_stamp == std.u64.MAX { return .Rebuild }
     p.turn_stamp += 1
@@ -923,8 +938,7 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
     p.scroll_shape_changed = false
     p.hover_lag = Handle {}
     input.focus_rebound_from = Handle {}
-    let full = !p.ready || changes.full || p.span_mode != indexed
-    p.span_mode = indexed
+    let full = !p.ready || changes.full
     let restyle = full || changes.theme_changed
     let window = r.window.ranges.len() != 0
     let window_update = window || p.window_active
@@ -959,31 +973,6 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
     }
 
     let count = r.nodes.len()
-    if full {
-        p.span_catalog = indexed && project_span_catalog(catalog)
-        p.span_rows.clear()
-        p.span_proofs.clear()
-        p.span_keys.clear()
-        p.span_templates.clear()
-        p.span_solid_styles.clear()
-        if p.span_catalog {
-            let any = false
-            for t in catalog.templates {
-                let admitted = project_span_template(catalog, t)
-                p.span_templates.push(admitted)
-                if admitted { any = true }
-            }
-            p.span_catalog = any
-            if any {
-                for k in 0..std.num.min(catalog.light.len(), catalog.dark.len()) {
-                    p.span_solid_styles.push(project_span_opaque(catalog.light[k]) && project_span_opaque(catalog.dark[k]))
-                }
-            }
-        }
-    }
-    if p.span_catalog {
-        while p.span_rows.len() < count { p.span_rows.push(ProjectSpanRow {}) }
-    }
     if p.poses.len() < count {
         p.poses.reserve(count)
         p.clips.reserve(count)
@@ -1007,7 +996,6 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
         if dead.slot == 0 || dead.slot.to_u64() > p.cache.len() { continue }
         project_remove_scroll(mut p, dead)
         let ix = dead.slot.to_u64()-1
-        if p.span_catalog && ix < p.span_rows.len() { project_span_forget(mut p, ix) }
         let memo = p.cache[ix].memo
         if memo != 0 { p.free_frames.push(memo) }
         p.cache[ix] = ProjectCache {}
@@ -1048,7 +1036,6 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
             let k = n.id.slot.to_u64()-1
             p.style_tokens[k] = n.style_token
             p.cache[k].mark |= 9u8
-            project_span_note(mut p, r, layout, n)
             if project_scroll(n) { project_queue_scroll(mut p, r, n.id, false) }
         }
         if r.orders.len() != 0 && project_instance(r, r.root) {
@@ -1062,7 +1049,6 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
         if full { break }
         if !project_live(r, id) { continue }
         project_changed(mut p, id)
-        project_span_touch(mut p, r, layout, r.nodes[id.slot.to_u64()-1])
         project_note_moved(mut p, r, id)
     }
     for h in layout.heights {
@@ -1072,7 +1058,6 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
             if project_live(r, root) {
                 let parent = r.nodes[root.slot.to_u64()-1].parent
                 project_note_row(mut p, r, layout, r.nodes[root.slot.to_u64()-1], .Some(h.height))
-                project_span_note(mut p, r, layout, r.nodes[root.slot.to_u64()-1])
                 project_queue_bounds(mut p, r, root)
                 project_queue_scroll(mut p, r, parent, false)
             }
@@ -1083,7 +1068,6 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
         if !project_live(r, d.node) { continue }
         let ix = d.node.slot.to_u64()-1
         let n = r.nodes[ix]
-        project_span_touch(mut p, r, layout, n)
         let prior = p.style_tokens[ix]
         if d.mask == PAINT && (p.cache[ix].mark & 8u8) != 0 && (prior == n.style_token
             || project_same_style(project_style(p, prior), project_style(p, n.style_token))) {
