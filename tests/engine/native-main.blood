@@ -154,13 +154,13 @@ fn native_ax(mut line: std.bytes.Bytes, r: clots.Records, ax: clots.AxPacket, id
     line.push_str("-\n")
 }
 
-fn native_settle(mut app: App, mut engine: clots.Loop, catalog: clots.Catalog, limits: clots.Constraints,
+fn native_settle(mut app: App, mut engine: clots.Loop, catalog: clots.Catalog, limits: clots.Constraints, dark: Option<bool>,
     mut t: clots.Tape) needs { ui.WindowHost } {
     let routes = 0u64
     loop {
         if t.sealed_revision() != 0 {
             assert t.sealed_revision() == engine.revision + 1
-            assert engine.turn(catalog, t, limits, false) is .Ok
+            assert engine.turn(catalog, t, limits, false, dark) is .Ok
         }
         assert engine.ready()
         let events = engine.take_ref_events()
@@ -176,7 +176,14 @@ fn native_settle(mut app: App, mut engine: clots.Loop, catalog: clots.Catalog, l
     }
 }
 
-fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, std.sys.Env, ui.WindowHost } fails { std.sys.IoError } {
+    let mode = std.sys.Env.arg(0) ?? ""
+    if mode == "palette" {
+        frame_palettes()?
+        return
+    }
+    assert mode == "" || mode == "light" || mode == "dark"
+    let dark: Option<bool> = if mode == "" { .None } else { .Some(mode == "dark") }
     let app = App {}
     let engine = clots.Loop.new()
     let t = clots.Tape.new()
@@ -188,11 +195,11 @@ fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, ui.WindowHost } 
         std.sys.Stdio.write_out("frame $step\n")?
         t = clots.Tape.new()
         assert native_step(step, mut delivery, mut app, mut engine, catalog, buttons, inputs, mut t)
-        native_settle(mut app, mut engine, catalog, limits, mut t)
+        native_settle(mut app, mut engine, catalog, limits, dark, mut t)
         delivery.launch(mut app)
         t = clots.Tape.new()
         if native_after(step, mut delivery, mut app, mut t) {
-            native_settle(mut app, mut engine, catalog, limits, mut t)
+            native_settle(mut app, mut engine, catalog, limits, dark, mut t)
             delivery.launch(mut app)
         }
         buttons.clear()
@@ -200,6 +207,10 @@ fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, ui.WindowHost } 
         let line = std.bytes.Bytes.new()
         let root = engine.r.instances[engine.r.root.slot.to_u64() - 1]
         for id in root.roots { native_visit(engine.r, catalog, id, mut buttons, mut inputs, mut line) }
+        if dark is .Some(_) {
+            line.push_str(if engine.r.dark { "D 1\n" } else { "D 0\n" })
+            for id in root.roots { frame_visit_presentation(engine, catalog, id, mut line) }
+        }
         native_focus(mut line, buttons, engine.input.focus, "button")
         native_focus(mut line, inputs, engine.input.focus, "input")
         let ax = clots.AxPacket {}

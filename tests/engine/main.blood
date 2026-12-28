@@ -13,60 +13,6 @@ fn frame_string(mut line: std.bytes.Bytes, r: clots.Records, text: clots.StringI
     frame_text(mut line, s.bytes.view_of())
 }
 
-fn frame_float(mut line: std.bytes.Bytes, value: f32) {
-    line.push_hex(value.to_bits().to_u64(), 8, .Lower)
-}
-
-fn frame_color(mut line: std.bytes.Bytes, value: ui.Color) {
-    for x in [value.r, value.g, value.b, value.a] { frame_float(mut line, x) }
-}
-
-fn frame_palette(mut line: std.bytes.Bytes, theme: ui.Theme) {
-    for color in [theme.bg, theme.surface, theme.border, theme.text, theme.muted, theme.subtle, theme.accent] {
-        line.push_byte(32)
-        frame_color(mut line, color)
-    }
-    line.push_byte(10)
-}
-
-fn frame_size(mut line: std.bytes.Bytes, size: ui.Sizing) {
-    line.push_byte(32)
-    match size {
-        .Fill => line.push_str("fill")
-        .Hug => line.push_str("hug")
-        .Fixed { pt } => { line.push_byte(102); frame_float(mut line, pt) }
-    }
-}
-
-fn frame_presentation(mut line: std.bytes.Bytes, p: clots.Projection, n: clots.Node) {
-    let token = n.style_token.to_u64()
-    let s = if token == 0 { ui.Style.plain() } else { p.styles[token-1] }
-    let direction = if n.kind is .Row(_) { "row" } else { "col" }
-    let scroll = if n.kind is .Scroll { "1" } else { "0" }
-    line.push_str("S $direction $scroll")
-    frame_size(mut line, n.box.w)
-    frame_size(mut line, n.box.h)
-    for x in [n.box.gap, n.box.min_w, n.box.min_h, n.box.max_w, n.box.max_h,
-        n.box.pad.left, n.box.pad.top, n.box.pad.right, n.box.pad.bottom, s.radius, s.border_w,
-        s.opacity, s.font.size_pt] {
-        line.push_byte(32)
-        frame_float(mut line, x)
-    }
-    let align = match n.box.align { .Start => "start", .Center => "center", .End => "end", .Baseline => "baseline" }
-    let justify = match n.box.justify {
-        .Start => "start", .Center => "center", .End => "end", .SpaceBetween => "space-between",
-        .SpaceAround => "space-around", .SpaceEvenly => "space-evenly",
-    }
-    line.push_str(" $align $justify ")
-    line.push_str(if s.font.face == ui.FACE_BOLD { "bold" } else if s.font.face == ui.FACE_REGULAR { "regular" } else { "other" })
-    for color in [s.bg, s.hover_bg, s.pressed_bg, s.border, s.color] {
-        line.push_byte(32)
-        if color is .Some(c) { frame_color(mut line, c) }
-        else { line.push_byte(45) }
-    }
-    line.push_byte(10)
-}
-
 fn frame_is_row(r: clots.Records, catalog: clots.Catalog, id: clots.Handle, inst: clots.Instance) -> bool {
     if inst.roots[0] != id { return false }
     let .Some(range) = inst.range else { return false }
@@ -110,15 +56,7 @@ fn frame_visit(e: clots.Loop, catalog: clots.Catalog, packet: clots.AxPacket, id
     let inst = e.r.instances[n.instance.slot.to_u64()-1]
     let row = frame_is_row(e.r, catalog, id, inst)
     if row { line.push_str("R $depth ${inst.id.slot}:${inst.id.generation}\n") }
-    let t = catalog.templates[inst.template.to_u64()-1]
-    let styled = false
-    for h in t.holes {
-        if h.node != n.local { continue }
-        if h.port is .Presentation { styled = true }
-    }
-    // The root of a template is a lifetime wrapper, not an authored style
-    // site. Text typography copies likewise have no separate RX attribute.
-    if styled && n.local != 1 && !(n.kind is .Text) { frame_presentation(mut line, e.p, n) }
+    if frame_has_presentation(catalog, n, inst) { frame_presentation(mut line, e.p, n) }
     let checkbox = n.role is .Some(.Switch)
     let press = n.action is .Press && !checkbox
     if press || n.action is .Field || checkbox {
@@ -141,10 +79,7 @@ pub fn main() fails { std.sys.IoError } {
     provide { std.sys.SystemStdio, std.sys.SystemEnv, ui.WindowHost } {
         let command = std.sys.Env.arg(0) ?? ""
         if command == "palette" {
-            let line = std.bytes.Bytes.new()
-            frame_palette(mut line, ui.Theme.light())
-            frame_palette(mut line, ui.Theme.dark())
-            std.sys.Stdio.write_out(line.view_of())?
+            frame_palettes()?
             return
         }
         let dark = command == "dark"

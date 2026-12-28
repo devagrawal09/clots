@@ -31,3 +31,13 @@ A compiler failure does not count as detecting a change in runtime behavior.
 | Match a projected row more than once for repeated keys | `keys`, frame 4 |
 | Accept a prior generation of a live slot | `occurrences`, generation assertion |
 | Ignore the routed binding | `occurrences`, binding assertion |
+
+## Hosted presentation
+
+`node --conditions=browser tests/engine/hosted-presentation.mjs --mutation`
+builds the Notes m2 replay with only its generated dark style palette
+replaced by the light palette. It requires light parity, then requires
+the first dark frame to fail on style 0. The published dark flag and
+both palette samples remain correct; text, controls, and requests still
+agree before the style assertion. Run without `--mutation` for all
+Notes milestones and the control helper in light and dark.

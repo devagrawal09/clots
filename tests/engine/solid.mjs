@@ -99,7 +99,7 @@ function literal(value) {
 
 // Only the differential build gets these decorations. No expression is
 // interpreted here: Solid evaluates the authored style and list operations.
-function frameProjection(set, palette) {
+function frameProjection(set, palette, markRows) {
   function mark(node) {
     if (!node || typeof node !== 'object') return node;
     if (Array.isArray(node)) return node.map(mark);
@@ -107,7 +107,7 @@ function frameProjection(set, palette) {
     if (out.k === 'el' && /^[a-z]/.test(out.tag)) {
       out.attrs = out.attrs.map(attr => attr.name === 'style' ? {...attr, name: probeStyle} : attr);
     }
-    if (out.k === 'mfor') out.body = [{k: 'el', tag: probeRow, attrs: [], children: out.body}];
+    if (markRows && out.k === 'mfor') out.body = [{k: 'el', tag: probeRow, attrs: [], children: out.body}];
     if (out.k === 'import' && out.from === 'clots') {
       if (out.names.length !== 1 || out.names[0].name !== 'theme') throw Error('unknown clots import in frame probe');
       return {k: 'eq', name: out.names[0].alias, e: literal(palette), line: out.line};
@@ -117,7 +117,7 @@ function frameProjection(set, palette) {
   return {...set, programs: new Map([...set.programs].map(([name, program]) => [name, mark(program)]))};
 }
 
-export async function compileSolid(file, {palette} = {}) {
+export async function compileSolid(file, {palette, markRows = true} = {}) {
   const { loadModules, checkModules, compileModules, lowerViews, STRING_RENDERER, createApp, flush, resetErrorHalt } =
     await (oracle ??= loadOracle());
   const entry = resolve(file);
@@ -132,7 +132,7 @@ export async function compileSolid(file, {palette} = {}) {
   if (diags.length) {
     throw new Error(diags.map(d => `${d.file ?? file}:${d.line}: ${d.code}: ${d.msg}`).join("\n"));
   }
-  const compiled = compileModules(palette ? frameProjection(modules, palette) : webViews(modules));
+  const compiled = compileModules(palette ? frameProjection(modules, palette, markRows) : webViews(modules));
   const views = lowerViews(compiled.files, "universal");
   const dir = await mkdtemp(join(tmpdir(), "clots-solid-"));
   try {
@@ -236,6 +236,19 @@ function plainName(node) {
   return String(node.props.placeholder ?? '');
 }
 
+export function solidStyle(node, palette) {
+  if (node.props && Object.hasOwn(node.props, probeStyle)) {
+    const style = structuredClone(node.props[probeStyle] ?? {});
+    if (node.tag === 'button' && style.bg == null) {
+      style.bg = {r: 0, g: 0, b: 0, a: 0};
+      style.pressedBg ??= style.hoverBg ?? {...palette.text, a: .11};
+      style.hoverBg ??= {...palette.text, a: .06};
+    }
+    return style;
+  }
+  if (node.tag === 'hr') return {w: 'fill', h: 1, bg: palette.border};
+}
+
 export async function traceFrames(file, clicks, palette, dark) {
   const compiled = await compileSolid(file, {palette});
   // Forms also uses the Chromium-verified full control-name projection.
@@ -266,9 +279,8 @@ export async function traceFrames(file, clicks, palette, dark) {
           if (!rowIds.has(node)) rowIds.set(node, nextRow++);
           rows.push([depth++, rowIds.get(node)]);
         }
-        if (node.props && Object.hasOwn(node.props, probeStyle)) {
-          styles.push(structuredClone(node.props[probeStyle]));
-        } else if (node.tag === 'hr') styles.push({w:'fill',h:1,bg:palette.border});
+        const style = solidStyle(node, palette);
+        if (style) styles.push(style);
         for (const child of node.children ?? []) walk(child, depth);
       }
       walk(app.root, 0);

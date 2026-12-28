@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {setImmediate} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
-import {compileSolid, visible} from './solid.mjs';
+import {compileSolid, solidStyle, visible} from './solid.mjs';
 import {axLayoutRules, axNameReader} from './ax-names.mjs';
 
 const defaultDir = resolve(import.meta.dirname, '../../examples/notes');
@@ -270,7 +270,7 @@ async function settle(app) {
 
 // Run positional events against the same renderer, control defaults and
 // host observation, whether decoded from a recording or authored directly.
-async function replay(compiled, memoryHost, turns, milestone, axRules) {
+async function replay(compiled, memoryHost, turns, milestone, axRules, presentation) {
   const wire = observedHost(memoryHost);
   const app = compiled.mount({api: wire.api});
   const identities = {nodes: new WeakMap(), next: 1, controls:new WeakMap(), control:0};
@@ -310,7 +310,14 @@ async function replay(compiled, memoryHost, turns, milestone, axRules) {
         assert.ok(pending.every(Boolean));
         verify?.(tree, wire.host.pending());
         events.push(event);
-        frames.push({...frame, recordedStep, requests: wire.requests.slice(requestCount), pending});
+        const display = presentation && {
+          dark: presentation.dark,
+          styles: view.live.flatMap(node => {
+            const style = solidStyle(node, presentation.palette);
+            return style ? [style] : [];
+          }),
+        };
+        frames.push({...frame, ...display, recordedStep, requests: wire.requests.slice(requestCount), pending});
         requestCount = wire.requests.length;
       } catch (error) {
         throw Error(`${milestone} event ${index + 1}: ${JSON.stringify(authored)}`, {cause: error});
@@ -365,7 +372,7 @@ function readLayoutRules(dir) {
   }
 }
 
-export async function notesOracles(dir, selected = milestones) {
+export async function notesOracles(dir, selected = milestones, presentation) {
   dir = resolve(dir);
   assert.ok(selected.length && selected.every(m => milestones.includes(m)));
   const read = file => readFileSync(join(dir, file), 'utf8');
@@ -374,23 +381,23 @@ export async function notesOracles(dir, selected = milestones) {
   assert.ok(scenario.length >= Math.max(...m2Steps,...m3Steps));
   assert.equal(recording.length, scenario.length);
   const {memoryHost} = await import(pathToFileURL(join(dir, 'host.mjs')).href);
-  const compiled = await compileSolid(join(dir, 'app.rx'));
+  const compiled = await compileSolid(join(dir, 'app.rx'), {palette: presentation?.palette, markRows: false});
   const axRules = readLayoutRules(dir);
   const suites = [];
   for (const milestone of selected) suites.push(await replay(compiled, memoryHost,
-    notesTurns(scenario, recording, milestone), milestone, axRules));
+    notesTurns(scenario, recording, milestone), milestone, axRules, presentation));
   return {version: 1, solid: '2.0.6', suites};
 }
 
-export async function controlsOracle(dir = controlsDir) {
+export async function controlsOracle(dir = controlsDir, presentation) {
   dir = resolve(dir);
   const events = JSON.parse(readFileSync(join(dir, 'events.json'), 'utf8'));
   assert.equal(events[0]?.kind, 'mount', 'control trace must begin at mount');
   assert.ok(events.slice(1).every(e => e.kind !== 'mount'), 'control trace may mount only once');
   const {memoryHost} = await import(pathToFileURL(join(dir, 'host.mjs')).href);
-  const compiled = await compileSolid(join(dir, 'app.rx'));
+  const compiled = await compileSolid(join(dir, 'app.rx'), {palette: presentation?.palette, markRows: false});
   const suite = await replay(compiled, memoryHost,
-    events.map((event, i) => ({authored: event, recordedStep: i + 1, prepare: () => event})), 'm3', readLayoutRules(dir));
+    events.map((event, i) => ({authored: event, recordedStep: i + 1, prepare: () => event})), 'm3', readLayoutRules(dir), presentation);
   return {version: 1, solid: '2.0.6', suites: [suite]};
 }
 
