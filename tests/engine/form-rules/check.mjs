@@ -15,6 +15,7 @@ const input = (input, value) => ({kind:'input', input, value});
 const change = (input, checked) => ({kind:'change', input, checked});
 const enter = index => ({kind:'key', target:{kind:'input', index}, key:'Enter'});
 const scenarios = {
+  legends: [click(0), click(1), click(0), click(1)],
   submit: [click(0), enter(0), enter(1), enter(2), click(3), enter(0), click(1), click(3),
     click(4), click(0), enter(0), click(4), click(5), click(0)],
   'submit-effect': [click(0), click(0)],

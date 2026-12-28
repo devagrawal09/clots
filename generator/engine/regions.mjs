@@ -30,7 +30,7 @@ export function regions(plan) {
     const base = parent ? `${parent.path}.child${id}` : 'app.root';
     const path = list ? `${base}[i${id}]` : base;
     const indices = [...(parent?.indices ?? []), ...(list ? [`i${id}`] : [])];
-    const r = {id, path, indices, parent, list, base, nodes: [], ports: [], fields: [], cells: [], effects: [], access: [], observers: [], domGroups: []};
+    const r = {id, path, indices, parent, list, base, nodes: [], ports: [], legendSteps: [], fields: [], cells: [], effects: [], access: [], observers: [], domGroups: []};
     templates.push(r);
     if (parent) parent.fields.push(`child${id}: ${list ? `Vec<Region${id}> = []` : `Region${id} = Region${id} {}`}`);
     if (list) r.fields.push('item: Value = Value {}');
@@ -205,10 +205,22 @@ export function regions(plan) {
         if (dynamicSubmit) port('Submit',node,{e:type.e});
         r.access.push({node,attrs,env,hidden,block,site,open:true});
         if (kind === 'Rule' && !style) port('Presentation',node,{rule:true});
-        // A disabled fieldset gates its controls, not its first legend.
-        // Keep the declaring scope even when a component supplies children.
+        // Fragments, slots, components and branch/row lifetimes are transparent
+        // to the DOM parent relation. Consume a direct-child gate only when we
+        // reach an actual element. Its first legend is chosen on each walk.
+        const step = code => r.legendSteps.push({before:r.ports.length,code});
+        const inherited = gates.map(g => {
+          if (!g.direct) return g;
+          const {direct, ...gate} = g;
+          if (v.tag !== 'legend') return gate;
+          gate.applies = `${r.path}.gated${node}`;
+          r.fields.push(`gated${node}: bool = false`);
+          step(`${gate.applies} = ${direct}`);
+          step(`${direct} = true`);
+          return gate;
+        });
         const disabled = v.attrs.find(a => a.name === 'disabled');
-        const own = disabled ? [...gates, {e:disabled.e,env}] : gates;
+        const own = disabled ? [...inherited, {e:disabled.e,env}] : inherited;
         if ((button || field) && own.length) port('Disabled',node,{gates:own});
         if (button) {
           function label(children) {
@@ -219,16 +231,14 @@ export function regions(plan) {
             });
           }
           port('Text', node, {parts:label(v.children)});
-          if (composite) walk(r,node,v.children,env,stack,gates,insideForm,domGroups);
+          if (composite) walk(r,node,v.children,env,stack,inherited,insideForm,domGroups);
         } else if (v.tag === 'fieldset' && disabled) {
-          const first = v.children.findIndex(x => x.k === 'el' && x.tag === 'legend');
-          if (first < 0) walk(r,node,v.children,env,stack,own,insideForm,domGroups);
-          else {
-            walk(r,node,v.children.slice(0,first),env,stack,own,insideForm,domGroups);
-            walk(r,node,[v.children[first]],env,stack,gates,insideForm,domGroups);
-            walk(r,node,v.children.slice(first+1),env,stack,own,insideForm,domGroups);
-          }
-        } else if (!field) walk(r, node, v.children, env, stack, gates, insideForm || form, domGroups);
+          const direct = `${r.path}.legend${node}`;
+          r.fields.push(`legend${node}: bool = false`);
+          step(`${direct} = false`);
+          own.at(-1).direct = direct;
+          walk(r,node,v.children,env,stack,own,insideForm,domGroups);
+        } else if (!field) walk(r, node, v.children, env, stack, inherited, insideForm || form, domGroups);
         const value = v.attrs.find(a=>a.name === 'value')?.e;
         const eventKind = form ? 'Submit' : checkbox ? 'Checked' : field ? 'Field' : 'Activate';
         const event = attrs[eventName];

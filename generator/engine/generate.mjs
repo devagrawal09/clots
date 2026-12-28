@@ -189,7 +189,9 @@ function emitRegion(r, emit) {
       `for dep in ${seen} { root_read(mut app.heap, dep) }`);
   }
   const release = [];
+  const legends = at => r.legendSteps.filter(s=>s.before === at).map(s=>s.code);
   for (const p of r.ports) {
+    update.push(...legends(p.local-1));
     const hole = `clots.Hole { instance: id, local: ${p.local} }`, c = p.child;
     const propUpdate = p.domProps ? `dom_props_${p.domProps}` : 'false';
     if (p.type === 'Presentation') {
@@ -212,7 +214,7 @@ function emitRegion(r, emit) {
     }
     if (p.type === 'Bind' && p.site) update.push(`if fresh { t.bind(${hole}, ${p.site}, 0) }`);
     if (['Checked','Disabled','Selected','Submit'].includes(p.type)) {
-      const value = p.gates ? `flag(${p.gates.map(g => `truth(app.heap, ${emit.expr(g.e,g.env,update)})`).join(' || ')})`
+      const value = p.gates ? `flag(${p.gates.map(g => `${g.applies ? `${g.applies} && ` : ''}truth(app.heap, ${emit.expr(g.e,g.env,update)})`).join(' || ')})`
         : emit.expr(p.e,p.env,update);
       const last = `${path}.last${p.local}`;
       const state = p.type === 'Selected' ? `display(app.heap, ${value}) == "true"` :
@@ -281,6 +283,7 @@ function emitRegion(r, emit) {
       update.push(...emitRows(p, hole));
     }
   }
+  update.push(...legends(r.ports.length));
   return [`priv struct Region${id} ${block(['id: clots.Inst = clots.Inst {}', 'floor: u64 = 0', 'birth: Vec<u64> = []', ...r.fields])}`,
     `priv fn draw_${id}(mut app: App, mut t: clots.Tape${params(r)}) ${block(update)}`,
     `priv fn release_${id}(mut app: App${params(r)}) ${block([...release,
