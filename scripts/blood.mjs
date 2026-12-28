@@ -30,7 +30,20 @@ export function writeHost(app, entry, names) {
   if (!names.length) return;
   const source = join(dirname(resolve(entry)), 'host.blood');
   if (!existsSync(source)) throw Error(`missing ${source} implementing ${names.map(n=>`Host.${n}`).join(', ')}`);
-  writeFileSync(join(app, 'host.blood'), read(source));
+  const code = read(source);
+  // Discover the optional constructor, never an invocation or a comment.
+  // Blood still checks the call, including visibility and result type.
+  const tokens = code.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"/gu, ' ');
+  const open = !names.includes('open') && /\bfn\s+Host\s*\.\s*open\b/u.test(tokens);
+  if (open && !/\bpub\s+fn\s+Host\s*\.\s*open\s*\(\s*\w+\s*:\s*Option\s*<\s*str\s*>\s*,?\s*\)\s*->\s*Host\b/u.test(tokens)) {
+    throw Error(`${source}: expected pub fn Host.open(home: Option<str>) -> Host`);
+  }
+  writeFileSync(join(app, 'host.blood'), code);
+  writeFileSync(join(app, 'open-host.blood'), `namespace clots_app
+fn open_host(home: Option<str>) -> Host needs { std.sys.Fs, std.sys.Clock } {
+    ${open ? 'Host.open(home)' : 'Host {}'}
+}
+`);
 }
 
 /** Prepare a new Blood workspace in `out`: Blood's own packages plus the clots library. */

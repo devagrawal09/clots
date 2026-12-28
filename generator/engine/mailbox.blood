@@ -8,20 +8,21 @@ priv linear struct HostLinks {
     done: std.sync.Channel<()>
 }
 priv linear struct HostWorker {
+    home: Option<str>
     jobs: std.sync.Receiver<HostJob>
     replies: std.sync.Sink<HostMessage>
     done: std.sync.Sink<()>
 }
 
 priv fn host_worker(move w: HostWorker) -> () needs { clots.WindowWakeHost, std.sys.Fs, std.sys.Clock } {
-    let HostWorker { jobs, replies, done } = move w
+    let HostWorker { jobs, replies, done, home } = move w
     defer {
         jobs.release()
         replies.release()
         let _ = done.try_send(())
         done.release()
     }
-    let host = Host {}
+    let host = open_host(home)
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => return }
         let HostJob { id, call, wake } = move job
@@ -32,7 +33,7 @@ priv fn host_worker(move w: HostWorker) -> () needs { clots.WindowWakeHost, std.
 }
 
 pub fn start_mailbox() -> (u64, std.sys.Thread<()>)
-    needs { std.sys.Threads, clots.WindowWakeHost, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Threads, clots.WindowWakeHost, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let jobs = std.sync.Channel.unbounded<HostJob>()
     let replies = std.sync.Channel.unbounded<HostMessage>()
     let done = std.sync.Channel.new<()>(1)
@@ -53,11 +54,11 @@ pub fn start_mailbox() -> (u64, std.sys.Thread<()>)
             0u64
         }
     }
-    let worker = HostWorker { jobs: move rx, replies: move tx, done: move end }
+    let worker = HostWorker { home: std.sys.home_dir(), jobs: move rx, replies: move tx, done: move end }
     let thread = match std.sys.Thread.spawn(move worker, std.sys.Thread.Options {}, host_worker) {
         .Ok(thread) => move thread,
         .Err(failed) => {
-            let HostWorker { jobs, replies, done } = move failed.arg
+            let HostWorker { jobs, replies, done, home } = move failed.arg
             jobs.release()
             replies.release()
             done.release()
@@ -111,6 +112,7 @@ pub struct MailboxWindow {
     links: u64
     wake: Option<clots.WindowWake> = .None
     sent: u64 = 0
+    ready: Option<HostMessage> = .None
 }
 
 fn submit_jobs(mut app: App, links: u64, wake: Option<clots.WindowWake>, mut sent: u64) {
@@ -130,6 +132,16 @@ priv fn mailbox_apply(mut win: MailboxWindow, move message: HostMessage, mut t: 
 impl clots.WindowApp for MailboxWindow {
     fn wake_ready(mut win: MailboxWindow, wake: clots.WindowWake) { win.wake = .Some(wake) }
 
+    fn wait_window(mut win: MailboxWindow) -> Option<bool> {
+        if win.app.requests.is_empty() { return .None }
+        if win.ready is .None {
+            win.ready = std.hot.with_box<HostLinks, Option<HostMessage>>(win.links, |ports| {
+                match ports.replies.recv_timeout(5_000_000_000u64) { .Ok(m) => .Some(move m), .Err(_) => .None }
+            })
+        }
+        .Some(win.ready is .Some(_))
+    }
+
     fn more_window(win: MailboxWindow) -> bool {
         std.hot.with_box<HostLinks, bool>(win.links, |ports| ports.replies.len() != 0)
     }
@@ -138,6 +150,12 @@ impl clots.WindowApp for MailboxWindow {
         if win.app.emit(mut t) {
             submit_jobs(mut win.app, win.links, win.wake, mut win.sent)
             return true
+        }
+        if std.mem.replace(mut win.ready, .None) is .Some(message) {
+            if mailbox_apply(mut win, move message, mut t) {
+                submit_jobs(mut win.app, win.links, win.wake, mut win.sent)
+                return true
+            }
         }
         // Discard stale messages without consuming an emit opportunity.
         while poll_reply(win.links) is .Some(message) {

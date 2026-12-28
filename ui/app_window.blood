@@ -9,6 +9,8 @@ pub trait WindowApp {
     fn wake_ready(mut app: Self, wake: WindowWake) {}
     /// One coalesced notification can represent multiple ready reply tapes.
     fn more_window(app: Self) -> bool { false }
+    /// Only for an explicit offscreen `settle`: idle, ready, or timed out.
+    fn wait_window(mut app: Self) -> Option<bool> { .None }
 }
 
 /// A sendable notification handle, not window ownership or access to app state.
