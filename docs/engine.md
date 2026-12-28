@@ -104,6 +104,14 @@ Errors reach the nearest boundary with their frame and remain through retry unti
 
 ## Checks
 
+The universal renderer invokes the RX handlers directly, including Retry. It cannot check DOM
+click delegation, bubbling or whether the browser suppresses a disabled control. Before each seal,
+run `npm run record --prefix examples/notes` in Chromium and compare `recording.txt` byte for byte
+with the checked-in reference. Apply the same browser gate to the tracker when it migrates.
+`node --conditions=browser tests/engine/web-views.mjs` checks that native styling leaves the
+reference code unchanged. Both builds require one Solid and one signals package, with exactly one
+renderer: `@solidjs/web` in the browser or `@solidjs/universal` headless.
+
 `npm ci --prefix tests/engine` then `node --conditions=browser tests/engine/check.mjs` compares
 published text after every step. Board identity and Groups previously depended on a constructed
 variant or hand-edited plan; all four list inputs are now checked RX files. Groups declares the key

@@ -1,3 +1,4 @@
+import { assertSolidRuntime } from "../../frontend/solid-runtime.mjs";
 import { webViews } from "../../frontend/web-views.mjs";
 // Run the very same RX source through the pinned upstream compiler and its
 // universal string-tree renderer. No DOM or reimplementation of RX semantics.
@@ -21,6 +22,7 @@ async function loadOracle() {
   // Match upstream's --conditions=browser --conditions=development without
   // changing resolution for the caller or installing into the RX snapshot.
   const upstream = pathToFileURL(realpathSync(ref) + sep).href;
+  const inputs = new Set();
   const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
       if (
@@ -29,9 +31,11 @@ async function loadOracle() {
           context.parentURL?.startsWith(upstream) ||
           context.parentURL?.startsWith(localDeps))
       ) {
-        return nextResolve(new URL(solidEntries.get(specifier), localDeps).href, context);
+        specifier = new URL(solidEntries.get(specifier), localDeps).href;
       }
-      return nextResolve(specifier, context);
+      const resolved = nextResolve(specifier, context);
+      inputs.add(resolved.url);
+      return resolved;
     },
   });
   try {
@@ -40,7 +44,9 @@ async function loadOracle() {
         import("../../frontend/tsx/rx/compiler.ts"),
         import(new URL("compile/rt.ts", ref).href),
         import("@solidjs/signals"),
+        import(new URL("compile/string-renderer.ts", ref).href),
       ]);
+    assertSolidRuntime(inputs, "@solidjs/universal");
     return { loadModules, checkModules, compileModules, lowerViews, STRING_RENDERER, createApp, flush, resetErrorHalt: signals.resetErrorHalt };
   } finally {
     hooks.deregister();

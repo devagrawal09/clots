@@ -1,3 +1,4 @@
+import { assertSolidRuntime } from "../../frontend/solid-runtime.mjs";
 import { webViews } from "../../frontend/web-views.mjs";
 import { createServer } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
@@ -42,13 +43,21 @@ export async function serveNotes(ref = process.env.RX_REF ?? join(repo, "fronten
     }
   `);
 
-  const { outputFiles } = await build({
+  const { outputFiles, metafile } = await build({
+    metafile: true,
     stdin: { contents: 'import "rx:browser.mjs";', resolveDir: here },
     bundle: true, write: false, platform: "browser",
     nodePaths: [join(here, "node_modules")],
     plugins: [{
       name: "rx-modules",
       setup(build) {
+        // The compiler checkout may have its own dependencies for checking.
+        // Route the runtime's imports through the app too, so mounting and
+        // delegated events use the same Solid instance and event registry.
+        build.onResolve({ filter: /^(solid-js|@solidjs\/(signals|web))$/ }, args => {
+          if (args.resolveDir === here) return;
+          return build.resolve(args.path, { kind: args.kind, resolveDir: here });
+        });
         build.onResolve({ filter: /^rx:/ }, ({ path }) => ({ path: path.slice(3), namespace: "rx" }));
         build.onResolve({ filter: /^\.\//, namespace: "rx" }, ({ path }) =>
           modules.has(path.slice(2)) ? { path: path.slice(2), namespace: "rx" } : undefined);
@@ -57,6 +66,7 @@ export async function serveNotes(ref = process.env.RX_REF ?? join(repo, "fronten
       },
     }],
   });
+  assertSolidRuntime(Object.keys(metafile.inputs), "@solidjs/web");
   const pages = new Map([
     ["/", ["text/html; charset=utf-8", `<!doctype html><html lang="en"><meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
