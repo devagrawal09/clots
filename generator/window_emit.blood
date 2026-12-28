@@ -334,7 +334,7 @@ priv fn fixed_rank(g: State, key: u64) -> u64 {
     if i < n && g.page.rows[i].key == key.to_i64() { i } else { n }
 }
 priv fn fixed_units(i: u64, units: i64) -> i64 {
-    if units > 0 && i > (ui.engine.I64_MAX / units).to_u64() { ui.engine.I64_MAX } else { i.to_i64() * units }
+    if units > 0 && i > (std.i64.MAX / units).to_u64() { std.i64.MAX } else { i.to_i64() * units }
 }
 priv fn fixed_point(g: State, i: u64, height: f32) -> clots.WindowPoint {
     let key = g.page.rows[i].key.to_u64()
@@ -344,7 +344,7 @@ priv fn fixed_point(g: State, i: u64, height: f32) -> clots.WindowPoint {
     clots.WindowPoint { row, rank: i, top: fixed_top(i, height), top_units }
 }
 priv fn fixed_add(a: i64, b: i64) -> i64 {
-    if a > ui.engine.I64_MAX - b { ui.engine.I64_MAX } else { a + b }
+    if a > std.i64.MAX - b { std.i64.MAX } else { a + b }
 }
 // A uniform window has no retained order tree. Before accepting a second
 // mutation, carry the pending anchor into the intermediate order, so that

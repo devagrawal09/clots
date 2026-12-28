@@ -1,5 +1,5 @@
 {
-  "revision": "2d107f137191b2c89b36998034017627a48fbf34",
+  "revision": "427981f4d5a53da52eaa1f70b75170bd23c2de46",
   "path": "compiler/syntax/parse/token/kinds.blood",
   "classes": {
     "Keyword": [

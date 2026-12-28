@@ -5,8 +5,8 @@ import {join, resolve} from 'node:path';
 
 export const root = resolve(import.meta.dirname, '..');
 export const read = file => readFileSync(file, 'utf8');
-/** Blood v0.0.19. Its `std` and `pkg` are copied from your checkout into each build. */
-const BLOOD_COMMIT = '2d107f137191b2c89b36998034017627a48fbf34';
+/** Blood v0.0.25. Its `std` and `pkg` are copied into each build. */
+const BLOOD_COMMIT = '427981f4d5a53da52eaa1f70b75170bd23c2de46';
 
 export function checkSetup({blood = true} = {}) {
   if (blood && (!process.env.BLOOD_SRC || !process.env.BLOOD_BIN)) throw Error('set BLOOD_SRC and BLOOD_BIN');
@@ -29,9 +29,15 @@ export async function generate(entry, options) {
 /** Prepare a new Blood workspace in `out`: Blood's own packages plus the clots library. */
 export function workspace(out) {
   mkdirSync(join(out, 'apps'), {recursive: true});
-  const tar = execFileSync('git', ['-C', process.env.BLOOD_SRC, 'archive', BLOOD_COMMIT, 'std', 'pkg'],
-    {maxBuffer: 256 * 1024 * 1024});
-  execFileSync('tar', ['-xf', '-', '-C', out], {input: tar});
+  const source = resolve(process.env.BLOOD_SRC);
+  if (existsSync(join(source, '.git'))) {
+    const tar = execFileSync('git', ['-C', source, 'archive', BLOOD_COMMIT, 'std', 'pkg'],
+      {maxBuffer: 256 * 1024 * 1024});
+    execFileSync('tar', ['-xf', '-', '-C', out], {input: tar});
+  } else {
+    // A plain export must already be from the pinned revision.
+    for (const dir of ['std', 'pkg']) cpSync(join(source, dir), join(out, dir), {recursive: true});
+  }
   cpSync(join(root, 'ui'), join(out, 'pkg/clots'), {recursive: true});
   writeFileSync(join(out, 'workspace.blood'), 'Workspace { members: ["std", "pkg/**", "apps/*"] }\n');
 }
