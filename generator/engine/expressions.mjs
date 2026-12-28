@@ -52,11 +52,17 @@ export function emitter(plan) {
     if (b?.source) return emit(`fetch(mut app.heap, offset(${b.source}, 0), ${draft})`);
     if (b?.value) return b.value;
     if (b?.expr) return expr(b.expr, b.env, out, draft, active);
+    if (b?.palette) return emit('theme_values(mut app.heap)');
     switch (e.k) {
+      case 'status': {
+        const tests = e.sources.map(source => `fetch(mut app.heap, offset(${source}, 1), false).n ${e.kind === 'loading' ? '>' : '<'} 0`);
+        return emit(`flag(${tests.join(' || ') || 'false'})`);
+      }
       case 'lit': {
         if (e.v == null) return emit('Value {}');
         if (typeof e.v === 'string' && e.v.isWellFormed()) return emit(`string_value(mut app.heap, ${quote(e.v)})`);
         if (typeof e.v === 'boolean') return emit(`flag(${e.v})`);
+        if (Number.isFinite(e.v) && !Number.isInteger(e.v)) return emit(`decimal(${e.v}f64)`);
         need(Number.isSafeInteger(e.v), 'expected a safe integer');
         return emit(`number(${e.v}i64)`);
       }
@@ -84,7 +90,7 @@ export function emitter(plan) {
       case 'un': {
         const a = sub(e.e);
         need(['!', '-'].includes(e.op), `unary ${e.op}`);
-        return emit(e.op === '!' ? `flag(!truth(app.heap, ${a}))` : `number(-${a}.n)`);
+        return emit(e.op === '!' ? `flag(!truth(app.heap, ${a}))` : `decimal(-numeric(${a}))`);
       }
       case 'if': case 'bin': {
         const a = sub(e.c ?? e.l);
@@ -99,7 +105,8 @@ export function emitter(plan) {
         if (e.op === '+') return emit(`plus(mut app.heap, ${a}, ${b})`);
         if (['==','!=','===','!=='].includes(e.op)) return emit(`flag(${e.op.startsWith('!') ? '!' : ''}same(app.heap, ${a}, ${b}))`);
         if (['<','<=','>','>='].includes(e.op)) return emit(`flag(compare_values(app.heap, ${a}, ${b}) ${e.op} 0)`);
-        need(['-','*','%'].includes(e.op), `binary ${e.op}`);
+        if (['-','*','/'].includes(e.op)) return emit(`decimal(numeric(${a}) ${e.op} numeric(${b}))`);
+        need(e.op === '%', `binary ${e.op}`);
         return emit(`number(${a}.n ${e.op} ${b}.n)`);
       }
       case 'call': {
@@ -109,13 +116,29 @@ export function emitter(plan) {
         const [seq, ...args] = method ? [e.f.o,...e.args] : e.args;
         if (!method && name === 'str') return emit(`to_text(mut app.heap, ${sub(seq)})`);
         if (!method && name === 'len') return emit(`length(app.heap, ${sub(seq)})`);
-        need(['map','filter','indexOf','findIndex','some','find','slice'].includes(name), `call ${name}`);
+        if (name === 'trim') return emit(`string_value(mut app.heap, std.text.trim(display(app.heap, ${sub(seq)})))`);
+        if (name === 'toLowerCase') return emit(`lower_text(mut app.heap, ${sub(seq)})`);
+        if (name === 'includes' && plan.types.get(seq)?.kind === 'string')
+          return emit(`flag(std.text.contains(display(app.heap, ${sub(seq)}), display(app.heap, ${sub(args[0])})))`);
+        if (name === 'slice' && plan.types.get(seq)?.kind === 'string') {
+          const value = sub(seq), bounds = args.map(x => `${sub(x)}.n`);
+          return emit(`slice_text(mut app.heap, ${value}, ${bounds[0] ?? '0i64'}, ${bounds[1] ?? '9007199254740991i64'})`);
+        }
+        need(['toSorted','map','filter','indexOf','findIndex','some','find','slice'].includes(name), `call ${name}`);
         const xs = sub(seq), len = emit(`size(app.heap, ${xs})`);
         const search = ['indexOf','findIndex','some','find'].includes(name);
         const result = emit(search ? name === 'some' ? 'flag(false)' : name === 'find' ? 'Value {}' : 'number(-1i64)' : 'allocate(mut app.heap, .List)');
         const i = temp(), body = [], row = letVar(body, `fetch(mut app.heap, offset(${xs}, ${i}), ${draft})`);
         let start = '0', end = len;
-        if (name === 'slice') {
+        if (name === 'toSorted') {
+          const fn = binding(args[0], env);
+          need(fn?.def, 'expected sort callback');
+          const j = temp(), compare = [], prev = letVar(compare, `fetch(mut app.heap, offset(${result}, ${j}-1), false)`);
+          const order = apply(fn, [prev,row], compare, draft, active);
+          compare.push(`if ${order}.n <= 0 { break }`, `${j} -= 1`);
+          body.push(`let ${j} = ${i}`, `while ${j} > 0 ${block(compare)}`,
+            `app.heap.objects[${result}.ref_id].fields.insert(${j}, Cell { value: ${row}, next: ${row} }) catch { std.NotFound => { assert false } }`);
+        } else if (name === 'slice') {
           const bounds = args.map(x => emit(`bound(${sub(x)}.n, ${len})`));
           start = bounds[0] ?? start;
           end = bounds[1] ?? end;
@@ -137,7 +160,11 @@ export function emitter(plan) {
   function steps(stmts, env, out, active) {
     const sub = e => expr(e, env, out, false, active);
     for (const s of stmts) {
-      if (s.k === 'let') env.set(s.name, {value: sub(s.e)});
+      if (s.k === 'refresh') {
+        const b = env.get(s.name);
+        need(b?.question, `refresh ${s.name}`);
+        ask(b.question.e,b.question.env,b.source,out);
+      } else if (s.k === 'let') env.set(s.name, {value: sub(s.e)});
       else if (s.k === 'expr') sub(s.e);
       else if (s.k === 'action') apply({def:{...s,params:[]},env}, [], out, false, active);
       else if (s.k === 'return') { if (s.e) sub(s.e); out.push('break'); break; }
@@ -159,7 +186,13 @@ export function emitter(plan) {
       } else need(false, `statement ${s.k}`);
     }
   }
-  return {expr, key, invoke(e, env, out) {
+  function ask(e,env,target,out) {
+    const call = e.e, host = call.k === 'call' && binding(call.f,env)?.host;
+    need(host, 'await expects an imported host call');
+    const args = call.args.map(a=>expr(a,env,out));
+    out.push(`ask(mut app, ${target}, ${quote(host)}, [${args.join(', ')}])`);
+  }
+  return {expr, key, fields, ask, invoke(e, env, out) {
     const fn = binding(e, env);
     need(fn?.def, 'expected event callback');
     apply(fn, [], out, false, new Set());

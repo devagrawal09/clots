@@ -43,6 +43,18 @@ function ancestor(node, tag) {
 
 const textNodes = node => [...walk(node)].filter(n => n.kind === 'text' && folded(n.text));
 const label = node => textNodes(node).map(n => folded(n.text)).join(' ');
+const rawText = node => node.kind === 'text' ? node.text : node.children.map(rawText).join('');
+
+// Native flattens a button's text subtree to a single label. Keep that
+// projection apart from the individual leaves used by the browser recording.
+function* nativeLeaves(node) {
+  if (node.kind === 'text' || isButton(node)) {
+    const text = rawText(node);
+    if (folded(text)) yield text;
+  } else {
+    for (const child of node.children) yield* nativeLeaves(child);
+  }
+}
 const submitButton = node => isButton(node) && (node.props.type ?? 'submit') === 'submit';
 
 function findOne(live, test, description) {
@@ -207,7 +219,7 @@ function snapshot(root, focused, identities) {
   }
   visit(main, 0);
   const buttons = view.buttons.map((node, index) => ({
-    index, label: label(node), disabled: disabled(node), clickable: clickable(node),
+    index, label: label(node), text: rawText(node), disabled: disabled(node), clickable: clickable(node),
     ...(node.props['aria-pressed'] != null ? {selected: node.props['aria-pressed'] === 'true'} : {}),
   }));
   const inputs = view.inputs.map((node, index) => ({
@@ -218,7 +230,7 @@ function snapshot(root, focused, identities) {
   return {
     view, focused, tree: parts.join('\n'),
     frame: {
-      leaves: textNodes(main).map(node => node.text),
+      leaves: textNodes(main).map(node => node.text), nativeLeaves: [...nativeLeaves(main)],
       buttons, clickable: buttons.filter(button => button.clickable).map(button => button.index),
       inputs, focus: focused ? nativeTarget(view, focused) : null, rows,
     },

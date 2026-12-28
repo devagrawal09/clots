@@ -1,3 +1,4 @@
+import { webViews } from "../../frontend/web-views.mjs";
 import { createServer } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, join } from "node:path";
@@ -24,7 +25,7 @@ export async function serveNotes(ref = process.env.RX_REF ?? join(repo, "fronten
   });
   const { diags } = checkModules(set);
   if (diags.length) throw Error(diags.map(d => `${d.file}:${d.line} ${d.code}: ${d.msg}`).join("\n"));
-  const { files, entry } = compileModules(set);
+  const { files, entry } = compileModules(webViews(set));
   const modules = new Map([...files].map(([name, code]) => [name, transform(code, {
     filename: name.replace(/\.mjs$/, ".jsx"), generate: "dom", moduleName: "@solidjs/web",
   }).code]));

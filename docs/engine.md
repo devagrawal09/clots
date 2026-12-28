@@ -53,10 +53,22 @@ Gate ranges without static roots on the nearest container. Keep text, style and 
 
 ## Controls, style and host
 
-Use RX `style={{ pad: 8, gap: 4, radius: 6, bg: theme.surface, hoverBg: theme.accent }}`.
+Import `{ theme }` from `"clots"`. Use RX `style={{ pad: 8, gap: 4, radius: 6, bg: theme.surface, hoverBg: theme.accent }}`.
 Names and values follow Blood Box/Style: w, h, gap, align, justify, pad, min/max sizes, bg, hoverBg,
 pressedBg, border, borderWidth, radius, color, font, opacity. Evaluate like other attributes, use the
 light/dark theme, name unknown fields in errors. No CSS, JSON sheet or invented toolkit features.
+
+| Style | Meaning |
+|---|---|
+| `direction: "row"` or `"col"` | Child layout; every container defaults to a column. |
+| `scroll: true` | Vertical scroll container. |
+| `w`, `h` | A number in points, `"fill"` or `"hug"`, as in Blood. |
+
+```rx
+<div style={{ direction: "row", gap: 8 }}> ... </div>
+<div style={{ scroll: true, h: "fill" }}> ... </div>
+```
+
 Fields keep native revisions, selection, IME and undo until a controlled update. Checkbox change supplies
 checked. Submit button or single-line Enter dispatches submit unless canceled; textarea Enter inserts a line.
 

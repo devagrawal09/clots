@@ -38,6 +38,7 @@ const fixtures = new Map([
   [list('board-identity'), board],
   [list('groups'), turns([], [[0, ['Group: Oak', 'Group: Maple', 'Group: Elm']]])],
   [list('warehouse'), turns([1, 2, 5, 1], [[3, ['Figs', 'Hold', 'Units 12']]])],
+  [local('style'), turns([0, 0], [[0, ['Off']], [1, ['On']], [2, ['Off']]])],
   [local('nested'), turns([3, 4, 1, 2, 3, 0, 1, 0, 4, 0, 0, 2], [
     [3, ['2', 'Bc:1', 'Aa:0', 'Ab:1']], [6, ['4', 'Gone', 'B', 'Gone', 'A']],
     [12, ['6', 'Aa:1', 'Ab:0', 'Bc:0']],

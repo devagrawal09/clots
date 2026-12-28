@@ -1,0 +1,98 @@
+namespace clots_app
+
+fn native_hex(mut line: std.bytes.Bytes, bytes: [u8]) {
+    for b in bytes { line.push_hex(b.to_u64(), 2, .Lower) }
+}
+
+fn native_text(mut line: std.bytes.Bytes, r: clots.Records, text: clots.StringId) {
+    if text.slot == 0 { return }
+    let s = r.strings[text.slot.to_u64() - 1]
+    assert s.id == text
+    native_hex(mut line, s.bytes.view_of())
+}
+
+fn native_bit(mut line: std.bytes.Bytes, flag: bool) {
+    line.push_byte(if flag { 49 } else { 48 })
+}
+
+// Both checks and text fields use Action.Field in the hostless M2 catalog.
+// Only a text field has a Field (value) port, even when its value is empty.
+fn native_is_text_field(r: clots.Records, catalog: clots.Catalog, n: clots.Node) -> bool {
+    let inst = r.instances[n.instance.slot.to_u64() - 1]
+    assert inst.id == n.instance
+    let t = catalog.templates[inst.template.to_u64() - 1]
+    for h in t.holes {
+        if h.node == n.local && h.port is .Field { return true }
+    }
+    false
+}
+
+fn native_visit(r: clots.Records, catalog: clots.Catalog, id: clots.Handle,
+    mut buttons: Vec<clots.Handle>, mut line: std.bytes.Bytes) {
+    let n = r.nodes[id.slot.to_u64() - 1]
+    assert n.id == id
+    let disabled = (n.flags & ui.DISABLED) != 0
+    if n.action is .Press {
+        assert n.kind is .Button
+        buttons.push(id)
+        line.push_str("B ")
+        native_bit(mut line, disabled)
+        line.push_byte(32)
+        native_text(mut line, r, n.text)
+        line.push_byte(10)
+    } else if n.action is .Field {
+        assert n.kind is .Button
+        if native_is_text_field(r, catalog, n) {
+            line.push_str("I ")
+            native_bit(mut line, disabled)
+            line.push_byte(32)
+            native_text(mut line, r, n.value)
+        } else {
+            line.push_str("C ")
+            native_bit(mut line, disabled)
+            line.push_byte(32)
+            native_bit(mut line, (n.flags & ui.CHECKED) != 0)
+        }
+        line.push_byte(10)
+    } else if n.kind is .Text {
+        line.push_str("T ")
+        native_text(mut line, r, n.text)
+        line.push_byte(10)
+    }
+    let child = n.first
+    while child.slot != 0 {
+        native_visit(r, catalog, child, mut buttons, mut line)
+        child = r.nodes[child.slot.to_u64() - 1].next
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.SystemStdio, std.sys.SystemEnv, ui.WindowHost } {
+        let app = App {}
+        let engine = clots.Loop.new()
+        let t = clots.Tape.new()
+        let catalog = app_catalog()
+        let limits = clots.Constraints { width: 900.0, height: 600.0, host: 0 }
+        let buttons: Vec<clots.Handle> = []
+        for step in 0..native_steps() {
+            std.sys.Stdio.write_out("frame $step\n")?
+            assert native_step(step, mut app, engine.r, buttons, mut t)
+            assert t.sealed_revision() == step + 1
+            assert engine.turn(catalog, t, limits, false) is .Ok
+            assert engine.ready()
+            buttons.clear()
+            let line = std.bytes.Bytes.new()
+            let root = engine.r.instances[engine.r.root.slot.to_u64() - 1]
+            for id in root.roots { native_visit(engine.r, catalog, id, mut buttons, mut line) }
+            for request in app.requests {
+                line.push_str("R ")
+                line.push_u64(request.id)
+                line.push_byte(32)
+                native_hex(mut line, std.bytes.of_str(request.method))
+                line.push_byte(10)
+            }
+            line.push_byte(10)
+            std.sys.Stdio.write_out(line.view_of())?
+        }
+    }
+}

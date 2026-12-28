@@ -1,3 +1,4 @@
+import { webViews } from "../../frontend/web-views.mjs";
 // Run the very same RX source through the pinned upstream compiler and its
 // universal string-tree renderer. No DOM or reimplementation of RX semantics.
 import { readFileSync, realpathSync } from "node:fs";
@@ -83,7 +84,7 @@ export async function compileSolid(file) {
   if (diags.length) {
     throw new Error(diags.map(d => `${d.file ?? file}:${d.line}: ${d.code}: ${d.msg}`).join("\n"));
   }
-  const compiled = compileModules(modules);
+  const compiled = compileModules(webViews(modules));
   const views = lowerViews(compiled.files, "universal");
   const dir = await mkdtemp(join(tmpdir(), "clots-solid-"));
   try {

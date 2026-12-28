@@ -13,16 +13,18 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const indexOf = `declare function indexOf<T>(xs: readonly T[], test: (x: T) => unknown): number;`;
 const THEME_FIELDS = ["bg", "surface", "border", "text", "muted", "subtle", "accent"];
 const STYLE_FIELDS = new Set([
-  "w", "h", "gap", "radius", "minW", "minH", "maxW", "maxH", "borderWidth", "opacity",
+  "direction", "scroll", "w", "h", "gap", "radius", "minW", "minH", "maxW", "maxH", "borderWidth", "opacity",
   "align", "justify", "pad", "bg", "hoverBg", "pressedBg", "border", "color", "font",
 ]);
 const NATIVE_STYLE = `
 type ClotsColor = { r: number; g: number; b: number; a: number };
 type ClotsStyle = {
-  w?: number | "Fill" | "Hug"; h?: number | "Fill" | "Hug";
+  w?: number | "fill" | "hug"; h?: number | "fill" | "hug";
   gap?: number; radius?: number; minW?: number; minH?: number; maxW?: number; maxH?: number;
   borderWidth?: number; opacity?: number;
-  align?: string; justify?: string;
+  direction?: "row" | "col"; scroll?: boolean;
+  align?: "start" | "center" | "end" | "baseline";
+  justify?: "start" | "center" | "end" | "space-between" | "space-around" | "space-evenly";
   pad?: number | { left: number; top: number; right: number; bottom: number };
   bg?: ClotsColor; hoverBg?: ClotsColor; pressedBg?: ClotsColor; border?: ClotsColor; color?: ClotsColor;
   font?: number | { size: number; face: number };
@@ -30,7 +32,7 @@ type ClotsStyle = {
 type ClotsUnknownStyleKeys<S> = S extends unknown ? Exclude<keyof S, keyof ClotsStyle> : never;
 export declare function nativeStyle<S extends ClotsStyle>(s: S & Record<ClotsUnknownStyleKeys<S>, never>): S;
 `;
-const THEME = `declare const theme: { ${THEME_FIELDS.map(n => `${n}: { r: number; g: number; b: number; a: number }`).join("; ")} };`;
+const THEME = `declare module "clots" { export const theme: { ${THEME_FIELDS.map(n => `${n}: { r: number; g: number; b: number; a: number }`).join("; ")} }; }`;
 const options: ts.CompilerOptions = {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
   jsx: ts.JsxEmit.Preserve, jsxImportSource: "@solidjs/web", allowImportingTsExtensions: true,
@@ -58,14 +60,7 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   const original = set.programs.get(entry);
   if (!original) throw new Error(`${entry}: missing-rx-entry`);
   for (const [name, p] of set.programs) validate(name, p);
-  // The native theme is a lexical fallback, not an input declaration. Check the
-  // same AST nodes with an extra checker-only symbol; return the parsed modules.
-  const checks = new Map([...set.programs].map(([name, p]) => {
-    const hasTheme = p.decls.some(d => d.k === "import" ? d.names.some(n => n.alias === "theme") : "name" in d && d.name === "theme");
-    const theme: Decl = { k: "eq", name: "theme", line: 1, e: { k: "rec", fields: [] } };
-    return [name, hasTheme ? p : { ...p, decls: [theme, ...p.decls] }];
-  }));
-  const { diags } = checkModules({ ...set, programs: checks });
+  const { diags } = checkModules(set);
   if (diags.length) throw new Error(diags.map(d => `${d.file ?? entry}:${d.line}: ${d.code}: ${d.msg}`).join("\n"));
   for (const p of set.programs.values()) for (const d of p.decls) {
     if (d.k === "import" && d.resolved && !set.programs.has(d.resolved)) {
@@ -226,7 +221,7 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
       for (const [key, n] of map.values) order.set(key, n.pos);
       const sf = program.getSourceFile(pathOf(`${name}.tsx`))!;
       collectTypes(name, map, checker, components, types,
-        set.programs.get(name)!.decls.filter(d => d.k === "import" && !d.resolved), sf, hosts);
+        set.programs.get(name)!.decls.filter(d => d.k === "import" && !d.resolved && d.from !== "clots"), sf, hosts);
     }
     return { entry, modules: set.programs, types, order, hosts };
   }
@@ -506,7 +501,7 @@ function validate(entry: string, p: Program) {
       case "action": stmts(d.body); break;
       case "component": decls(d.decls); view(d.view); break;
       case "import":
-        if (!d.resolved && !d.declared) refuse("missing-host-declaration", d.from);
+        if (d.from !== "clots" && !d.resolved && !d.declared) refuse("missing-host-declaration", d.from);
         break;
       default: refuse(d.k, "name" in d ? d.name : undefined);
     }

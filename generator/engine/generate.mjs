@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
-import {block, emitter} from './expressions.mjs';
+import {block, emitter, quote} from './expressions.mjs';
+import {styleCode, stylePrelude} from './styles.mjs';
 import {regions} from './regions.mjs';
 
 // Presentation is separate from instance lifetime and expression lowering.
@@ -9,6 +10,7 @@ function template(r) {
     const shape = {
       Col: 'kind: .Col { align: .Start }, role: .Some(.Group), box: ui.Box { w: .Fill, h: .Hug }',
       Text: 'kind: .Text, role: .Some(.Label), box: ui.Box.fixed(180.0, 24.0)',
+      Field: 'kind: .Button, action: .Field, box: ui.Box.fixed(180.0, 32.0)',
       Button: 'kind: .Button, role: .Some(.Button), action: .Press, box: ui.Box.fixed(180.0, 32.0)',
     }[n.kind];
     lines.push(`let name = name_span(mut t, "n${i + 1}")`,
@@ -27,10 +29,20 @@ function emitCell(r, cell, emit) {
   const {id, source, env, e, memo, key} = cell;
   const reads = `${r.path}.reads${id}`;
   const body = [];
+  if (e.k === 'await') {
+    body.push(`${source} = allocate(mut app.heap, .Record)`, `put(mut app.heap, ${source}, 0, Value {})`,
+      `put(mut app.heap, ${source}, 0, number(1i64))`, `put(mut app.heap, ${source}, 0, number(0i64))`);
+    emit.ask(e,env,source,body);
+    return [`if fresh ${block(body)}`, `app.heap.roots.push(${source}.ref_id)`];
+  }
   if (memo) body.push('app.heap.tracking = true');
-  const result = emit.expr(e, env, body);
+  let result = emit.expr(e, env, body);
+  if (key) {
+    body.push(`let old = if fresh { Value {} } else { app.heap.objects[${source}.ref_id].fields[0].value }`,
+      `let projected = project(mut app.heap, old, ${result}, ${emit.key(key)})`);
+    result = 'projected';
+  }
   if (memo) body.push('app.heap.tracking = false', `${reads} = std.mem.replace(mut app.heap.reads, [])`);
-  if (key) body.push(`if !fresh { let old = fetch(mut app.heap, offset(${source}, 0), false); project(mut app.heap, old, ${result}, ${emit.key(key)}) }`);
   body.push(`if fresh ${block([`${source} = allocate(mut app.heap, .Record)`, `put(mut app.heap, ${source}, 0, ${result})`])} else { store(mut app.heap, offset(${source}, 0), ${result}) }`);
   return [`if fresh${memo ? ` || changed(app.heap, ${reads})` : ''} ${block(body)}`,
     `app.heap.roots.push(${source}.ref_id)`, ...(memo ? [`for dep in ${reads} { app.heap.roots.push(dep.at.owner) }`] : [])];
@@ -59,11 +71,27 @@ function emitRegion(r, emit) {
   const release = [];
   for (const p of r.ports) {
     const hole = `clots.Hole { instance: id, local: ${p.local} }`, c = p.child;
+    if (p.type === 'Presentation') {
+      const kind = r.nodes[p.node-1].kind, last = `${path}.last${p.local}`;
+      const box = kind === 'Col' ? 'ui.Box { w: .Fill, h: .Hug }' : 'ui.Box.fixed(180.0, 32.0)';
+      const style = styleCode(p,emit,update,box);
+      update.push(`if fresh || !same_style(${style}, ${last}) ${block([
+        `t.present(${hole}, clots.Presentation { box: ${style}.box, light: ${style}.light, dark: ${style}.dark, row: ${style}.row, scroll: ${style}.scroll })`,
+        `${last} = ${style}`])}`);
+    }
     if (p.type === 'Bind') update.push(`if fresh { t.bind(${hole}, ${p.site}, 0) }`);
-    if (p.type === 'Text') {
+    if (['Checked','Disabled','Selected'].includes(p.type)) {
+      const value = emit.expr(p.e,p.env,update), last = `${path}.last${p.local}`;
+      const state = p.type === 'Selected' ? `display(app.heap, ${value}) == "true"` : `truth(app.heap, ${value})`;
+      update.push(`let state = ${state}`, `if fresh || state != ${last} { t.state(${hole}, state); ${last} = state }`);
+    }
+    if (p.type === 'Text' || p.type === 'Field') {
       const values = p.parts.map(part => emit.expr(part.e ?? {k:'lit',v:part.s},p.env,update));
       const word = values.map(v => '${display(app.heap, ' + v + ')}').join('');
-      update.push(`let value = "${word}"`, `text(mut t, ${hole}, mut ${path}.last${p.local}, move value, fresh)`);
+      const last = `${path}.last${p.local}`;
+      update.push(`let value = "${word}"`, p.type === 'Field'
+        ? `if fresh || value != ${last} { t.field(${hole}, app.revision, value); ${last} = move value }`
+        : `text(mut t, ${hole}, mut ${last}, move value, fresh)`);
     }
     if (p.type === 'Show') {
       release.push(`if ${c.path}.id.slot != 0 { ${drop(c)} }`);
@@ -97,10 +125,13 @@ function handler({r, env, event, node}, index, emit) {
 
 export function generate(plan) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
-  const runtime = ['runtime.blood','values.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
+  const runtime = ['runtime.blood','styles.blood','questions.blood','values.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
   return {code: `namespace clots_app\n${runtime}
+${stylePrelude(emit)}
 pub struct App {
     priv root: Region1 = Region1 {}
+    priv requests: Vec<Request> = []
+    priv serial: u64 = 0
     priv slots: Slots = Slots {}
     priv heap: Heap = Heap {}
     priv pending: clots.Tape = clots.Tape.new()
@@ -127,6 +158,10 @@ priv fn render(mut app: App, mut t: clots.Tape) {
     t.begin(app.revision)
     draw_1(mut app, mut t)
     t.commit()
+    for request in app.requests {
+        app.heap.roots.push(request.target.ref_id)
+        for arg in request.args { app.heap.roots.push(arg.ref_id) }
+    }
     collect(mut app.heap)
     app.slots.free.append_move(std.mem.replace(mut app.slots.retired, []))
 }
@@ -144,5 +179,6 @@ pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut
     render(mut app, mut t)
     true
 }
+priv fn field_key(name: str) -> u64 ${block([...emit.fields].map(([name,id])=>`if name == ${quote(name)} { return ${id} }`).concat('0'))}
 `};
 }

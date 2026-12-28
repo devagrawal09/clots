@@ -20,15 +20,31 @@ export function regions(plan) {
     r.cells.push({id, source, env, e, memo, key});
     r.fields.push(`s${id}: Value = Value {}`);
     if (memo) r.fields.push(`reads${id}: Vec<Read> = []`);
-    return {source};
+    return {source, question:e.k === 'await' ? {e,env} : undefined};
   }
-  function declare(r, outer, decls) {
-    const env = new Map(outer);
+  const modules = new Map();
+  function module(name) {
+    if (!modules.has(name)) {
+      const env = new Map();
+      modules.set(name, env);
+      declare(root, env, plan.modules.get(name).decls, env);
+    }
+    return modules.get(name);
+  }
+  function declare(r, outer, decls, env = new Map(outer)) {
+
     const order = d => plan.order.get(d) ?? 0;
     for (const d of decls.toSorted((a,b) => order(a) - order(b))) {
-      if (['component','fn','action'].includes(d.k)) env.set(d.name, {def:d, env});
+      if (d.k === 'import') {
+        const target = d.resolved && module(d.resolved);
+        for (const {name,alias} of d.names) {
+          if (d.from === 'clots' && name === 'theme') env.set(alias,{palette:true});
+          else if (plan.hosts.get(d)?.has(alias)) env.set(alias,{host:name});
+          else if (target?.has(name)) env.set(alias,target.get(name));
+        }
+      } else if (['component','fn','action'].includes(d.k)) env.set(d.name, {def:d, env});
       else if (d.k === 'source' || d.k === 'eq') {
-        need(!d.question && !d.deferred, `standing or deferred value ${d.name}`);
+        need(!d.deferred, `deferred value ${d.name}`);
         env.set(d.name, cell(r, env, d.init ?? d.e, d.k === 'eq', d.key));
       } else need(d.k === 'typedecl', `declaration ${d.k}`);
     }
@@ -38,10 +54,15 @@ export function regions(plan) {
     const port = (type, node, data) => {
       const local = r.ports.length + 1;
       r.ports.push({type, node, local, env, ...data});
-      if (type === 'Text') r.fields.push(`last${local}: str = ""`);
+      if (['Disabled','Selected','Checked'].includes(type)) r.fields.push(`last${local}: bool = false`);
+      if (type === 'Presentation') r.fields.push(`last${local}: NativeStyle = NativeStyle {}`);
+      if (type === 'Text' || type === 'Field') r.fields.push(`last${local}: str = ""`);
     };
     for (const v of views) {
-      if (v.k === 'mfor' || v.k === 'mif') {
+      if (v.k === 'loading' || v.k === 'errored') {
+        const sources = [...env.values()].filter(b => b.question).map(b => b.source);
+        walk(r,parent,[{k:'mif',c:{k:'status',sources,kind:v.k},t:v.fallback,tDecls:[],f:v.body,fDecls:v.decls}],env,stack);
+      } else if (v.k === 'mfor' || v.k === 'mif') {
         const list = v.k === 'mfor';
         const each = list && cell(r, env, v.xs, true);
         const arms = list ? [[v.body,v.decls,false]] : [[v.t,v.tDecls,false],[v.f,v.fDecls,true]];
@@ -70,22 +91,34 @@ export function regions(plan) {
           walk(r, parent, def.view, declare(r,inner,def.decls), [...stack,def]);
           continue;
         }
-        const button = v.tag === 'button';
-        need(button || 'section div article p span b em strong main aside h1 h2 nav ul li label form'.split(' ').includes(v.tag), `element ${v.tag}`);
-        const node = r.nodes.push({parent,kind:button ? 'Button' : 'Col'});
+        const button = v.tag === 'button', field = ['input','textarea'].includes(v.tag);
+        const checkbox = field && v.attrs.some(a=>a.name === 'type' && a.e.v === 'checkbox');
+        need(field || button || 'section div article p span b em strong main aside h1 h2 nav ul li label form'.split(' ').includes(v.tag), `element ${v.tag}`);
+        const node = r.nodes.push({parent,kind:button ? 'Button' : field ? 'Field' : 'Col'});
         if (button) {
-          need(v.children.every(x => ['text','read'].includes(x.k)), 'button with nested markup');
-          port('Text', node, {parts:v.children});
-        } else walk(r, node, v.children, env, stack);
+          function label(children) {
+            return children.flatMap(x => {
+              if (x.k === 'text' || x.k === 'read') return [x];
+              need(x.k === 'el' && !env.has(x.tag), `button label ${x.k}`);
+              return label(x.children);
+            });
+          }
+          port('Text', node, {parts:label(v.children)});
+        } else if (!field) walk(r, node, v.children, env, stack);
+        if (field && !checkbox) port('Field',node,{parts:[{e:v.attrs.find(a=>a.name === 'value')?.e ?? {k:'lit',v:''}}]});
         for (const {name,e} of v.attrs) {
-          need(button && name === 'onClick', `attribute ${name}`);
-          port('Bind',node,{site:sites.push({r,env,event:e,node})});
+          if (name === 'style') port('Presentation',node,{e});
+          else if (name === 'disabled' || name === 'checked') port(name === 'checked' ? 'Checked' : 'Disabled',node,{e});
+          else if (name === 'aria-pressed') port('Selected',node,{e});
+          else if (button && name === 'onClick') port('Bind',node,{site:sites.push({r,env,event:e,node})});
+          else need(['class','type','for','id','role','placeholder','value','onInput','onChange','onSubmit'].includes(name)
+            || name.startsWith('aria-') || name.startsWith('data-'), `attribute ${name}`);
         }
       }
     }
   }
   const program = plan.modules.get(plan.entry), root = region();
-  walk(root, 1, program.view, declare(root,new Map(),program.decls), []);
+  walk(root, 1, program.view, module(plan.entry), []);
   for (const r of templates) for (const p of r.ports) if (p.child)
     p.before = r.nodes.findIndex((n,i) => i >= p.after && n.parent === p.node) + 1;
   return {templates,sites};
