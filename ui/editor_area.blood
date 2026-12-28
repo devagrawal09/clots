@@ -28,6 +28,11 @@ struct EditorArea {
     affinity: Option<u64> = .None
     preferred_x: Option<f32> = .None
     dragging: bool = false
+    click_x: f32 = 0.0
+    click_y: f32 = 0.0
+    click_ns: u64 = 0
+    clicks: u32 = 0
+    drag_origin: ui.doc.Selection = ui.doc.Selection {}
     scroll: f32 = 0.0
     reveal: bool = true
     size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
@@ -70,6 +75,7 @@ fn EditorArea.defer_mark(mut a: EditorArea) {
 
 fn EditorArea.select(mut a: EditorArea, anchor: u64, caret: u64) {
     a.dismiss()
+    a.clicks = 0
     a.place(anchor, caret)
 }
 
@@ -209,26 +215,54 @@ fn EditorArea.wheel(mut a: EditorArea, h: f32, dy: f32) -> bool {
 
 fn EditorArea.row(a: EditorArea) -> u64 { editor_row(a.rows, a.selection.caret, a.affinity) }
 
-fn EditorArea.point(mut a: EditorArea, viewport: ui.Rect, x: f32, y: f32, extend: bool) {
-    if a.rows.rows.is_empty() { return }
+fn EditorArea.point(a: EditorArea, viewport: ui.Rect, x: f32, y: f32) -> (u64, u64) {
     let line = (ui.nonneg_f32(y-viewport.y+a.scroll) / a.rows.height).to_u64()
     let j = std.num.min(a.rows.rows.len()-1, line)
-    let byte = a.document_byte(editor_hit_line(a.rows.rows[j], x-viewport.x))
-    let anchor = if extend { a.selection.anchor } else { byte }
-    a.place(anchor, byte)
-    a.affinity = .Some(j)
+    (j, editor_hit_line(a.rows.rows[j], x-viewport.x))
 }
 
 fn EditorArea.pointer(mut a: EditorArea, viewport: ui.Rect, ev: ui.engine.HostEvent) -> bool {
+    if a.rows.rows.is_empty() { return false }
     let x = ev.a.to_f32()/16.0
     let y = ev.b.to_f32()/16.0
     if ev.kind == ui.engine.EV_DOWN {
+        let extend = ui.engine.mac_mods(ev.mods).shift
+        let again = !extend && a.clicks != 0 && ev.t_ns > a.click_ns && ev.t_ns-a.click_ns <= 450_000_000
+            && std.f32.abs(x-a.click_x) <= 4.0 && std.f32.abs(y-a.click_y) <= 4.0
+        a.clicks = if again { a.clicks % 3 + 1 } else { 1 }
+        a.click_x = x
+        a.click_y = y
+        a.click_ns = ev.t_ns
         a.dragging = true
-        a.point(viewport, x, y, ui.engine.mac_mods(ev.mods).shift)
+        let (row, byte) = a.point(viewport, x, y)
+        let line = a.rows.rows[row]
+        let text = a.doc.text()
+        let caret = a.document_byte(byte)
+        let (lo, hi) = if a.clicks == 2 {
+            let inside = if caret > 0 && editor_x(line, byte) > x-viewport.x { text.prev_grapheme(caret) } else { caret }
+            ui.edit_run(text, 0, text.len, inside)
+        } else if a.clicks == 3 { (a.document_byte(line.start), a.document_byte(line.end)) }
+        else { (if extend { a.selection.anchor } else { caret }, caret) }
+        a.place(lo, hi)
+        a.drag_origin = a.selection
+        a.affinity = .Some(row)
         a.defer_mark()
-    } else if a.dragging && (ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_UP) {
-        if ev.kind == ui.engine.EV_UP { a.dragging = false }
-        else { a.point(viewport, x, y, true) }
+    } else if a.dragging && ev.kind == ui.engine.EV_UP { a.dragging = false }
+    else if a.dragging && ev.kind == ui.engine.EV_MOVE {
+        let (row, byte) = a.point(viewport, x, y)
+        let caret = a.document_byte(byte)
+        let (lo, hi) = ordered_selection(a.drag_origin)
+        if a.clicks == 2 {
+            let text = a.doc.text()
+            if caret < lo {
+                let (word, _) = ui.edit_run(text, 0, text.len, caret)
+                a.place(hi, word)
+            } else if caret > hi {
+                let (_, word) = ui.edit_run(text, 0, text.len, text.prev_grapheme(caret))
+                a.place(lo, word)
+            } else { a.place(lo, hi) }
+        } else if a.clicks != 3 { a.place(a.drag_origin.anchor, caret) }
+        a.affinity = .Some(row)
     } else { return false }
     true
 }
@@ -313,6 +347,46 @@ fn EditorArea.key(mut a: EditorArea, host: u64, ev: ui.engine.HostEvent, viewpor
     }
 }
 
+/// Tinted rectangles must not overlap at the edges of bidirectional runs.
+fn editor_span(mut e: Editor, line: EditorLine, lo: u64, hi: u64, x: f32, y: f32,
+    height: f32, ink: ui.Color, round_up: bool = false) {
+    if lo >= hi || lo >= line.end || hi <= line.start { return }
+    let asc = true
+    let desc = true
+    for j in 1..line.offsets.len() {
+        if line.offsets[j-1] > line.offsets[j] { asc = false }
+        if line.offsets[j-1] < line.offsets[j] { desc = false }
+    }
+    if asc || desc {
+        let a = editor_x(line, lo, round_up)
+        let b = editor_x(line, hi, round_up)
+        editor_mark(mut e, x+std.num.min(a,b), y, std.f32.abs(a-b), height, ink)
+        return
+    }
+    let spans: Vec<(f32, f32)> = []
+    for j in 1..line.stops.len() {
+        let byte = line.start+line.stops[j-1]
+        if byte >= lo && byte < hi {
+            let (a,b) = (line.offsets[j-1], line.offsets[j])
+            spans.push((std.num.min(a,b), std.num.max(a,b)))
+        }
+    }
+    spans.sort_by(|a: (f32, f32), b: (f32, f32)| -> std.Ordering {
+        if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal }
+    })
+    if spans.is_empty() { return }
+    let (left, right) = spans[0]
+    for i in 1..spans.len() {
+        let (a,b) = spans[i]
+        if a > right {
+            editor_mark(mut e, x+left, y, right-left, height, ink)
+            left = a
+            right = b
+        } else { right = std.num.max(right, b) }
+    }
+    editor_mark(mut e, x+left, y, right-left, height, ink)
+}
+
 fn editor_chrome(mut e: Editor, host: u64) needs { ui.WindowHost } {
     let tr = e.viewport
     let size = ui.Size { w: tr.w, h: tr.h }
@@ -366,45 +440,24 @@ fn editor_chrome(mut e: Editor, host: u64) needs { ui.WindowHost } {
     } else { (0u64, 0u64) }
     let ox = tr.x-e.outer.x+e.align_x
     let oy = tr.y-e.outer.y-e.area.scroll
+    let slide = e.slide
     for i in 0..e.area.rows.rows.len() {
         let y = i.to_f32()*height
         if y+height <= e.area.scroll || y >= e.area.scroll+tr.h { continue }
         let line = e.area.rows.rows[i]
         if lo != hi && lo <= line.end && hi > line.start {
             let mark = ui.Color.srgb(88u8, 132u8, 255u8, 0.32)
-            if !e.multiline {
-                let a = editor_x(line, lo, outline)+e.slide
-                let b = editor_x(line, hi, outline)+e.slide
-                editor_mark(mut e, ox+std.num.min(a,b), oy+y, std.f32.abs(a-b), height, mark)
-            } else { for j in 1..line.stops.len() {
-                let byte = line.start+line.stops[j-1]
-                if byte >= lo && byte < hi {
-                    let a = line.offsets[j-1]
-                    let b = line.offsets[j]
-                    editor_mark(mut e, ox+std.num.min(a,b), oy+y, std.f32.abs(a-b), height, mark)
-                }
-            } }
-            if hi > line.end && line.end < text.len && text.byte(line.end) == 10u8 {
+            editor_span(mut e, line, lo, hi, ox+slide, oy+y, height, mark, outline)
+            if e.multiline && hi > line.end && line.end < text.len && text.byte(line.end) == 10u8 {
                 editor_mark(mut e, ox+editor_x(line, line.end), oy+y, 4.0, height, mark)
             }
         }
         if marked_lo != marked_hi && marked_lo < line.end && marked_hi > line.start {
-            if !e.multiline {
-                let a = editor_x(line, marked_lo)+e.slide
-                let b = editor_x(line, marked_hi)+e.slide
-                let h = std.num.min(1.5, height)
-                editor_mark(mut e, ox+std.num.min(a,b), oy+y+height-h, std.f32.abs(a-b), h, e.ink)
-            } else { for j in 1..line.stops.len() {
-                let byte = line.start+line.stops[j-1]
-                if byte >= marked_lo && byte < marked_hi {
-                    let x = std.num.min(line.offsets[j-1], line.offsets[j])
-                    let width = std.f32.abs(line.offsets[j]-line.offsets[j-1])
-                    editor_mark(mut e, ox+x, oy+y+height-1.0, width, 1.0, e.ink)
-                }
-            } }
+            let h = std.num.min(if e.multiline { 1.0 } else { 1.5 }, height)
+            editor_span(mut e, line, marked_lo, marked_hi, ox+slide, oy+y+height-h, h, e.ink)
         }
     }
-    let x = if e.multiline { tr.x+std.num.min(ui.nonneg_f32(tr.w-1.5), caret) }
+    let x = if e.multiline { tr.x+std.num.min(ui.nonneg_f32(tr.w-1.5), ui.nonneg_f32(caret)) }
         else { e.outer.x+std.num.max(0.0, std.num.min(e.outer.w-1.5, ox+(caret+e.slide))) }
     let y = line_top - e.area.scroll
     if lo == hi || (!marked && !e.multiline) { editor_mark(mut e, x-e.outer.x, tr.y-e.outer.y+y, 1.5, height, e.ink) }

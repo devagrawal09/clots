@@ -51,8 +51,8 @@ struct PaintTurn {
 }
 
 pub struct Paint {
-    // The ready-made host supplies state colors when a control's catalog
-    // specifies only a base color. Raw scenes keep their explicit styles.
+    // The ready-made host supplies state colors and a default focus ring.
+    // Raw scenes keep their explicit styles.
     window_chrome: bool = false
     changed: bool = false
     repacked: u64 = 0
@@ -216,8 +216,10 @@ fn Paint.glyph(mut a: Paint, recipe: GlyphRecipe, at: Placement, bytes: [u8], mu
     a.rewritten += 64
 }
 
-fn paint_anchor(r: Records, c: Catalog, p: Projection, expanded: Vec<ProjectionVisible>, mut visits: u64) -> Handle {
+fn paint_anchor(r: Records, c: Catalog, p: Projection, expanded: Vec<ProjectionVisible>, mut visits: u64)
+    -> (Handle, Handle) {
     let focus = ui.Id.none()
+    let focused = Handle {}
     let count = if p.has_spans { expanded.len() } else { p.visible.len() }
     for j in 0..count {
         visits += 1
@@ -233,6 +235,7 @@ fn paint_anchor(r: Records, c: Catalog, p: Projection, expanded: Vec<ProjectionV
             if !(cut.w > 0.0 && cut.h > 0.0) { continue }
         }
         focus = r.nodes[i].key
+        focused = h
         break
     }
     let anchor = Handle {}
@@ -245,11 +248,12 @@ fn paint_anchor(r: Records, c: Catalog, p: Projection, expanded: Vec<ProjectionV
             if output_style(r, c, i).focus_for == focus && alpha > 0.0 { anchor = h }
         }
     }
-    anchor
+    (focused, anchor)
 }
 
 fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e: Editor, i: u64, pose: Pose, inherited: Clip,
-    pal: ui.Theme, ring: bool, mut band: InkBand, mut fb: ui.engine.FrameBuffers) -> bool needs { ui.WindowHost } {
+    pal: ui.Theme, ring: bool, mut band: InkBand, mut fb: ui.engine.FrameBuffers, fallback_ring: bool = false)
+    -> bool needs { ui.WindowHost } {
     let st = output_style(r, c, i)
     let box = pose.presented
     let state = paint_state(pose)
@@ -306,9 +310,28 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
             }
         }
     }
+    if fallback_ring && !checkbox && box.w > 0.0 && box.h > 0.0 && paint_touches(box, clip, 1.5) {
+        // Keep unstyled controls visible even when they fill a scrollport
+        // edge, where a ring drawn outside the control could be fully cut.
+        let inset = std.num.min<f32>(2.0, std.num.min<f32>(box.w, box.h) * 0.25)
+        let reach = box.inset(inset)
+        if reach.y < a.ink_bottom { a.vertical = false }
+        let b = band.place(reach, clip, false)
+        let flags = ui.engine.quad_flags_for_band(b, layer)
+        let fill = paint_fill(st, state, button, pal, a.window_chrome)
+        let stroke = if fill.a >= 0.95 {
+            ui.Color.from_rgb(if luminance(fill) > 0.179 { 0x000000u32 } else { 0xffffffu32 }, 1.0)
+        } else { pal.text }
+        let corners = ui.CornerRadii.from_array(ui.engine.resolve_corner_radii(st, box))
+        a.surface(SurfaceRecipe { local: ui.Rect.new(0.0, 0.0, box.w, box.h).inset(inset), fill: ui.Color.clear(),
+            stroke, width: 1.5, corners: ui.CornerRadii.new(ui.nonneg_f32(corners.tl-inset),
+                ui.nonneg_f32(corners.tr-inset), ui.nonneg_f32(corners.br-inset), ui.nonneg_f32(corners.bl-inset)) },
+            Placement { x: box.x, y: box.y, clip, slot: a.slot(clip, radii, false), flags, alpha: pose.alpha }, mut fb)
+    }
     if checkbox {
         let side = std.num.min<f32>(16.0, std.num.min<f32>(box.w, box.h))
         let indicator = ui.Rect.new(box.x, box.y + (box.h - side) * 0.5, side, side)
+        let ring = ring || fallback_ring
         let reach = if ring { indicator.inset(-3.5) } else { indicator }
         if side > 0.0 && paint_touches(reach, clip, 1.5) {
             let checked = (r.nodes[i].flags & ui.CHECKED) != 0
@@ -516,7 +539,7 @@ pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout
                 a.expanded_at[id.slot.to_u64()-1] = (j+1).to_u32()
             }
         }
-        let anchor = paint_anchor(r, catalog, p, a.expanded, mut a.poses_visited)
+        let (focused, anchor) = paint_anchor(r, catalog, p, a.expanded, mut a.poses_visited)
         fb.glyph_layers = 0
         let count = if p.has_spans { a.expanded.len() } else { p.visible.len() }
         let empty = Clip { parent: 0, rect: ui.Rect.zero(), radii: ui.CornerRadii {} }
@@ -529,9 +552,10 @@ pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout
             if pose.id != id || (!p.has_spans && pose.clip.to_u64() > p.clips.len()) { return .Rebuild }
             let clip = if p.has_spans { a.expanded[j].clip }
                 else if pose.clip == 0 { empty } else { p.clips[pose.clip.to_u64()-1] }
+            let fallback = a.window_chrome && anchor.slot == 0 && id == focused
             if pose.overlay {
-                if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut overlay, mut fb) { return .Rebuild }
-            } else if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut base, mut fb) { return .Rebuild }
+                if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut overlay, mut fb, fallback) { return .Rebuild }
+            } else if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut base, mut fb, fallback) { return .Rebuild }
         }
     }
     for k in 0..a.clips.len() {

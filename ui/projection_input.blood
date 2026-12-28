@@ -309,13 +309,38 @@ fn project_displayed(p: Projection, r: Records, key: u64) -> Option<Pick> {
     .None
 }
 
-fn project_submit(p: Projection, r: Records, mut out: Events, source: Handle) {
+fn project_default_submit(r: Records, form: Handle) -> Handle {
+    // Walk document order rather than visible hits: a clipped default button
+    // still owns implicit submission, and nested forms own their own buttons.
+    let h = r.nodes[form.slot.to_u64()-1].first
+    while project_live(r, h) {
+        let node = r.nodes[h.slot.to_u64()-1]
+        if node.submit { return h }
+        if !node.form && project_live(r, node.first) {
+            h = node.first
+            continue
+        }
+        loop {
+            let n = r.nodes[h.slot.to_u64()-1]
+            if project_live(r, n.next) { h = n.next; break }
+            if !project_live(r, n.parent) || n.parent == form { return Handle {} }
+            h = n.parent
+        }
+    }
+    Handle {}
+}
+
+fn project_submit(p: Projection, r: Records, mut out: Events, source: Handle, implicit: bool = false) {
     let h = r.nodes[source.slot.to_u64()-1].parent
     while project_live(r, h) {
         let node = r.nodes[h.slot.to_u64()-1]
         if node.form {
             let target = project_pick(node)
             if target.binding.site != 0 && project_pick_live(r, target) {
+                if implicit {
+                    let button = project_default_submit(r, h)
+                    if button.slot != 0 && !project_pick_live(r, project_pick(r.nodes[button.slot.to_u64()-1])) { return }
+                }
                 project_event(mut out, p, target, .Submit)
             }
             // An unbound nested form must not bubble to an outer one.
@@ -516,8 +541,10 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
                     if shown.action == 2 {
                         let field = r.nodes[shown.id.slot.to_u64()-1]
                         if key is .Enter && field.action is .Field && !field.multiline && (field.flags & ui.READ_ONLY) == 0 {
-                            project_submit(p, r, mut out, shown.id)
+                            project_submit(p, r, mut out, shown.id, true)
                         }
+                    } else if shown.action == CHECKBOX_ACTION && key is .Enter {
+                        project_submit(p, r, mut out, shown.id, true)
                     } else { project_activate(p, r, mut out, shown) }
                 }
             } else if key is .Up | .Down | .PageUp | .PageDown | .Home | .End {

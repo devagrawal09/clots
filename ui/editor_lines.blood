@@ -88,11 +88,13 @@ fn editor_lines(text: str, width: f32, font: ui.Font, host: u64,
                 let used: f32 = 0.0
                 while last < paragraph.stops.len() {
                     let lo = paragraph.stops[last-1]
-                    let hi = paragraph.stops[last]
                     let advance = std.f32.abs(paragraph.offsets[last] - paragraph.offsets[last-1])
-                    if last > first+1 && used+advance > width { break }
+                    let space = std.text.is_whitespace(std.text.decode_char(text, begin+lo).c)
+                    // A trailing space hangs on the line, rather than
+                    // pushing a word that already fits onto the next row.
+                    if last > first+1 && used+advance > width && !space { break }
                     used += advance
-                    if std.text.is_whitespace(std.text.decode_char(text, begin+lo).c) { break_at = last }
+                    if space { break_at = last }
                     last += 1
                 }
                 let natural = last-1

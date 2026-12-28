@@ -50,6 +50,7 @@ pub struct Editor {
     priv parked: Vec<ParkedField> = []
     priv composing: Option<Pick> = .None
     parked_edit: u64 = 0
+    reveal_edit: bool = false
 }
 
 pub fn Editor.new() -> Editor { Editor {} }
@@ -105,6 +106,7 @@ priv fn editor_result(mut e: Editor, target: Pick, action: ui.FieldAction, mut o
     e.unclamped_selection = .None
     e.field.value = e.area.doc.to_str()
     e.field.rev += 1
+    if e.active { e.reveal_edit = true }
     field_route(e.revision, target, e.field, mut out)
 }
 
@@ -237,15 +239,9 @@ pub fn Editor.handle(mut e: Editor, host: u64, target: Option<Pick>, event: ui.e
     }
     let .Some(current) = e.pick else { return false }
     if !e.active || (target is .Some(hit) && !editor_target(hit, current)) { return false }
-    if event.kind == ui.engine.EV_SCROLL {
-        if e.multiline && target is .Some(hit) && editor_target(hit, current)
-            && e.area.wheel(e.viewport.h, -event.b.to_f32()/16.0) {
-            editor_chrome(mut e, host)
-            return true
-        }
-        return false
-    }
-    if event.kind == ui.engine.EV_KEY && e.area.mark is .Some(_) {
+    if event.kind == ui.engine.EV_SCROLL { return false }
+    if event.kind == ui.engine.EV_KEY && e.area.mark is .Some(_)
+        && event.a != ui.engine.HOST_KEY_TAB {
         e.area.dismiss()
         editor_chrome(mut e, host)
         if event.a == ui.engine.HOST_KEY_ESCAPE { return true }
@@ -271,6 +267,37 @@ fn Editor.cached_value(e: Editor, id: Handle) -> Option<str> {
     if e.id == id { return .Some(e.field.value.clone()) }
     if e.parked_at(id) is .Some(i) { return .Some(e.parked[i].field.value.clone()) }
     .None
+}
+
+/// A wheel hits the text viewport before its enclosing scroll containers.
+/// An unfocused field gets its own scroll state without taking focus.
+fn Editor.wheel_field(mut e: Editor, r: Records, c: Catalog, l: Layout, p: Projection,
+    pick: Pick, dy: f32) -> bool needs { ui.WindowHost } {
+    if !editor_live(r, pick.id) { return false }
+    let i = pick.id.slot.to_u64()-1
+    let n = r.nodes[i]
+    if !n.multiline { return false }
+    if e.id == pick.id {
+        if e.field.value.is_empty() || !e.area.wheel(e.viewport.h, dy) { return false }
+        editor_chrome(mut e, l.limits.host)
+        return true
+    }
+    let .Some(pose) = p.resolve_pose(r, l, pick.id) else { return false }
+    let st = output_style(r, c, i)
+    let viewport = ui.engine.button_text_rect(pose.presented, output_pad(r, i, st.pad))
+    let font = ui.Font { face: ui.engine.effective_face(st.font, st), ..st.font }
+    if e.parked_at(pick.id) is .Some(old) {
+        if e.parked[old].field.value.is_empty() { return false }
+        e.parked[old].area.rows = editor_lines(e.parked[old].field.value, viewport.w, font, l.limits.host)
+        return e.parked[old].area.wheel(viewport.h, dy)
+    }
+    let saved = ParkedField { pick, field: FieldView {}, model: FieldModel {}, multiline: true, area: EditorArea {} }
+    let (status, _) = field_model(mut saved.model, mut saved.field, mut saved.area, r, n, false)
+    if !(status is .Ok) || saved.field.value.is_empty() { return false }
+    saved.area.rows = editor_lines(saved.field.value, viewport.w, font, l.limits.host)
+    if !saved.area.wheel(viewport.h, dy) { return false }
+    e.parked.push(move saved)
+    true
 }
 
 /// Model ordering is independent of Document's undo revision. A tape may

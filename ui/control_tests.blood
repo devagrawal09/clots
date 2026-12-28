@@ -37,6 +37,7 @@ priv fn control_catalog() -> Catalog {
     t.holes.push(HoleSpec { node: 2, port: .Checked })
     t.holes.push(HoleSpec { node: 3, port: .Bind })
     t.holes.push(HoleSpec { node: 3, port: .Disabled })
+    t.holes.push(HoleSpec { node: 4, port: .Disabled })
     Catalog { templates: [move t] }
 }
 
@@ -220,5 +221,62 @@ test "clots routes window shortcuts to the displayed root binding" {
         assert w.turn(c, t, CONTROL_LIMITS, false) is .Ok
         assert !w.p.admits(w.r, save)
         assert control_event(mut w, c, ui.engine.EV_KEY, 115, 0, 1).items.is_empty()
+    }
+}
+
+test "clots implicit submit respects the first button in its own form" {
+    provide { ui.WindowHost } {
+        let c = control_catalog()
+        // The later submit stays enabled while the first is toggled.
+        c.templates[0].nodes[5].flags = 0
+        let t = Tape.new()
+        control_tape(mut t)
+        let w = Loop.new()
+        assert w.turn(c, t, CONTROL_LIMITS, false) is .Ok
+        t.begin(2)
+        t.state(control_hole(6), true)
+        t.commit()
+        assert w.turn(c, t, CONTROL_LIMITS, false) is .Ok
+        let _ = control_click(mut w, c, 70)
+        let enter = control_event(mut w, c, ui.engine.EV_KEY, ui.engine.HOST_KEY_ENTER)
+        assert enter.items.is_empty()
+        // An explicit click can choose a later enabled submit.
+        let later = control_click(mut w, c, 98)
+        assert later.items.len() == 1 && later.items[0].kind is .Submit
+        assert later.items[0].target.key == CONTROL_KEY.child("nested").bits
+        // The nested form's disabled default doesn't own the outer checkbox.
+        let _ = control_click(mut w, c, 14)
+        let check = control_event(mut w, c, ui.engine.EV_KEY, ui.engine.HOST_KEY_ENTER)
+        assert check.items.len() == 1 && check.items[0].kind is .Submit
+        assert check.items[0].target.key == CONTROL_KEY.bits
+    }
+}
+
+test "clots window chrome provides visible keyboard focus in both themes" {
+    provide { ui.WindowHost } {
+        for dark in [false, true] {
+            let c = control_catalog()
+            // Cover an actionable label as well as the stock button shapes.
+            c.templates[0].nodes[6].submit = false
+            c.templates[0].nodes[6].kind = .Text
+            c.templates[0].nodes[6].action = .Press
+            let t = Tape.new()
+            control_tape(mut t)
+            let w = Loop.new()
+            w.paint.window_chrome = true
+            assert w.turn(c, t, CONTROL_LIMITS, false, .Some(dark)) is .Ok
+            let plain = w.fb.quads.len()
+            for key in [CONTROL_KEY.child("check"), CONTROL_KEY.child("nested").child("save"),
+                CONTROL_KEY.child("nested").child("field"), CONTROL_KEY.child("send")] {
+                let _ = control_event(mut w, c, ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB)
+                assert w.input.focus_visible && w.r.nodes[w.input.focus.slot.to_u64()-1].key == key
+                assert w.refresh(c, CONTROL_LIMITS) is .Ok
+                let chrome = 0u64
+                for quad in w.fb.quads {
+                    if (quad.flags & ui.engine.QUAD_FIELD_MARK) == 0 { chrome += 1 }
+                }
+                assert chrome == plain+1
+            }
+        }
     }
 }
