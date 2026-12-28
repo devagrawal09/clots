@@ -46,6 +46,7 @@ priv const APP_PENDING: u32 = 1u32
 priv const APPEARANCE_PENDING: u32 = 2u32
 // Blood takes a finite timeout. Empty returns do not query either the app or appearance.
 priv const NATIVE_WAIT_MS: u64 = 86_400_000u64
+const CHECK_REF_ROUNDS: u64 = 8u64
 
 priv fn system_dark() -> bool needs { AppearanceHost } { AppearanceHost.dark() == 1u32 }
 
@@ -118,13 +119,13 @@ fn update_window<A: WindowApp>(mut w: AppWindow, mut app: A, force: bool) -> boo
         let _ = AppearanceHost.wake_take(w.wake.token, APP_PENDING)
         return emit_window(mut w, mut app, force)
     }
-    // Offscreen checks have no native pump. Settle finite follow-ups before
-    // the next scripted action or snapshot.
-    if !emit_window(mut w, mut app, force) { return false }
-    while w.ref_followup {
-        if !emit_window(mut w, mut app, false) { return false }
+    // Offscreen checks have no native pump. Drain follow-ups before the
+    // next scripted action, but fail if they keep generating work.
+    for round in 0..CHECK_REF_ROUNDS {
+        if !emit_window(mut w, mut app, force && round == 0) { return false }
+        if !w.ref_followup { return true }
     }
-    true
+    false
 }
 
 fn window_route<A: WindowApp>(mut w: AppWindow, mut app: A, out: Events) {
