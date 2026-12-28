@@ -1,0 +1,266 @@
+namespace control_checks
+
+// A form with a scrolling list. Each row holds one control and has its own record of what the app
+// was told, so a test can say what the screen should show without asking the library.
+const ROOT: clots.Inst = clots.Inst { slot: 1, generation: 1 }
+const NONE: clots.Inst = clots.Inst {}
+const SINGLE: u32 = 2
+const MULTI: u32 = 3
+const PRESS: u32 = 4
+const CHECK: u32 = 5
+const SUBMIT: u32 = 6
+
+struct Row { key: u64, id: clots.Inst, kind: u32, value: str = "", revision: u64 = 1, off: bool = false, on: bool = false }
+
+struct Screen {
+    c: clots.Catalog
+    w: clots.Loop = clots.Loop.new()
+    limits: clots.Constraints
+    rows: Vec<Row> = []
+    revision: u64 = 0
+    slots: u32 = 1
+    clock: u64 = 1_000_000_000
+    // What the app heard, most recent call only.
+    changes: u64 = 0
+    submits: u64 = 0
+    checks: u64 = 0
+    presses: u64 = 0
+    scrolls: u64 = 0
+    heard: str = ""
+    // An app that stores what it hears and sends it back, like `value={text()}`.
+    echo: bool = true
+}
+
+fn hole(id: clots.Inst, local: u32) -> clots.Hole { clots.Hole { instance: id, local } }
+
+fn part(mut t: clots.Template, parent: u32, name: str, kind: ui.engine.Kind, box: ui.Box, token: u32) {
+    let at = t.bytes.len()
+    t.bytes.push_str(name)
+    t.nodes.push(clots.Spec { parent_local: parent, name: clots.Span { at, len: name.len }, kind, box, style_token: token })
+}
+
+fn styles(theme: ui.Theme) -> Vec<ui.Style> {
+    [ui.Style { bg: .Some(theme.surface), color: .Some(theme.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR) }]
+}
+
+fn catalog(tall: f32) -> clots.Catalog {
+    let c = clots.Catalog { light: styles(ui.Theme.light()), dark: styles(ui.Theme.dark()) }
+    let t = clots.Template {}
+    part(mut t, 0, "", .Col(.Start), ui.Box.fill(), 0)
+    t.nodes[0].form = true
+    part(mut t, 1, "area", .Scroll, ui.Box.fill(), 0)
+    t.holes = [clots.HoleSpec { node: 2, port: .Rows }, clots.HoleSpec { node: 1, port: .Bind },
+        clots.HoleSpec { node: 1, port: .Disabled }]
+    c.templates.push(move t)
+    for kind in SINGLE..(SUBMIT+1) {
+        let t = clots.Template {}
+        let h = if kind == MULTI { tall } else { 28.0 }
+        part(mut t, 0, "", .Col(.Start), ui.Box { w: .Fill, h: .Fixed(h+4.0) }, 0)
+        part(mut t, 1, "control", .Button, ui.Box { w: .Fill, h: .Fixed(h) }, 1)
+        if kind == SINGLE || kind == MULTI { t.nodes[1].action = .Field }
+        t.nodes[1].multiline = kind == MULTI
+        t.nodes[1].label = clots.Span { at: t.bytes.len(), len: 4 }
+        t.bytes.push_str("Hint")
+        if kind == PRESS { t.nodes[1].action = .Press }
+        t.nodes[1].checkbox = kind == CHECK
+        t.nodes[1].submit = kind == SUBMIT
+        t.holes = [clots.HoleSpec { node: 2, port: .Bind }, clots.HoleSpec { node: 2, port: .Disabled }]
+        if kind == SINGLE || kind == MULTI { t.holes.push(clots.HoleSpec { node: 2, port: .Field }) }
+        if kind == CHECK { t.holes.push(clots.HoleSpec { node: 2, port: .Checked }) }
+        c.templates.push(move t)
+    }
+    move c
+}
+
+/// `host` 0 measures text with fixed widths. An offscreen window uses the real fonts.
+fn Screen.open(kinds: Vec<u32>, width: f32, tall: f32, echo: bool, host: u64 = 0) -> Screen needs { ui.WindowHost } {
+    let s = Screen { c: catalog(tall), limits: clots.Constraints { width, height: 300.0, host }, echo }
+    let t = s.tape()
+    t.mount(ROOT, 1, 1, ui.key("root"))
+    t.bind(hole(ROOT, 2), 9, 0)
+    for i in 0..kinds.len() { s.add(mut t, i+1, kinds[i]) }
+    s.apply(mut t)
+    move s
+}
+
+fn Screen.tape(mut s: Screen) -> clots.Tape {
+    s.revision += 1
+    let t = clots.Tape.new()
+    t.begin(s.revision)
+    move t
+}
+
+fn Screen.apply(mut s: Screen, mut t: clots.Tape) needs { ui.WindowHost } {
+    t.commit()
+    assert s.w.turn(s.c, t, s.limits, false) is .Ok
+}
+
+fn Screen.add(mut s: Screen, mut t: clots.Tape, key: u64, kind: u32) {
+    s.slots += 1
+    let row = Row { key, id: clots.Inst { slot: s.slots, generation: 1 }, kind }
+    mount_row(mut t, row)
+    s.rows.push(move row)
+}
+
+fn mount_row(mut t: clots.Tape, row: Row) {
+    t.mount(row.id, row.kind, row.id.slot.to_u64(), ui.key("root").child("rows").index(row.key))
+    t.bind(hole(row.id, 1), row.kind, row.key)
+    t.state(hole(row.id, 2), row.off)
+    if row.kind == SINGLE || row.kind == MULTI { t.field(hole(row.id, 3), row.revision, row.value) }
+    if row.kind == CHECK { t.state(hole(row.id, 3), row.on) }
+    t.insert(hole(ROOT, 1), row.id, NONE)
+}
+
+/// Set a field from the app. The revision always moves on, like a real write.
+fn Screen.write(mut s: Screen, at: u64, value: str) needs { ui.WindowHost } {
+    let revision = std.num.max(s.rows[at].revision, s.w.editor.field.rev) + 1
+    s.write_as(at, value, revision)
+}
+
+fn Screen.write_as(mut s: Screen, at: u64, value: str, revision: u64) needs { ui.WindowHost } {
+    s.rows[at].revision = revision
+    s.rows[at].value = value.clone()
+    let t = s.tape()
+    t.field(hole(s.rows[at].id, 3), revision, value)
+    s.apply(mut t)
+}
+
+/// An update that has nothing to do with the fields.
+fn Screen.other(mut s: Screen) needs { ui.WindowHost } {
+    let t = s.tape()
+    t.theme(s.revision % 2 == 0)
+    s.apply(mut t)
+}
+
+fn Screen.disable(mut s: Screen, at: u64, off: bool) needs { ui.WindowHost } {
+    s.rows[at].off = off
+    let t = s.tape()
+    t.state(hole(s.rows[at].id, 2), off)
+    s.apply(mut t)
+}
+
+/// Change the records, then lose every later step, and rebuild.
+fn Screen.fail_and_recover(mut s: Screen) needs { ui.WindowHost } {
+    let t = s.tape()
+    t.theme(s.revision % 2 == 0)
+    t.commit()
+    assert s.w.measure(s.c, t, s.limits) is .Ok
+    assert s.w.recover(s.c, s.limits) is .Ok
+}
+
+fn Screen.hear(mut s: Screen, out: clots.Events) needs { ui.WindowHost } {
+    s.changes = 0
+    s.submits = 0
+    s.checks = 0
+    s.presses = 0
+    s.scrolls = 0
+    for item in out.items {
+        assert s.w.p.admits(s.w.r, item)
+        match item.kind {
+            .Submit => { s.submits += 1 }
+            .Checked => { s.checks += 1 }
+            .Activate => { s.presses += 1 }
+            .Scroll => { s.scrolls += 1 }
+            .Field => {
+                s.changes += 1
+                s.heard = std.text.from_utf8_lossy(out.bytes.view_of()[item.value.at..(item.value.at+item.value.len)])
+                for i in 0..s.rows.len() {
+                    if s.echo && s.rows[i].key == item.target.binding.occurrence {
+                        s.rows[i].value = s.heard.clone()
+                        s.rows[i].revision = item.field_revision
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if s.changes != 0 && s.echo {
+        let t = s.tape()
+        for row in s.rows { if row.kind == SINGLE || row.kind == MULTI { t.field(hole(row.id, 3), row.revision, row.value) } }
+        s.apply(mut t)
+    } else { assert s.w.refresh(s.c, s.limits) is .Ok }
+}
+
+fn Screen.event(mut s: Screen, kind: u32, a: i32 = 0, b: i32 = 0, mods: u32 = 0) needs { ui.WindowHost } {
+    // Far enough apart that two clicks are never a double click.
+    s.clock += 1_000_000_000
+    let out = clots.Events {}
+    assert s.w.event(s.c, s.limits.host, ui.engine.HostEvent { kind, a, b, mods, t_ns: s.clock }, mut out) is .Ok
+    s.hear(out)
+}
+
+fn Screen.key(mut s: Screen, code: i32, mods: u32 = 0) needs { ui.WindowHost } { s.event(ui.engine.EV_KEY, code, 0, mods) }
+
+fn Screen.ime(mut s: Screen, kind: u32, text: str, a: i32, b: i32, mods: u32) needs { ui.WindowHost } {
+    s.clock += 1_000_000_000
+    let out = clots.Events {}
+    let _ = s.w.editor.ime(s.limits.host, .None, ui.engine.HostEvent { kind, a, b, mods, t_ns: s.clock }, text, s.w.revision, mut out)
+    s.hear(out)
+}
+
+fn Screen.kind_in(mut s: Screen, text: str) needs { ui.WindowHost } { s.ime(ui.engine.EV_COMMIT, text, 0, 0, 0) }
+
+/// Marked text, as a Japanese or accent keyboard sends it before the choice is final.
+fn Screen.compose(mut s: Screen, text: str) needs { ui.WindowHost } {
+    let n = text.len.to_i32()
+    s.ime(ui.engine.EV_PREEDIT, text, n, n, text.len.to_u32())
+}
+
+/// The Mac clears the marked text and then sends the chosen text.
+fn Screen.choose(mut s: Screen, text: str) needs { ui.WindowHost } {
+    s.ime(ui.engine.EV_PREEDIT, "", 0, 0, 0)
+    s.ime(ui.engine.EV_COMMIT, text, 0, 0, ui.engine.COMMIT_COMPOSED)
+}
+
+fn Screen.control(s: Screen, at: u64) -> clots.Handle {
+    let want = ui.key("root").child("rows").index(s.rows[at].key).child("control")
+    for n in s.w.r.nodes { if n.id.slot != 0 && n.key == want { return n.id } }
+    clots.Handle {}
+}
+
+fn Screen.box(s: Screen, at: u64) -> ui.Rect {
+    if s.w.p.resolve_pose(s.w.r, s.w.layout, s.control(at)) is .Some(pose) { pose.presented } else { ui.Rect.zero() }
+}
+
+fn Screen.click_at(mut s: Screen, x: f32, y: f32) needs { ui.WindowHost } {
+    let a = (x*16.0).to_i32()
+    let b = (y*16.0).to_i32()
+    s.event(ui.engine.EV_DOWN, a, b)
+    s.event(ui.engine.EV_UP, a, b)
+}
+
+fn Screen.click(mut s: Screen, at: u64) needs { ui.WindowHost } {
+    let box = s.box(at)
+    s.click_at(box.x+box.w*0.5, box.y+std.num.min<f32>(14.0, box.h*0.5))
+}
+
+/// Focus a field with the caret at the end.
+fn Screen.enter(mut s: Screen, at: u64) needs { ui.WindowHost } {
+    s.click(at)
+    assert s.w.input.focus == s.control(at)
+    let n = s.w.editor.field.value.len
+    assert s.pick(n, n)
+}
+
+fn Screen.pick(mut s: Screen, anchor: u64, caret: u64) -> bool needs { ui.WindowHost } {
+    s.w.editor.select(s.limits.host, anchor, caret)
+}
+
+fn Screen.shown(s: Screen) -> str { s.w.editor.field.value.clone() }
+
+/// What a screen reader is told a control holds, and so also what an unfocused field should draw.
+fn Screen.spoken(s: Screen, at: u64) -> str {
+    let packet = clots.AxPacket {}
+    s.w.ax.pack_full(mut packet)
+    let want = ui.key("root").child("rows").index(s.rows[at].key).child("control")
+    for n in packet.nodes {
+        if n.id == want.bits {
+            let from = n.value_at.to_u64()
+            return std.text.from_utf8_lossy(packet.bytes.view_of()[from..(from+n.value_len.to_u64())])
+        }
+    }
+    "(not in the tree)"
+}
+
+/// Whether the text is drawn anywhere.
+fn Screen.drawn(s: Screen, text: str) -> bool { std.text.from_utf8_lossy(s.w.fb.text.view_of()).contains(text) }

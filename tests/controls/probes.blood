@@ -1,0 +1,337 @@
+namespace control_checks
+
+struct Report { bad: u64 = 0, run: u64 = 0 }
+
+fn Report.say(mut r: Report, name: str, kind: u32, got: str, want: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    r.run += 1
+    let mode = if kind == SINGLE { "single-line" } else if kind == MULTI { "multi-line" } else { "form" }
+    if got == want { std.sys.Stdio.write_out("ok    $mode: ${name.replace("\n", "\\n")}\n")? }
+    else {
+        r.bad += 1
+        std.sys.Stdio.write_out("WRONG $mode: ${name.replace("\n", "\\n")}\n        got  [$got]\n        want [$want]\n")?
+    }
+}
+
+const LEFT: i32 = ui.engine.HOST_KEY_LEFT
+const SHIFT: u32 = 2
+const CMD: u32 = 1
+
+fn text_probes(mut r: Report, kind: u32) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    // Typing or pasting the text that is already selected, then going on.
+    let s = Screen.open([kind], 300.0, 60.0, true)
+    s.enter(0)
+    s.kind_in("a")
+    s.key(97, CMD)
+    s.kind_in("a")
+    s.kind_in("b")
+    r.say("type the selected text again, then go on typing", kind, s.shown(), "ab")?
+    s.write(0, "copy this")
+    s.key(97, CMD)
+    s.kind_in("copy this")
+    s.kind_in("!")
+    r.say("paste over the same text, then go on typing", kind, s.shown(), "copy this!")?
+
+    let s = Screen.open([kind], 300.0, 60.0, true)
+    s.enter(0)
+    r.say("the hint stays while the field is focused and empty", kind, "${s.drawn("Hint")}", "true")?
+
+    // An app that answers late: it sends back "a" after the field already holds "ab".
+    let s = Screen.open([kind], 300.0, 60.0, false)
+    s.enter(0)
+    s.kind_in("a")
+    let first = s.w.editor.field.rev
+    s.kind_in("b")
+    let second = s.w.editor.field.rev
+    s.write_as(0, "a", first)
+    r.say("a late echo of older text keeps newer typing", kind, s.shown(), "ab")?
+    s.kind_in("c")
+    s.write_as(0, "ab", second)
+    r.say("typing goes on through late echoes", kind, s.shown(), "abc")?
+
+    // An app that never sends the text back, like an input without a value.
+    for step in 0..6u64 {
+        let s = Screen.open([kind, kind, PRESS], 300.0, 60.0, false)
+        s.enter(0)
+        s.kind_in("typed")
+        let name = match step {
+            0 => { s.other(); "an unrelated update" }
+            1 => { s.fail_and_recover(); "a failed update and rebuild" }
+            2 => { s.click(2); "focus on a button" }
+            3 => { s.click(1); "focus on another field" }
+            4 => { s.disable(0, true); "being disabled" }
+            _ => { s.event(ui.engine.EV_BLUR); "the window losing focus" }
+        }
+        r.say("text the app did not send back is still read out after $name", kind, s.spoken(0), "typed")?
+        r.say("text the app did not send back is still drawn after $name", kind, "${s.drawn("typed")}", "true")?
+        if step == 4 { s.disable(0, false) }
+        if step == 5 { s.event(ui.engine.EV_FOCUS) }
+        s.enter(0)
+        r.say("and is there again on return after $name", kind, s.shown(), "typed")?
+        s.key(122, CMD)
+        r.say("and undo still works after $name", kind, s.shown(), "")?
+    }
+
+    let s = Screen.open([kind], 300.0, 60.0, false)
+    s.enter(0)
+    s.kind_in("typed")
+    for off in [true, false] {
+        let t = s.tape()
+        t.state(hole(ROOT, 3), off)
+        s.apply(mut t)
+    }
+    r.say("text the app did not send back survives disabling the whole form", kind, s.spoken(0), "typed")?
+
+    // Typing brings the field back into sight.
+    let s = Screen.open([kind, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS], 300.0, 60.0, true)
+    s.enter(0)
+    s.event(ui.engine.EV_MOVE, 100*16, 200*16)
+    s.event(ui.engine.EV_SCROLL, 0, -150*16)
+    assert s.box(0).y < -60.0
+    s.kind_in("x")
+    r.say("typing scrolls a field that is out of sight back into view", kind, "${s.box(0).y >= -0.5}", "true")?
+
+    // The same with an app that does.
+    for step in 0..4u64 {
+        let s = Screen.open([kind, kind, PRESS], 300.0, 60.0, true)
+        s.enter(0)
+        s.kind_in("typed")
+        assert s.pick(1, 3)
+        let name = match step {
+            0 => {
+                let t = s.tape()
+                t.moveBefore(hole(ROOT, 1), s.rows[0].id, NONE)
+                s.apply(mut t)
+                "its row moves"
+            }
+            1 => { s.write(1, "elsewhere"); "another field is written" }
+            2 => { s.fail_and_recover(); "a failed update and rebuild" }
+            _ => { s.limits.width = 90.0; s.other(); "a resize" }
+        }
+        let sel = s.w.editor.field.selection
+        r.say("selection stays when $name", kind, "${sel.anchor}-${sel.caret} active ${s.w.editor.active}", "1-3 active true")?
+        s.kind_in("X")
+        r.say("typing goes on when $name", kind, s.shown(), "tXed")?
+        s.key(122, CMD)
+        r.say("undo works when $name", kind, s.shown(), "typed")?
+    }
+
+    // A row that is removed and added again under the same key in one update.
+    let s = Screen.open([kind, PRESS], 300.0, 60.0, true)
+    s.enter(0)
+    s.kind_in("typed")
+    let t = s.tape()
+    t.remove(hole(ROOT, 1), s.rows[0].id)
+    s.slots += 1
+    s.rows[0].id = clots.Inst { slot: s.slots, generation: 1 }
+    mount_row(mut t, s.rows[0])
+    s.apply(mut t)
+    r.say("a replaced row keeps focus and text", kind, "${s.shown()} active ${s.w.editor.active}", "typed active true")?
+    s.kind_in("!")
+    r.say("typing goes on in a replaced row", kind, s.shown(), "typed!")?
+
+    // Undo.
+    let s = Screen.open([kind], 300.0, 60.0, true)
+    s.enter(0)
+    s.kind_in("mine")
+    s.write(0, "app")
+    s.key(122, CMD)
+    r.say("undo after the app replaced the text does not lose the app's text", kind, s.shown(), "app")?
+    let s = Screen.open([kind], 300.0, 60.0, true)
+    s.enter(0)
+    s.kind_in("a first line that was pasted")
+    for i in 0..70 {
+        let _ = i
+        s.clock -= 990_000_000
+        s.kind_in("x")
+    }
+    for i in 0..80 { let _ = i; s.key(122, CMD) }
+    r.say("undo all the way back after typing 70 letters", kind, s.shown(), "")?
+    let s = Screen.open([kind], 300.0, 60.0, true)
+    s.enter(0)
+    for word in ["o", "n", "e"] { s.clock -= 990_000_000; s.kind_in(word) }
+    s.key(122, CMD)
+    r.say("one undo takes back a quickly typed word", kind, s.shown(), "")?
+
+    // Half-typed text of an input method.
+    for step in 0..8u64 {
+        let s = Screen.open([kind, kind], 300.0, 60.0, true)
+        s.enter(0)
+        s.kind_in("ab")
+        s.compose("に")
+        let want = "ab日"
+        let name = match step {
+            0 => "nothing"
+            1 => { s.other(); "an unrelated update" }
+            2 => { s.fail_and_recover(); "a rebuild" }
+            3 => { s.write(0, "ab"); "the same value from the app" }
+            4 => { s.limits.width = 90.0; s.other(); "a resize" }
+            5 => {
+                let box = s.box(0)
+                s.click_at(box.x+box.w-4.0, box.y+12.0)
+                "a click in the same field"
+            }
+            6 => {
+                let t = s.tape()
+                t.moveBefore(hole(ROOT, 1), s.rows[0].id, NONE)
+                s.apply(mut t)
+                "its row moving"
+            }
+            _ => { s.event(ui.engine.EV_BLUR); "the window losing focus" }
+        }
+        if step == 5 || step == 7 { s.ime(ui.engine.EV_COMMIT, "日", 0, 0, ui.engine.COMMIT_COMPOSED) } else { s.choose("日") }
+        r.say("half-typed text is kept through $name", kind, s.shown(), want)?
+    }
+    let s = Screen.open([kind], 300.0, 60.0, true)
+    s.enter(0)
+    s.kind_in("ab")
+    s.compose("に")
+    r.say("half-typed text is not reported", kind, "${s.changes}", "0")?
+    s.write(0, "app")
+    s.choose("日")
+    r.say("a choice after the app replaced the text lands or is dropped, but keeps the app's text", kind,
+        "${s.shown().starts_with("app")}", "true")?
+    let s = Screen.open([kind, kind], 300.0, 60.0, true)
+    s.enter(0)
+    s.kind_in("ab")
+    s.compose("に")
+    s.enter(1)
+    s.ime(ui.engine.EV_COMMIT, "日", 0, 0, ui.engine.COMMIT_COMPOSED)
+    r.say("a late choice does not land in the next field", kind, s.shown(), "")?
+
+    // Cleaning pasted text.
+    let s = Screen.open([kind], 300.0, 60.0, true)
+    s.enter(0)
+    s.kind_in("a\r\nb\rc\td\n")
+    r.say("line breaks and tabs in pasted text", kind, s.shown(), if kind == MULTI { "a\nb\nc\td\n" } else { "a b c d " })?
+    r.say("and one report with the same text", kind, "${s.changes} ${s.heard == s.shown()}", "1 true")?
+    s.key(ui.engine.HOST_KEY_BACKSPACE)
+    r.say("deleting a trailing empty line", kind, s.shown(), if kind == MULTI { "a\nb\nc\td" } else { "a b c d" })?
+    s.write(0, "")
+    s.key(ui.engine.HOST_KEY_BACKSPACE)
+    r.say("deleting in an empty field reports nothing", kind, "${s.changes}", "0")?
+    s.write(0, "x\r\ny")
+    let before = s.shown()
+    s.other()
+    r.say("Windows line breaks from the app stay put", kind, s.shown(), before)?
+
+    // A double click picks a word.
+    let s = Screen.open([kind], 300.0, 60.0, true)
+    s.enter(0)
+    s.kind_in("hello world")
+    let box = s.box(0)
+    for i in 0..2 {
+        s.clock -= 900_000_000
+        s.click_at(box.x+box.w*0.0+30.0, box.y+14.0)
+        s.clock -= if i == 0 { 1_000_000_000 } else { 0 }
+    }
+    let sel = s.w.editor.field.selection
+    r.say("a double click selects a word", kind, "${sel.start()}-${sel.end()}", "0-5")?
+}
+
+fn drawn_probes(mut r: Report, host: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let s = Screen.open([MULTI], 300.0, 60.0, true, host)
+    s.enter(0)
+    s.kind_in("مرحبا ")
+    let c = s.w.editor.cursor
+    r.say("the caret after a space in right-to-left text is inside the part that is drawn", MULTI,
+        "${c.x >= s.w.editor.viewport.x}", "true")?
+}
+
+fn area_probes(mut r: Report) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let long = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12"
+    let s = Screen.open([MULTI, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS], 200.0, 60.0, true)
+    s.write(0, long)
+    let box = s.box(0)
+    s.event(ui.engine.EV_MOVE, (box.x+20.0).to_i32()*16, (box.y+20.0).to_i32()*16)
+    s.event(ui.engine.EV_SCROLL, 0, -30*16)
+    r.say("a field that is not focused scrolls its own text first", MULTI, "outer moved ${s.scrolls != 0}", "outer moved false")?
+    let s = Screen.open([MULTI, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS], 200.0, 60.0, true)
+    s.write(0, long)
+    s.enter(0)
+    assert s.pick(0, 0)
+    s.event(ui.engine.EV_MOVE, (box.x+20.0).to_i32()*16, (box.y+20.0).to_i32()*16)
+    let inside = 0u64
+    while inside < 40 && s.scrolls == 0 { s.event(ui.engine.EV_SCROLL, 0, -30*16); inside += 1 }
+    r.say("a focused field scrolls inside, then passes on to the outer area", MULTI, "${inside > 2 && inside < 40}", "true")?
+    // A line that exactly fits, followed by a space: the word belongs on this line.
+    let s = Screen.open([MULTI], 200.0, 100.0, true)
+    s.enter(0)
+    s.kind_in("aaa bbb ccc")
+    let pad = 200.0-s.w.editor.viewport.w
+    s.limits.width = pad + 7.0*7.0 + 0.5
+    s.other()
+    assert s.pick(5, 5)
+    s.key(ui.engine.HOST_KEY_HOME)
+    r.say("a word that fits stays on its line, the space hangs", MULTI, "${s.w.editor.field.selection.caret}", "0")?
+}
+
+fn form_probes(mut r: Report) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let enter = ui.engine.HOST_KEY_ENTER
+    let s = Screen.open([SINGLE, SUBMIT], 300.0, 60.0, true)
+    s.enter(0)
+    s.key(enter)
+    r.say("Enter in a field submits once", 0, "${s.submits} ${s.changes}", "1 0")?
+    s.click(1)
+    r.say("a click submits once", 0, "${s.submits}", "1")?
+    s.disable(1, true)
+    s.enter(0)
+    s.key(enter)
+    r.say("Enter does not submit when the submit button is disabled", 0, "${s.submits}", "0")?
+    s.click(1)
+    r.say("a disabled submit button does nothing", 0, "${s.submits}", "0")?
+    let s = Screen.open([MULTI, SUBMIT], 300.0, 60.0, true)
+    s.enter(0)
+    s.key(enter)
+    r.say("Enter in a text area makes a line", 0, "${s.submits} ${s.changes} ${s.shown() == "\n"}", "0 1 true")?
+    let s = Screen.open([CHECK, SUBMIT], 300.0, 60.0, true)
+    s.click(0)
+    r.say("a click proposes one check", 0, "${s.checks}", "1")?
+    s.key(ui.engine.HOST_KEY_SPACE)
+    r.say("Space proposes one check", 0, "${s.checks}", "1")?
+    s.key(enter)
+    r.say("Enter on a checkbox submits and does not toggle, as on the web", 0, "${s.checks} ${s.submits}", "0 1")?
+    let s = Screen.open([CHECK], 300.0, 60.0, true)
+    s.w.paint.window_chrome = true
+    s.other()
+    s.other()
+    let plain = s.w.fb.quads.len()
+    s.key(ui.engine.HOST_KEY_TAB)
+    assert s.w.input.focus == s.control(0) && s.w.input.focus_visible
+    r.say("a checkbox reached with Tab gets a focus ring", 0, "${s.w.fb.quads.len() > plain}", "true")?
+    s.disable(0, true)
+    s.click(0)
+    r.say("a disabled checkbox does nothing", 0, "${s.checks}", "0")?
+    for kind in [SINGLE, MULTI] {
+        let s = Screen.open([kind, PRESS], 300.0, 60.0, true)
+        s.write(0, "app")
+        r.say("an app write is not reported", kind, "${s.heard}", "")?
+        s.enter(0)
+        s.disable(0, true)
+        s.kind_in("x")
+        s.key(ui.engine.HOST_KEY_BACKSPACE)
+        r.say("a field disabled while focused takes no text", kind, "${s.changes} ${s.spoken(0)}", "0 app")?
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, ui.WindowHost } {
+        let r = Report {}
+        for kind in [SINGLE, MULTI] { text_probes(mut r, kind)? }
+        area_probes(mut r)?
+        form_probes(mut r)?
+        let seeds = std.num.parse_u64(std.sys.Env.arg(0) ?? "200") catch { _ => 200u64 }
+        let window = ui.Window.open(300.0, 300.0, "controls", .Light, .Headless { scale: .Scale1x })
+        defer { window.close() }
+        let hosts: Vec<u64> = [0]
+        if window.is_open() { hosts.push(window.host_handle()); drawn_probes(mut r, window.host_handle())? } else { r.say("offscreen window opens", 0, "no", "yes")? }
+        for host in hosts {
+            for kind in [SINGLE, MULTI] {
+                caret_places(mut r, kind, host)?
+                random_edits(mut r, kind, seeds, host)?
+            }
+        }
+        random_tabs(mut r, seeds)?
+        std.sys.Stdio.write_out("${r.run} checks, ${r.bad} wrong\n")?
+        if r.bad == 0 { 0 } else { 1 }
+    }
+}
