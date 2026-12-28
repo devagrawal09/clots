@@ -60,9 +60,14 @@ priv fn resolve_names(mut t: clots.Tape, mut names: Names, prior: Names) {
             if linked && names.sites[i].key != names.sites[j].key { continue }
             if !linked && names.sites[j].wrapped != i+1 { continue }
             names.sites[i].target = .Some(control)
-            let caption = names.sites[i].content.clone()
-            names.sites[j].name.push(" ")
-            names.sites[j].name.push(caption)
+            // The label's physical routing survives aria-hidden. Its
+            // accessible name, when exposed, is the field's caption.
+            if names.sites[i].hidden == 0 {
+                let explicit = names.sites[i].explicit
+                let caption = if name_space(explicit, true).is_empty() { names.sites[i].content.clone() } else { explicit.clone() }
+                names.sites[j].name.push(" ")
+                names.sites[j].name.push(caption)
+            }
             break
         }
     }

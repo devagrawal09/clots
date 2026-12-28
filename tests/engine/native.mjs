@@ -190,6 +190,8 @@ export function compareReplay(binary, suite, entry, mode) {
       }
       if (frames[i].axControls) assert.deepEqual(frame.names.map(name => name !== null), frames[i].axControls,
         `${context}: control presence in AX tree`);
+      if (frames[i].axFieldNames) assert.deepEqual(frame.names.slice(frame.buttons.length), frames[i].axFieldNames,
+        `${context}: AX field names`);
       if (frames[i].axParents) {
         const parents = frames[i].axParents;
         assert.deepEqual(parents.map(([name]) => frame.axParents?.find(p => p[0] === name)), parents,

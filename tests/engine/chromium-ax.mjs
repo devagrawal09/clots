@@ -166,10 +166,15 @@ async function semanticsOracle(browser, notesDir) {
         await settle(page);
         const {nodes} = await cdp.send('Accessibility.getFullAXTree');
         const domRoot = (await cdp.send('DOM.getDocument', {depth: 0})).root;
-        const controls = await cdp.send('DOM.querySelectorAll', {nodeId: domRoot.nodeId, selector: buttonSelector});
-        const exposed = new Set(nodes.filter(n => !n.ignored).map(n => n.backendDOMNodeId));
-        const axControls = await Promise.all(controls.nodeIds.map(async nodeId =>
-          exposed.has((await cdp.send('DOM.describeNode', {nodeId})).node.backendNodeId)));
+        const exposed = new Map(nodes.filter(n => !n.ignored).map(n => [n.backendDOMNodeId, n]));
+        const controlAX = async selector => {
+          const controls = await cdp.send('DOM.querySelectorAll', {nodeId: domRoot.nodeId, selector});
+          return Promise.all(controls.nodeIds.map(async nodeId =>
+            exposed.get((await cdp.send('DOM.describeNode', {nodeId})).node.backendNodeId)));
+        };
+        const [buttonAX, inputAX] = await Promise.all([controlAX(buttonSelector), controlAX(inputSelector)]);
+        const axControls = [...buttonAX, ...inputAX].map(Boolean);
+        const axFieldNames = inputAX.map(n => n?.name?.value ?? '');
         const described = nodes.filter(n => !n.ignored && n.role.value !== 'InlineTextBox' && axNames.includes(n.name?.value));
         const axNodes = described.filter(n => n.role.value !== 'StaticText' ||
           !described.some(other => n.name.value === other.name.value && other.role.value !== 'StaticText'))
@@ -199,10 +204,11 @@ async function semanticsOracle(browser, notesDir) {
           axParents.push([name, 0, '']);
         }
         const dom = await page.evaluate(() => ({
-          nativeLeaves: [...document.querySelectorAll('main :is(button,p)')].map(el => el.textContent),
+          nativeLeaves: [...document.querySelectorAll('main :is(button,p,label)')].map(el => el.textContent),
           buttons: [...document.querySelectorAll('main button')].map(el => ({text: el.textContent, disabled: el.disabled})),
+          inputs: [...document.querySelectorAll('main input')].map(el => ({type: el.type, value: el.value, disabled: el.disabled})),
         }));
-        frames.push({...dom, axNames, axNodes, axControls, axParents, pressed, inputs: [], pending: []});
+        frames.push({...dom, axNames, axNodes, axControls, axFieldNames, axParents, pressed, pending: []});
       }
       return {entry: join(dir, 'app.rx'), events, frames, acceptedDifferences: [
         'alert/status: native exposes the visible text under the ordinary role and does not announce a live region',

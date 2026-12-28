@@ -18,6 +18,10 @@ export default component Semantics() {
     </div>
     <div role="region" aria-label="Billing area"><p>Invoices</p></div>
     <nav aria-label={conceal ? "Folders" : "Open folders"}><p>Folder links</p></nav>
+    <label for="secret" aria-hidden="true">Private label</label>
+    <input id="secret" />
+    <label for="count" aria-label="Visible quantity">Quantity</label>
+    <input id="count" />
     <p role="alert">Connection lost</p>
     <p role="status">Changes saved</p>
   </main>
