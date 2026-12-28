@@ -20,7 +20,6 @@ export function regions(plan) {
     const id = r.cells.length + 1, source = `${r.path}.s${id}`;
     r.cells.push({id, source, env, e, memo, key});
     r.fields.push(`s${id}: Value = Value {}`);
-    if (memo) r.fields.push(`reads${id}: Vec<Read> = []`);
     return {source, question:e.k === 'await' ? {e,env} : undefined};
   }
   const modules = new Map();

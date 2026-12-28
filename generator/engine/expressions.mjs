@@ -21,7 +21,7 @@ export function emitter(plan) {
   let serial = 0;
   const temp = () => `v${++serial}`;
   const fields = new Map();
-  const continuations = [], jobs = [];
+  const continuations = [], jobs = [], memos = [];
   function key(name) {
     if (!fields.has(name)) fields.set(name, fields.size + 1);
     return fields.get(name);
@@ -46,7 +46,7 @@ export function emitter(plan) {
     if (def.k === 'fn' && !def.stmts) return expr(def.body, inner, out, draft, active);
     const body = [];
     const result = letVar(out, 'Value {}');
-    steps(def.stmts ?? def.body, inner, body, active, result);
+    steps(def.stmts ?? def.body, inner, body, active, result, undefined, undefined, draft);
     out.push(`while true ${block([...body, 'break'])}`);
     return result;
   }
@@ -72,14 +72,16 @@ export function emitter(plan) {
       return emit(`if ${value}.tag is .Missing | .Null { Value {} } else ${block(lines)}`);
     }
     const b = binding(e, env);
-    if (b?.source) return emit(`fetch(mut app.heap, offset(${b.source}, 0), ${draft})`);
+    if (b?.source) return emit(draft === 'latest'
+      ? `latest_source(mut app, ${b.source})`
+      : `fetch(mut app.heap, offset(${b.source}, 0), ${draft})`);
     if (b?.value) return b.value;
     if (b?.expr) return expr(b.expr, b.env, out, draft, active);
     // A checked callback prop can itself be the condition of a guard.
     if (b?.def && ['fn','action'].includes(b.def.k)) return emit('flag(true)');
     if (b?.palette) return emit('theme_values(mut app.heap)');
     switch (e.k) {
-      case 'latest': return expr(e.e,env,out,true,active);
+      case 'latest': return expr(e.e,env,out,'latest',active);
       case 'pending': {
         const prior = emit('app.heap.pending_read');
         out.push('app.heap.pending_read = false');
@@ -130,7 +132,7 @@ export function emitter(plan) {
         const list = e.k === 'arr', obj = emit(`allocate(mut app.heap, .${list ? 'List' : 'Record'})`);
         for (const x of e.items ?? e.fields) {
           const spread = list ? x.k === 'spread' && x.e : x.spread;
-          if (spread) out.push(`spread(mut app.heap, ${obj}, ${sub(spread)}, ${draft})`);
+          if (spread) out.push(`spread(mut app.heap, ${obj}, ${sub(spread)}, ${!!draft})`);
           else out.push(`put(mut app.heap, ${obj}, ${list ? 0 : key(x.key)}, ${sub(list ? x : x.v)})`);
         }
         return obj;
@@ -139,13 +141,13 @@ export function emitter(plan) {
         const obj = sub(e.o);
         if (e.k === 'index') {
           const index = sub(e.i);
-          if (domain(e.o) === 'record') return emit(`record_item(mut app.heap, ${obj}, ${index}, ${draft})`);
+          if (domain(e.o) === 'record') return emit(`record_item(mut app.heap, ${obj}, ${index}, ${!!draft})`);
           return emit(`index_value(mut app.heap, ${obj}, ${index})`);
         }
         if (e.k === 'member' && e.p === 'length' && domain(e.o) !== 'record')
           return emit(`length(mut app.heap, ${obj})`);
         const at = emit(`member(app.heap, ${obj}, ${key(e.p)})`);
-        return emit(`fetch(mut app.heap, ${at}, ${draft})`);
+        return emit(`fetch(mut app.heap, ${at}, ${!!draft})`);
       }
       case 'un': {
         const a = sub(e.e);
@@ -229,7 +231,7 @@ export function emitter(plan) {
           ['find','findLast'].includes(name) ? 'Value {}' : 'number(-1.0)');
         const step = temp(), body = [];
         const i = ['findLast','toReversed'].includes(name) ? letVar(body,`${len} - 1 - ${step}`) : step;
-        const row = letVar(body, `fetch(mut app.heap, offset(${xs}, ${i}), ${draft})`);
+        const row = letVar(body, `fetch(mut app.heap, offset(${xs}, ${i}), ${!!draft})`);
         let start = '0', end = len;
         if (name === 'toSorted') {
           const fn = args[0] && binding(args[0], env);
@@ -296,6 +298,12 @@ export function emitter(plan) {
     const site = jobs.push(`${jobs.length+1} => ${block(body)}`);
     return `Callback { site: ${site}, saved: [${[...saved.keys()].join(', ')}] }`;
   }
+  function memo(e, env) {
+    const {saved,scope} = captures(), body = [];
+    body.push(expr(e,scope(env),body,'latest'));
+    const site = memos.push(`${memos.length+1} => ${block(body)}`);
+    return `Callback { site: ${site}, saved: [${[...saved.keys()].join(', ')}] }`;
+  }
   function suspend(s, rest, env, out, active, tail, error) {
     const call = s.e.e, host = call.k === 'call' && binding(call.f,env)?.host;
     need(host, 'action await expects an imported host call');
@@ -322,8 +330,8 @@ export function emitter(plan) {
     continuations.push(`${site} => ${block([`if ok ${block(yes)} else ${block(no)}`])}`);
     out.push(`suspend_action(mut app, ${site}, ${quote(host)}, [${args.join(', ')}], [${[...saved.keys()].join(', ')}])`, 'break');
   }
-  function steps(stmts, env, out, active, result, tail, error) {
-    const sub = e => expr(e, env, out, false, active);
+  function steps(stmts, env, out, active, result, tail, error, draft = false) {
+    const sub = e => expr(e, env, out, draft, active);
     for (const [index,s] of stmts.entries()) {
       const after = () => ({stmts:stmts.slice(index+1),env:new Map(env),tail,error});
       if (s.e?.k === 'await') {
@@ -334,7 +342,7 @@ export function emitter(plan) {
         need(!s.fin && !s.catchClasses, 'typed catch or finally');
         const next = after();
         const caught = s.handler ? {stmts:s.handler,name:s.catchName,env:new Map(env),tail:next,error} : error;
-        steps(s.body,new Map(env),out,active,result,next,caught);
+        steps(s.body,new Map(env),out,active,result,next,caught,draft);
       } else if (s.k === 'refresh') {
         const b = env.get(s.name);
         need(b?.question, `refresh ${s.name}`);
@@ -352,8 +360,8 @@ export function emitter(plan) {
       } else if (s.k === 'return') { if (s.e) out.push(`${result} = ${sub(s.e)}`); out.push('break'); break; }
       else if (s.k === 'sif') {
         const yes = [], no = [], condition = sub(s.c);
-        steps(s.t, new Map(env), yes, active, result, after(), error);
-        steps(s.f, new Map(env), no, active, result, after(), error);
+        steps(s.t, new Map(env), yes, active, result, after(), error, draft);
+        steps(s.f, new Map(env), no, active, result, after(), error, draft);
         out.push(`if truth(app.heap, ${condition}) ${block(yes)} else ${block(no)}`);
       } else if (s.k === 'write' || s.k === 'optimistic') {
         const root = env.get(s.target.name)?.source;
@@ -383,7 +391,7 @@ export function emitter(plan) {
     const arg = Symbol('element');
     return callback(fn.def,new Map(fn.env).set(arg,{value:'handle'}),arg);
   }
-  return {expr, key, fields, ask, continuations, callback, jobs, ref, invoke(e, env, out) {
+  return {expr, key, fields, ask, continuations, callback, jobs, memos, memo, ref, invoke(e, env, out) {
     const fn = binding(e, env);
     need(fn?.def, 'expected event callback');
     const args = [];

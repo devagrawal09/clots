@@ -9,7 +9,10 @@ priv struct Value { tag: Tag = .Missing, n: i64 = 0, d: f64 = 0.0, ref_id: u64 =
 @derive(Copy)
 priv struct Place { owner: u64, index: u64, key: u64 = 0, draft: bool = false }
 @derive(Copy)
-priv struct Read { at: Place, version: u64, caught: bool = false, failure: u64 = 0, extent: bool = false, absent: bool = false }
+priv struct Read {
+    at: Place, version: u64, caught: bool = false, failure: u64 = 0, extent: bool = false, absent: bool = false,
+    draft: bool = false, latest: bool = false, seen: Value = Value {}
+}
 @derive(Copy)
 priv struct Cell {
     value: Value
@@ -39,6 +42,9 @@ priv struct Object {
     ticket: u64 = 0
     loading: bool = false
     failure: Value = Value {}
+    memo: Callback = Callback {}
+    memo_reads: Vec<Read> = []
+    forecast: Forecast = Forecast {}
     live: bool = false
     vacant: bool = false
 }
@@ -177,7 +183,9 @@ priv fn size(h: Heap, v: Value) -> u64 {
 }
 priv fn read_size(mut h: Heap, v: Value) -> u64 {
     let n = size(h, v)
-    if h.tracking && v.ref_id != 0 { h.reads.push(Read { at: offset(v, 0), version: n, extent: true }) }
+    if h.tracking && v.ref_id != 0 {
+        h.reads.push(Read { at: offset(v, 0), version: n, extent: true, draft: v.draft })
+    }
     n
 }
 priv fn offset(v: Value, i: u64) -> Place { Place { owner: v.ref_id, index: i, draft: v.draft } }
@@ -196,12 +204,14 @@ priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
         if o.loading { h.loading = true }
     }
     if at.index >= o.fields.len() || (!pending && at.index >= o.fields.len() - o.added) {
-        if h.tracking && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true }) }
+        if h.tracking && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true, draft: pending }) }
         return Value {}
     }
     let c = o.fields[at.index]
-    if h.tracking { h.reads.push(Read { at, version: c.version, failure: o.failure.ref_id }) }
     let value = if pending { Value { draft: true, ..c.next } } else { c.value }
+    if h.tracking {
+        h.reads.push(Read { at, version: c.version, failure: o.failure.ref_id, draft: pending, seen: value })
+    }
     // A field read through a store returns its nested proxy, not a fresh
     // object for the projection to reconcile. Identity follows the record.
     if o.backed && (value.tag is .List | .Record) { h.objects[value.ref_id].backed = true }
@@ -239,24 +249,29 @@ priv fn store(mut h: Heap, at: Place, value: Value) {
         h.objects[at.owner].fields[at.index] = Cell { key: c.key, value: c.value, next: c.value, version: c.version, notified: c.notified }
     }
 }
-priv fn changed(h: Heap, reads: Vec<Read>) -> bool {
-    for r in reads {
-        let o = h.objects[r.at.owner]
-        if r.caught && r.at.index == 0 && r.failure != o.failure.ref_id { return true }
-        if r.extent {
-            if o.fields.len() != r.version { return true }
-        } else if r.absent {
-            if r.at.key == 0 { if r.at.index < o.fields.len() { return true } }
-            else { for c in o.fields { if c.key == r.at.key { return true } } }
-        } else if o.fields[r.at.index].version != r.version { return true }
-    }
-    false
-}
 priv fn mark(mut h: Heap, i: u64) {
     if i == 0 || h.objects[i].live { return }
     h.objects[i].live = true
     let observed = h.objects[i].observed
     if observed != 0 { mark(mut h, observed) }
+    for j in 0..h.objects[i].memo.saved.len() {
+        let value = h.objects[i].memo.saved[j]
+        mark(mut h, value.ref_id)
+    }
+    for j in 0..h.objects[i].memo_reads.len() {
+        let read = h.objects[i].memo_reads[j]
+        mark_read(mut h, read)
+    }
+    if h.objects[i].forecast.valid {
+        let value = h.objects[i].forecast.value
+        let failure = h.objects[i].forecast.failure
+        mark(mut h, value.ref_id)
+        mark(mut h, failure.ref_id)
+        for j in 0..h.objects[i].forecast.reads.len() {
+            let read = h.objects[i].forecast.reads[j]
+            mark_read(mut h, read)
+        }
+    }
     for j in 0..h.objects[i].inputs.len() {
         let input = h.objects[i].inputs[j]
         mark(mut h, input.at.owner)
@@ -268,6 +283,11 @@ priv fn mark(mut h: Heap, i: u64) {
         mark(mut h, c.next.ref_id)
         mark(mut h, c.guess.ref_id)
     }
+}
+priv fn mark_read(mut h: Heap, r: Read) {
+    mark(mut h, r.at.owner)
+    mark(mut h, r.seen.ref_id)
+    mark(mut h, r.failure)
 }
 priv fn collect(mut h: Heap) {
     for i in 0..h.roots.len() {

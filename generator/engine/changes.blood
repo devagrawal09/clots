@@ -25,18 +25,31 @@ priv fn join_changes(mut h: Heap, left: u64, right: u64) -> u64 {
     h.changes[a].waiting += count
     a
 }
-priv fn watch(mut h: Heap, output: Value, reads: Vec<Read>) {
+// A turn using unpublished truth adopts its hold. Ordinary reads do not
+// follow the draft, and an optimistic guess is not a plain write.
+priv fn adopt_place(mut h: Heap, at: Place) {
+    if h.current == 0 || at.owner == 0 || at.index >= h.objects[at.owner].fields.len() { return }
+    let o = h.objects[at.owner]
+    let c = o.fields[at.index]
+    if !c.written { return }
+    let same = if o.signal { unchanged(h, c.value, c.next) } else { same_store_value(h, c.value, c.next) }
+    if !same { h.current = join_changes(mut h, h.current, c.change) }
+}
+priv fn watch(mut h: Heap, output: Value) {
     let c = Computation { output: output.ref_id }
     let loading = false
     let failure = Value {}
     let waiting = false
-    for r in reads {
-        c.inputs.push(r.at)
+    for i in 0..h.objects[output.ref_id].memo_reads.len() {
+        let r = h.objects[output.ref_id].memo_reads[i]
+        if !r.latest && !r.draft { c.inputs.push(r.at) }
         if r.at.index != 0 { continue }
         let o = h.objects[r.at.owner]
         loading = loading || o.loading
-        waiting = waiting || o.waiting
-        if !r.caught && failure.ref_id == 0 { failure = o.failure }
+        waiting = waiting || (!r.latest && o.waiting)
+        if !r.caught && failure.ref_id == 0 {
+            failure = if r.latest { Value { tag: .String, ref_id: r.failure } } else { o.failure }
+        }
     }
     h.objects[output.ref_id].loading = loading
     h.objects[output.ref_id].failure = failure

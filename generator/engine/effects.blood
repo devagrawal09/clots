@@ -45,7 +45,7 @@ priv fn creation(parent: Vec<u64>, creator: Observer, depth: u64) -> Vec<u64> {
 priv fn show_observer(mut h: Heap, old: Observer, floor: u64) -> Observer {
     let reads = heard(mut h)
     let result = subscribe(mut h, old, reads, floor)
-    for link in result.links { h.roots.push(link.read.at.owner) }
+    for link in result.links { root_read(mut h, link.read) }
     move result
 }
 priv fn precedes(a: Vec<u64>, b: Vec<u64>) -> bool {
@@ -96,9 +96,16 @@ priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64) -> O
     }
     move next
 }
-priv fn observe_memo(mut h: Heap, source: Value, reads: Vec<Read>, floor: u64) {
+priv fn root_read(mut h: Heap, read: Read) {
+    h.roots.push(read.at.owner)
+    h.roots.push(read.seen.ref_id)
+    h.roots.push(read.failure)
+}
+priv fn observe_memo(mut h: Heap, source: Value, floor: u64) {
+    let reads = std.mem.replace(mut h.objects[source.ref_id].memo_reads, [])
     let old = std.mem.replace(mut h.objects[source.ref_id].observer, Observer {})
     let next = subscribe(mut h, old, reads, floor)
+    h.objects[source.ref_id].memo_reads = move reads
     next.computed = true
     h.objects[source.ref_id].observer = move next
 }
@@ -218,7 +225,7 @@ priv fn keep_jobs(mut app: App) {
     }
     for e in app.live {
         app.heap.roots.push(e.inputs.ref_id)
-        for link in e.observer.links { app.heap.roots.push(link.read.at.owner) }
+        for link in e.observer.links { root_read(mut app.heap, link.read) }
         for value in e.apply.saved { app.heap.roots.push(value.ref_id) }
         for value in e.cleanup.saved { app.heap.roots.push(value.ref_id) }
     }

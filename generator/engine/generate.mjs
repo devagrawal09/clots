@@ -36,7 +36,6 @@ const drop = r => `release_${r.id}(mut app${args(r)})`;
 
 function emitCell(r, cell, emit) {
   const {id, source, env, e, memo, key} = cell;
-  const reads = `${r.path}.reads${id}`;
   const body = [];
   if (e.k === 'await') {
     body.push(`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`, `put(mut app.heap, ${source}, 0, Value {})`,
@@ -46,17 +45,23 @@ function emitCell(r, cell, emit) {
   }
   if (memo) body.push('let outside_failure = app.heap.failure', 'app.heap.failure = Value {}', 'app.heap.tracking = true');
   let result = emit.expr(e, env, body);
+  if (memo && !key) {
+    body.push(`let promoted = if fresh { ${result} } else { promote_forecast(mut app.heap, ${source}, ${result}) }`);
+    result = 'promoted';
+  }
   if (key) {
     body.push(`let old = if fresh { Value {} } else { app.heap.objects[${source}.ref_id].fields[0].value }`,
       `let projected = project(mut app.heap, old, ${result}, ${emit.key(key)})`);
     result = 'projected';
   }
-  if (memo) body.push('app.heap.tracking = false', 'app.heap.failure = outside_failure', `${reads} = std.mem.replace(mut app.heap.reads, [])`);
+  if (memo) body.push('app.heap.tracking = false', 'app.heap.failure = outside_failure');
   body.push(`if fresh ${block([`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`,
+    ...(memo ? [`app.heap.objects[${source}.ref_id].memo = ${emit.memo(e,env)}`] : []),
     ...(!memo ? [`app.heap.objects[${source}.ref_id].backed = ${result}.tag is .List | .Record`] : []),
     `put(mut app.heap, ${source}, 0, ${result})`])} else { store(mut app.heap, offset(${source}, 0), ${result}) }`);
-  return [`if fresh${memo ? ` || changed(app.heap, ${reads})` : ''} ${block(body)}`,
-    `app.heap.roots.push(${source}.ref_id)`, ...(memo ? [`watch(mut app.heap, ${source}, ${reads})`, `observe_memo(mut app.heap, ${source}, ${reads}, ${r.path}.floor)`, `for dep in ${reads} { app.heap.roots.push(dep.at.owner) }`] : [])];
+  if (memo) body.push(`app.heap.objects[${source}.ref_id].memo_reads = std.mem.replace(mut app.heap.reads, [])`);
+  return [`if fresh${memo ? ` || memo_changed(mut app, ${source})` : ''} ${block(body)}`,
+    `app.heap.roots.push(${source}.ref_id)`, ...(memo ? [`watch(mut app.heap, ${source})`, `observe_memo(mut app.heap, ${source}, ${r.path}.floor)`] : [])];
 }
 
 function emitRows(p, hole) {
@@ -174,9 +179,10 @@ function emitRegion(r, emit) {
       for (const e of p.propReads) reads.push(`let _ = ${emit.expr(e,p.env,reads)}`);
       reads.push('app.heap.tracking = false', `${seen} = std.mem.replace(mut app.heap.reads, [])`);
       propUpdate = `dom_props_${p.local}`;
-      update.push(`let ${propUpdate} = fresh || changed(app.heap, ${seen})`,
+      update.push(`let ${propUpdate} = fresh`,
+        `for dep in ${seen} { if latest_input_changed(mut app, dep, false) { ${propUpdate} = true; break } }`,
         `if ${propUpdate} ${block(reads)}`,
-        `for dep in ${seen} { app.heap.roots.push(dep.at.owner) }`);
+        `for dep in ${seen} { root_read(mut app.heap, dep) }`);
     }
     if (p.type === 'Presentation') {
       if (p.rule) {
@@ -318,7 +324,7 @@ function submitPlans(templates, sites, emit) {
 
 export function generate(plan) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
-  const runtime = ['runtime.blood','names.blood','effects.blood','styles.blood','questions.blood','changes.blood','values.blood','text.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
+  const runtime = ['runtime.blood','names.blood','effects.blood','styles.blood','questions.blood','changes.blood','latest.blood','values.blood','text.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
   const styles = stylePrelude(emit);
   const {hosts, code:hostCode} = hostPrelude(plan,emit);
   const mailbox = hosts.length ? readFileSync(new URL('mailbox.blood',import.meta.url),'utf8').replace(/^namespace clots_app\n/, '') : '';
@@ -383,6 +389,9 @@ priv fn finish_submission(mut app: App, next: Submission) {
     reconsider_1(mut app)
     publish(mut app.heap)
 }
+priv fn evaluate_latest(mut app: App, request: Callback) -> Value {
+    match request.site ${block([...emit.memos, '_ => Value {}'])}
+}
 priv fn apply_job(mut app: App, request: Callback) -> Callback {
     let cleanup = Callback {}
     while true {
@@ -416,7 +425,7 @@ priv fn render(mut app: App, mut t: clots.Tape) {
         for job in app.bindings { for value in job.saved { app.heap.roots.push(value.ref_id) } }
         for e in app.effects {
             app.heap.roots.push(e.inputs.ref_id)
-            for link in e.observer.links { app.heap.roots.push(link.read.at.owner) }
+            for link in e.observer.links { root_read(mut app.heap, link.read) }
             for value in e.cleanup.saved { app.heap.roots.push(value.ref_id) }
         }
     }
