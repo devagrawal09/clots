@@ -64,6 +64,7 @@ priv fn editor_target(a: Pick, b: Pick) -> bool {
 priv fn Editor.switch_field(mut e: Editor, r: Records, pick: Pick, multiline: bool) -> bool {
     if e.pick is .Some(old) && editor_live(r, old.id) && old.id != pick.id {
         e.area.dragging = false
+        e.area.clicks = 0
         e.area.defer_mark()
         e.area.last_group = .Separate
         let field = std.mem.replace(mut e.field, FieldView {})
@@ -94,7 +95,7 @@ priv fn editor_mark(mut e: Editor, x: f32, y: f32, w: f32, h: f32, fill: ui.Colo
 
 priv fn editor_pointer(mut e: Editor, host: u64, event: ui.engine.HostEvent) needs { ui.WindowHost } {
     let viewport = ui.Rect { x: e.viewport.x + e.align_x + e.slide, ..e.viewport }
-    if e.area.pointer(viewport, event) {
+    if e.area.pointer(viewport, event, e.multiline) {
         if event.kind != ui.engine.EV_UP { e.unclamped_selection = .None }
         editor_chrome(mut e, host)
     }
@@ -217,6 +218,7 @@ pub fn Editor.handle(mut e: Editor, host: u64, target: Option<Pick>, event: ui.e
         e.pending_down = .None
         e.active = false
         e.area.dragging = false
+        e.area.clicks = 0
         e.area.defer_mark()
         e.area.last_group = .Separate
         editor_chrome(mut e, host)
@@ -240,11 +242,13 @@ pub fn Editor.handle(mut e: Editor, host: u64, target: Option<Pick>, event: ui.e
     let .Some(current) = e.pick else { return false }
     if !e.active || (target is .Some(hit) && !editor_target(hit, current)) { return false }
     if event.kind == ui.engine.EV_SCROLL { return false }
-    if event.kind == ui.engine.EV_KEY && e.area.mark is .Some(_)
-        && event.a != ui.engine.HOST_KEY_TAB {
+    if event.kind == ui.engine.EV_KEY && event.a == ui.engine.HOST_KEY_ESCAPE &&
+        (e.area.mark is .Some(_) || e.area.cleared is .Some(_)) {
         e.area.dismiss()
+        e.area.last_group = .Separate
+        e.composing = .None
         editor_chrome(mut e, host)
-        if event.a == ui.engine.HOST_KEY_ESCAPE { return true }
+        return true
     }
     let before = e.area.selection
     let action = e.area.key(host, event, e.viewport, e.multiline)
@@ -404,12 +408,12 @@ pub fn Editor.sync(mut e: Editor, host: u64, r: Records, catalog: Catalog, p: Pr
     if !(check is .Ok) { return check }
     if replaced {
         e.unclamped_selection = .None
-        if rebound && same_revision {
+        if rebound && same_revision && e.area.mark is .None && e.area.cleared is .None {
             e.area.select(selection.anchor, selection.caret)
             if e.area.selection.anchor != selection.anchor || e.area.selection.caret != selection.caret {
                 e.unclamped_selection = .Some(selection)
             }
-        } else if rebound { e.area.select(0, 0) }
+        } else if rebound && e.area.mark is .None && e.area.cleared is .None { e.area.select(0, 0) }
     }
     if updated && node.field_revision >= e.field.rev {
         e.prior_edit_selection = .None
@@ -423,7 +427,12 @@ pub fn Editor.sync(mut e: Editor, host: u64, r: Records, catalog: Catalog, p: Pr
     e.revision = p.revision
     e.focused = focused && (node.flags & ui.READ_ONLY) == 0
     let active = e.focused && !e.window_blurred
-    if !active && e.active { e.area.dragging = false; e.area.defer_mark(); e.area.last_group = .Separate }
+    if !active && e.active {
+        e.area.dragging = false
+        e.area.clicks = 0
+        e.area.defer_mark()
+        e.area.last_group = .Separate
+    }
     e.active = active
     let style = output_style(r, catalog, i)
     e.outer = pose.presented

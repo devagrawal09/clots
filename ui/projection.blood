@@ -121,6 +121,7 @@ pub struct Interaction {
     hover_path: Vec<ProjectOwner> = []
     focused: Option<Pick> = .None
     focus_path: Vec<ProjectOwner> = []
+    // A replacement can be projected before the editor gets to rebind.
     focus_rebound_from: Handle = Handle {}
     hit_tests: u64 = 0
 }

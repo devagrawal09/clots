@@ -1079,6 +1079,8 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
             }
             .Field { hole, revision: rev, bytes } => {
                 let (id, spec) = record_target(mut r, catalog, hole)
+                // A late value is a no-op, even after a newer write in this tape.
+                if rev < r.nodes[ni(id)].field_revision { continue }
                 record_write_text(mut r, catalog, mut changes, spec.extra_dirty, id, tape.bytes.view_of()[bytes.at..(bytes.at + bytes.len)], true, rev)
             }
             .State { hole, value } => {

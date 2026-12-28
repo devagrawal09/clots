@@ -73,7 +73,9 @@ priv fn sync_editor(mut w: Loop, catalog: Catalog, host: u64) -> Status needs { 
             if !(w.p.keep_editor_pose(w.r, w.layout, id) is .Ok) { return .Rebuild }
         }
     }
-    w.editor.sync(host, w.r, catalog, w.p, w.input)
+    let synced = w.editor.sync(host, w.r, catalog, w.p, w.input)
+    if synced is .Ok { w.input.focus_rebound_from = Handle {} }
+    synced
 }
 
 /// Diagnostic entry shared with the real turn. Does not publish or route.
@@ -133,10 +135,15 @@ pub fn Loop.refresh(mut w: Loop, catalog: Catalog, limits: Constraints, force: b
 /// derived columns from those records, never re-run an app handler or tape.
 pub fn Loop.recover(mut w: Loop, catalog: Catalog, limits: Constraints) -> Status needs { ui.WindowHost } {
     if w.r.revision == 0 || w.needs_delivery() { return .Invalid }
+    // Match a focused replacement while the tape's retire/mount evidence
+    // is still available. Keep that handoff until the editor can sync.
+    if w.changes.revision == w.r.revision && w.revision != w.r.revision {
+        project_rebind_focus(mut w.input, w.r, w.changes)
+    }
     w.layout = Layout.new()
     w.p = Projection {}
-    // The editor owns input history, not derived frame state. Rebind its
-    // geometry below; Editor.sync rejects retired or replaced field values.
+    // The editor owns input history, not derived frame state. The rebuilt
+    // projection provides geometry for the editor to rebind and sync.
     w.paint = Paint { window_chrome: w.paint.window_chrome }
     w.fb.clear()
     w.ax = Semantics { receiver: w.ax.receiver }

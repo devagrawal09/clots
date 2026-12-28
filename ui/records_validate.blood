@@ -17,8 +17,6 @@ priv struct PreviewChild { id: Inst, next: u64 }
 @derive(Copy)
 priv struct PreviewShow { owner: Inst, child: Inst }
 @derive(Copy)
-priv struct PreviewField { owner: Inst, revision: u64 }
-@derive(Copy)
 priv struct RowWork { range: Hole, inserted: u64 = 0, removed: u64 = 0 }
 
 priv struct RecordPreview {
@@ -37,7 +35,6 @@ priv struct RecordPreview {
     head: Map<u32, u64> = Map.new<u32, u64>()
     children: Vec<PreviewChild> = []
     shows: Map<u64, PreviewShow> = Map.new<u64, PreviewShow>()
-    fields: Map<u64, PreviewField> = Map.new<u64, PreviewField>()
     row_work: Vec<RowWork> = []
     row_work_index: Map<u64, u64> = Map.new<u64, u64>()
 }
@@ -233,17 +230,6 @@ priv fn preview_show(mut p: RecordPreview, r: Records, catalog: Catalog, h: Hole
     true
 }
 
-priv fn preview_field(mut p: RecordPreview, r: Records, h: Hole, node: u32, revision: u64) -> bool {
-    let address = preview_address(Hole { instance: h.instance, local: node })
-    let shadow = p.fields.get_cloned(address)
-    let old = if shadow is .Some(x) && x.owner == h.instance { x.revision }
-        else if record_instance_live(r, h.instance) { r.nodes[ni(r.instances[ii(h.instance)].nodes[node.to_u64() - 1])].field_revision }
-        else { 0u64 }
-    if revision < old { return false }
-    p.fields.insert(address, PreviewField { owner: h.instance, revision })
-    true
-}
-
 priv fn preview_kind(p: RecordPreview, r: Records, catalog: Catalog, id: Inst, local: u32) -> ui.engine.Kind {
     let t = preview_at(p, r, id.slot).template.to_u64() - 1
     catalog.templates[t].nodes[local.to_u64() - 1].kind
@@ -328,10 +314,9 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
                 if !(h.port is .Bind) { return .None }
             }
-            .Field { hole, revision: rev, bytes } => {
+            .Field { hole, bytes, .. } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
-                if !(h.port is .Field) || !record_span_valid(tape.bytes.view_of(), bytes)
-                    || !preview_field(mut p, r, hole, h.node, rev) { return .None }
+                if !(h.port is .Field) || !record_span_valid(tape.bytes.view_of(), bytes) { return .None }
             }
             .State { hole, .. } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
