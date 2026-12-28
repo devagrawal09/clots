@@ -8,6 +8,7 @@ import {join, resolve} from 'node:path';
 import {setImmediate} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {compileSolid} from './solid.mjs';
+import {axLayoutRules, axNameReader} from './ax-names.mjs';
 
 const defaultDir = resolve(import.meta.dirname, '../../examples/notes');
 const controlsDir = join(import.meta.dirname, 'controls');
@@ -186,12 +187,13 @@ function observedHost(memoryHost) {
 const attrNames = ['type', 'role', 'id', 'for', 'aria-label', 'placeholder'];
 const keyAttrs = ['data-folder', 'data-note'];
 
-function snapshot(root, focused, identities) {
+function snapshot(root, focused, identities, axRules) {
   const view = controls(root);
   if (!view.live.includes(focused) || disabled(focused)) focused = null;
   const main = findOne(view.live, n => n.tag === 'main', 'main document element');
   const parts = [];
   const rows = [];
+  const accessibleName = axNameReader(main, axRules);
   function visit(node, depth) {
     const indent = '  '.repeat(depth);
     if (node.kind === 'text') {
@@ -221,11 +223,13 @@ function snapshot(root, focused, identities) {
   }
   visit(main, 0);
   const buttons = view.buttons.map((node, index) => ({
-    index, label: label(node), text: rawText(node), disabled: disabled(node), clickable: clickable(node),
+    index, label: label(node), text: rawText(node), accessibleName: accessibleName(node),
+    disabled: disabled(node), clickable: clickable(node),
     ...(node.props['aria-pressed'] != null ? {selected: node.props['aria-pressed'] === 'true'} : {}),
   }));
   const inputs = view.inputs.map((node, index) => ({
     index, type: isCheckbox(node) ? 'checkbox' : node.tag === 'textarea' ? 'textarea' : 'text',
+    accessibleName: accessibleName(node),
     ...(isCheckbox(node) ? {checked: Boolean(node.props.checked)} : {value: String(node.props.value ?? '')}),
     disabled: disabled(node),
   }));
@@ -258,7 +262,7 @@ async function settle(app) {
 
 // Run positional events against the same renderer, control defaults and
 // host observation, whether decoded from a recording or authored directly.
-async function replay(compiled, memoryHost, turns, milestone) {
+async function replay(compiled, memoryHost, turns, milestone, axRules) {
   const wire = observedHost(memoryHost);
   const app = compiled.mount({api: wire.api});
   const identities = {nodes: new WeakMap(), next: 1};
@@ -280,7 +284,7 @@ async function replay(compiled, memoryHost, turns, milestone) {
           if (event.kind !== 'mount') focused = dispatch(previous, event);
           await settle(app);
         }
-        const {view, focused: liveFocus, tree, frame} = snapshot(app.root, focused, identities);
+        const {view, focused: liveFocus, tree, frame} = snapshot(app.root, focused, identities, axRules);
         focused = liveFocus;
         previous = view;
         const pending = wire.host.pending().map(([request]) => wire.requests.find(r => r.request === request));
@@ -326,6 +330,14 @@ function notesTurns(scenario, recording, milestone) {
   });
 }
 
+function readLayoutRules(dir) {
+  try { return axLayoutRules(readFileSync(join(dir, 'style.css'), 'utf8')); }
+  catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
 export async function notesOracles(dir, selected = milestones) {
   dir = resolve(dir);
   assert.ok(selected.length && selected.every(m => milestones.includes(m)));
@@ -336,9 +348,10 @@ export async function notesOracles(dir, selected = milestones) {
   assert.equal(recording.length, scenario.length);
   const {memoryHost} = await import(pathToFileURL(join(dir, 'host.mjs')).href);
   const compiled = await compileSolid(join(dir, 'app.rx'));
+  const axRules = readLayoutRules(dir);
   const suites = [];
   for (const milestone of selected) suites.push(await replay(compiled, memoryHost,
-    notesTurns(scenario, recording, milestone), milestone));
+    notesTurns(scenario, recording, milestone), milestone, axRules));
   return {version: 1, solid: '2.0.6', suites};
 }
 
@@ -350,7 +363,7 @@ export async function controlsOracle(dir = controlsDir) {
   const {memoryHost} = await import(pathToFileURL(join(dir, 'host.mjs')).href);
   const compiled = await compileSolid(join(dir, 'app.rx'));
   const suite = await replay(compiled, memoryHost,
-    events.map((event, i) => ({authored: event, recordedStep: i + 1, prepare: () => event})), 'm3');
+    events.map((event, i) => ({authored: event, recordedStep: i + 1, prepare: () => event})), 'm3', readLayoutRules(dir));
   return {version: 1, solid: '2.0.6', suites: [suite]};
 }
 
