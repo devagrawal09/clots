@@ -122,6 +122,9 @@ export function regions(plan) {
         need(element, `unknown-element ${v.tag}`);
         const button = element.kind === 'button', field = element.kind === 'field';
         const checkbox = field && v.attrs.some(a=>a.name === 'type' && a.e.v === 'checkbox');
+        need(!field, `unsupported control: ${checkbox ? 'checkbox' : v.tag}`);
+        need(!v.attrs.some(a => a.name === 'onSubmit'), 'unsupported control: onSubmit');
+        need(!button || !v.attrs.some(a => a.name === 'type' && a.e.v === 'submit'), 'unsupported control: submit');
         const composite = button && v.children.some(x=>x.k === 'el');
         const kind = composite ? 'Pressable' : button ? 'Button' : field ? 'Field' : 'Col';
         const style = v.attrs.find(a => a.name === 'style')?.e;
