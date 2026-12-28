@@ -134,7 +134,7 @@ fn Editor.local_clipboard(mut e: Editor, host: u64, command: str, mut clipboard:
         if lo == hi { return true }
         clipboard = e.field.value[lo..hi].clone()
         if command == "copy" { return true }
-    } else if clipboard.len == 0 { return true }
+    } else if editor_text(clipboard, e.multiline).is_empty() { return true }
     let action = e.area.replace(if command == "paste" { clipboard } else { "" }, e.multiline)
     editor_result(mut e, target, action, mut out)
     editor_chrome(mut e, host)

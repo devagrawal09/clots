@@ -9,18 +9,44 @@ struct EditorMark {
 @derive(Copy, Eq)
 enum EditGroup { Separate, Typing, Backspace, Delete }
 
-@derive(Copy)
-struct EditStop {
-    group: u64
-    before: ui.doc.Selection
-    after: ui.doc.Selection
+struct UndoFrame {
+    value: str
+    selection: ui.doc.Selection
+}
+
+struct UndoStack {
+    frames: Vec<UndoFrame> = []
+    bytes: u64 = 0
+}
+
+fn UndoStack.push(mut b: UndoStack, move value: str, selection: ui.doc.Selection) {
+    let size = value.len
+    if size > 1_048_576 {
+        b.frames.clear()
+        b.bytes = 0
+        return
+    }
+    while b.frames.len() >= 64 || b.bytes + size > 1_048_576 {
+        let first = b.frames.remove(0) catch { std.NotFound => return }
+        b.bytes -= first.value.len
+    }
+    b.bytes += size
+    b.frames.push(UndoFrame { value: move value, selection })
+}
+
+fn UndoStack.take(mut b: UndoStack) -> Option<UndoFrame> {
+    let last = b.frames.pop() catch { std.NotFound => return .None }
+    b.bytes -= last.value.len
+    .Some(move last)
 }
 
 fn editor_document(value: str) -> ui.doc.Document {
-    ui.doc.Document.new(value.clone(), ui.doc.HistoryLimit { edits: 512 })
+    // Document is the sole text writer. Editor undo needs grouped value
+    // and selection snapshots, which Document's splice history can't store.
+    ui.doc.Document.new(value.clone(), ui.doc.HistoryLimit { edits: 0, bytes: 0 })
 }
 
-/// `Document` owns edits and history; visual rows describe the displayed text.
+/// One editor session owns selection, grouped undo, and presentation over a Document.
 struct EditorArea {
     doc: ui.doc.Document = editor_document("")
     rows: EditorLines = EditorLines {}
@@ -41,9 +67,8 @@ struct EditorArea {
     cleared: Option<EditorMark> = .None
     finish_pending: bool = false
     reject_composed: bool = false
-    history: Vec<EditStop> = []
-    past: u64 = 0
-    group: u64 = 0
+    undo: UndoStack = UndoStack {}
+    redo: UndoStack = UndoStack {}
     last_group: EditGroup = .Separate
     last_edit_ns: u64 = 0
 }
@@ -93,47 +118,34 @@ fn EditorArea.edit(mut a: EditorArea, selection: ui.doc.Selection, text: str,
     let before = a.selection
     let (lo, hi) = ordered_selection(selection)
     let (start, end) = ordered_selection(before)
-    let group = if kind != .Separate && a.last_group == kind && start == end
-        && now >= a.last_edit_ns && now-a.last_edit_ns <= 750_000_000 { a.group } else { a.group+1 }
+    let merge = kind != .Separate && a.last_group == kind && start == end
+        && now >= a.last_edit_ns && now-a.last_edit_ns <= 750_000_000
     if a.doc.text()[lo..hi] == text {
-        a.select(hi, hi)
+        if lo != hi { a.select(hi, hi) }
         return .Handled
     }
+    let old = if merge { "" } else { a.doc.to_str() }
     let base = a.doc.rev()
     let .Some(delta) = a.doc.apply(base, .Replace { selection, text: text.clone() }) else { return .Handled }
     let byte = ui.doc.boundary(a.doc.text(), delta.at+delta.inserted_len, .After)
     a.select(byte, byte)
-    a.history.truncate(a.past)
-    let kept = a.doc.undo_len()
-    while a.past >= kept && a.past != 0 {
-        let _ = a.history.remove_copy(0) catch { std.NotFound => return .Changed }
-        a.past -= 1
-    }
-    if kept != 0 {
-        a.history.push(EditStop { group, before, after: a.selection })
-        a.past += 1
-    }
-    a.group = group
+    if !merge { a.undo.push(move old, before) }
+    a.redo = UndoStack {}
     a.last_group = kind
     a.last_edit_ns = now
     .Changed
 }
 
 fn EditorArea.travel(mut a: EditorArea, redo: bool) -> ui.FieldAction {
-    let changed = false
-    let group = 0u64
-    while (redo && a.past < a.history.len()) || (!redo && a.past != 0) {
-        let at = if redo { a.past } else { a.past-1 }
-        let step = a.history[at]
-        if changed && step.group != group { break }
-        if !(a.doc.apply(a.doc.rev(), if redo { .Redo } else { .Undo }) is .Some(_)) { break }
-        a.past = if redo { at+1 } else { at }
-        let selection = if redo { step.after } else { step.before }
-        a.select(selection.anchor, selection.caret)
-        group = step.group
-        changed = true
-    }
-    if changed { .Changed } else { .Handled }
+    let saved = if redo { a.redo.take() } else { a.undo.take() }
+    let .Some(frame) = move saved else { return .Handled }
+    let current = a.doc.to_str()
+    let before = a.selection
+    if redo { a.undo.push(move current, before) } else { a.redo.push(move current, before) }
+    let all = ui.doc.Selection { anchor: 0, caret: a.doc.len() }
+    let _ = a.doc.apply(a.doc.rev(), .Replace { selection: all, text: move frame.value })
+    a.select(frame.selection.anchor, frame.selection.caret)
+    .Changed
 }
 
 fn EditorArea.replace(mut a: EditorArea, value: str, multiline: bool) -> ui.FieldAction {
@@ -310,18 +322,20 @@ fn EditorArea.key(mut a: EditorArea, host: u64, ev: ui.engine.HostEvent, viewpor
         }
         .Delete { unit, right } => {
             let selection = if lo != hi { sel } else { ui.doc.Selection { anchor: sel.caret, caret: a.step(unit, right) } }
-            let group = if unit is .Grapheme { if right { EditGroup.Delete } else { EditGroup.Backspace } }
+            let group = if lo == hi && unit is .Grapheme { if right { EditGroup.Delete } else { EditGroup.Backspace } }
                 else { EditGroup.Separate }
             a.edit(selection, "", group, ev.t_ns)
         }
         .SelectAll => { let len = a.doc.len(); a.select(0, len); .Handled }
         .Copy | .Cut => {
             let text = a.doc.text()
-            if lo == hi || !ui.engine.host_clipboard_write(host, text[lo..hi]) { return .Handled }
+            if lo == hi { return if ui.edit_key(key, mods) is .Copy { .Pass } else { .Handled } }
+            if !ui.engine.host_clipboard_write(host, text[lo..hi]) { return .Handled }
             if ui.edit_key(key, mods) is .Cut { a.replace("", multiline) } else { .Handled }
         }
         .Paste => {
             let .Some(text) = ui.engine.host_clipboard_read(host) else { return .Handled }
+            if editor_text(text, multiline).is_empty() { return .Handled }
             a.replace(text, multiline)
         }
         .Undo => a.travel(false)
@@ -337,7 +351,7 @@ fn EditorArea.key(mut a: EditorArea, host: u64, ev: ui.engine.HostEvent, viewpor
                     return .Handled
                 }
             }
-            if mods.cmd && !mods.ctrl && !mods.opt && (key is .Up | .Down) {
+            if multiline && mods.cmd && !mods.ctrl && !mods.opt && (key is .Up | .Down) {
                 let byte = if key is .Up { 0 } else { a.doc.len() }
                 a.select(if mods.shift { sel.anchor } else { byte }, byte)
                 return .Handled

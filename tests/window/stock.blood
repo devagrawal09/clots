@@ -268,6 +268,28 @@ fn composition_owner() needs { ui.WindowHost } {
     assert committed.items.len() == 1 && w.editor.field.value.is_empty()
 }
 
+fn long_typing_group() needs { ui.WindowHost } {
+    for multiline in [false, true] {
+        let c = if multiline { textarea_catalog() } else { app_catalog() }
+        let limits = clots.Constraints { width: 600.0, height: 400.0 }
+        let app = App.new(0)
+        let tape = clots.Tape.new()
+        let w = clots.Loop.new()
+        assert app.emit(mut tape) && w.turn(c, tape, limits, false) is .Ok
+        let out = clots.Events {}
+        assert w.event(c, 0, fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB, 0), mut out) is .Ok
+        controlled_commit(mut w, "pasted header", mut out)
+        for i in 1..601u64 {
+            let text = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: 0, t_ns: i*1_000_000 }
+            assert w.editor.ime(0, .None, text, "x", w.revision, mut out)
+        }
+        assert w.editor.field.value.len == 613
+        let undo = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 122, b: 0, mods: 1, t_ns: 0 }
+        assert w.event(c, 0, undo, mut out) is .Ok && w.editor.field.value == "pasted header"
+        assert w.event(c, 0, undo, mut out) is .Ok && w.editor.field.value.is_empty()
+    }
+}
+
 fn stationary_hover() needs { ui.WindowHost } {
     let c = app_catalog()
     let t = std.mem.replace(mut c.templates[0], clots.Template {})
@@ -312,6 +334,7 @@ fn parity() -> u8 needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError
     textarea_trace()
     composition_owner()
     deferred_author()
+    long_typing_group()
     stationary_hover()
     let c = app_catalog()
     let app = App.new(0)

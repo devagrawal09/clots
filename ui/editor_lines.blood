@@ -134,9 +134,15 @@ fn editor_x(line: EditorLine, byte: u64, round_up: bool = false) -> f32 {
 }
 
 fn editor_hit_line(line: EditorLine, x: f32) -> u64 {
+    let ordered = true
+    for j in 1..line.stops.len() {
+        if line.offsets[j] < line.offsets[j-1] { ordered = false; break }
+    }
     let nearest = 0u64
     for j in 1..line.stops.len() {
-        if std.f32.abs(x-line.offsets[j]) < std.f32.abs(x-line.offsets[nearest]) { nearest = j }
+        let dist = std.f32.abs(x-line.offsets[j])
+        let current = std.f32.abs(x-line.offsets[nearest])
+        if dist < current || (ordered && dist == current) { nearest = j }
     }
     line.start+line.stops[nearest]
 }
