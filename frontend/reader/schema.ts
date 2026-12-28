@@ -4,6 +4,7 @@ import type {Decl, Program} from '#rx/src/ast.ts';
 // lowering: two occurrences on one source line need not have the same type.
 export type Type =
   | {kind: 'number' | 'string' | 'boolean' | 'void' | 'unknown'}
+  | {kind: 'handle'; element: 'input' | 'textarea' | 'button'}
   | {kind: 'record'; fields: Record<string, Type>}
   | {kind: 'array' | 'optional'; item: Type}
   | {kind: 'fn'; params: Type[]; result: Type};

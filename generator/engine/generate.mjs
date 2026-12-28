@@ -91,6 +91,34 @@ function questions(r,emit) {
   return `priv fn reconsider_${r.id}(mut app: App${params(r)}) ${block(lines)}`;
 }
 
+// Do not enqueue while drawing: a boundary may still dispose its body.
+function effectPlan(r, emit) {
+  const lines = [`if ${r.path}.id.slot == 0 { return }`];
+  for (const [index,{d,env}] of r.effects.entries()) {
+    const inner = new Map(env);
+    const body = ['app.heap.pending_read = false', 'app.heap.loading = false', 'app.heap.failure = Value {}',
+      'let inputs = allocate(mut app.heap, .List)'];
+    for (const [i,e] of d.inputs.entries()) {
+      const value = emit.expr(e,env,body);
+      body.push(`let arg${i} = snapshot(mut app.heap, ${value})`, `put(mut app.heap, inputs, 0, arg${i})`);
+      inner.set(`$${i}`, {value:`arg${i}`});
+    }
+    body.push('if app.heap.pending_read || app.heap.loading { inputs = Value {} }',
+      `let job = ${emit.callback(d,inner)}`,
+      `queue_effect(mut app, Effect { owner: ${r.path}.id, site: ${index+1}, inputs, apply: move job })`);
+    lines.push(`if true ${block(body)}`);
+  }
+  const children = r.ports.filter(p=>p.child).map(p=>p.child);
+  function visit(c) {
+    const scan = `effects_${c.id}(mut app${args(c)})`;
+    return c.list ? `for ${c.indices.at(-1)} in 0..${c.base}.len() { ${scan} }` : scan;
+  }
+  // On mount child owners are created in view order. Existing list owners
+  // observe updates in the parent queue, before conditional child queues.
+  lines.push(`if app.revision == 1 ${block(children.map(visit))} else ${block(children.toSorted((a,b)=>Number(b.list)-Number(a.list)).map(visit))}`);
+  return `priv fn effects_${r.id}(mut app: App${params(r)}) ${block(lines)}`;
+}
+
 function emitRegion(r, emit) {
   const {path, id} = r;
   const update = [`let fresh = ${path}.id.slot == 0`,
@@ -190,7 +218,7 @@ function handler({r, env, event, node, eventKind, controlled}, index, emit) {
 
 export function generate(plan) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
-  const runtime = ['runtime.blood','styles.blood','questions.blood','changes.blood','values.blood','text.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
+  const runtime = ['runtime.blood','effects.blood','styles.blood','questions.blood','changes.blood','values.blood','text.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
   const styles = stylePrelude(emit);
   const {hosts, code:hostCode} = hostPrelude(plan,emit);
   const mailbox = hosts.length ? readFileSync(new URL('mailbox.blood',import.meta.url),'utf8').replace(/^namespace clots_app\n/, '') : '';
@@ -201,6 +229,9 @@ ${hostCode}
 ${mailbox}
 pub struct App {
     priv root: Region1 = Region1 {}
+    priv effects: Vec<Effect> = []
+    priv live: Vec<Effect> = []
+    priv due: bool = false
     priv requests: Vec<Request> = []
     priv serial: u64 = 0
     priv slots: Slots = Slots {}
@@ -209,9 +240,14 @@ pub struct App {
     revision: u64 = 0
 }
 pub fn App.new() -> App { App {} }
+pub fn App.more(app: App) -> bool { app.due }
 pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     if app.revision == 0 { app.start(mut t); return true }
-    if app.pending.sealed_revision() == 0 { return false }
+    if app.pending.sealed_revision() == 0 {
+        if !app.due { return false }
+        run_effects(mut app, mut t)
+        return true
+    }
     t = std.mem.replace(mut app.pending, clots.Tape.new())
     true
 }
@@ -224,6 +260,15 @@ pub fn App.route(mut app: App, records: clots.Records, event: clots.Routed, byte
 pub fn app_catalog() -> clots.Catalog ${block(['let c = clots.Catalog {}', ...templates.map(template), 'move c'])}
 ${templates.map(r => questions(r,emit)).join('\n')}
 ${templates.map(r => emitRegion(r,emit)).join('\n\n')}
+${templates.map(r => effectPlan(r,emit)).join('\n')}
+priv fn apply_job(mut app: App, request: Callback) -> Callback {
+    let cleanup = Callback {}
+    while true {
+        match request.site ${block([...emit.jobs, '_ => { assert false }'])}
+        break
+    }
+    move cleanup
+}
 priv fn render(mut app: App, mut t: clots.Tape) {
     app.revision += 1
     t.begin(app.revision)
@@ -232,6 +277,8 @@ priv fn render(mut app: App, mut t: clots.Tape) {
     app.heap.failure = Value {}
     draw_1(mut app, mut t)
     t.commit()
+    effects_1(mut app)
+    keep_jobs(mut app)
     for request in app.requests {
         app.heap.roots.push(request.target.ref_id)
         for arg in request.args { app.heap.roots.push(arg.ref_id) }

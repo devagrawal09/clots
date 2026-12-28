@@ -21,7 +21,7 @@ export function emitter(plan) {
   let serial = 0;
   const temp = () => `v${++serial}`;
   const fields = new Map();
-  const continuations = [];
+  const continuations = [], jobs = [];
   function key(name) {
     if (!fields.has(name)) fields.set(name, fields.size + 1);
     return fields.get(name);
@@ -267,6 +267,14 @@ export function emitter(plan) {
     const frame = f => f && ({...f,env:scope(f.env),tail:frame(f.tail),error:frame(f.error)});
     return {saved,scope,frame};
   }
+  function callback(def, env) {
+    const {saved,scope} = captures(), body = [];
+    const inner = scope(env);
+    if (def.k === 'effect') steps(def.body, inner, body, new Set(), 'cleanup');
+    else apply({def,env:inner}, [], body, false, new Set());
+    const site = jobs.push(`${jobs.length+1} => ${block(body)}`);
+    return `Callback { site: ${site}, saved: [${[...saved.keys()].join(', ')}] }`;
+  }
   function suspend(s, rest, env, out, active, tail, error) {
     const call = s.e.e, host = call.k === 'call' && binding(call.f,env)?.host;
     need(host, 'action await expects an imported host call');
@@ -309,7 +317,14 @@ export function emitter(plan) {
       } else if (s.k === 'let') env.set(s.name, {value: sub(s.e)});
       else if (s.k === 'expr') sub(s.e);
       else if (s.k === 'action') apply({def:{...s,params:[]},env}, [], out, false, active);
-      else if (s.k === 'return') { if (s.e) out.push(`${result} = ${sub(s.e)}`); out.push('break'); break; }
+      else if (s.k === 'return' && result === 'cleanup') {
+        if (s.e) {
+          const fn = binding(s.e,env);
+          need(fn?.def && !fn.def.params.length, 'effect cleanup must be a zero-argument function');
+          out.push(`cleanup = ${callback(fn.def,fn.env)}`);
+        }
+        out.push('break'); break;
+      } else if (s.k === 'return') { if (s.e) out.push(`${result} = ${sub(s.e)}`); out.push('break'); break; }
       else if (s.k === 'sif') {
         const yes = [], no = [], condition = sub(s.c);
         steps(s.t, new Map(env), yes, active, result, after(), error);
@@ -337,7 +352,7 @@ export function emitter(plan) {
     const args = call.args.map(a=>expr(a,env,out,true));
     out.push('app.heap.tracking = false', `ask(mut app, ${target}, ${quote(host)}, [${args.join(', ')}], ${change})`);
   }
-  return {expr, key, fields, ask, continuations, invoke(e, env, out) {
+  return {expr, key, fields, ask, continuations, callback, jobs, invoke(e, env, out) {
     const fn = binding(e, env);
     need(fn?.def, 'expected event callback');
     const args = [];

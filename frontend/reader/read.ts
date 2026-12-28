@@ -17,26 +17,30 @@ const STYLE_FIELDS = new Set([
   "direction", "scroll", "w", "h", "gap", "radius", "minW", "minH", "maxW", "maxH", "borderWidth", "opacity",
   "align", "justify", "pad", "bg", "hoverBg", "pressedBg", "border", "color", "font",
 ]);
+const STYLE_WORDS = {
+  w: ["fill", "hug"], h: ["fill", "hug"], direction: ["row", "col"],
+  align: ["start", "center", "end", "baseline"],
+  justify: ["start", "center", "end", "space-between", "space-around", "space-evenly"],
+  "font.face": ["regular", "bold"],
+};
+const styleWords = (field: keyof typeof STYLE_WORDS) => STYLE_WORDS[field].map(w => JSON.stringify(w));
+const styleUnion = (field: keyof typeof STYLE_WORDS) => styleWords(field).join(" | ");
 const NATIVE_STYLE = `
 type ClotsColor = { r: number; g: number; b: number; a: number };
 type ClotsStyle = {
-  w?: number | "fill" | "hug"; h?: number | "fill" | "hug";
+  w?: number | ${styleUnion("w")}; h?: number | ${styleUnion("h")};
   gap?: number; radius?: number; minW?: number; minH?: number; maxW?: number; maxH?: number;
   borderWidth?: number; opacity?: number;
-  direction?: "row" | "col"; scroll?: boolean;
-  align?: "start" | "center" | "end" | "baseline";
-  justify?: "start" | "center" | "end" | "space-between" | "space-around" | "space-evenly";
+  direction?: ${styleUnion("direction")}; scroll?: boolean;
+  align?: ${styleUnion("align")};
+  justify?: ${styleUnion("justify")};
   pad?: number | { left: number; top: number; right: number; bottom: number };
   bg?: ClotsColor; hoverBg?: ClotsColor; pressedBg?: ClotsColor; border?: ClotsColor; color?: ClotsColor;
-  font?: number | { size: number; face?: string };
+  font?: number | { size: number; face?: ${styleUnion("font.face")} };
 };
-type ClotsUnknownStyleKeys<S> = S extends unknown ? Exclude<keyof S, keyof ClotsStyle> : never;
-// An RX memo can widen an enum literal to string. Keep literal diagnostics on
-// direct objects and check a computed string against the enum when applied.
-type ClotsStyleCheck<S> = { [K in keyof S]: K extends keyof ClotsStyle
-  ? string extends S[K] ? Extract<ClotsStyle[K], string> extends never ? ClotsStyle[K] : ClotsStyle[K] | string
-  : ClotsStyle[K] : never };
-export declare function nativeStyle<const S extends object>(s: S & ClotsStyleCheck<S> & Record<ClotsUnknownStyleKeys<S>, never>): S;
+type ClotsUnknownStyleKeys<S> = S extends object ? Exclude<keyof S, keyof ClotsStyle> : never;
+export declare function nativeStyle<const S extends ClotsStyle | undefined>(s: S & (Record<ClotsUnknownStyleKeys<S>, never> | undefined)): S;
+export declare function styleMemo<const T>(v: T, ok: Async<T> extends true ? "MISSING_AWAIT" : true): T;
 `;
 const THEME = `declare module "clots" { export const theme: { ${THEME_FIELDS.map(n => `${n}: { r: number; g: number; b: number; a: number }`).join("; ")} }; }`;
 // Keep TS's check of the authored target path, but don't infer a setter
@@ -75,6 +79,11 @@ type Edit = { start: number; end: number; text: string };
 
 function record(entries: Iterable<readonly [string, Type]>): Type {
   return { kind: "record", fields: Object.fromEntries(entries) };
+}
+
+function styleSites(map: ProjectionMap) {
+  return [...map.sites.keys()].filter(m => /^[a-z]/.test(m.tag))
+    .flatMap(m => m.attrs.filter(a => a.name === "style").map(a => a.e));
 }
 
 export function readPlan(entry: string, read: (path: string) => string): Plan {
@@ -149,6 +158,7 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
     modules.set(path, { p, first, edits });
   }
   const annotations = new Map<Decl, string>();
+  const styleMemos = new Set<Decl>();
   const seen = new Set<string>();
   const host = ts.createCompilerHost(options);
   const originalGetSource = host.getSourceFile.bind(host);
@@ -180,6 +190,10 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   for (let i = 0; ; i++) {
     for (const [path, { p, first, edits }] of modules) {
       const patches = edits.slice();
+      for (const [key, name] of first?.values ?? []) if (styleMemos.has(key as Decl) && ts.isIdentifier(name)) {
+        const init = (name.parent as ts.VariableDeclaration).initializer as ts.CallExpression;
+        patches.push({ start: init.expression.getStart(), end: init.expression.end, text: "__.styleMemo" });
+      }
       for (const [d, n] of first?.components ?? []) {
         const annotation = annotations.get(d);
         const type = n.parameters[0].type;
@@ -195,6 +209,40 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
     for (const [path, { p, first }] of modules) if (first) {
       maps.set(p.rx, new ProjectionMap(program.getSourceFile(path)!, set.programs.get(p.rx)!, p.rx, projectedLines.get(path)!));
     }
+    // Contextually preserve literals in unannotated, immutable style memos
+    // (including conditional records, aliases, and spreads). Don't change
+    // sources or array inference, or override an authored type annotation.
+    const memos = new Map<ts.Symbol, { d: Extract<Decl, { k: "eq" }>; map: ProjectionMap }>();
+    for (const map of maps.values()) for (const [key, name] of map.values) {
+      const d = key as Decl;
+      if (d.k !== "eq" || d.type) continue;
+      const s = resolvedSymbol(checker, name);
+      if (s) memos.set(s, { d, map });
+    }
+    const checked = new Set<Expr>();
+    function preserveStyle(e: Expr, map: ProjectionMap) {
+      if (checked.has(e)) return;
+      checked.add(e);
+      if (e.k === "if") {
+        preserveStyle(e.t, map);
+        preserveStyle(e.f, map);
+      } else if (e.k === "bin" && (e.op === "??" || e.op === "||" || e.op === "&&")) {
+        preserveStyle(e.l, map);
+        preserveStyle(e.r, map);
+      } else if (e.k === "rec") {
+        for (const f of e.fields) if ("spread" in f) preserveStyle(f.spread, map);
+        else if (f.key === "font") preserveStyle(f.v, map);
+      } else if (e.k === "id") {
+        const s = resolvedSymbol(checker, map.expressions.get(e)!);
+        const memo = s && memos.get(s);
+        if (!memo) return;
+        // Only a record-producing memo needs contextual literal inference.
+        if (memo.d.e.k === "rec" || memo.d.e.k === "if" || memo.d.e.k === "bin") styleMemos.add(memo.d);
+        preserveStyle(memo.d.e, memo.map);
+      }
+    }
+    const preserved = styleMemos.size;
+    for (const map of maps.values()) for (const e of styleSites(map)) preserveStyle(e, map);
     const components = new Map<ts.Symbol | undefined, { decl: Decl; fn: ts.FunctionDeclaration }>();
     const owners = new Map<ts.Node, Decl>();
     for (const map of maps.values()) for (const [d, f] of map.components) {
@@ -218,6 +266,7 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
       }
     }
     if (!i) rejectCycles(entry, calls);
+    if (styleMemos.size !== preserved) continue;
 
     // Untyped RX props have no annotation in the upstream projection. Feed the
     // checker's types at each JSX application back into the unchecked parameter.
@@ -269,12 +318,10 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
       checkOperations(checker, map.expressions, (n, op, reason) => {
         unsupported.push(`${location(n)}: unsupported operation ${op}${reason ? `: ${reason}` : ""}`);
       });
-      // Keep literal face errors readable while admitting computed strings
-      // (for example words[index]), which the native style decoder validates.
-      for (const [m] of map.sites) if (/^[a-z]/.test(m.tag)) for (const a of m.attrs) if (a.name === "style") {
-        const n = map.expressions.get(a.e)!;
-        for (const face of fontFaces(checker, n)) if (face !== "regular" && face !== "bold") {
-          unsupported.push(`${location(n)}: RX type mismatch in view attribute style: unsupported font face ${JSON.stringify(face)}`);
+      for (const e of styleSites(map)) {
+        const n = map.expressions.get(e)!;
+        for (const message of invalidStyleWords(checker, n)) {
+          unsupported.push(`${location(n)}: RX type mismatch in view attribute style: ${message}`);
         }
       }
     }
@@ -294,7 +341,7 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
         .replace(/\.rx\.tsx\b/g, ".rx")
         .replace(/(['"])[^'"]*(?:__prelude\.ts|[/\\]node_modules[/\\])[^'"]*\1/g, "RX type library")
         .replace(/\b__clots_slot_+([\w$]+)\b/g, "$1")
-        .replace(/\b(?:WriteSlot|SlotSetter|ClotsStyleCheck|ClotsUnknownStyleKeys)\b/g, "declared type");
+        .replace(/\b(?:WriteSlot|SlotSetter|ClotsStyle|ClotsUnknownStyleKeys)\b/g, "declared type");
       return `${project.rx}${line ? `:${line}` : ""}: RX type mismatch in ${feature}: ${message}`;
     }).join("\n"));
     const types = new Map<object, Type>();
@@ -310,14 +357,23 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   }
 }
 
-function fontFaces(c: ts.TypeChecker, node: ts.Node): string[] {
+function invalidStyleWords(c: ts.TypeChecker, node: ts.Node): string[] {
   const alts = (t: ts.Type) => t.isUnion() ? t.types : [t];
   const property = (t: ts.Type, name: string) => {
     const p = c.getPropertyOfType(t, name);
     return p ? alts(c.getTypeOfSymbolAtLocation(p, node)) : [];
   };
-  return alts(c.getTypeAtLocation(node)).flatMap(t => property(t, "font")
-    .flatMap(f => property(f, "face").flatMap(v => v.isStringLiteral() ? [v.value] : [])));
+  const styles = alts(c.getTypeAtLocation(node));
+  return (Object.keys(STYLE_WORDS) as (keyof typeof STYLE_WORDS)[]).flatMap(field => {
+    const values = field === "font.face" ? styles.flatMap(t => property(t, "font").flatMap(f => property(f, "face")))
+      : styles.flatMap(t => property(t, field));
+    const bad = values.filter(t => t.flags & ts.TypeFlags.StringLike &&
+      (!t.isStringLiteral() || !STYLE_WORDS[field].some(word => word === t.value)));
+    if (!bad.length) return [];
+    const allowed = [...(field === "w" || field === "h" ? ["a number"] : []), ...styleWords(field)];
+    const got = [...new Set(bad.map(t => t.isStringLiteral() ? JSON.stringify(t.value) : c.typeToString(t)))].join(" | ");
+    return [`${field} needs ${allowed.slice(0, -1).join(", ")} or ${allowed.at(-1)}, but this is ${got === "string" ? "a string" : got}`];
+  });
 }
 
 function applyEdits(p: Projected, edits: Edit[]): Pick<Projected, "code" | "lines"> {

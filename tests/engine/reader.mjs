@@ -158,4 +158,48 @@ rejects(() => app('<wibble/>'), /unknown-element.*wibble/);
 assert.doesNotThrow(() => styled('font: {size: 16}'));
 assert.doesNotThrow(() => styled('font: {size: 16, face: "bold"}'));
 rejects(() => styled('font: {size: 16, face: "heavy"}'), /RX type mismatch.*heavy/);
+
+// An index into string[] is not evidence for a native style word, even when
+// every initial element happens to be valid. Annotate the allowed union.
+const styleWord = (field, value) =>
+  field === 'font.face' ? `font: {size: 16, face: ${value}}` : `${field}: ${value}`;
+for (const [field, words, diagnostic] of [
+  ['w', '"fill", "hug"', /w needs a number, "fill" or "hug", but this is a string/],
+  ['h', '"fill", "hug"', /h needs a number, "fill" or "hug", but this is a string/],
+  ['direction', '"row", "col"', /direction needs "row" or "col", but this is a string/],
+  ['align', '"start", "end"', /align needs "start", "center", "end" or "baseline", but this is a string/],
+  ['justify', '"space-between", "space-around"', /justify needs .*"space-evenly", but this is a string/],
+  ['font.face', '"regular", "bold"', /font\.face needs "regular" or "bold", but this is a string/],
+]) {
+  const style = styleWord(field, 'words[i]');
+  rejects(() => app(`source i := 1
+    words = [${words}]
+    <div style={{ ${style} }} />`), diagnostic);
+  rejects(() => app(`source i := 1
+    words: string[] = [${words}, "invalid"]
+    layout = { ${style} }
+    <div style={layout} />`), diagnostic);
+  assert.doesNotThrow(() => app(`source i := 999
+    words: (${words.replace(', ', ' | ')})[] = [${words}]
+    <div style={{ ${style} }} />`));
+}
+
+assert.doesNotThrow(() => plan(`import { theme as colors } from "clots"
+  export default component Root() {
+    source large := false
+    base = {direction: "row", font: {size: 16, face: "regular"}, bg: colors.surface}
+    alias = base
+    layout = large ? {...alias, align: "center", w: "fill"} : {...alias, align: "end", w: "hug"}
+    <div style={layout} />
+  }`));
+assert.doesNotThrow(() => app(`source styled := false
+  layout = styled ? {w: "fill", font: {size: 13, face: undefined}} : undefined
+  <div style={layout} />`));
+assert.doesNotThrow(() => app('<div style={{w: undefined}} /><hr style={undefined} />'));
+rejects(() => app(`layout = {direction: "row", unknownField: 1}
+  <div style={layout} />`), /RX type mismatch in view attribute style.*unknownField/);
+rejects(() => app(`source layout := {w: "fill"}
+  <div style={layout} />`), /w needs a number, "fill" or "hug", but this is a string/);
+rejects(() => app(`layout: {w: string} = {w: "fill"}
+  <div style={layout} />`), /w needs a number, "fill" or "hug", but this is a string/);
 console.log('RX reader: scoped writes, optional props, callback types, and RX diagnostics checked');
