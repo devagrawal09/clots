@@ -11,13 +11,23 @@ priv struct Place { owner: u64, index: u64, key: u64 = 0, draft: bool = false }
 @derive(Copy)
 priv struct Read { at: Place, version: u64, extent: bool = false, absent: bool = false }
 @derive(Copy)
-priv struct Cell { value: Value, next: Value, version: u64 = 0, key: u64 = 0 }
+priv struct Cell {
+    value: Value
+    next: Value
+    version: u64 = 0
+    key: u64 = 0
+    change: u64 = 0
+    written: bool = false
+    guessed: bool = false
+    guess: Value = Value {}
+}
 priv struct Object {
     string: str = ""
     units: Vec<u16> = []
     fields: Vec<Cell> = []
     added: u64 = 0
     signal: bool = false
+    influence: u64 = 0
     live: bool = false
     vacant: bool = false
 }
@@ -27,6 +37,9 @@ priv struct Heap {
     roots: Vec<u64> = []
     reads: Vec<Read> = []
     tracking: bool = false
+    current: u64 = 0
+    changes: Vec<Change> = [Change {}]
+    computations: Vec<Computation> = []
 }
 priv fn allocate(mut h: Heap, tag: Tag) -> Value {
     let i = h.free.try_pop() ?? 0u64
@@ -164,15 +177,8 @@ priv fn store(mut h: Heap, at: Place, value: Value) {
     let equal = if signal { same(h, c.value, value) } else { same_store_value(h, c.value, value) }
     if !equal {
         h.objects[at.owner].fields[at.index] = Cell { key: c.key, value, next: value, version: c.version + 1 }
-    } else { h.objects[at.owner].fields[at.index].next = c.value }
-}
-priv fn publish(mut h: Heap) {
-    for i in 1..h.objects.len() {
-        h.objects[i].added = 0
-        for j in 0..h.objects[i].fields.len() {
-            let value = h.objects[i].fields[j].next
-            store(mut h, Place { owner: i, index: j }, value)
-        }
+    } else {
+        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value: c.value, next: c.value, version: c.version }
     }
 }
 priv fn changed(h: Heap, reads: Vec<Read>) -> bool {
@@ -191,8 +197,10 @@ priv fn mark(mut h: Heap, i: u64) {
     if i == 0 || h.objects[i].live { return }
     h.objects[i].live = true
     for j in 0..h.objects[i].fields.len() {
-        let child = h.objects[i].fields[j].value.ref_id
-        mark(mut h, child)
+        let c = h.objects[i].fields[j]
+        mark(mut h, c.value.ref_id)
+        mark(mut h, c.next.ref_id)
+        mark(mut h, c.guess.ref_id)
     }
 }
 priv fn collect(mut h: Heap) {
@@ -208,15 +216,6 @@ priv fn collect(mut h: Heap) {
             h.free.push(i)
         }
     }
-}
-priv fn stage(mut h: Heap, at: Place, value: Value) {
-    // Grow only the unpublished suffix. Point reads and list iteration still
-    // see the previous extent until the whole action has finished.
-    while h.objects[at.owner].fields.len() <= at.index {
-        h.objects[at.owner].fields.push(Cell { key: at.key, value: Value {}, next: Value {} })
-        h.objects[at.owner].added += 1
-    }
-    h.objects[at.owner].fields[at.index].next = committed(value)
 }
 priv fn bound(n: f64, len: u64) -> u64 {
     if n.is_nan() { return 0 }

@@ -1,0 +1,82 @@
+import { deliver } from "./api"
+
+type Cell = { position: number; quantity: number }
+type Ticket = { position: number; ticket: number }
+
+export default component Transfers() {
+  source cells: Cell[] := [
+    { position: 1, quantity: 100 },
+    { position: 2, quantity: 200 },
+  ]
+  source guesses: Ticket[] = []
+  source history := ""
+  source last := 0
+  source pulse := 0
+  source launch := 0
+  source finish := 0
+  source watch := 1
+  watched = cells.find(cell => cell.position == watch)
+
+  action send(position: number, ticket: number) {
+    optimistic guesses := pending => [...pending, { position: position, ticket: ticket }]
+    try {
+      let quantity = await deliver(position, ticket)
+      cells := rows => rows.map(row => row.position == position ?
+        { ...row, quantity: row.quantity + quantity } : row)
+      history := h => h + " +" + str(ticket)
+      last := quantity
+    } catch (error) {
+      history := h => h + " -" + str(ticket)
+    }
+    guesses := pending => pending.filter(next => next.ticket != ticket)
+  }
+
+  action audited(ticket: number) {
+    launch := n => n + ticket
+    try {
+      let answer = await deliver(0, ticket)
+      finish := answer
+    } catch (error) {
+      finish := -ticket
+    }
+  }
+
+  action relayed(position: number, ticket: number) {
+    optimistic guesses := pending => [...pending, { position: position, ticket: ticket }]
+    try {
+      let first = await deliver(position, ticket)
+      history := h => h + " relayed:" + str(first)
+      let second = await deliver(position, ticket + first)
+      last := first + second
+    } catch (error) {
+      history := h => h + " -" + str(ticket)
+    }
+    guesses := pending => pending.filter(next => next.ticket != ticket)
+  }
+
+  <main>
+    <button onClick={() => { send(1, 11) }}>Send first</button>
+    <button onClick={() => { send(1, 12) }}>Send same cell</button>
+    <button onClick={() => { send(2, 21) }}>Send other cell</button>
+    <button onClick={() => { cells := rows => rows.filter(row => row.position != 1) }}>Delete cell 1</button>
+    <button onClick={() => { pulse := n => n + 1 }}>Pulse</button>
+    <button onClick={() => { audited(31) }}>Audit first</button>
+    <button onClick={() => { audited(32) }}>Audit second</button>
+    <button onClick={() => {
+      cells := rows => rows.map(row => row.position == 2 ? { ...row, quantity: row.quantity + 1 } : row)
+    }}>Bump cell 2</button>
+    <button onClick={() => { watch := n => 3 - n }}>Switch watch</button>
+    <button onClick={() => { relayed(1, 41) }}>Relay twice</button>
+    <button onClick={() => { audited(-7) }}>Host error</button>
+    <p>pulse={pulse}</p>
+    <p>launch={launch};finish={finish}</p>
+    <p>history={history};last={last}</p>
+    <p>watch={watch}:{watched?.quantity ?? 0}</p>
+    {for cell in cells {
+      <p>cell {cell.position}={cell.quantity}</p>
+    }}
+    {for g in guesses {
+      <p>guess {g.position}#{g.ticket}</p>
+    }}
+  </main>
+}

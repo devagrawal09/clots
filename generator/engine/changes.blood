@@ -1,0 +1,99 @@
+namespace clots_app
+
+// One change per launch, with union on writes to the same underlying slot.
+// Pending continuations keep their original handle, even after a union.
+priv struct Change { parent: u64 = 0, waiting: u64 = 0 }
+priv struct Computation { output: u64, inputs: Vec<Place> = [] }
+
+priv fn begin_change(mut h: Heap) {
+    h.current = h.changes.len()
+    h.changes.push(Change {})
+}
+priv fn leader(h: Heap, id: u64) -> u64 {
+    let at = id
+    while h.changes[at].parent != 0 { at = h.changes[at].parent }
+    at
+}
+priv fn join_changes(mut h: Heap, left: u64, right: u64) -> u64 {
+    let a = leader(h, left)
+    let b = leader(h, right)
+    if a == 0 { return b }
+    if b == 0 || a == b { return a }
+    let count = h.changes[b].waiting
+    h.changes[b].parent = a
+    h.changes[b].waiting = 0
+    h.changes[a].waiting += count
+    a
+}
+priv fn watch(mut h: Heap, output: Value, reads: Vec<Read>) {
+    let c = Computation { output: output.ref_id }
+    for r in reads { c.inputs.push(r.at) }
+    h.computations.push(move c)
+}
+// Only plain, changed truth creates a hold through a memo. A visible
+// optimistic preview by itself must not park unrelated user edits.
+priv fn join_readers(mut h: Heap) {
+    for i in 0..h.computations.len() {
+        let group = 0u64
+        for j in 0..h.computations[i].inputs.len() {
+            let at = h.computations[i].inputs[j]
+            let owner = h.objects[at.owner]
+            let input = owner.influence
+            if at.index < owner.fields.len() {
+                let c = owner.fields[at.index]
+                if c.written && !same(h, c.value, c.next) { input = c.change }
+            }
+            group = join_changes(mut h, group, input)
+        }
+        let dest = h.computations[i].output
+        h.objects[dest].influence = group
+    }
+}
+priv fn preview(h: Heap, at: Place) -> Value {
+    if at.index >= h.objects[at.owner].fields.len() { return Value {} }
+    let c = h.objects[at.owner].fields[at.index]
+    if c.guessed { c.guess } else { c.value }
+}
+priv fn stage(mut h: Heap, at: Place, value: Value, optimistic: bool) {
+    // Grow only the unpublished suffix until this change settles.
+    while h.objects[at.owner].fields.len() <= at.index {
+        h.objects[at.owner].fields.push(Cell { key: at.key, value: Value {}, next: Value {} })
+        h.objects[at.owner].added += 1
+    }
+    let c = h.objects[at.owner].fields[at.index]
+    c.change = join_changes(mut h, c.change, h.current)
+    if optimistic {
+        c.guessed = true
+        c.guess = committed(value)
+    } else {
+        c.written = true
+        c.next = committed(value)
+    }
+    h.objects[at.owner].fields[at.index] = c
+}
+priv fn publish(mut h: Heap) {
+    join_readers(mut h)
+    for i in 1..h.objects.len() {
+        h.objects[i].influence = 0
+        let end = h.objects[i].fields.len()
+        let visible = end - h.objects[i].added
+        h.objects[i].added = 0
+        for j in 0..end {
+            let c = h.objects[i].fields[j]
+            if c.change == 0 { continue }
+            if h.changes[leader(h, c.change)].waiting != 0 {
+                if c.guessed {
+                    if !same(h, c.value, c.guess) { c.version += 1 }
+                    c.value = c.guess
+                    h.objects[i].fields[j] = c
+                } else if j >= visible && h.objects[i].added == 0 { h.objects[i].added = end - j }
+                continue
+            }
+            store(mut h, Place { owner: i, index: j }, c.next)
+        }
+    }
+    h.current = 0
+    for change in h.changes { if change.waiting != 0 { return } }
+    h.changes.clear()
+    h.changes.push(Change {})
+}

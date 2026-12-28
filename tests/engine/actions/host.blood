@@ -1,0 +1,8 @@
+namespace clots_app
+
+pub struct Host {}
+
+pub fn Host.deliver(mut host: Host, position: f64, ticket: f64) -> Result<f64, str> {
+    if ticket < 0.0 { return .Err("rejected") }
+    .Ok(ticket)
+}

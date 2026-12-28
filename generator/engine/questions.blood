@@ -5,17 +5,35 @@ priv struct Request {
     id: u64
     method: str
     args: Vec<Value>
-    target: Value
+    target: Value = Value {}
+    saved: Vec<Value> = []
+    site: u64 = 0
+    change: u64 = 0
 }
 priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>) {
     app.serial += 1
     app.requests.push(Request { id: app.serial, method: method.clone(), args: move args, target })
     store(mut app.heap, offset(target, 2), number(app.serial.to_f64()))
 }
+priv fn suspend_action(mut app: App, site: u64, method: str, move args: Vec<Value>, move saved: Vec<Value>) {
+    app.serial += 1
+    let change = leader(app.heap, app.heap.current)
+    app.heap.changes[change].waiting += 1
+    app.requests.push(Request { id: app.serial, method: method.clone(), args: move args, saved: move saved, site, change })
+}
 priv fn App.reply(mut app: App, id: u64, ok: bool, value: Value, mut t: clots.Tape) -> bool {
     for i in 0..app.requests.len() {
         if app.requests[i].id != id { continue }
         let request = app.requests.remove(i) catch { std.NotFound => { return false } }
+        if request.site != 0 {
+            let change = leader(app.heap, request.change)
+            app.heap.current = change
+            app.heap.changes[change].waiting -= 1
+            resume_action(mut app, request, ok, value)
+            publish(mut app.heap)
+            render(mut app, mut t)
+            return true
+        }
         let target = request.target
         if fetch(mut app.heap, offset(target, 2), false).d != id.to_f64() { return false }
         if ok { store(mut app.heap, offset(target, 0), value) }

@@ -1,0 +1,2 @@
+export fn deliver(position: number, ticket: number): Promise<number>
+export pure fn sample(position: number, ticket: number): Promise<number>

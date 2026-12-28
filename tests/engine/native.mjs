@@ -30,7 +30,7 @@ export function nativeTrace(events) {
     } else if (event.kind === 'reply' && typeof event.ok === 'boolean') {
       assert.ok(uint(event.request) && event.request !== 0, `invalid request id at step ${step}`);
       const id = `${event.request}u64`;
-      lines = event.ok ? [`app.answer(${id}, mut t)`] : [
+      lines = event.ok || event.transport === false ? [`app.answer(${id}, mut t)`] : [
         `let method = for r in app.requests { if r.id == ${id} { break r.method.clone() } } else { return false }`,
         `app.accept(${id}, host_failure(method, ${quote(event.error.message)}), mut t)`,
       ];

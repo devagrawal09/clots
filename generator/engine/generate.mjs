@@ -48,7 +48,7 @@ function emitCell(r, cell, emit) {
   if (memo) body.push('app.heap.tracking = false', `${reads} = std.mem.replace(mut app.heap.reads, [])`);
   body.push(`if fresh ${block([`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`, `put(mut app.heap, ${source}, 0, ${result})`])} else { store(mut app.heap, offset(${source}, 0), ${result}) }`);
   return [`if fresh${memo ? ` || changed(app.heap, ${reads})` : ''} ${block(body)}`,
-    `app.heap.roots.push(${source}.ref_id)`, ...(memo ? [`for dep in ${reads} { app.heap.roots.push(dep.at.owner) }`] : [])];
+    `app.heap.roots.push(${source}.ref_id)`, ...(memo ? [`watch(mut app.heap, ${source}, ${reads})`, `for dep in ${reads} { app.heap.roots.push(dep.at.owner) }`] : [])];
 }
 
 function emitRows(p, hole) {
@@ -123,13 +123,14 @@ function handler({r, env, event, node}, index, emit) {
     lines.push('owner = h.instance');
   }
   lines.push(`if ${r.path}.id != n.instance { return false }`);
+  lines.push('begin_change(mut app.heap)');
   emit.invoke(event,env,lines);
   return `${index + 1} => ${block(lines)}`;
 }
 
 export function generate(plan) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
-  const runtime = ['runtime.blood','styles.blood','questions.blood','values.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
+  const runtime = ['runtime.blood','styles.blood','questions.blood','changes.blood','values.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
   const hosts = [...new Set([...plan.hosts].flatMap(([d,bindings]) => d.names.filter(n=>bindings.has(n.alias)).map(n=>n.name)))];
   return {hosts, code: `namespace clots_app\n${runtime}
 ${stylePrelude(emit)}
@@ -172,11 +173,13 @@ ${templates.map(r => emitRegion(r,emit)).join('\n\n')}
 priv fn render(mut app: App, mut t: clots.Tape) {
     app.revision += 1
     t.begin(app.revision)
+    app.heap.computations.clear()
     draw_1(mut app, mut t)
     t.commit()
     for request in app.requests {
         app.heap.roots.push(request.target.ref_id)
         for arg in request.args { app.heap.roots.push(arg.ref_id) }
+        for local in request.saved { app.heap.roots.push(local.ref_id) }
     }
     collect(mut app.heap)
     app.slots.free.append_move(std.mem.replace(mut app.slots.retired, []))
@@ -200,6 +203,13 @@ pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut
     publish(mut app.heap)
     render(mut app, mut t)
     true
+}
+priv fn resume_action(mut app: App, request: Request, ok: bool, answer: Value) {
+    let returned = Value {}
+    while true {
+        match request.site ${block([...emit.continuations, '_ => { assert false }'])}
+        break
+    }
 }
 `};
 }

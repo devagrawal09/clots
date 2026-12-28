@@ -60,7 +60,7 @@ function textContent(node) {
   return node.kind === "text" ? node.text : node.children.map(textContent).join("");
 }
 
-function visible(node, leaves, buttons) {
+export function visible(node, leaves, buttons) {
   if (node.kind === "text") {
     // Universal inserts empty text anchors that are not visible leaves.
     if (node.text !== "") leaves.push(node.text);

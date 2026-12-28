@@ -21,6 +21,7 @@ export function emitter(plan) {
   let serial = 0;
   const temp = () => `v${++serial}`;
   const fields = new Map();
+  const continuations = [];
   function key(name) {
     if (!fields.has(name)) fields.set(name, fields.size + 1);
     return fields.get(name);
@@ -46,7 +47,10 @@ export function emitter(plan) {
     const body = [];
     const result = letVar(out, 'Value {}');
     steps(def.stmts ?? def.body, inner, body, active, result);
+    const parent = def.k === 'action' && letVar(out, 'app.heap.current');
+    if (parent) out.push('begin_change(mut app.heap)');
     out.push(`while true ${block([...body, 'break'])}`);
+    if (parent) out.push(`app.heap.current = ${parent}`);
     return result;
   }
   function expr(e, env, out, draft = false, active = new Set()) {
@@ -176,10 +180,69 @@ export function emitter(plan) {
       default: need(false, `expression ${e.k} ${e.name ?? ''}`);
     }
   }
-  function steps(stmts, env, out, active, result) {
+  // Capture values, including handles to sources, never row indices or
+  // pointers into the current render. Closure environments may be cyclic.
+  function captures() {
+    const saved = new Map(), scopes = new Map();
+    const save = value => {
+      if (!saved.has(value)) saved.set(value, saved.size);
+      return `request.saved[${saved.get(value)}]`;
+    };
+    function scope(env) {
+      if (!env || scopes.has(env)) return scopes.get(env);
+      const result = new Map();
+      scopes.set(env,result);
+      for (const [name,x] of env) {
+        const copy = {};
+        for (const k of Object.keys(x)) {
+          if (k === 'source' || k === 'value') Object.defineProperty(copy,k,{enumerable:true,get:()=>save(x[k])});
+          else if (k === 'props' || k === 'env') copy[k] = scope(x[k]);
+          else if (k === 'question' && x[k]) copy[k] = {...x[k],env:scope(x[k].env)};
+          else copy[k] = x[k];
+        }
+        result.set(name, copy);
+      }
+      return result;
+    }
+    const frame = f => f && ({...f,env:scope(f.env),tail:frame(f.tail),error:frame(f.error)});
+    return {saved,scope,frame};
+  }
+  function suspend(s, rest, env, out, active, tail, error) {
+    const call = s.e.e, host = call.k === 'call' && binding(call.f,env)?.host;
+    need(host, 'action await expects an imported host call');
+    const args = call.args.map(a=>expr(a,env,out));
+    const {saved,scope,frame} = captures();
+    const yes = [], no = [], inner = new Map(scope(env));
+    if (s.k === 'let') inner.set(s.name, {value:'answer'});
+    else need(s.k === 'expr', `await in ${s.k}`);
+    function resume(f, lines) {
+      for (; f; f = f.tail) steps(f.stmts,new Map(f.env),lines,active,'returned',f.tail,f.error);
+    }
+    resume({stmts:rest,env:inner,tail:frame(tail),error:frame(error)},yes);
+    if (error) {
+      const caught = frame(error);
+      caught.env = new Map(caught.env);
+      if (caught.name) caught.env.set(caught.name,{value:'answer'});
+      resume(caught,no);
+    }
+    const site = continuations.length + 1;
+    continuations.push(`${site} => ${block([`if ok ${block(yes)} else ${block(no)}`])}`);
+    out.push(`suspend_action(mut app, ${site}, ${quote(host)}, [${args.join(', ')}], [${[...saved.keys()].join(', ')}])`, 'break');
+  }
+  function steps(stmts, env, out, active, result, tail, error) {
     const sub = e => expr(e, env, out, false, active);
-    for (const s of stmts) {
-      if (s.k === 'refresh') {
+    for (const [index,s] of stmts.entries()) {
+      const after = () => ({stmts:stmts.slice(index+1),env:new Map(env),tail,error});
+      if (s.e?.k === 'await') {
+        suspend(s,stmts.slice(index+1),env,out,active,tail,error);
+        break;
+      }
+      if (s.k === 'try') {
+        need(!s.fin && !s.catchClasses, 'typed catch or finally');
+        const next = after();
+        const caught = s.handler ? {stmts:s.handler,name:s.catchName,env:new Map(env),tail:next,error} : error;
+        steps(s.body,new Map(env),out,active,result,next,caught);
+      } else if (s.k === 'refresh') {
         const b = env.get(s.name);
         need(b?.question, `refresh ${s.name}`);
         ask(b.question.e,b.question.env,b.source,out);
@@ -189,10 +252,10 @@ export function emitter(plan) {
       else if (s.k === 'return') { if (s.e) out.push(`${result} = ${sub(s.e)}`); out.push('break'); break; }
       else if (s.k === 'sif') {
         const yes = [], no = [], condition = sub(s.c);
-        steps(s.t, new Map(env), yes, active, result);
-        steps(s.f, new Map(env), no, active, result);
+        steps(s.t, new Map(env), yes, active, result, after(), error);
+        steps(s.f, new Map(env), no, active, result, after(), error);
         out.push(`if truth(app.heap, ${condition}) ${block(yes)} else ${block(no)}`);
-      } else if (s.k === 'write') {
+      } else if (s.k === 'write' || s.k === 'optimistic') {
         const root = env.get(s.target.name)?.source;
         need(root, `write target ${s.target.name}`);
         let place = `offset(${root}, 0)`;
@@ -200,8 +263,10 @@ export function emitter(plan) {
           const obj = letVar(out, `fetch(mut app.heap, ${place}, true)`);
           place = letVar(out, typeof part === 'string' ? `member(app.heap, ${obj}, ${key(part)})` : `offset(${obj}, ${sub(part)}.d.to_u64())`);
         }
-        const value = s.e.k === 'fn' ? apply(binding(s.e, env), [letVar(out, `fetch(mut app.heap, ${place}, true)`)], out, false, active) : sub(s.e);
-        out.push(`stage(mut app.heap, ${place}, ${value})`);
+        const guess = s.k === 'optimistic';
+        const previous = guess ? `preview(app.heap, ${place})` : `fetch(mut app.heap, ${place}, true)`;
+        const value = s.e.k === 'fn' ? apply(binding(s.e, env), [letVar(out, previous)], out, false, active) : sub(s.e);
+        out.push(`stage(mut app.heap, ${place}, ${value}, ${guess})`);
       } else need(false, `statement ${s.k}`);
     }
   }
@@ -211,7 +276,7 @@ export function emitter(plan) {
     const args = call.args.map(a=>expr(a,env,out));
     out.push(`ask(mut app, ${target}, ${quote(host)}, [${args.join(', ')}])`);
   }
-  return {expr, key, ask, invoke(e, env, out) {
+  return {expr, key, ask, continuations, invoke(e, env, out) {
     const fn = binding(e, env);
     need(fn?.def, 'expected event callback');
     apply(fn, [], out, false, new Set());
