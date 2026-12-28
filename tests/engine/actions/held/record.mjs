@@ -23,6 +23,7 @@ export const scenarios = {
   'latest-effect': ['Reserve', [1, 'Full', true], 'Reserve', [2]],
   'latest-derived': ['Reserve seats', 'Remember quote', [1], [2], 'Preview seats', [3]],
   'held-list-move': ['Mark first bin', 'Shift bins', [1], [2]],
+  'latest-handler': ['Stage new price', 'Copy price', 'Copy total', 'Request receipt', [1], [2]],
 };
 
 export async function record(name) {
@@ -92,7 +93,7 @@ export async function record(name) {
         test.flush();
       }
       return {
-        nativeLeaves: [...document.querySelectorAll('main > :is(button, p)')].map(el => el.textContent),
+        nativeLeaves: [...document.querySelectorAll('main > :is(button, p), main form button')].map(el => el.textContent),
         buttons: [...document.querySelectorAll('button')].map(b => ({text: b.textContent, disabled: b.disabled})),
         inputs: [],
         pending: [...test.pending.keys()].map(request => ({request, method: 'settle'})),

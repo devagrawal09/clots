@@ -2,7 +2,7 @@ namespace clots_app
 
 // One change per launch, with union on writes to the same underlying slot.
 // Pending continuations keep their original handle, even after a union.
-priv struct Change { parent: u64 = 0, waiting: u64 = 0 }
+priv struct Change { parent: u64 = 0, waiting: u64 = 0, action: bool = false }
 priv struct Computation { output: u64, inputs: Vec<Place> = [] }
 
 priv fn begin_change(mut h: Heap) {
@@ -14,12 +14,24 @@ priv fn leader(h: Heap, id: u64) -> u64 {
     while h.changes[at].parent != 0 { at = h.changes[at].parent }
     at
 }
+priv fn enter_action(mut h: Heap) {
+    let at = leader(h, h.current)
+    h.changes[at].action = true
+}
+// A fresh staging turn is not a flush transaction: an ordinary handler
+// starts one only by opening an action or joining a hold it writes to.
+priv fn has_transaction(h: Heap) -> bool {
+    if h.current == 0 { return false }
+    let change = h.changes[leader(h, h.current)]
+    change.action || change.waiting != 0
+}
 priv fn join_changes(mut h: Heap, left: u64, right: u64) -> u64 {
     let a = leader(h, left)
     let b = leader(h, right)
     if a == 0 { return b }
     if b == 0 || a == b { return a }
     let count = h.changes[b].waiting
+    h.changes[a].action = h.changes[a].action || h.changes[b].action
     h.changes[b].parent = a
     h.changes[b].waiting = 0
     h.changes[a].waiting += count

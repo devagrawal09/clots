@@ -120,7 +120,9 @@ priv fn latest_source(mut app: App, source: Value) -> Value {
     } else {
         app.heap.pending_read = app.heap.pending_read || o.waiting
         app.heap.loading = app.heap.loading || o.loading
-        adopt_latest(mut app.heap, source)
+        // Solid's untracked verdict read joins an already-open flush
+        // transaction (D-7); in a plain event turn it is only a snapshot.
+        if has_transaction(app.heap) { adopt_latest(mut app.heap, source) }
     }
     if backed && (value.tag is .List | .Record) { app.heap.objects[value.ref_id].backed = true }
     value

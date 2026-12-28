@@ -1,3 +1,5 @@
+import {actionInference} from '../../frontend/tsx/rx/infer.ts';
+
 export class Unsupported extends Error { name = 'Unsupported'; }
 export function need(ok, what) {
   if (!ok) throw new Unsupported(`clots: ${what}`);
@@ -45,6 +47,9 @@ export function emitter(plan) {
     }
     if (def.k === 'fn' && !def.stmts) return expr(def.body, inner, out, draft, active);
     const body = [];
+    if (def.k === 'action' || (def.k === 'fn' && def.stmts && actionInference(def.stmts).trigger)) {
+      out.push('enter_action(mut app.heap)');
+    }
     const result = letVar(out, 'Value {}');
     steps(def.stmts ?? def.body, inner, body, active, result, undefined, undefined, draft);
     out.push(`while true ${block([...body, 'break'])}`);
