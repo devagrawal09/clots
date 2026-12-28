@@ -1,0 +1,17 @@
+export default component Settings() {
+  source caption := "Title"
+  source title := "First draft"
+  source other := false
+  source rejected := 0
+  <main>
+    <input aria-label={caption} value={title} />
+    <button type="button" onClick={() => { caption := "Revised title" }}>Rename field</button>
+    <button type="button" onClick={() => { title := "Second draft" }}>Replace title</button>
+    <button type="button" onClick={() => { other := !other }}>Unrelated change</button>
+    <p>{other ? "On" : "Off"}</p>
+    <input type="checkbox" aria-label="Mark for later" />
+    <input type="checkbox" aria-label="Reject the model write" checked={false}
+      onChange={e => { if (e.currentTarget.checked) rejected := rejected + 1 }} />
+    <p>{"Rejected: " + rejected}</p>
+  </main>
+}

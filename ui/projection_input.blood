@@ -362,13 +362,14 @@ fn project_displayed(p: Projection, r: Records, key: u64) -> Option<Pick> {
     .None
 }
 
-fn project_default_submit(r: Records, form: Handle) -> Handle {
+fn project_default_submit(r: Records, form: Handle, mut blockers: u64) -> Handle {
     // Walk document order rather than visible hits: a clipped default button
     // still owns implicit submission, and nested forms own their own buttons.
     let h = r.nodes[form.slot.to_u64()-1].first
     while project_live(r, h) {
         let node = r.nodes[h.slot.to_u64()-1]
         if node.submit { return h }
+        if node.action is .Field && !node.multiline { blockers += 1 }
         if !node.form && project_live(r, node.first) {
             h = node.first
             continue
@@ -383,34 +384,53 @@ fn project_default_submit(r: Records, form: Handle) -> Handle {
     Handle {}
 }
 
-fn project_submit(p: Projection, r: Records, mut out: Events, source: Handle, implicit: bool = false) {
+fn project_form(r: Records, source: Handle) -> Handle {
     let h = r.nodes[source.slot.to_u64()-1].parent
     while project_live(r, h) {
         let node = r.nodes[h.slot.to_u64()-1]
-        if node.form {
-            let target = project_pick(node)
-            if target.binding.site != 0 && project_pick_live(r, target) {
-                if implicit {
-                    let button = project_default_submit(r, h)
-                    if button.slot != 0 && !project_pick_live(r, project_pick(r.nodes[button.slot.to_u64()-1])) { return }
-                }
-                project_event(mut out, p, target, .Submit)
-            }
-            // An unbound nested form must not bubble to an outer one.
-            return
-        }
+        if node.form { return h }
         h = node.parent
     }
+    Handle {}
+}
+
+/// The nearest form of a valid submit control, independent of its click binding.
+pub fn Projection.submit_target(p: Projection, r: Records, source: Handle) -> Option<Routed> {
+    if !project_live(r, source) { return .None }
+    let h = project_form(r, source)
+    if h.slot == 0 { return .None }
+    let target = project_pick(r.nodes[h.slot.to_u64()-1])
+    let event = Routed { revision: p.revision, target, kind: .Submit }
+    if p.admits(r, event) { .Some(event) } else { .None }
+}
+
+pub fn Projection.activate(p: Projection, r: Records, id: Handle) -> Option<Routed> {
+    if !project_live(r, id) { return .None }
+    let node = r.nodes[id.slot.to_u64()-1]
+    let target = project_pick(node)
+    if !project_pick_live(r, target) { return .None }
+    if target.action == SUBMIT_ACTION && target.binding.site == 0 { return p.submit_target(r, id) }
+    if target.binding.site == 0 { return .None }
+    if target.action == CHECKBOX_ACTION {
+        .Some(Routed { revision: p.revision, target, kind: .Checked, checked: (node.flags & ui.CHECKED) == 0 })
+    } else if target.action == 1 || target.action == SUBMIT_ACTION {
+        .Some(Routed { revision: p.revision, target, kind: .Activate })
+    } else { .None }
 }
 
 fn project_activate(p: Projection, r: Records, mut out: Events, target: Pick) {
-    if target.action == SUBMIT_ACTION { project_submit(p, r, mut out, target.id); return }
-    if target.binding.site == 0 { return }
-    if target.action == CHECKBOX_ACTION {
-        let checked = (r.nodes[target.id.slot.to_u64()-1].flags & ui.CHECKED) == 0
-        out.items.push(Routed { revision: p.revision, target, kind: .Checked, checked })
-    } else if target.action == 1 {
-        project_event(mut out, p, target, .Activate)
+    if p.activate(r, target.id) is .Some(event) { out.items.push(event) }
+}
+
+fn project_implicit_submit(p: Projection, r: Records, mut out: Events, source: Handle) {
+    let form = project_form(r, source)
+    if form.slot == 0 { return }
+    let blockers = 0u64
+    let button = project_default_submit(r, form, mut blockers)
+    if button.slot != 0 {
+        if p.activate(r, button) is .Some(event) { out.items.push(event) }
+    } else if blockers <= 1 {
+        if p.submit_target(r, source) is .Some(event) { out.items.push(event) }
     }
 }
 
@@ -601,10 +621,10 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
                     if shown.action == 2 {
                         let field = r.nodes[shown.id.slot.to_u64()-1]
                         if key is .Enter && field.action is .Field && !field.multiline && (field.flags & ui.READ_ONLY) == 0 {
-                            project_submit(p, r, mut out, shown.id, true)
+                            project_implicit_submit(p, r, mut out, shown.id)
                         }
                     } else if shown.action == CHECKBOX_ACTION && key is .Enter {
-                        project_submit(p, r, mut out, shown.id, true)
+                        project_implicit_submit(p, r, mut out, shown.id)
                     } else { project_activate(p, r, mut out, shown) }
                 }
             } else if key is .Up | .Down | .PageUp | .PageDown | .Home | .End {

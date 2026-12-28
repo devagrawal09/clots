@@ -54,7 +54,7 @@ export function regions(plan) {
     }
     return env;
   }
-  function walk(r, parent, views, env, stack, gates = []) {
+  function walk(r, parent, views, env, stack, gates = [], insideForm = false) {
     const port = (type, node, data) => {
       const local = r.ports.length + 1;
       r.ports.push({type, node, local, env, ...data});
@@ -84,8 +84,8 @@ export function regions(plan) {
         if (error) fallback.fields.push('error: Value = Value {}');
         const inner = new Map(env);
         if (v.errName) inner.set(v.errName, {value:error});
-        walk(child, 1, v.body, declare(child,env,v.decls), stack, gates);
-        walk(fallback, 1, v.fallback, inner, stack, gates);
+        walk(child, 1, v.body, declare(child,env,v.decls), stack, gates, insideForm);
+        walk(fallback, 1, v.fallback, inner, stack, gates, insideForm);
         port('Show',parent,{child,boundary:v.k,error,after:r.nodes.length});
         port('Show',parent,{child:fallback,fallback:child.id,after:r.nodes.length});
       } else if (v.k === 'mfor' || v.k === 'mif') {
@@ -96,12 +96,12 @@ export function regions(plan) {
           if (!body.length && !decls.length) continue;
           const child = region(r, list), inner = new Map(env);
           if (list) inner.set(v.name, {value:`${child.path}.item`});
-          walk(child, 1, body, declare(child, inner, decls), stack, gates);
+          walk(child, 1, body, declare(child, inner, decls), stack, gates, insideForm);
           port(list ? 'Rows' : 'Show', parent, {child, each, test:v.c, invert, after:r.nodes.length});
         }
       } else if (v.k === 'text' || v.k === 'read') {
         const children = binding(v.e ?? {}, env)?.children;
-        if (children) walk(r, parent, children.views, children.env, children.stack, gates);
+        if (children) walk(r, parent, children.views, children.env, children.stack, gates, insideForm);
         else {
           const parts = [v];
           while (at+1 < content.length && plain(content[at+1])) parts.push(content[++at]);
@@ -112,7 +112,7 @@ export function regions(plan) {
         }
       } else {
         need(v.k === 'el', `view ${v.k}`);
-        if (!v.tag) { walk(r, parent, v.children, env, stack, gates); continue; }
+        if (!v.tag) { walk(r, parent, v.children, env, stack, gates, insideForm); continue; }
         const component = env.get(v.tag);
         if (component?.def?.k === 'component') {
           const {def} = component;
@@ -121,7 +121,7 @@ export function regions(plan) {
           for (const {name,e} of v.attrs) props.set(name, binding(e,env) ?? {expr:e,env});
           props.set('children', {children:{views:v.children,env,stack}});
           const inner = new Map(component.env).set(def.props, {props});
-          walk(r, parent, def.view, declare(r,inner,def.decls), [...stack,def], gates);
+          walk(r, parent, def.view, declare(r,inner,def.decls), [...stack,def], gates, insideForm);
           continue;
         }
         const element = elements.get(v.tag);
@@ -129,7 +129,8 @@ export function regions(plan) {
         const button = element.kind === 'button', field = element.kind === 'field';
         const checkbox = field && v.attrs.some(a=>a.name === 'type' && a.e.v === 'checkbox');
         const form = v.tag === 'form';
-        const submit = button && v.attrs.some(a=>a.name === 'type' && a.e.v === 'submit');
+        const type = v.attrs.find(a=>a.name === 'type');
+        const submit = button && (type?.e.v === 'submit' || !type && insideForm);
         const multiline = v.tag === 'textarea';
         const hint = v.attrs.find(a=>a.name === 'placeholder')?.e;
         if (hint) need(hint.k === 'lit' && typeof hint.v === 'string','dynamic placeholder');
@@ -160,16 +161,16 @@ export function regions(plan) {
             });
           }
           port('Text', node, {parts:label(v.children)});
-          if (composite) walk(r,node,v.children,env,stack);
+          if (composite) walk(r,node,v.children,env,stack,gates,insideForm);
         } else if (v.tag === 'fieldset' && disabled) {
           const first = v.children.findIndex(x => x.k === 'el' && x.tag === 'legend');
-          if (first < 0) walk(r,node,v.children,env,stack,own);
+          if (first < 0) walk(r,node,v.children,env,stack,own,insideForm);
           else {
-            walk(r,node,v.children.slice(0,first),env,stack,own);
-            walk(r,node,[v.children[first]],env,stack,gates);
-            walk(r,node,v.children.slice(first+1),env,stack,own);
+            walk(r,node,v.children.slice(0,first),env,stack,own,insideForm);
+            walk(r,node,[v.children[first]],env,stack,gates,insideForm);
+            walk(r,node,v.children.slice(first+1),env,stack,own,insideForm);
           }
-        } else if (!field) walk(r, node, v.children, env, stack, gates);
+        } else if (!field) walk(r, node, v.children, env, stack, gates, insideForm || form);
         const value = v.attrs.find(a=>a.name === 'value')?.e;
         if (field && !checkbox && value) port('Field',node,{parts:[{e:value}]});
         const eventName = form ? 'onSubmit' : checkbox ? 'onChange' : field ? 'onInput' : button ? 'onClick' : null;

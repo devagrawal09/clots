@@ -14,6 +14,10 @@ priv struct NameSite {
     name: str = ""
 }
 priv struct Names { sites: Vec<NameSite> = [], stack: Vec<u64> = [], hidden: u64 = 0 }
+priv fn has_control(names: Names, hole: clots.Hole) -> bool {
+    for site in names.sites { if site.control == .Some(hole) { return true } }
+    false
+}
 priv fn name_space(value: str, trim: bool) -> str {
     let out = std.bytes.Bytes.new()
     let gap = false

@@ -261,9 +261,35 @@ function handler({r, env, event, node, eventKind, controlled}, index, emit) {
     lines.push(`if event.field_revision <= ${r.path}.seen${node} { return false }`,
       `${r.path}.seen${node} = event.field_revision`, `${r.path}.ack${node} = true`);
   }
-  lines.push('begin_change(mut app.heap)');
-  emit.invoke(event,env,lines);
+  if (eventKind === 'Submit') lines.push(`submit_site_${index+1}(mut app, event${args(r)})`);
+  else {
+    lines.push('begin_change(mut app.heap)');
+    emit.invoke(event,env,lines);
+  }
   return `${index + 1} => ${block(lines)}`;
+}
+
+function submitPlans(templates, sites, emit) {
+  const forms = sites.flatMap((site, i) => site.eventKind === 'Submit' ? [{...site, i:i+1}] : []);
+  const subtrees = new Set([templates[0]]);
+  for (const {r} of forms) for (let p = r; p; p = p.parent) subtrees.add(p);
+  return [
+    ...forms.map(({i, r, event, env}) => {
+      const lines = ['begin_change(mut app.heap)', 'let bytes: Vec<u8> = []'];
+      emit.invoke(event,env,lines);
+      return `priv fn submit_site_${i}(mut app: App, event: clots.Routed${params(r)}) ${block(lines)}`;
+    }),
+    ...[...subtrees].map(r => {
+      const lines = [`if ${r.path}.id.slot == 0 { return false }`];
+      for (const {i} of forms.filter(form => form.r === r)) lines.push(
+        `if ${r.path}.id == event.target.binding.instance && event.target.binding.site == ${i} { submit_site_${i}(mut app, event${args(r)}); return true }`);
+      for (const {child:c} of r.ports) if (subtrees.has(c)) {
+        const scan = `if submit_${c.id}(mut app, event${args(c)}) { return true }`;
+        lines.push(c.list ? `for ${c.indices.at(-1)} in 0..${c.base}.len() { ${scan} }` : scan);
+      }
+      return `priv fn submit_${r.id}(mut app: App, event: clots.Routed${params(r)}) -> bool ${block([...lines, 'false'])}`;
+    }),
+  ].join('\n');
 }
 
 export function generate(plan) {
@@ -291,13 +317,23 @@ pub struct App {
     priv slots: Slots = Slots {}
     priv heap: Heap = Heap {}
     priv pending: clots.Tape = clots.Tape.new()
+    priv submission: Option<Submission> = .None
+    priv prevented: bool = false
     revision: u64 = 0
 }
+priv struct Submission { button: clots.Hole, event: clots.Routed }
 pub fn App.new() -> App { App {} }
-pub fn App.more(app: App) -> bool { app.due }
+pub fn App.more(app: App) -> bool { app.submission is .Some(_) || app.due }
 pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     if app.revision == 0 { app.start(mut t); return true }
     if app.pending.sealed_revision() == 0 {
+        if std.mem.replace(mut app.submission, .None) is .Some(next) {
+            // The button's click has published, including memo and lifetime
+            // updates. A removed submitter cannot perform its default action.
+            finish_submission(mut app, next)
+            render(mut app, mut t)
+            return true
+        }
         if !app.due { return false }
         run_effects(mut app, mut t)
         return true
@@ -317,6 +353,12 @@ ${templates.map(r => emitRegion(r,emit)).join('\n\n')}
 ${templates.map(r => accessPlan(r,emit)).join('\n')}
 ${templates.map(r => refPlan(r,emit)).join('\n')}
 ${templates.map(r => effectPlan(r,emit)).join('\n')}
+${submitPlans(templates,sites,emit)}
+priv fn finish_submission(mut app: App, next: Submission) {
+    if !has_control(app.names, next.button) || !submit_1(mut app, next.event) { return }
+    reconsider_1(mut app)
+    publish(mut app.heap)
+}
 priv fn apply_job(mut app: App, request: Callback) -> Callback {
     let cleanup = Callback {}
     while true {
@@ -339,13 +381,14 @@ priv fn render(mut app: App, mut t: clots.Tape) {
     for command in app.commands { t.ref_action(command.target, command.op) }
     app.commands.clear()
     t.commit()
-    refs_1(mut app)
-    if app.bindings.is_empty() {
+    // The default action is part of activation, before running refs/effects.
+    if !(app.submission is .Some(_)) { refs_1(mut app) }
+    if !(app.submission is .Some(_)) && app.bindings.is_empty() {
         effects_1(mut app)
         verify_jobs(mut app)
         keep_jobs(mut app)
     } else {
-        app.due = true
+        if !app.bindings.is_empty() { app.due = true }
         for job in app.bindings { for value in job.saved { app.heap.roots.push(value.ref_id) } }
         for e in app.effects {
             app.heap.roots.push(e.inputs.ref_id)
@@ -366,10 +409,9 @@ pub fn App.start(mut app: App, mut t: clots.Tape) {
     render(mut app, mut t)
 }
 pub fn App.click(mut app: App, records: clots.Records, target: clots.Handle, mut t: clots.Tape) -> bool {
-    if target.slot == 0 || target.slot.to_u64() > records.nodes.len() { return false }
-    let n = records.nodes[target.slot.to_u64()-1]
-    let pick = clots.Pick { id: target, key: n.key.bits, action: 1, binding: n.binding }
-    app.dispatch(records, clots.Routed { revision: records.revision, kind: .Activate, target: pick }, [], mut t)
+    let p = clots.Projection { revision: records.revision }
+    let .Some(event) = p.activate(records, target) else { return false }
+    app.dispatch(records, event, [], mut t)
 }
 priv fn App.dispatch(mut app: App, records: clots.Records, event: clots.Routed, bytes: Vec<u8>, mut t: clots.Tape) -> bool {
     if event.revision != app.revision || records.revision != app.revision { return false }
@@ -378,11 +420,21 @@ priv fn App.dispatch(mut app: App, records: clots.Records, event: clots.Routed, 
     if !projection.admits(records, event) { return false }
     let n = records.nodes[event.target.id.slot.to_u64()-1]
     let owner = n.instance
+    app.prevented = false
     match n.binding.site ${block([...sites.map((s,i) => handler(s,i,emit)), '_ => return false'])}
+    if n.submit && event.kind is .Activate && !app.prevented {
+        if projection.submit_target(records, n.id) is .Some(submit) {
+            app.submission = .Some(Submission { button: clots.Hole { instance: n.instance, local: submit_button_hole(n.binding.site) }, event: submit })
+        }
+    }
     reconsider_1(mut app)
     publish(mut app.heap)
     render(mut app, mut t)
     true
+}
+priv fn submit_button_hole(site: u32) -> u32 {
+    match site ${block([...templates.flatMap(r => r.ports.filter(p => p.type === 'Bind' && p.site && r.nodes[p.node-1].submit)
+      .map(p => `${p.site} => ${p.local}`)), '_ => 0'])}
 }
 priv fn resume_action(mut app: App, request: Request, ok: bool, answer: Value) {
     let returned = Value {}

@@ -176,8 +176,10 @@ export function emitter(plan) {
           out.push(`if ${target}.tag is .Handle { app.commands.push(Command { target: app.heap.objects[${target}.ref_id].target, op: .${op} }) }`);
           return emit('Value {}');
         }
-        // Native submission has no browser navigation default to cancel.
-        if (e.f.k === 'member' && e.f.p === 'preventDefault' && binding(e.f.o,env)?.event) return emit('Value {}');
+        if (e.f.k === 'member' && e.f.p === 'preventDefault' && binding(e.f.o,env)?.event) {
+          out.push('app.prevented = true');
+          return emit('Value {}');
+        }
         const callee = binding(e.f, env);
         // The reader checks optional calls at their definition, including
         // guards. There is no callback body to expand at an omitted site.

@@ -24,7 +24,7 @@ fn native_control(mut app: App, mut w: clots.Loop, c: clots.Catalog, id: clots.H
     let b = (key >> 32).to_u32().to_i32()
     let now = w.revision * 1_000_000_000
     let events = clots.Events {}
-    if code == 0 {
+    if code == 0 || w.input.focus != id {
         let focus = ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_FOCUS, a, b, t_ns: now }
         assert w.event(c, 0, focus, mut events) is .Ok
     }
@@ -49,7 +49,7 @@ fn native_control(mut app: App, mut w: clots.Loop, c: clots.Catalog, id: clots.H
         if !app.route(w.r, event, events.bytes) { return false }
         return app.emit(mut t)
     }
-    code != 0
+    true
 }
 
 fn find_labels(r: clots.Records, c: clots.Catalog, id: clots.Handle, mut matches: Vec<clots.Handle>) {

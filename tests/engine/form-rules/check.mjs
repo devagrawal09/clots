@@ -1,0 +1,113 @@
+// Record real DOM behavior first, then replay the same steps through the Blood window loop.
+// node --conditions=browser tests/engine/form-rules/check.mjs [browser|native] [submit|ownership]
+import assert from 'node:assert/strict';
+import {copyFile, mkdir, mkdtemp, rm, symlink, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {chromium} from '../../../examples/notes/node_modules/playwright/index.mjs';
+import {generate} from '../../../scripts/blood.mjs';
+import {compareNative} from '../native.mjs';
+
+const root = resolve(import.meta.dirname, '../../..');
+const click = button => ({kind:'click', button});
+const input = (input, value) => ({kind:'input', input, value});
+const change = (input, checked) => ({kind:'change', input, checked});
+const enter = index => ({kind:'key', target:{kind:'input', index}, key:'Enter'});
+const scenarios = {
+  submit: [click(0), enter(0), enter(1), enter(2), click(3), enter(0), click(1), click(3),
+    click(4), click(0), enter(0)],
+  ownership: [
+    input(0, 'Local edit'), click(2), click(0),
+    input(0, 'Another edit'), click(1),
+    change(1, true), change(2, true), click(2),
+    change(1, false), change(2, false),
+  ],
+};
+
+async function record(browser, entry, events) {
+  const stage = await mkdtemp(join(tmpdir(), 'clots-form-browser-'));
+  let server;
+  try {
+    const app = join(stage, 'examples', 'fixture');
+    await mkdir(app, {recursive:true});
+    await Promise.all([
+      symlink(join(root, 'frontend'), join(stage, 'frontend')),
+      symlink(join(root, 'examples/notes/node_modules'), join(app, 'node_modules')),
+      copyFile(join(root, 'examples/notes/web.mjs'), join(app, 'web.mjs')),
+      copyFile(entry, join(app, 'app.rx')),
+      writeFile(join(app, 'style.css'), ''),
+      writeFile(join(app, 'host.mjs'), 'export const memoryHost = () => ({api:{}});'),
+    ]);
+    const {serveNotes} = await import(pathToFileURL(join(app, 'web.mjs')));
+    server = await serveNotes();
+    const page = await browser.newPage();
+    try {
+      page.setDefaultTimeout(4000);
+      const errors = [];
+      page.on('pageerror', error => errors.push(error));
+      await page.goto(`${server.url}/?test`);
+      await page.waitForFunction(() => window.notesTest);
+      const buttons = page.locator('main button'), inputs = page.locator('main input, main textarea');
+      const frames = [];
+      for (const event of events) {
+        if (event.kind === 'click') await buttons.nth(event.button).click();
+        if (event.kind === 'key') await inputs.nth(event.target.index).press(event.key);
+        if (event.kind === 'input') await inputs.nth(event.input).fill(event.value);
+        if (event.kind === 'change') await inputs.nth(event.input).setChecked(event.checked);
+        frames.push(await page.evaluate(async () => {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          window.notesTest.flush();
+          if (window.notesTest.error()) throw Error(window.notesTest.error());
+          const text = el => el.textContent.replace(/\s+/g, ' ').trim();
+          return {
+            nativeLeaves: [...document.querySelectorAll('main p, main button')].map(text),
+            buttons: [...document.querySelectorAll('main button')].map(el => ({text:text(el), disabled:el.matches(':disabled')})),
+            inputs: [...document.querySelectorAll('main input, main textarea')].map(el => ({
+              type:el.type, disabled:el.matches(':disabled'),
+              ...(el.type === 'checkbox' ? {checked:el.checked} : {value:el.value}),
+            })),
+            pending: [],
+          };
+        }));
+        assert.deepEqual(errors, []);
+      }
+      return frames;
+    } finally {
+      await page.close();
+    }
+  } finally {
+    server?.close();
+    await rm(stage, {recursive:true, force:true});
+  }
+}
+
+const [mode, only, ...extra] = process.argv.slice(2);
+assert.ok(!extra.length && (!mode || ['browser','native'].includes(mode)) && (!only || Object.hasOwn(scenarios, only)));
+const suites = [];
+const browser = await chromium.launch({executablePath:process.env.CHROMIUM});
+try {
+  for (const [milestone, steps] of Object.entries(scenarios)) {
+    if (only && only !== milestone) continue;
+    const entry = join(import.meta.dirname, milestone, 'app.rx');
+    const events = [{kind:'mount'}, ...steps];
+    suites.push({milestone, events, frames:await record(browser, entry, events)});
+  }
+  console.log(JSON.stringify({chromium:browser.version(), solid:'2.0.6', suites}, null, 2));
+} finally {
+  await browser.close();
+}
+if (mode !== 'browser') {
+  let failed = false;
+  for (const suite of suites) {
+    const entry = join(import.meta.dirname, suite.milestone, 'app.rx');
+    try {
+      compareNative(await generate(entry), suite, entry);
+      console.log(`${suite.milestone}: ${suite.frames.length} native frames match Chromium`);
+    } catch (error) {
+      console.error(suite.milestone, error);
+      failed = true;
+    }
+  }
+  if (failed) process.exitCode = 1;
+}
