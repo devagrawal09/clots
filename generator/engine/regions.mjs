@@ -185,15 +185,20 @@ export function regions(plan) {
         const textual = ['inline','text'].includes(element.kind);
         const attrs = Object.fromEntries(v.attrs.map(a=>[a.name,a.e]));
         const role = authoredRole(v.tag, element.kind, attrs, env, r.nodes[parent-1]);
-        const node = r.nodes.push({parent,kind,style,styleEnv:env,form,checkbox,multiline,submit,dynamicSubmit,hint:hint?.v,role:textual ? 'Group' : element.role,
+        const namedHeading = !role && element.role === 'Heading' && !!attrs['aria-label'];
+        const node = r.nodes.push({parent,kind,style,styleEnv:env,form,checkbox,multiline,submit,dynamicSubmit,hint:hint?.v,
+          role:textual && !namedHeading ? 'Group' : element.role,
           axRole:role?.native, axPresentation:role?.presentation,
-          textRole:textual && !role ? element.role : 'Label'});
+          textRole:textual && !role && !namedHeading ? element.role : 'Label'});
         const hidden = attrs['aria-hidden'];
         if (hidden) port('AxHidden',node,{e:hidden});
         const block = element.kind !== 'inline' || !!style || !!r.nodes[parent-1].style;
-        const site = button || field || v.tag === 'label' || !!role?.native;
-        const fromContent = role?.native ? role.fromContent : button || field || v.tag === 'label';
-        if (site) port(v.tag === 'label' ? 'LabelFor' : 'AccessName',node,{});
+        const label = v.tag === 'label';
+        const ownName = button || field || !!role?.native || !!attrs['aria-label'];
+        const site = label || ownName;
+        const fromContent = label || (role?.native ? role.fromContent : button || field || namedHeading);
+        if (label) port('LabelFor',node,{});
+        if (ownName) port('AccessName',node,{});
         if (dynamicSubmit) port('Submit',node,{e:type.e});
         r.access.push({node,attrs,env,hidden,block,site,fromContent,open:true});
         if (kind === 'Rule' && !style) port('Presentation',node,{rule:true});

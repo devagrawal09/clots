@@ -137,8 +137,10 @@ function accessPlan(r,emit) {
       const control = port('Bind'), disabled = port('Disabled'), mode = port('Submit');
       const canSubmit = mode ? `${r.path}.last${mode.local}` : r.nodes[node-1].submit;
       const label = port('LabelFor');
+      const access = port('AccessName');
+      const ownName = label && access ? `own_name: .Some(${hole(access)}), ` : '';
       const attr = name=>attrs[name] ? `name_attr(app.heap, ${emit.expr(attrs[name],env,lines)})` : '""';
-      lines.push(`name_open(mut names, NameSite { port: ${hole(port('AccessName') ?? label)}, labeled_control: ${!!label}, from_content: ${fromContent}, ` +
+      lines.push(`name_open(mut names, NameSite { port: ${hole(label ?? access)}, ${ownName}labeled_control: ${!!label}, from_content: ${fromContent}, ` +
         `key: ${attr(control?'id':'for')}, explicit: ${attr('aria-label')}, hint: ${attr('placeholder')}, ` +
         `control: ${control?`.Some(${hole(control)})`:'.None'}${disabled ? `, disabled: ${r.path}.last${disabled.local}` : ''}` +
         `${canSubmit ? `, submitter: ${canSubmit}` : ''} })`);

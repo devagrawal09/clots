@@ -4,6 +4,7 @@ namespace clots_app
 // follow or wrap its control and either can live in a moving row.
 priv struct NameSite {
     port: clots.Hole
+    own_name: Option<clots.Hole> = .None
     control: Option<clots.Hole> = .None
     labeled_control: bool = false
     from_content: bool = false
@@ -71,12 +72,14 @@ priv fn resolve_names(mut t: clots.Tape, mut names: Names, prior: Names) {
         if names.sites[i].labeled_control {
             let target = names.sites[i].target
             if old == prior.sites.len() || prior.sites[old].target != target { t.label_for(port, target) }
-        } else {
+        }
+        let own: Option<clots.Hole> = if names.sites[i].labeled_control { names.sites[i].own_name } else { .Some(port) }
+        if own is .Some(access) {
             let name = name_space(names.sites[i].name, true)
             if !name_space(names.sites[i].explicit, true).is_empty() { name = name_space(names.sites[i].explicit, false) }
             if name.is_empty() { name = name_space(names.sites[i].content, true) }
             if name.is_empty() { name = name_space(names.sites[i].hint, false) }
-            if old == prior.sites.len() || prior.sites[old].name != name { t.access_name(port, .Some(name.clone())) }
+            if old == prior.sites.len() || prior.sites[old].name != name { t.access_name(access, .Some(name.clone())) }
             names.sites[i].name = move name
         }
     }

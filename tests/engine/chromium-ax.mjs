@@ -149,8 +149,9 @@ async function withFixture(notesDir, fixtureDir, use) {
 async function semanticsOracle(browser, notesDir) {
   const dir = join(import.meta.dirname, 'ax-semantics');
   const axNames = ['Toggle details', 'Manual selection', 'Private description', 'Preview quote', 'Decorative copy',
-    'Schedule', 'Preferences', 'Accept terms', 'Connection lost', 'Changes saved', 'Billing area'];
+    'Schedule', 'Preferences', 'Accept terms', 'Connection lost', 'Changes saved', 'Billing area', 'Folders', 'Open folders'];
   const role = new Map([['group', 0], ['heading', 5], ['StaticText', 6], ['button', 7], ['radio', 12]]);
+  const landmark = new Map([['Billing area', 'region'], ['Folders', 'navigation'], ['Open folders', 'navigation']]);
   return withFixture(notesDir, dir, async url => {
     const page = await browser.newPage();
     try {
@@ -173,8 +174,9 @@ async function semanticsOracle(browser, notesDir) {
         const axNodes = described.filter(n => n.role.value !== 'StaticText' ||
           !described.some(other => n.name.value === other.name.value && other.role.value !== 'StaticText'))
           .map(n => {
-            if (n.name.value !== 'Billing area') return [role.get(n.role.value), n.name.value];
-            assert.equal(n.role.value, 'region');
+            const expected = landmark.get(n.name.value);
+            if (!expected) return [role.get(n.role.value), n.name.value];
+            assert.equal(n.role.value, expected);
             return [0, n.name.value];
           });
         assert.ok(axNodes.every(([code]) => code !== undefined), 'unexpected Chromium AX role');

@@ -17,6 +17,7 @@ export default component Semantics() {
       <div role="presentation"><button role={false}>Accept terms</button></div>
     </div>
     <div role="region" aria-label="Billing area"><p>Invoices</p></div>
+    <nav aria-label={conceal ? "Folders" : "Open folders"}><p>Folder links</p></nav>
     <p role="alert">Connection lost</p>
     <p role="status">Changes saved</p>
   </main>
