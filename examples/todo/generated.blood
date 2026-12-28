@@ -39,6 +39,7 @@ priv fn text(mut t: clots.Tape, hole: clots.Hole, mut last: str, move value: str
 priv struct NameSite {
     port: clots.Hole
     control: Option<clots.Hole> = .None
+    disabled: bool = false
     key: str = ""
     explicit: str = ""
     hint: str = ""
@@ -48,8 +49,8 @@ priv struct NameSite {
     name: str = ""
 }
 priv struct Names { sites: Vec<NameSite> = [], stack: Vec<u64> = [], hidden: u64 = 0 }
-priv fn has_control(names: Names, hole: clots.Hole) -> bool {
-    for site in names.sites { if site.control == .Some(hole) { return true } }
+priv fn enabled_control(names: Names, hole: clots.Hole) -> bool {
+    for site in names.sites { if site.control == .Some(hole) { return !site.disabled } }
     false
 }
 priv fn name_space(value: str, trim: bool) -> str {
@@ -1709,7 +1710,7 @@ pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     if app.pending.sealed_revision() == 0 {
         if std.mem.replace(mut app.submission, .None) is .Some(next) {
             // The button's click has published, including memo and lifetime
-            // updates. A removed submitter cannot perform its default action.
+            // updates. A disabled or removed submitter has no default action.
             finish_submission(mut app, next)
             render(mut app, mut t)
             return true
@@ -1966,7 +1967,7 @@ priv fn submit_1(mut app: App, event: clots.Routed) -> bool {
     false
 }
 priv fn finish_submission(mut app: App, next: Submission) {
-    if !has_control(app.names, next.button) || !submit_1(mut app, next.event) { return }
+    if !enabled_control(app.names, next.button) || !submit_1(mut app, next.event) { return }
     reconsider_1(mut app)
     publish(mut app.heap)
 }
