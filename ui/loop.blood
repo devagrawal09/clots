@@ -86,10 +86,7 @@ priv fn sync_editor(mut w: Loop, catalog: Catalog, host: u64) -> Status needs { 
         }
     }
     let synced = w.editor.sync(host, w.r, catalog, w.p, w.input)
-    if synced is .Ok {
-        w.input.focus_rebound_from = Handle {}
-        w.editor.drop_retired_ime(w.r, host)
-    }
+    if synced is .Ok { w.editor.drop_retired_ime(w.r, host) }
     synced
 }
 
@@ -150,9 +147,11 @@ pub fn Loop.refresh(mut w: Loop, catalog: Catalog, limits: Constraints, force: b
 /// derived columns from those records, never re-run an app handler or tape.
 pub fn Loop.recover(mut w: Loop, catalog: Catalog, limits: Constraints) -> Status needs { ui.WindowHost } {
     if w.r.revision == 0 || w.needs_delivery() { return .Invalid }
-    // Match a focused replacement while the tape's retire/mount evidence
-    // is still available. Keep that handoff until the editor can sync.
+    // Match replacements while the tape's retire/mount evidence is
+    // still available, even if a ref request will change focus.
     if w.changes.revision == w.r.revision && w.revision != w.r.revision {
+        let rebound = w.editor.rebind_records(w.r, w.changes)
+        if !(rebound is .Ok) { return rebound }
         project_rebind_focus(mut w.input, w.r, w.changes)
     }
     w.layout = Layout.new()
@@ -226,6 +225,8 @@ priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, forc
             if !(focused is .Ok) { return focused }
         }
     }
+    let rebound = w.editor.rebind_records(w.r, w.changes)
+    if !(rebound is .Ok) { return rebound }
     let synced = sync_editor(mut w, catalog, limits.host)
     if !(synced is .Ok) { return synced }
     if w.ref_finish {

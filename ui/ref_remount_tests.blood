@@ -1,0 +1,83 @@
+namespace clots
+
+priv const REMOUNT_ROOT: Inst = Inst { slot: 1, generation: 1 }
+priv const REMOUNT_ROWS: Hole = Hole { instance: REMOUNT_ROOT, local: 1 }
+priv const REMOUNT_A: Inst = Inst { slot: 2, generation: 1 }
+priv const REMOUNT_B: Inst = Inst { slot: 3, generation: 1 }
+priv const REMOUNT_NEXT: Inst = Inst { slot: 2, generation: 2 }
+priv const REMOUNT_VIEW: Constraints = Constraints { width: 160.0, height: 120.0 }
+
+priv fn remount_ref(row: Inst) -> Hole { Hole { instance: row, local: 1 } }
+
+priv fn remount_field(mut t: Tape, row: Inst, key: ui.Id, owner: u64) {
+    t.mount(row, 2, owner, key)
+    t.bind(remount_ref(row), 1, owner)
+    t.insert(REMOUNT_ROWS, row, Inst {})
+}
+
+test "clots ref focus elsewhere keeps remounted text and undo history" {
+    provide { ui.WindowHost } {
+        let c = Catalog { templates: [
+            Template { nodes: [Spec { kind: .Scroll, box: ui.Box.fill() }], holes: [HoleSpec { node: 1, port: .Rows }] },
+            Template { nodes: [Spec { kind: .Button, action: .Field, box: ui.Box { w: .Fill, h: .Fixed(28.0) } }],
+                holes: [HoleSpec { node: 1, port: .Bind }] }
+        ] }
+        for phase in 0..2u64 {
+            let t = Tape.new()
+            let w = Loop.new()
+            t.begin(1)
+            t.mount(REMOUNT_ROOT, 1, 1, ui.key("root"))
+            remount_field(mut t, REMOUNT_A, ui.key("a"), 2)
+            remount_field(mut t, REMOUNT_B, ui.key("b"), 3)
+            t.ref_action(remount_ref(REMOUNT_A), .Focus)
+            t.commit()
+            assert w.turn(c, t, REMOUNT_VIEW, false) is .Ok
+            let old = w.input.focus
+            let out = Events {}
+            let _ = w.take_ref_events()
+            assert w.editor.ime(0, .None, ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: 0, t_ns: 1 },
+                "one", 1, mut out)
+            assert w.editor.ime(0, .None, ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, a: 0, b: 3, mods: 3, t_ns: 2 },
+                "に", 1, mut out)
+            assert w.editor.field.value == "one" && w.editor.area.mark is .Some(_)
+
+            t.begin(2)
+            t.remove(REMOUNT_ROWS, REMOUNT_A)
+            remount_field(mut t, REMOUNT_NEXT, ui.key("a"), 4)
+            t.ref_action(remount_ref(REMOUNT_B), .Focus)
+            t.commit()
+            if phase == 0 {
+                assert w.turn(c, t, REMOUNT_VIEW, false) is .Ok
+            } else {
+                // Interrupt after the records/layout pass but before projection.
+                assert w.measure(c, t, REMOUNT_VIEW) is .Ok
+                assert w.recover(c, REMOUNT_VIEW) is .Ok
+            }
+            let .Some(next) = w.r.resolve(c, remount_ref(REMOUNT_NEXT)) else { assert false; return }
+            let .Some(other) = w.r.resolve(c, remount_ref(REMOUNT_B)) else { assert false; return }
+            assert next != old && w.input.focus == other && w.editor.field.value == ""
+            let displaced = w.take_ref_events()
+            let fields = 0u64
+            for event in displaced.items {
+                if event.kind is .Field {
+                    fields += 1
+                    assert event.target.id == next && event.target.binding.owner == 4
+                    assert event.revision == 2 && event.field_revision == 2
+                    assert std.bytes.eq(displaced.bytes.view_of()[event.value.at..event.value.at+event.value.len], "oneに")
+                }
+            }
+            assert fields == 1
+            assert w.recover(c, REMOUNT_VIEW) is .Ok && w.take_ref_events().items.is_empty()
+
+            t.begin(3)
+            t.ref_action(remount_ref(REMOUNT_NEXT), .Focus)
+            t.commit()
+            assert w.turn(c, t, REMOUNT_VIEW, false) is .Ok
+            assert w.input.focus == next && w.editor.field.value == "oneに"
+            assert w.editor.area.travel(false) is .Changed
+            assert w.editor.area.doc.text() == "one"
+            assert w.editor.area.travel(false) is .Changed
+            assert w.editor.area.doc.text() == ""
+        }
+    }
+}

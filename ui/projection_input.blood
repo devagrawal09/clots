@@ -177,7 +177,6 @@ fn project_rebind_focus(mut i: Interaction, r: Records, changes: Changes) {
         && project_owner_matches(r, after.id, i.focus_path) {
         i.focus = after.id
         i.focused = .Some(after)
-        i.focus_rebound_from = before.id
     }
 }
 
@@ -212,7 +211,6 @@ fn project_repair(mut i: Interaction, p: Projection, r: Records, l: Layout) {
         i.focus_path.clear()
         i.focus = Handle {}
         i.focus_visible = false
-        i.focus_rebound_from = Handle {}
     }
     let cap = i.grip
     if !(cap is .Some(f) && f.id == i.capture) { cap = project_default_pick(r, i.capture) }
@@ -248,7 +246,6 @@ fn project_focus(p: Projection, r: Records, mut i: Interaction, mut out: Events,
         project_dirty(mut i, id)
     }
     if before != id {
-        i.focus_rebound_from = Handle {}
         if i.focused is .Some(old) && project_pick_live(r, old) { project_event(mut out, p, old, .Blur) }
         if target is .Some(next) { project_event(mut out, p, next, .Focus) }
         project_owner_path(r, id, mut i.focus_path)
