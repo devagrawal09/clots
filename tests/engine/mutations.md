@@ -62,8 +62,14 @@ The caught effect must receive the failure, not wait forever for a value that ha
 
 ## Held actions, measurement caps and subscriptions
 
-- `actions/held/check.mjs --drop-wait` discards the second group's wait count.
-  The first reply then exposes the two writes at `joined-waits` frame 4.
+- Gate group `drop-wait` runs both planted mistakes on `joined-waits`.
+  `--drop-wait` still discards *every* adopted wait. After flush queues began
+  adopting both partners into the joining click, it exposes both writes one
+  frame earlier, at click frame 3. `--drop-second-wait` keeps the first wait
+  but discards the second, exposing both writes on reply frame 4. Each assertion
+  checks the exact event, frame, expected leaves and actual leaked values.
+- `forms` shares binding groups across component instances in `per-instance`:
+  the click at frame 3 erases the other field's `South draft` with `South model`.
 - Ignoring either `STYLE_MAX_W` or `STYLE_MAX_H` fails `maxima` at light
   frame 0, style 0. The next four clicks change each limit independently.
 - Editing `examples/todo/generated.blood`, even by one byte, fails the `todo`

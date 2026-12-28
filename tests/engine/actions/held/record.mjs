@@ -16,40 +16,8 @@ const {transform} = require('@solidjs/compiler');
 const {chromium} = require('playwright');
 const ref = resolve(here, '../../../../frontend/upstream/ref');
 
-export const scenarios = {
-  'copies': ['Book A', 'Book D', 'Book B', 'Book C', 'Swap', [3], [2], [4], [1]],
-  'same-path': ['One', 'Two', [1], [2]],
-  'same-write': ['One', 'Two', [1], [2]],
-  'signed': ['Hold', 'Plain', 'Record', [1]],
-  'equal': ['Check', 'Charge', [1], 'Verify', 'Fill', [2], 'Revert', 'Raise', [3]],
-  'mixed-text': ['Flip', 'Flip'],
-  'overlap-order': ['Tax first', 'Price first',
-    'Quote', 'Tax first', [1], 'Quote', 'Price first', 'Price first', [2],
-    'Assess', 'Tax first', [3], 'Assess', 'Price first', 'Tax first', [4],
-    'Quote', 'Assess', [5], [6], 'Quote', 'Assess', 'Tax first', [8], [7],
-    'Assess', 'Quote', [10], [9], 'Assess', 'Quote', 'Price first', [11], [12],
-    'Quote', 'Assess', [14], [13], 'Quote', 'Assess', 'Price first', [15], [16],
-    'Assess', 'Quote', [17], [18], 'Assess', 'Quote', 'Tax first', [20], [19]],
-  'rates': ['Switch', 'City', 'City', 'City', 'Town', 'City', [1]],
-  'rates-update': ['Switch', 'City', 'City', 'City', 'Town', 'City', [1], 'Switch', 'Town', 'Town', [2]],
-  'merge': ['East', 'West', 'WE', [1], [2], 'West', 'East', 'EW', [4], [3], 'EW', 'WE'],
-  'landing': ['Reserve', [1], 'Reserve', 'Price first', [2]],
-  'turns': ['Reserve', 'Tax first', [1], 'Tax first', 'Reserve', 'Price first', [2], 'Price first'],
-  'duplicate': ['Insert', 'Relocate', [1], 'Append', [2]],
-  'shipment/app': [[1], 'Next', [2]],
-  'rearm': [[1], 'Mark', 'Next', [2], 'Skip', [3], 'Next', 'Next', [4], [5]],
-  'rearm-wait': [[1], 'Mark', 'Next', 'Rearm', [2]],
-  'outside': [[1], 'Mark', 'Next', [2]],
-  'birth': ['Open', 'Rename', [1]],
-  'row-birth': ['Insert', 'Relocate', [1], 'Append', [2], 'Walk in'],
-  'caught-error': ['Send invalid ticket', [1, 'Ticket refused', false],
-    'Send valid ticket', [2], 'Send valid ticket', [3, 'Offline', true]],
-  'joined-waits': ['Order east', 'Order west', 'Apply both fees', [1], [2]],
-  'latest-effect': ['Reserve', [1, 'Full', true], 'Reserve', [2]],
-  'latest-derived': ['Reserve seats', 'Remember quote', [1], [2], 'Preview seats', [3]],
-  'held-list-move': ['Mark first bin', 'Shift bins', [1], [2]],
-  'latest-handler': ['Stage new price', 'Copy price', 'Copy total', 'Request receipt', [1], [2]],
-};
+import {scenarios} from './scenarios.mjs';
+export {scenarios};
 
 export async function record(name) {
   const set = loadModules(join(here, `${name}.rx`), file => {

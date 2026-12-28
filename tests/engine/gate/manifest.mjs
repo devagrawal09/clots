@@ -1,5 +1,7 @@
 // Commands run from the repository root. OUT holds evidence, TMPDIR is private
 // to one group. Keep the manifest executable: `run.mjs --list` prints it.
+import {scenarios} from '../actions/held/scenarios.mjs';
+import events from '../effects/events.json' with {type: 'json'};
 import mistakes from './mistakes.json' with {type: 'json'};
 
 const node = 'node --conditions=browser';
@@ -21,6 +23,22 @@ export const macOnlyUI = {
   'tests/window/check-focus/check.mjs': `${node} tests/window/check-focus/check.mjs "$TMPDIR/window-focus"`,
   'tests/window/ime-probe/check.mjs': `${node} tests/window/ime-probe/check.mjs "$TMPDIR/window-ime"`,
 };
+// Derive the remaining shard from the full inventory, so a newly added
+// scenario runs by default. Every shard records its own real browser traces.
+function split(inventory, ...shards) {
+  const keys = new Set(Object.keys(inventory));
+  for (const name of shards.flat()) if (!keys.delete(name)) throw Error(`unknown or repeated case ${name}`);
+  return [[...keys], ...shards];
+}
+const [base, owners, stores] = split(events,
+  ['twins', 'copies', 'reveal', 'unwind', 'unwind:clear', 'dispose', 'dispose:forward', 'dispose:reverse'],
+  ['length-first', 'length-first:direct', 'parts', 'parts:reverse', 'parts:direct', 'property-order', 'slots']);
+const [held, order, writes] = split(scenarios,
+  ['overlap-order', 'merge', 'landing', 'turns', 'joined-waits', 'rates', 'rates-update', 'latest-effect'],
+  ['same-path', 'same-write', 'signed', 'equal', 'mixed-text', 'duplicate', 'copies', 'row-birth']);
+const replay = (file, cases) => `${engine}/effects/chromium.mjs >"$OUT/${file}.json" && ` +
+  `${engine}/effects/native.mjs "$OUT/${file}.json" ${cases.join(' ')}`;
+const actions = cases => `${engine}/actions/held/check.mjs ${cases.join(' ')}`;
 export const groups = {
   reader: `${engine}/reader.mjs && ${engine}/host-errors.mjs && ${engine}/web-views.mjs && ` +
     '(cd frontend && node_modules/.bin/tsc --noEmit --types node --strict --skipLibCheck --allowImportingTsExtensions --target es2022 --module nodenext reader/read.ts)',
@@ -28,15 +46,19 @@ export const groups = {
   // of REFUSALS.md. The earlier Notes-only history need not be available.
   'notes-byte': 'git diff --exit-code e9663577782dbbfdc87ea69396663f2eba9364cc -- examples/notes frontend/pins.json',
   record: 'NOTES_RECORDING="$OUT/recorded.txt" npm run record --prefix examples/notes && cmp examples/notes/recording.txt "$OUT/recorded.txt"',
-  chromium: `${engine}/chromium-ax.mjs >"$OUT/ax.json" && ${engine}/effects/chromium.mjs >"$OUT/effects.json" && ${engine}/effects/native.mjs "$OUT/effects.json"`,
+  chromium: `${engine}/chromium-ax.mjs >"$OUT/ax.json" && ${replay('effects', base)}`,
+  'chromium-owners': replay('owners', owners),
+  'chromium-stores': replay('properties', stores),
   stores: `${engine}/effects/stores/run.mjs --main-ref "$RX_MAIN_REF" >"$OUT/store-trace.json" && ${engine}/effects/stores/native.mjs`,
   ops: `${node} --conditions=development tests/engine/operations.mjs --native`,
   admission: `${engine}/admission/chromium.mjs && ${engine}/admission/check.mjs`,
   forms: `${engine}/form-rules/check.mjs`,
   preedit: `${engine}/preedit/chromium.mjs >"$OUT/preedit.jsonl" && cmp tests/engine/preedit/chromium-known-difference.jsonl "$OUT/preedit.jsonl" && ` +
     `${engine}/preedit/native.mjs && ${node} scripts/build-app.mjs tests/engine/preedit/app.rx "$TMPDIR/preedit"`,
-  held: `${engine}/actions/held/check.mjs`,
-  'drop-wait': `${engine}/actions/held/check.mjs --drop-wait`,
+  held: actions(held),
+  'held-order': actions(order),
+  'held-writes': actions(writes),
+  'drop-wait': `${actions(['--drop-wait'])} && ${actions(['--drop-second-wait'])}`,
   'focus-loop': `${engine}/gate/focus.mjs`,
   lists: `${node} tests/lists/check.mjs`,
   ui: `${node} tests/ui/check.mjs "$TMPDIR/ui" && ${node} tests/controls/check.mjs "$TMPDIR/controls"` +

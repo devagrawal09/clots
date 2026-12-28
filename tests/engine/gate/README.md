@@ -22,7 +22,7 @@ replace the production pin.
 
 **macOS, serial:** `node tests/engine/gate/run.mjs`
 
-`node tests/engine/gate/run.mjs --list` prints the executable [49-group
+`node tests/engine/gate/run.mjs --list` prints the executable [53-group
 manifest](manifest.mjs). Pass group names instead to run a subset, e.g.
 `node tests/engine/gate/run.mjs forms held mistake-11`. The last group requires
 `chromium`, which is added automatically. Each run prints a new `build/engine-gate-*`
@@ -36,8 +36,11 @@ Do not combine parallel lanes with a shared build lock.
 - `frame0`–`frame6` compare against Solid's universal renderer. `record` compares
   fresh Chromium output byte-for-byte with Notes. The hosted checks replay
   [Solid traces](../notes.md) in both themes. `chromium` checks accessibility
-  names and replays fresh effect traces. `forms` and `held` record and replay
-  their own cases; `stores` verifies its saved reference before native replay.
+  names and replays seven fresh effect traces. `chromium-owners` (eight) and
+  `chromium-stores` (seven) cover the rest, each from its own fresh capture.
+  `held` (nine), `held-order` (eight) and `held-writes` (eight) split the
+  original held suite. `--list` prints every case for all six groups. Each
+  group can run or resume independently. `forms` records its own cases; `stores` verifies its saved reference before native replay.
 - `ui` runs both direct library suites in separate build directories.
   `tests/ui` checks retained frames, input and recovery; `tests/controls` checks
   form routing (including a submit button with its own binding), editor and IME
@@ -50,14 +53,14 @@ Do not combine parallel lanes with a shared build lock.
   on each platform. It **does not count as a Solid match**.
 - `mistake-0`–`mistake-11` apply [one edit](mistakes.json) per temporary copy
   and require the exact expected failure. `drop-wait` and `--mutation` cover
-  a lost wait and a stale palette. `forms` also plants a reset group shared
+  lost waits (both, then just the second) and a stale palette. `forms` also plants a reset group shared
   across component instances and checks that the other instance's rejected
   draft is incorrectly reset. See [mutation checks](../mutations.md).
 - No group requires a visible window. `focus-loop` also has a Linux-only path:
   in its temporary build it skips the surface-open guard and supplies a synthetic
   wake host. On Mac it uses the unmodified native offscreen surface. Real Mac
   window/wake checks (`node tests/window/check.mjs OUT --native-wake`) and
-  the [manual IME check](../preedit/README.md) are **additional**, not in 49.
+  the [manual IME check](../preedit/README.md) are **additional**, not in 53.
   `focus-loop` covers the hosted focus follow-up cases in
   `tests/engine/mailbox/followups.mjs`; that standalone surface runner is not an
   extra gate group.
