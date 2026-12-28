@@ -13,7 +13,7 @@ Keep the RX commit in `frontend/pins.json`. Use its `loadModules` and `checkModu
 resolved identities, reads and writes. Run TypeScript on `projectModules` with the RX prelude and
 Solid JSX types; take declaration types and call signatures from the checker. Projection lines are
 not expression IDs: follow lexical bindings, type arguments and narrow guards during lowering.
-These are internal RX APIs; run type and frame checks before changing the pin. Budget ~2–3k lines.
+These are internal RX APIs; run type and frame checks before changing the pin. The generator and its Blood runtime are about 3.2k lines.
 Only `.rx` is an input. Retire TSX and eval with the old plan. Refuse runtime eval, DOM handles
 and browser drag payloads by name: no native executable body or equivalent host object.
 
