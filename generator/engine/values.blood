@@ -389,6 +389,22 @@ priv fn matches(h: Heap, old: Vec<Value>, next: Value) -> Vec<u64> {
     }
     move result
 }
+// First match published owners. Only unclaimed occurrences can consume a
+// prepared owner; an equal item already on screen must not steal its slot.
+priv fn match_pending(mut h: Heap, saved: Vec<Value>, xs: Value, live: Vec<u64>, missing: u64) -> Vec<u64> {
+    let result = Vec.filled<u64>(live.len(), saved.len())
+    if saved.is_empty() { return move result }
+    let rest = allocate(mut h, .List)
+    for j in 0..live.len() {
+        if live[j] == missing { let value = h.objects[xs.ref_id].fields[j].value; put(mut h, rest, 0, value) }
+    }
+    let owners = matches(h, saved, rest)
+    let k = 0u64
+    for j in 0..live.len() {
+        if live[j] == missing { result[j] = owners[k]; k += 1 }
+    }
+    move result
+}
 priv fn length(mut h: Heap, v: Value) -> Value {
     if v.tag is .String { return number(h.objects[v.ref_id].units.len().to_f64()) }
     number(read_size(mut h, v).to_f64())
