@@ -1,49 +1,110 @@
 namespace clots_app
 
-// This instance belongs to the host runner, not the view or any request.
-pub struct Host {
-    priv notes: Vec<LoadNotesResultItem> = []
-    priv clock: f64 = 5.0
+pub struct Host { priv dir: str }
+
+// Keep the file format separate from the generated RX types.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct StoredNote {
+    id: u64
+    folderId: u64
+    title: str
+    body: str
+    pinned: bool
+    updated: u64
 }
 
-priv fn seed() -> Vec<LoadNotesResultItem> {
-    [
-        LoadNotesResultItem { id: 11.0, folderId: 1.0, title: "Packing list",
-            body: "Notebook, charger, and a warm layer.", pinned: false, updated: 3.0 },
-        LoadNotesResultItem { id: 12.0, folderId: 1.0, title: "Weekend plans",
-            body: "Visit the market.\nBring a basket.", pinned: true, updated: 1.0 },
-        LoadNotesResultItem { id: 13.0, folderId: 1.0, title: "House plants",
-            body: "Water the fern on Friday.", pinned: false, updated: 2.0 },
-        LoadNotesResultItem { id: 21.0, folderId: 2.0, title: "Garden ideas",
-            body: "Try herbs in the kitchen window.", pinned: false, updated: 4.0 },
-        LoadNotesResultItem { id: 22.0, folderId: 2.0, title: "Reading corner",
-            body: "Find a small lamp with a warm bulb.", pinned: false, updated: 5.0 },
-    ]
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Notebook {
+    version: u64
+    notes: Vec<StoredNote>
 }
 
-priv fn init_notes(mut host: Host) {
-    if host.notes.is_empty() { host.notes = seed() }
+priv const MAX_SAFE_INTEGER: u64 = 9007199254740991
+
+pub fn Host.open(home: Option<str>) -> Host {
+    let .Some(base) = home else { return Host { dir: "" } }
+    Host { dir: std.path.join(base, "Library/Application Support/Clots Notes") }
 }
 
-pub fn Host.loadNotes(mut host: Host) -> Result<Vec<LoadNotesResultItem>, str> {
-    init_notes(mut host)
+priv fn sample_notes() -> Notebook {
+    Notebook { version: 1, notes: [
+        StoredNote { id: 11, folderId: 1, title: "Packing list",
+            body: "Notebook, charger, and a warm layer.", pinned: false, updated: 3 },
+        StoredNote { id: 12, folderId: 1, title: "Weekend plans",
+            body: "Visit the market.\nBring a basket.", pinned: true, updated: 1 },
+        StoredNote { id: 13, folderId: 1, title: "House plants",
+            body: "Water the fern on Friday.", pinned: false, updated: 2 },
+        StoredNote { id: 21, folderId: 2, title: "Garden ideas",
+            body: "Try herbs in the kitchen window.", pinned: false, updated: 4 },
+        StoredNote { id: 22, folderId: 2, title: "Reading corner",
+            body: "Find a small lamp with a warm bulb.", pinned: false, updated: 5 },
+    ] }
+}
+
+priv fn read_notebook(dir: str) -> Result<Notebook, str> needs { std.sys.Fs } {
+    if dir.is_empty() { return .Err("Home folder is unavailable.") }
+    let path = std.path.join(dir, "notes.json")
+    // Use lstat so a dangling link is not mistaken for a missing notebook.
+    let info = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => return .Ok(sample_notes()),
+        _ => return .Err("Cannot find the notes file.")
+    }
+    if !(info.kind is .File) { return .Err("The notes path is not a regular file.") }
+    let text = std.sys.Fs.read_text(path) catch { _ => return .Err("Cannot read the notes file.") }
+    let book = std.json.decode<Notebook>(text) catch { _ => return .Err("The notes file is damaged.") }
+    if book.version != 1 { return .Err("Unsupported notes file version.") }
+    let ids: std.Map<u64, bool> = std.Map.new()
+    for note in book.notes {
+        if note.id == 0 || note.id > MAX_SAFE_INTEGER || note.updated > MAX_SAFE_INTEGER ||
+            (note.folderId != 1 && note.folderId != 2) || ids.contains(note.id) {
+            return .Err("The notes file contains invalid note records.")
+        }
+        ids.insert(note.id, true)
+    }
+    .Ok(move book)
+}
+
+pub fn Host.loadNotes(mut host: Host) -> Result<Vec<LoadNotesResultItem>, str> needs { std.sys.Fs } {
+    let book = match move read_notebook(host.dir) {
+        .Ok(book) => move book,
+        .Err(error) => return .Err(move error)
+    }
     let notes: Vec<LoadNotesResultItem> = []
-    for n in host.notes {
-        notes.push(LoadNotesResultItem { id: n.id, folderId: n.folderId, title: n.title.clone(),
-            body: n.body.clone(), pinned: n.pinned, updated: n.updated })
+    for note in book.notes {
+        notes.push(LoadNotesResultItem {
+            id: note.id.to_f64(), folderId: note.folderId.to_f64(),
+            title: note.title.clone(), body: note.body.clone(),
+            pinned: note.pinned, updated: note.updated.to_f64()
+        })
     }
     .Ok(move notes)
 }
 
-pub fn Host.saveNote(mut host: Host, id: f64, title: str, body: str) -> Result<f64, str> {
-    init_notes(mut host)
-    host.clock += 1.0
-    for i in 0..host.notes.len() {
-        if host.notes[i].id == id {
-            host.notes[i].title = title.clone()
-            host.notes[i].body = body.clone()
-            host.notes[i].updated = host.clock
-        }
+pub fn Host.saveNote(mut host: Host, id: f64, title: str, body: str) -> Result<f64, str> needs { std.sys.Fs } {
+    // Do not overwrite a file that was damaged since the editor first loaded it.
+    let book = match move read_notebook(host.dir) {
+        .Ok(book) => move book,
+        .Err(error) => return .Err(move error)
     }
-    .Ok(host.clock)
+    let target: Option<u64> = .None
+    let latest: u64 = 0
+    for i in 0..book.notes.len() {
+        let note = book.notes[i]
+        if note.id.to_f64() == id { target = .Some(i) }
+        if note.updated > latest { latest = note.updated }
+    }
+    let .Some(index) = target else { return .Err("That note does not exist.") }
+    if latest == MAX_SAFE_INTEGER { return .Err("The note update counter is exhausted.") }
+    let updated = latest + 1
+    book.notes[index].title = title.clone()
+    book.notes[index].body = body.clone()
+    book.notes[index].updated = updated
+
+    std.sys.Fs.make_dir_all(host.dir) catch { _ => return .Err("Cannot create the notes folder.") }
+    let text = std.json.encode_pretty(book)
+    let path = std.path.join(host.dir, "notes.json")
+    std.sys.Fs.write(path, std.bytes.of_str(text)) catch { _ => return .Err("Cannot save the notes file.") }
+    .Ok(updated.to_f64())
 }
