@@ -7,6 +7,7 @@ export default component Numbers() {
     <span>{"" + (n / n)}</span><span>{"" + (1 / n)}</span><span>{"" + (-1 / n)}</span>
     <span>{9007199254740992 + n}</span><span>{1000000000000000000000}</span>
     <span>{0.0000001}</span><span>{0.000001}</span>
+    <span>raw:{n / n}:{1 / n}:{-1 / n}</span>
     <span>{n / n ? "number" : "nan"}</span>
   </section>
 }

@@ -70,7 +70,8 @@ export function emitter(plan) {
         return emit(`flag(${tests.join(' || ') || 'false'})`);
       }
       case 'lit': {
-        if (e.v == null) return emit('Value {}');
+        if (e.v === null) return emit('Value { tag: .Null }');
+        if (e.v === undefined) return emit('Value {}');
         if (typeof e.v === 'string' && e.v.isWellFormed()) return emit(`string_value(mut app.heap, ${quote(e.v)})`);
         if (typeof e.v === 'boolean') return emit(`flag(${e.v})`);
         need(typeof e.v === 'number', 'unsupported RX literal');
@@ -109,7 +110,7 @@ export function emitter(plan) {
         const a = sub(e.c ?? e.l);
         if (e.k === 'if' || ['&&','||','??'].includes(e.op)) {
           const yes = [], no = [];
-          const test = e.op === '??' ? `!(${a}.tag is .Missing)` : `truth(app.heap, ${a})`;
+          const test = e.op === '??' ? `!(${a}.tag is .Missing || ${a}.tag is .Null)` : `truth(app.heap, ${a})`;
           yes.push(e.t ? sub(e.t, yes) : e.op === '&&' ? sub(e.r, yes) : a);
           no.push(e.f ? sub(e.f, no) : e.op === '&&' ? a : sub(e.r, no));
           return emit(`if ${test} ${block(yes)} else ${block(no)}`);

@@ -118,7 +118,7 @@ function codecs(emit) {
       blood = `Option<${item.blood}>`;
       owned = true;
       lines = input ? [
-        'if v.tag is .Missing { return .None }',
+        'if v.tag is .Missing || v.tag is .Null { return .None }',
         `.Some(${item.helper}(mut h, v))`,
       ] : [
         `match v { .None => Value {}, .Some(item) => ${item.helper}(mut h, item) }`,

@@ -3,7 +3,7 @@ namespace clots_app
 // Scalars travel by value, arrays and records by identity. A source or memo
 // owns a single slot. Its fields have independent versions for memo reads.
 @derive(Copy, Eq)
-priv enum Tag { Missing, Number, Theme, Flag, String, Record, List }
+priv enum Tag { Missing, Null, Number, Theme, Flag, String, Record, List }
 @derive(Copy, Eq)
 priv struct Value { tag: Tag = .Missing, n: i64 = 0, d: f64 = 0.0, ref_id: u64 = 0, draft: bool = false }
 @derive(Copy)
@@ -14,6 +14,7 @@ priv struct Read { at: Place, version: u64, extent: bool = false, absent: bool =
 priv struct Cell { value: Value, next: Value, version: u64 = 0, key: u64 = 0 }
 priv struct Object {
     string: str = ""
+    units: Vec<u16> = []
     fields: Vec<Cell> = []
     added: u64 = 0
     signal: bool = false
@@ -37,6 +38,7 @@ priv fn number(d: f64) -> Value { Value { tag: .Number, d } }
 priv fn numeric(v: Value) -> f64 {
     match v.tag {
         .Number => v.d
+        .Null => 0.0
         .Flag => v.n.to_f64()
         _ => std.f64.NAN
     }
@@ -45,6 +47,15 @@ priv fn flag(b: bool) -> Value { Value { tag: .Flag, n: if b { 1i64 } else { 0i6
 priv fn string_value(mut h: Heap, s: str) -> Value {
     let v = allocate(mut h, .String)
     h.objects[v.ref_id].string = s.clone()
+    h.objects[v.ref_id].units = std.utf16.utf8_to_utf16(s)
+    v
+}
+// Indexing may split a surrogate pair. Preserve the units for later RX
+// operations; only the UTF-8 projection replaces unmatched surrogates.
+priv fn unit_string(mut h: Heap, move units: Vec<u16>) -> Value {
+    let v = allocate(mut h, .String)
+    h.objects[v.ref_id].string = std.utf16.utf16_to_utf8_lossy(units.view_of())
+    h.objects[v.ref_id].units = move units
     v
 }
 priv fn display(h: Heap, v: Value) -> str {
@@ -53,6 +64,7 @@ priv fn display(h: Heap, v: Value) -> str {
         .Number => display_number(v.d)
         .Flag => if v.n == 0 { "false" } else { "true" }
         .Missing => "undefined"
+        .Null => "null"
         _ => "[object Object]"
     }
 }
@@ -61,13 +73,13 @@ priv fn truth(h: Heap, v: Value) -> bool {
         .String => h.objects[v.ref_id].string.len != 0
         .Number => v.d != 0.0 && !v.d.is_nan()
         .Flag => v.n != 0
-        .Missing => false
+        .Missing | .Null => false
         _ => true
     }
 }
 priv fn same(h: Heap, a: Value, b: Value) -> bool {
     if a.tag is .Number && b.tag is .Number { return a.d == b.d }
-    committed(a) == committed(b) || (a.tag is .String && b.tag is .String && h.objects[a.ref_id].string == h.objects[b.ref_id].string)
+    committed(a) == committed(b) || (a.tag is .String && b.tag is .String && compare_values(h, a, b) == 0)
 }
 // Solid's store fields use Object.is, unlike its default signals and RX ==.
 priv fn same_store_value(h: Heap, a: Value, b: Value) -> bool {
@@ -76,10 +88,27 @@ priv fn same_store_value(h: Heap, a: Value, b: Value) -> bool {
     }
     same(h, a, b)
 }
+// The pinned RX runtime uses JSON formatting for a non-string read or
+// str(value). JavaScript + uses ordinary String conversion instead.
+priv fn append_value(h: Heap, v: Value, formatted: bool, mut units: Vec<u16>) {
+    if v.tag is .String {
+        for unit in h.objects[v.ref_id].units { units.push(unit) }
+    } else {
+        let text = if formatted && v.tag is .Number && !v.d.is_finite() { "null" } else { display(h, v) }
+        for unit in std.utf16.utf8_to_utf16(text) { units.push(unit) }
+    }
+}
+priv fn label(h: Heap, parts: Vec<Value>) -> str {
+    let units: Vec<u16> = []
+    for v in parts { append_value(h, v, true, mut units) }
+    std.utf16.utf16_to_utf8_lossy(units.view_of())
+}
 priv fn plus(mut h: Heap, a: Value, b: Value) -> Value {
     if a.tag is .String || b.tag is .String {
-        let s = "${display(h, a)}${display(h, b)}"
-        return string_value(mut h, s)
+        let units: Vec<u16> = []
+        append_value(h, a, false, mut units)
+        append_value(h, b, false, mut units)
+        return unit_string(mut h, move units)
     }
     number(numeric(a) + numeric(b))
 }
@@ -266,11 +295,12 @@ priv fn matches(h: Heap, old: Vec<Value>, next: Value) -> Vec<u64> {
     move result
 }
 priv fn length(mut h: Heap, v: Value) -> Value {
-    if v.tag is .String { return number(std.utf16.utf8_to_utf16(h.objects[v.ref_id].string).len().to_f64()) }
+    if v.tag is .String { return number(h.objects[v.ref_id].units.len().to_f64()) }
     number(read_size(mut h, v).to_f64())
 }
 priv fn to_text(mut h: Heap, v: Value) -> Value {
-    let s = display(h, v)
+    if v.tag is .String { return v }
+    let s = label(h, [v])
     string_value(mut h, s)
 }
 priv fn compare_values(h: Heap, a: Value, b: Value) -> i64 {
@@ -278,8 +308,8 @@ priv fn compare_values(h: Heap, a: Value, b: Value) -> i64 {
         if numeric(a) < numeric(b) { return -1 }
         return if numeric(a) > numeric(b) { 1 } else { 0 }
     }
-    let left = std.utf16.utf8_to_utf16(h.objects[a.ref_id].string)
-    let right = std.utf16.utf8_to_utf16(h.objects[b.ref_id].string)
+    let left = h.objects[a.ref_id].units
+    let right = h.objects[b.ref_id].units
     for i in 0..left.len() {
         if i >= right.len() { return 1 }
         if left[i] < right[i] { return -1 }
@@ -300,19 +330,21 @@ priv fn lower_text(mut h: Heap, value: Value) -> Value {
     string_value(mut h, result)
 }
 priv fn slice_text(mut h: Heap, value: Value, start: f64, end: f64) -> Value {
-    let units = std.utf16.utf8_to_utf16(h.objects[value.ref_id].string)
+    let units = h.objects[value.ref_id].units
     let lo = bound(start, units.len())
     let hi = std.num.max(lo, bound(end, units.len()))
-    string_value(mut h, std.utf16.utf16_to_utf8_lossy(units.view_of()[lo..hi]))
+    let part = units.view_of()[lo..hi].to_vec()
+    unit_string(mut h, move part)
 }
 
 priv fn index_value(mut h: Heap, obj: Value, index: Value) -> Value {
     if !(index.d >= 0.0 && index.d < 4294967295.0) || std.f64.trunc(index.d) != index.d { return Value {} }
     if obj.tag is .String {
-        let units = std.utf16.utf8_to_utf16(h.objects[obj.ref_id].string)
+        let units = h.objects[obj.ref_id].units
         let i = index.d.to_u64()
         if i >= units.len() { return Value {} }
-        return string_value(mut h, std.utf16.utf16_to_utf8_lossy(units.view_of()[i..i+1]))
+        let unit = units[i]
+        return unit_string(mut h, [unit])
     }
     fetch(mut h, offset(obj, index.d.to_u64()), false)
 }

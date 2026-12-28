@@ -91,9 +91,9 @@ function emitRegion(r, emit) {
     }
     if (p.type === 'Text' || p.type === 'Field') {
       const values = p.parts.map(part => emit.expr(part.e ?? {k:'lit',v:part.s},p.env,update));
-      const word = values.map(v => '${display(app.heap, ' + v + ')}').join('');
+
       const last = `${path}.last${p.local}`;
-      update.push(`let value = "${word}"`, p.type === 'Field'
+      update.push(`let value = label(app.heap, [${values.join(', ')}])`, p.type === 'Field'
         ? `if fresh || value != ${last} { t.field(${hole}, app.revision, value); ${last} = move value }`
         : `text(mut t, ${hole}, mut ${last}, move value, fresh)`);
     }
