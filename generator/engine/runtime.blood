@@ -1,0 +1,33 @@
+namespace clots_app
+
+priv struct Slots {
+    generations: Vec<u32> = []
+    free: Vec<u32> = []
+}
+
+priv fn mount(mut slots: Slots, mut t: clots.Tape, template: u32) -> clots.Inst {
+    let slot = slots.free.try_pop() ?? 0u32
+    if slot == 0 {
+        slots.generations.push(0)
+        slot = slots.generations.len().to_u32()
+    }
+    let index = slot.to_u64() - 1
+    slots.generations[index] += 1
+    let id = clots.Inst { slot, generation: slots.generations[index] }
+    let key = ui.key("instance").index(index).index(id.generation.to_u64())
+    t.mount(id, template, index, key)
+    id
+}
+
+priv fn name_span(mut t: clots.Template, name: str) -> clots.Span {
+    let at = t.bytes.len()
+    t.bytes.push_str(name)
+    clots.Span { at, len: name.len }
+}
+
+priv fn text(mut t: clots.Tape, hole: clots.Hole, mut last: str, move value: str, fresh: bool) {
+    if fresh || last != value {
+        t.text(hole, value)
+        last = move value
+    }
+}
