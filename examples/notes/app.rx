@@ -68,6 +68,7 @@ export default component Notes() {
     } catch (error) {
       saves := rows => [...rows.filter(s => s.id != id), { id: id, message: "Could not save. Your draft is still here." }]
     }
+    guesses := rows => rows.filter(g => g.id != id)
   }
 
   <main class="app">
