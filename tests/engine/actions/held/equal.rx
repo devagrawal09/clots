@@ -1,0 +1,28 @@
+import { settle } from "./api"
+export default component Price() {
+  source base := 1
+  source fee := 0
+  source box := { count: 1 }
+  action check() {
+    base := 1
+    try { await settle(1) } catch (error) { }
+  }
+  action verify() {
+    box.count := 1
+    try { await settle(2) } catch (error) { }
+  }
+  action revert() {
+    base := 8
+    base := 5
+    try { await settle(3) } catch (error) { }
+  }
+  <main>
+    <button onClick={() => { check() }}>Check</button>
+    <button onClick={() => { verify() }}>Verify</button>
+    <button onClick={() => { revert() }}>Revert</button>
+    <button onClick={() => { base := 5; fee := n => n + 1 }}>Charge</button>
+    <button onClick={() => { base := 6; fee := n => n + 1 }}>Raise</button>
+    <button onClick={() => { box.count := 4; fee := n => n + 1 }}>Fill</button>
+    <p>Base {base}; count {box.count}; fee {fee}</p>
+  </main>
+}

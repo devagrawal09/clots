@@ -1,0 +1,17 @@
+import { settle } from "./api"
+export default component Numbers() {
+  source plain := 0
+  source record := { value: 0 }
+  source score := 0
+  action compare() {
+    plain := -0
+    record.value := -0
+    try { await settle(1) } catch (error) { }
+  }
+  <main>
+    <button onClick={() => { compare() }}>Hold</button>
+    <button onClick={() => { plain := 1; score := n => n + 1 }}>Plain</button>
+    <button onClick={() => { record.value := 2; score := n => n + 1 }}>Record</button>
+    <p>Plain {plain}; record {record.value}; score {score}</p>
+  </main>
+}

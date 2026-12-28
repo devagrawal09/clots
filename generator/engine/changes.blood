@@ -113,6 +113,17 @@ priv fn stage(mut h: Heap, at: Place, value: Value, optimistic: bool) {
         h.objects[at.owner].added += 1
     }
     let c = h.objects[at.owner].fields[at.index]
+    // Store write$1 compares with the draft before touching the slot.
+    // setSignal instead joins an existing hold before its equality gate.
+    // Creating a missing property is a write even if its value is missing.
+    let signal = h.objects[at.owner].signal
+    if !optimistic && !c.guessed && (c.written || at.index < h.objects[at.owner].fields.len() - h.objects[at.owner].added) {
+        if signal && same(h, c.next, value) {
+            let _ = join_changes(mut h, h.current, c.change)
+            return
+        }
+        if !signal && same_store_value(h, c.next, value) { return }
+    }
     if c.staged == 0 { c.staged = sequence(mut h) }
     if c.first_pass == 0 { c.first_pass = h.pass }
     c.last_pass = h.pass
@@ -136,6 +147,12 @@ priv fn publish(mut h: Heap) {
         for j in 0..end {
             let c = h.objects[i].fields[j]
             if c.change == 0 { continue }
+            // A pass that nets back to its previous value leaves no hold
+            // on this slot. An outstanding guess still needs its rollback.
+            if !c.guessed && j < visible && (if h.objects[i].signal { same(h, c.value, c.next) } else { same_store_value(h, c.value, c.next) }) {
+                store(mut h, Place { owner: i, index: j }, c.next)
+                continue
+            }
             let group = leader(h, c.change)
             if h.changes[group].waiting != 0 {
                 let count = h.changes[group].passes.len()
