@@ -105,8 +105,10 @@ fn EditorArea.dismiss(mut a: EditorArea) {
 fn EditorArea.defer_mark(mut a: EditorArea) {
     if a.mark is .Some(_) {
         a.cleared = std.mem.replace(mut a.mark, Option<EditorMark>.None)
+        a.finish_pending = true
     }
-    if a.cleared is .Some(_) { a.finish_pending = true }
+    // A host-cleared mark keeps its replacement range for a queued choice,
+    // but was no longer shown and must not become a fallback on blur.
 }
 
 fn EditorArea.select(mut a: EditorArea, anchor: u64, caret: u64) {

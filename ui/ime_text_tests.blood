@@ -79,3 +79,28 @@ test "clots keeps a composing document when its replacement is disabled" {
         }
     }
 }
+
+test "clots does not finish a cleared preedit on Tab without a host choice" {
+    provide { ui.WindowHost } {
+        let c = ime_catalog()
+        for choice in [false, true] {
+            let w = ime_open(c)
+            let out = Events {}
+            ime_text(mut w, ime_text_event(ui.engine.EV_PREEDIT, 0, 3, 3), "に", mut out)
+            ime_text(mut w, ime_text_event(ui.engine.EV_PREEDIT), "", mut out)
+            assert w.editor.display.is_empty()
+            assert w.event(c, 0, ime_text_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB), mut out) is .Ok
+            if choice { ime_text(mut w, ime_text_event(ui.engine.EV_COMMIT, 0, 0, ui.engine.COMMIT_COMPOSED), "日本", mut out) }
+            w.finish_input(0, 10, mut out)
+            let fields = 0u64
+            for item in out.items {
+                if item.kind is .Field {
+                    fields += 1
+                    assert item.target.binding.occurrence == 2
+                }
+            }
+            assert fields == (if choice { 1u64 } else { 0u64 })
+            assert std.bytes.eq(out.bytes.view_of(), if choice { "日本" } else { "" })
+        }
+    }
+}
