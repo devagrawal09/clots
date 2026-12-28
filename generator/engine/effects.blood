@@ -42,6 +42,22 @@ priv fn creation(parent: Vec<u64>, creator: Observer, depth: u64) -> Vec<u64> {
     }
     move rank
 }
+// Solid parks each removed child at the head of its creator's pending
+// owner chain, and walks children before invoking the owner's cleanup.
+priv fn unwind(parent: Vec<u64>, position: u64) -> Vec<u64> {
+    let rank: Vec<u64> = []
+    for n in parent { rank.push(n) }
+    rank.push(0xffff_ffff_ffff_ffffu64 - position)
+    move rank
+}
+priv fn retire_effect(mut app: App, owner: clots.Inst, site: u64, removal: Vec<u64>, position: u64) {
+    for i in 0..app.effects.len() {
+        if app.effects[i].owner == owner && app.effects[i].site == site {
+            app.effects[i].observer.rank = unwind(removal, position)
+            return
+        }
+    }
+}
 priv fn show_observer(mut h: Heap, old: Observer, floor: u64) -> Observer {
     let reads = heard(mut h)
     let result = subscribe(mut h, old, reads, floor)
@@ -256,7 +272,13 @@ priv fn run_effects(mut app: App, mut t: clots.Tape) {
     }
     // Disposed owners are absent from the just-published tree. Run their
     // cleanups inside out before delivering changed inputs to live owners.
-    while app.effects.try_pop() is .Some(old) {
+    let dead = std.mem.replace(mut app.effects, [])
+    while !dead.is_empty() {
+        let i = 0u64
+        for j in 1..dead.len() {
+            if precedes(dead[j].observer.rank, dead[i].observer.rank) { i = j }
+        }
+        let old = dead.remove(i) catch { std.NotFound => { assert false; return } }
         if old.cleanup.site != 0 { let _ = apply_job(mut app, old.cleanup) }
     }
     let live = std.mem.replace(mut app.live, [])

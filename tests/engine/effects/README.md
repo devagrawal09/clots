@@ -61,3 +61,14 @@ The logged ordering is the observed pinned Solid order, not a claim of global
 lexical order across owners. On mount the root effects precede the conditional
 child and rows; in the tested update the row effects precede the child's next
 apply.
+
+## Owner disposal
+
+`dispose.rx` changes the order of the writes that close sibling branches, and
+removes rows after a move. `unwind.rx` distinguishes clearing the moved list
+from tearing down its ancestor. In `@solidjs/signals` 2.0.6, `commitPendingNodes`
+visits the pending queue in order. `park` pushes a removed root onto its
+creator's pending child chain. `disposeChildren` walks that chain head first
+and runs returned cleanup after the children. Removing a row therefore unwinds
+the **removal** stack; losing the whole parent instead unwinds the **owner**
+stack that survived a move. Both use the same creator ranks as effect mounting.

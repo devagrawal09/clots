@@ -55,6 +55,11 @@
     {"kind":"click","button":0}
   ],
   "creating": [{"kind":"mount"}, {"kind":"click","button":0}, {"kind":"click","button":1}, {"kind":"click","button":0}, {"kind":"click","button":2}],
+  "unwind": [{"kind":"mount"}, {"kind":"click","button":0}, {"kind":"click","button":1}],
+  "unwind:clear": [{"kind":"mount"}, {"kind":"click","button":0}, {"kind":"click","button":2}, {"kind":"click","button":1}],
+  "dispose": [{"kind":"mount"}, {"kind":"click","button":0}, {"kind":"click","button":1}, {"kind":"click","button":2}],
+  "dispose:forward": [{"kind":"mount"}, {"kind":"click","button":2}],
+  "dispose:reverse": [{"kind":"mount"}, {"kind":"click","button":3}],
   "subscriptions": [
     {"kind":"mount"},
     {"kind":"click","button":1},

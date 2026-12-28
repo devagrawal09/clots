@@ -33,7 +33,20 @@ function template(r) {
 const params = r => r.indices.map(i => `, ${i}: u64`).join('');
 const args = r => r.indices.map(i => `, ${i}`).join('');
 const draw = r => `draw_${r.id}(mut app, mut t${args(r)})`;
-const drop = r => `release_${r.id}(mut app${args(r)})`;
+// mapArray parks removed owners on the creator's pending child stack. A
+// whole subtree instead unwinds its existing registration links, even after
+// a row move. Both begin at the same creator rank used by mounting effects.
+const releaseAt = (r,rank) => `release_${r.id}(mut app, ${rank}${args(r)})`;
+const detach = (r,creator) => `let cause = ${creator}
+let order = sequence(mut app.heap)
+let removal = unwind(cause, order)
+${releaseAt(r,'removal')}`;
+const childRelease = (r,c) => {
+  const site = r.observers.findIndex(o=>o.child===c)+1;
+  return `let branch = unwind(removal, ${site})
+let child_rank = unwind(branch, ${c.path}.registration)
+${releaseAt(c,'child_rank')}`;
+};
 
 function emitCell(r, cell, emit) {
   const {id, source, env, e, memo, key} = cell;
@@ -77,7 +90,7 @@ function emitRows(p, hole) {
     `for j in positions ${block([`if j == old.len() { rows.push(${item}) }`,
       `else { rows.push(std.mem.replace(mut ${base}[j], ${item})) }`])}`,
     ...(c.initialize ? takeOwners(c) : []),
-    `for ${i} in 0..${base}.len() { if ${c.path}.id.slot != 0 { ${drop(c)} } }`,
+    `for ${i} in 0..${base}.len() { if ${c.path}.id.slot != 0 { ${detach(c, `creation(${c.parent.path}.birth, app.heap.objects[${p.each.source}.ref_id].observer, 1)`)} } }`,
     `${base} = move rows`, 'let next: Vec<clots.Inst> = []',
     `for ${i} in 0..${base}.len() ${block([`${c.path}.item = fetch(mut app.heap, offset(xs, ${i}), false)`,`${c.path}.floor = app.heap.objects[${p.each.source}.ref_id].observer.height + 1`,
       `if ${c.path}.id.slot == 0 { ${c.path}.birth = creation(${c.parent.path}.birth, app.heap.objects[${p.each.source}.ref_id].observer, 1) }`,draw(c),`next.push(${c.path}.id)`])}`,
@@ -178,7 +191,7 @@ function effectPlan(r, emit) {
 function emitRegion(r, emit) {
   const {path, id} = r;
   const update = [`let fresh = ${path}.id.slot == 0`,
-    `if fresh { ${path}.id = mount(mut app.slots, mut t, ${id}) }`, `let id = ${path}.id`,
+    `if fresh { ${path}.id = mount(mut app.slots, mut t, ${id}); ${path}.registration = sequence(mut app.heap) }`, `let id = ${path}.id`,
     ...r.cells.flatMap(c => emitCell(r,c,emit))];
   for (const group of r.domGroups) if (group.owned) {
     const seen = `${path}.props${group.id}`, reads = ['app.heap.tracking = true'];
@@ -190,7 +203,8 @@ function emitRegion(r, emit) {
       `if ${propUpdate} ${block(reads)}`,
       `for dep in ${seen} { root_read(mut app.heap, dep) }`);
   }
-  const release = [];
+  const release = r.observers.flatMap(({site},i)=>site ?
+    [`retire_effect(mut app, ${path}.id, ${site}, removal, ${i+1})`] : []);
   const legends = at => r.legendSteps.filter(s=>s.before === at).map(s=>s.code);
   for (const p of r.ports) {
     update.push(...legends(p.local-1));
@@ -257,7 +271,7 @@ function emitRegion(r, emit) {
       } else update.push(`text(mut t, ${hole}, mut ${last}, move value, fresh)`);
     }
     if (p.type === 'Show') {
-      release.push(`if ${c.path}.id.slot != 0 { ${drop(c)} }`);
+      release.push(`if ${c.path}.id.slot != 0 { ${childRelease(r,c)} }`);
       if (p.boundary) {
         const loading = p.boundary === 'loading';
         const kind = loading ? 'loading' : 'failure';
@@ -275,7 +289,7 @@ function emitRegion(r, emit) {
           `if entered_${c.id} || ${c.path}.parked != fallback_${c.id} ${block([
             `${c.path}.parked = fallback_${c.id}`, `t.show(${hole}, 1, ${c.path}.id, fallback_${c.id})`])}`);
         else update.push(`if entered_${c.id} { t.show(${hole}, 1, ${c.path}.id) }`,
-          `if fallback_${c.id} { t.show(${hole}, 0, clots.Inst {}); ${drop(c)} }`);
+          `if fallback_${c.id} { t.show(${hole}, 0, clots.Inst {}); ${detach(c, `creation(${path}.birth, Observer {}, 0)`)} }`);
         continue;
       }
       // Solid Show owns three computations: condition value, truth memo,
@@ -291,17 +305,18 @@ function emitRegion(r, emit) {
       update.push(`if ${p.invert ? '!' : ''}truth(app.heap, ${x}) ${block([`let entering = ${c.path}.id.slot == 0`, `${c.path}.floor = ${p.fallback ? `${path}.floor` : `${observer}.height + 3`}`,
         ...(!p.fallback ? [`if entering { ${c.path}.birth = creation(${path}.birth, ${observer}, 3) }`] : []), draw(c),
         `if entering { t.show(${hole}, 1, ${c.path}.id) }`])} else if ${c.path}.id.slot != 0 ` +
-        block([`t.show(${hole}, 0, clots.Inst {})`, drop(c)]));
+        block([`t.show(${hole}, 0, clots.Inst {})`, detach(c,
+          `creation(${path}.birth, ${p.fallback ? 'Observer {}' : observer}, 3)`)]));
     }
     if (p.type === 'Rows') {
-      release.push(`for ${c.indices.at(-1)} in 0..${c.base}.len() { ${drop(c)} }`);
+      release.push(`for ${c.indices.at(-1)} in 0..${c.base}.len() { ${childRelease(r,c)} }`);
       update.push(...emitRows(p, hole));
     }
   }
   update.push(...legends(r.ports.length));
-  return [`priv struct Region${id} ${block(['id: clots.Inst = clots.Inst {}', 'floor: u64 = 0', 'birth: Vec<u64> = []', ...r.fields])}`,
+  return [`priv struct Region${id} ${block(['id: clots.Inst = clots.Inst {}', 'floor: u64 = 0', 'registration: u64 = 0', 'birth: Vec<u64> = []', ...r.fields])}`,
     `priv fn draw_${id}(mut app: App, mut t: clots.Tape${params(r)}) ${block(update)}`,
-    `priv fn release_${id}(mut app: App${params(r)}) ${block([...release,
+    `priv fn release_${id}(mut app: App, removal: Vec<u64>${params(r)}) ${block([...release,
       `app.slots.retired.push(${path}.id.slot)`, `${path} = Region${id} {}`])}`].join('\n');
 }
 

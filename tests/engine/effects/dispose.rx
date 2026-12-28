@@ -1,0 +1,26 @@
+export default component Compositor() {
+  source columns := [1, 2, 3]
+  source first := true
+  source last := true
+  source journal := ""
+  <main>
+    <button onClick={() => { columns := [3, 1, 2] }}>Move</button>
+    <button onClick={() => { columns := [2]; first := false; last := false }}>Remove</button>
+    <button onClick={() => { first := false; last := false; columns := [] }}>Close</button>
+    <button onClick={() => { last := false; first := false; columns := [] }}>Reverse</button>
+    <p id="journal">{journal}</p>
+    {if first {
+      effect () { journal := s => s + "F"; return () => { journal := s => s + "f" } }
+      <span></span>
+    }}
+    {for column in columns {
+      effect () { journal := s => s + "A" + str(column); return () => { journal := s => s + "a" + str(column) } }
+      effect () { journal := s => s + "B" + str(column); return () => { journal := s => s + "b" + str(column) } }
+      <span></span>
+    }}
+    {if last {
+      effect () { journal := s => s + "L"; return () => { journal := s => s + "l" } }
+      <span></span>
+    }}
+  </main>
+}

@@ -144,6 +144,16 @@ export function assertEffects({suites}) {
   ], 'subscribers that switch inputs take a new position only on the edges they rejoin');
   assert.deepEqual(appended(named('creating')), ['TM1', 'T1MC', '2T1MC', 'T12M', 'T31MC'],
     'new owners join existing effects at their creator’s queue position');
+  assert.deepEqual(appended(named('unwind')), ['O123', '', '-3-2-1o'],
+    'disposing an ancestor unwinds registrations, not the moved screen order');
+  assert.deepEqual(appended(named('unwind:clear')), ['O123', '', '-2-1-3', 'o'],
+    'clearing a retained list instead unwinds the creator’s removal stack');
+  const start = 'FA1B1A2B2A3B3L';
+  assert.deepEqual(appended(named('dispose')), [start, '', 'b1a1b3a3fl', 'b2a2'],
+    'a move retains effects; a removal unwinds the displaced owners');
+  assert.deepEqual(appended(named('dispose:forward')), [start, 'b3a3b2a2b1a1fl']);
+  assert.deepEqual(appended(named('dispose:reverse')), [start, 'b3a3b2a2b1a1lf'],
+    'changing the order of sibling notifications also changes their teardown order');
   assert.deepEqual(appended(lifecycle), [
     '|first:0:zero:peek0|second:0:zero|mount|child:0|row:1:0|row:2:0',
     '|clean:0:zero|first:1:both:peek0|second:1:both|row-clean:1:0|row:1:1|row-clean:2:0|row:2:1|child-clean:0|child:1',
