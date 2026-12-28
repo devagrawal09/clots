@@ -16,7 +16,7 @@ const inputs = 'main input, main textarea';
 
 // Reuse the pinned Notes browser build and mount path, with a different RX
 // entry point and no host calls. Neither the app nor compiler is monkeypatched.
-async function withFixture(name, use) {
+export async function withFixture(name, use, source) {
   const stage = await mkdtemp(join(tmpdir(), 'clots-effects-'));
   const app = join(stage, 'examples', name);
   let server;
@@ -26,7 +26,7 @@ async function withFixture(name, use) {
       symlink(join(root, 'frontend'), join(stage, 'frontend')),
       symlink(join(notes, 'node_modules'), join(app, 'node_modules')),
       copyFile(join(notes, 'web.mjs'), join(app, 'web.mjs')),
-      copyFile(join(here, `${name}.rx`), join(app, 'app.rx')),
+      source === undefined ? copyFile(join(here, `${name}.rx`), join(app, 'app.rx')) : writeFile(join(app, 'app.rx'), source),
       writeFile(join(app, 'style.css'), ''),
       writeFile(join(app, 'host.mjs'), 'export const memoryHost = () => ({api: {}});'),
     ]);

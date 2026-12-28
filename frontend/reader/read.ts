@@ -396,6 +396,12 @@ function invalidStyleWords(c: ts.TypeChecker, node: ts.Node): string[] {
     return p ? alts(c.getTypeOfSymbolAtLocation(p, node)) : [];
   };
   const styles = alts(c.getTypeAtLocation(node));
+  for (const type of styles) {
+    if (type.flags & ts.TypeFlags.Undefined) continue;
+    if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) || c.isArrayLikeType(type) || type.getCallSignatures().length) {
+      return [`native style must be an object, got ${c.typeToString(type)}`];
+    }
+  }
   return (Object.keys(STYLE_WORDS) as (keyof typeof STYLE_WORDS)[]).flatMap(field => {
     const values = field === "font.face" ? styles.flatMap(t => property(t, "font").flatMap(f => property(f, "face")))
       : styles.flatMap(t => property(t, field));
@@ -554,7 +560,9 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
       // element type where present (typed source, function return, write, etc.).
       if ((type.kind === "array" && type.item.kind === "unknown") || type.kind === "void") {
         const context = c.getContextualType(x);
-        if (context) {
+        // JSX children include DOM Node in their context. That union is not
+        // evidence that a literal null is a stored browser handle.
+        if (context && !ts.isJsxExpression(x.parent)) {
           const ct = convert(context, n);
           if (ct.kind === type.kind || ct.kind === "optional") type = ct;
         }
@@ -722,17 +730,23 @@ function validate(entry: string, p: Program) {
       case "error": refuse("error class", d.name); break;
     }
   });
-  const view = (ms: Markup[]): void => ms.forEach(m => {
+  const view = (ms: Markup[], inButton = false): void => ms.forEach(m => {
     line = m.line ?? line;
     switch (m.k) {
       case "text": break;
       case "read": expr(m.e); break;
       case "el":
+        if (inButton && isRefElement(m.tag)) refuse("interactive element in button", m.tag);
+
         if (/^[a-z]/.test(m.tag) && !elements.has(m.tag)) {
-          if (["select", "option", "progress", "meter", "datalist", "img"].includes(m.tag)) refuse("element", m.tag);
+          if (["details", "select", "option", "progress", "meter", "datalist", "img"].includes(m.tag)) refuse("element", m.tag);
           refuse("unknown-element", m.tag);
         }
         for (const a of m.attrs) {
+          if (m.tag === "input" && a.name === "type") {
+            if (a.e.k !== "lit" || typeof a.e.v !== "string") refuse("dynamic input type");
+            else if (a.e.v !== "text" && a.e.v !== "checkbox") refuse("input type", a.e.v);
+          }
           if (/^[a-z]/.test(m.tag) && a.name === "title") refuse("attribute", `${m.tag}.${a.name}`);
           if (/^[a-z]/.test(m.tag) && a.name === "ref" && !isRefElement(m.tag)) refuse("ref", m.tag);
           if (/^[a-z]/.test(m.tag) && /^on(?::)?(?:drag|drop)/i.test(a.name)) refuse("browser-drag-payload", a.name);
@@ -741,11 +755,11 @@ function validate(entry: string, p: Program) {
           }
           expr(a.e);
         }
-        view(m.children); break;
-      case "mif": expr(m.c); decls(m.tDecls); view(m.t); decls(m.fDecls); view(m.f); break;
-      case "mfor": expr(m.xs); decls(m.decls); view(m.body); break;
-      case "loading": if (m.on) expr(m.on); view(m.fallback); decls(m.decls); view(m.body); break;
-      case "errored": view(m.fallback); decls(m.decls); view(m.body); break;
+        view(m.children, inButton || m.tag === "button"); break;
+      case "mif": expr(m.c); decls(m.tDecls); view(m.t, inButton); decls(m.fDecls); view(m.f, inButton); break;
+      case "mfor": expr(m.xs); decls(m.decls); view(m.body, inButton); break;
+      case "loading": if (m.on) expr(m.on); view(m.fallback, inButton); decls(m.decls); view(m.body, inButton); break;
+      case "errored": view(m.fallback, inButton); decls(m.decls); view(m.body, inButton); break;
       case "portal": refuse("portal"); break;
       case "style": refuse("CSS style element"); break;
     }

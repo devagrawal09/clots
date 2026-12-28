@@ -41,3 +41,11 @@ field does not become a string operation just because of its name.
 Run `node --conditions=browser --conditions=development tests/engine/operations.mjs`
 to compare all enabled operations through pinned RX against real JavaScript.
 Add `--native` with `BLOOD_BIN` and `BLOOD_SRC` set to compare the native output too.
+
+- Native `<input>` supports omitted type, `text` and `checkbox`. Other input
+  types (including `email` with its browser sanitization and validation) and
+  dynamic type selection are refused, not approximated by a text field.
+- A button may contain markup for its label, but not nested interactive
+  buttons or fields. The native `details` disclosure widget is not implemented.
+- A whole native style must be a record or `undefined`, not a CSS string,
+  number, function or list. Native styles are removed from the web projection.

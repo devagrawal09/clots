@@ -5,7 +5,7 @@ export const elements = new Map<string,{kind:Kind, role:string}>();
 function define(tags:string, kind:Kind, role:string) {
   for (const tag of tags.split(' ')) elements.set(tag,{kind,role});
 }
-define('html body main header footer nav section article aside address div search hgroup figure figcaption form fieldset legend blockquote details summary menu dl dt dd table caption colgroup col thead tbody tfoot tr th td', 'container', 'Group');
+define('html body main header footer nav section article aside address div search hgroup figure figcaption form fieldset legend blockquote summary menu dl dt dd table caption colgroup col thead tbody tfoot tr th td', 'container', 'Group');
 define('dialog', 'container', 'Dialog');
 define('ul ol', 'container', 'List');
 define('li', 'container', 'ListItem');

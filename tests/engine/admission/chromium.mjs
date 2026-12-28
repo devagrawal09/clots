@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import {chromium} from '../../../examples/notes/node_modules/playwright/index.mjs';
+import {withFixture} from '../effects/chromium.mjs';
+import {inputTypes, probes} from './cases.mjs';
+const browser = await chromium.launch({executablePath:process.env.CHROMIUM});
+try {
+  for (const [name, source] of Object.entries(probes)) await withFixture(name, async url => {
+    const page = await browser.newPage();
+    await page.goto(url + '/?test');
+    await page.waitForFunction(()=>window.notesTest);
+    const main = page.locator('main');
+    if (name === 'types') {
+      assert.deepEqual(await main.locator('input').evaluateAll(xs=>xs.map(x=>x.type)),inputTypes);
+      const email = main.locator('input[type=email]');
+      await email.fill('  a@b.com  ');
+      assert.equal(await email.inputValue(),'a@b.com');
+    }
+    if (name === 'nested') assert.ok(await main.locator('button input').isVisible());
+    if (name === 'details') for (const open of [false,true,false]) {
+      if (await main.locator('p').isVisible() !== open) await main.locator('summary').click();
+      assert.equal(await main.locator('p').isVisible(),open);
+    }
+    if (name === 'empty') assert.equal(await main.textContent(),'beforenullafter');
+    // The web projection intentionally removes native style attributes.
+    if (name === 'styles') assert.equal(await main.textContent(),'LabelLabelLabel');
+    console.log(name,await main.innerHTML());
+    await page.close();
+  },source);
+} finally { await browser.close(); }
