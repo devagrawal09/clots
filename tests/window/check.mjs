@@ -1,7 +1,7 @@
 // Exercise the shared window with a hand-authored app and stock UI control.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {existsSync, mkdirSync, readdirSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {build, checkSetup, packageFile, read, root, workspace} from '../../scripts/blood.mjs';
 
@@ -33,7 +33,10 @@ for (const [w, h] of [[900, 600], [600, 400], [160, 120]]) {
     assert.match(visible, new RegExp(`^tree ${w}x${h} ${theme} focus=[1-9]`));
     assert.match(visible, /\tType here\tsecond\n/);
     assert.match(visible, /\tNested 3\t\n/);
-    assert.ok(existsSync(png));
+    const image = readFileSync(png);
+    assert.equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.equal(image.toString('ascii', 12, 16), 'IHDR');
+    assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [w, h]);
   }
 }
 console.log('ready-made window: resize, theme, text entry, selection, nested scroll and PNG');
