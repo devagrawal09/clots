@@ -1,0 +1,2 @@
+export pure fn inventory(sku: string): Promise<number>
+export fn saveStock(sku: string, quantity: number): Promise<number>

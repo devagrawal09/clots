@@ -49,10 +49,10 @@ export function workspace(out) {
   writeFileSync(join(out, 'workspace.blood'), 'Workspace { members: ["std", "pkg/**", "apps/*"] }\n');
 }
 
-export const packageFile = name => `Package {
+export const packageFile = (name, hosted = false) => `Package {
     name: "${name}"
     entry: "${name}.main"
-    caps: [.Env, .Stdio]
+    caps: [.Env, .Stdio${hosted ? ', .Process, .Scheduler, .Clock, .Fs' : ''}]
     deps: [Dep { name: "clots", allow_ffi: true }, Dep { name: "ui", allow_ffi: true },
         Dep { name: "ui.tokens" }, Dep { name: "ui.authority" }]
 }

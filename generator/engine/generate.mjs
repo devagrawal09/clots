@@ -132,12 +132,13 @@ export function generate(plan) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
   const runtime = ['runtime.blood','styles.blood','questions.blood','changes.blood','values.blood','numbers.blood','../order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
   const hosts = [...new Set([...plan.hosts].flatMap(([d,bindings]) => d.names.filter(n=>bindings.has(n.alias)).map(n=>n.name)))];
+  const mailbox = hosts.length ? readFileSync(new URL('mailbox.blood',import.meta.url),'utf8').replace(/^namespace clots_app\n/, '') : '';
   return {hosts, code: `namespace clots_app\n${runtime}
 ${stylePrelude(emit)}
 ${hostPrelude(plan,emit)}
+${mailbox}
 pub struct App {
     priv root: Region1 = Region1 {}
-    priv host: Host = Host {}
     priv requests: Vec<Request> = []
     priv serial: u64 = 0
     priv slots: Slots = Slots {}
@@ -148,11 +149,7 @@ pub struct App {
 pub fn App.new() -> App { App {} }
 pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     if app.revision == 0 { app.start(mut t); return true }
-    if app.pending.sealed_revision() == 0 {
-        if app.requests.is_empty() { return false }
-        let id = app.requests[0].id
-        return app.answer(id, mut t)
-    }
+    if app.pending.sealed_revision() == 0 { return false }
     t = std.mem.replace(mut app.pending, clots.Tape.new())
     true
 }

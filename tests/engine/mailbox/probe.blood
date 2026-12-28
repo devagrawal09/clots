@@ -1,0 +1,149 @@
+namespace clots_app
+
+priv fn take_reply(links: u64) -> HostMessage {
+    std.hot.with_box<HostLinks, HostMessage>(links, |ports| {
+        let .Ok(message) = ports.replies.recv_timeout(2_000_000_000u64) else {
+            assert false
+            return HostMessage { id: 0, reply: .InvalidHostCall("timeout") }
+        }
+        move message
+    })
+}
+
+priv fn wait_wake(wake: clots.WindowWake) -> bool needs { clots.AppearanceHost, std.sys.Clock } {
+    for _ in 0..1000 {
+        if clots.take_probe_wake(wake) { return true }
+        std.time.sleep(std.time.millis(2))
+    }
+    false
+}
+
+priv fn wait_backlog(links: u64, n: u64) -> bool needs { std.sys.Clock } {
+    for _ in 0..1000 {
+        if std.hot.with_box<HostLinks, u64>(links, |ports| ports.replies.len()) == n { return true }
+        std.time.sleep(std.time.millis(2))
+    }
+    false
+}
+
+priv fn has_in(r: clots.Records, id: clots.Handle, text: str) -> bool {
+    let n = r.nodes[id.slot.to_u64() - 1]
+    if n.text.slot != 0 {
+        let s = r.strings[n.text.slot.to_u64() - 1]
+        if std.text.from_utf8_lossy(s.bytes.view_of()) == text { return true }
+    }
+    let child = n.first
+    while child.slot != 0 {
+        if has_in(r, child, text) { return true }
+        child = r.nodes[child.slot.to_u64() - 1].next
+    }
+    false
+}
+
+priv fn has_text(r: clots.Records, text: str) -> bool {
+    let root = r.instances[r.root.slot.to_u64() - 1]
+    for id in root.roots { if has_in(r, id, text) { return true } }
+    false
+}
+
+priv fn probe() needs { std.sys.Fs, std.sys.Threads, std.sys.Clock, std.sys.Stdio, std.sys.Process, clots.WindowWakeHost, clots.AppearanceHost, ui.WindowHost }
+    fails { std.sys.IoError } {
+    let (links, thread) = start_mailbox()?
+    defer { drain_host(links, move thread); close_mailbox(links) }
+    let wake = clots.attach_probe_wake()
+    let win = MailboxWindow { app: App.new(), links }
+    win.wake_ready(wake)
+    assert poll_reply(links) is .None
+
+    let engine = clots.Loop.new()
+    let catalog = app_catalog()
+    let tape = clots.Tape.new()
+    let limits = clots.Constraints { host: 0, width: 360.0, height: 240.0 }
+    assert win.emit_window(mut tape)
+    assert engine.turn(catalog, tape, limits, false) is .Ok
+    assert engine.r.revision == 1
+    assert has_text(engine.r, "Loading apples")
+    assert has_text(engine.r, "Loading oranges")
+    assert has_text(engine.r, "Loading lemons")
+
+    // Only the probe driver waits. Hold the first actual worker reply and
+    // release the later ready replies first, like a transport delay.
+    assert wait_wake(wake)
+    let apples = take_reply(links)
+    let oranges = take_reply(links)
+    let lemons = take_reply(links)
+    assert apples.id == 1 && oranges.id == 2 && lemons.id == 3
+    match lemons.reply {
+        .Inventory(.Err(error)) => assert error == "unlisted product",
+        _ => assert false
+    }
+    assert !win.emit_window(mut tape)
+    assert engine.r.revision == 1
+
+    assert mailbox_apply(mut win, move oranges, mut tape)
+    assert engine.turn(catalog, tape, limits, false) is .Ok
+    assert engine.r.revision == 2 && has_text(engine.r, "Oranges 3") && has_text(engine.r, "Loading apples")
+
+    assert mailbox_apply(mut win, move lemons, mut tape)
+    assert engine.turn(catalog, tape, limits, false) is .Ok
+    assert engine.r.revision == 3 && has_text(engine.r, "Lemons unavailable") && has_text(engine.r, "Loading apples")
+
+    assert mailbox_apply(mut win, move apples, mut tape)
+    assert engine.turn(catalog, tape, limits, false) is .Ok
+    assert engine.r.revision == 4 && has_text(engine.r, "Apples 8") && has_text(engine.r, "Oranges 3")
+    assert !win.emit_window(mut tape)
+
+    // A burst shares one native latch. Drain every ready tape after taking
+    // the latch, just as the window driver does, with no extra input.
+    let auto = MailboxWindow { app: App.new(), links, wake: .Some(wake) }
+    let next = clots.Loop.new()
+    let fresh = clots.Tape.new()
+    assert auto.emit_window(mut fresh)
+    assert next.turn(catalog, fresh, limits, false) is .Ok
+    assert has_text(next.r, "Loading apples")
+    assert wait_backlog(links, 3)
+    assert wait_wake(wake)
+    for revision in 2u64..5u64 {
+        assert auto.more_window()
+        assert auto.emit_window(mut fresh)
+        assert next.turn(catalog, fresh, limits, false) is .Ok
+        assert next.r.revision == revision
+    }
+    assert has_text(next.r, "Apples 8") && has_text(next.r, "Oranges 3") && has_text(next.r, "Lemons unavailable")
+    assert !auto.more_window()
+    assert !auto.emit_window(mut fresh)
+    clots.detach_probe_wake(wake)
+    assert !wake.wake()
+}
+
+priv fn close_with_save(stalled: bool) needs { std.sys.Fs, std.sys.Threads, std.sys.Clock, std.sys.Stdio, std.sys.Process, clots.WindowWakeHost }
+    fails { std.sys.IoError } {
+    let (links, thread) = start_mailbox()?
+    let quantity = 41.0
+    let sku = if stalled { "stalled" } else { "apples" }
+    // No wait for the worker to dequeue before close, and no event pump
+    // after close. Queue a failure between two writes; neither failure nor close may drop the last write.
+    assert post_job(links, HostJob { id: 1, call: .SaveStock(sku, quantity), wake: .None })
+    assert post_job(links, HostJob { id: 2, call: .SaveStock("missing", quantity), wake: .None })
+    assert post_job(links, HostJob { id: 3, call: .SaveStock("apples", quantity + 1.0), wake: .None })
+    drain_host(links, move thread)
+    let first = take_reply(links)
+    let second = take_reply(links)
+    let third = take_reply(links)
+    assert first.id == 1 && second.id == 2 && third.id == 3
+    match first.reply { .SaveStock(.Ok(n)) => assert n == quantity, _ => assert false }
+    match second.reply { .SaveStock(.Err(message)) => assert message == "unlisted product", _ => assert false }
+    match third.reply { .SaveStock(.Ok(n)) => assert n == quantity + 1.0, _ => assert false }
+    close_mailbox(links)
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live,
+        ui.WindowHost, clots.AppearanceHost, clots.WindowWakeHost } {
+        probe()?
+        std.sys.Stdio.write_out("loading; out-of-order success; host failure; delayed success; wake burst drained; wake detached\n")?
+        close_with_save(std.sys.Env.arg(0) is .Some(_))?
+        std.sys.Stdio.write_out("close drained in-flight and buffered saves\n")?
+        0u8
+    }
+}

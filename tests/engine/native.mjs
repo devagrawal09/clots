@@ -29,17 +29,14 @@ export function nativeTrace(events) {
       lines = [`if ${i} >= buttons.len() { return false }`, `app.click(records, buttons[${i}], mut t)`];
     } else if (event.kind === 'reply' && typeof event.ok === 'boolean') {
       assert.ok(uint(event.request) && event.request !== 0, `invalid request id at step ${step}`);
-      const id = `${event.request}u64`;
-      lines = event.ok || event.transport === false ? [`app.answer(${id}, mut t)`] : [
-        `let method = for r in app.requests { if r.id == ${id} { break r.method.clone() } } else { return false }`,
-        `app.accept(${id}, host_failure(method, ${quote(event.error.message)}), mut t)`,
-      ];
+      const error = event.ok || event.transport === false ? '.None' : `.Some(${quote(event.error.message)})`;
+      lines = [`delivery.release(mut app, ${event.request}u64, ${error}, mut t)`];
     } else throw Error(`unsupported M2 event at step ${step}: ${event.kind}`);
     return `        ${step} => {\n${lines.map(line => `            ${line}`).join('\n')}\n        }`;
   });
   return `fn native_steps() -> u64 { ${events.length}u64 }
 
-fn native_step(step: u64, mut app: App, records: clots.Records, buttons: Vec<clots.Handle>, mut t: clots.Tape) -> bool {
+fn native_step(step: u64, mut delivery: Delivery, mut app: App, records: clots.Records, buttons: Vec<clots.Handle>, mut t: clots.Tape) -> bool {
     match step {
 ${arms.join('\n')}
         _ => false
@@ -112,8 +109,9 @@ export function compareNative({code,hosts}, suite, entry) {
     const app = join(out, 'apps', appName), binary = join(out, 'native-parity');
     mkdirSync(app);
     writeHost(app, entry, hosts);
-    writeFileSync(join(app, 'package.blood'), packageFile(appName));
-    writeFileSync(join(app, 'generated.blood'), `${code}\n${trace}`);
+    writeFileSync(join(app, 'package.blood'), packageFile(appName, true));
+    const delivery = read(join(import.meta.dirname, 'native-host.blood')).replace(/^namespace clots_app/, '');
+    writeFileSync(join(app, 'generated.blood'), `${code}\n${delivery}\n${trace}`);
     copyFileSync(join(import.meta.dirname, 'native-main.blood'), join(app, 'main.blood'));
     build(out, appName, binary);
     const run = spawnSync(binary, [], {encoding: 'utf8', maxBuffer: 16 * 1024 * 1024});
