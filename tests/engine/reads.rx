@@ -1,0 +1,18 @@
+component Counter(props: { name: string }) {
+  source count := 0
+  <button onClick={() => { count := count + 1 }}>{props.name}:{count}</button>
+}
+
+export default component Reads() {
+  source left := true
+  source a := "A"
+  source b := "B"
+  rows = active ? [{ name: a }] : [{ name: b }]
+  active = left
+  <section>
+    <button onClick={() => { b := b + "!" }}>Change B</button>
+    <button onClick={() => { a := a + "!" }}>Change A</button>
+    <button onClick={() => { left := !left }}>Switch</button>
+    {for row in rows { <Counter name={row.name} /> }}
+  </section>
+}

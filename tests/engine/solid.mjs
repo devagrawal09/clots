@@ -48,13 +48,23 @@ async function loadOracle() {
 
 let oracle;
 
+function textContent(node) {
+  return node.kind === "text" ? node.text : node.children.map(textContent).join("");
+}
+
 function visible(node, leaves, buttons) {
   if (node.kind === "text") {
     // Universal inserts empty text anchors that are not visible leaves.
     if (node.text !== "") leaves.push(node.text);
     return;
   }
-  if (node.tag === "button") buttons.push(node);
+  if (node.tag === "button") {
+    if (typeof node.props.onClick === "function") buttons.push(node);
+    // A native button exposes one label rather than separate child text nodes.
+    const label = textContent(node);
+    if (label !== "") leaves.push(label);
+    return;
+  }
   for (const child of node.children) visible(child, leaves, buttons);
 }
 

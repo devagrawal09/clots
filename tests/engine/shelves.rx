@@ -1,0 +1,46 @@
+type Crate = { token: string; wording: string };
+
+component CrateButton(props: { wording: string; onPick: () => void }) {
+  source touches := 0;
+  <button onClick={() => {
+    touches := touches + 1;
+    props.onPick();
+  }}>{props.wording} [{touches}]</button>
+}
+
+export default component Shelves() {
+  source crates: Crate[] := [
+    { token: "sea", wording: "Blue" },
+    { token: "dune", wording: "Gold" },
+    { token: "pine", wording: "Green" },
+  ];
+  source total := 0;
+  source spares := ["Copper", "Tin"];
+
+  fn points(token: string): number => token == "sea" ? 2 : 7;
+
+  action credit(token: string) {
+    if (token == "pine") { return; }
+    let amount = points(token);
+    total := total + amount;
+    total := value => value + 1;
+  }
+
+  <section>
+    <button onClick={() => { crates := [...crates, { token: "dusk", wording: "Purple" }] }}>Append</button>
+    <button onClick={() => { crates := items => [...items.slice(1), items[0]] }}>Rotate</button>
+    <button onClick={() => { crates := filter(crates, entry => entry.token != "dune") }}>Remove</button>
+    <button onClick={() => { crates := crates.filter(entry => entry.token != "dune") }}>Remove (method)</button>
+    <button onClick={() => {
+      crates := map(crates, entry => entry.token == "sea" ? { ...entry } : entry);
+    }}>Replace blue</button>
+    <span>{total}</span>
+    {for entry in crates {
+      <CrateButton wording={entry.wording} onPick={() => { credit(entry.token); }} />
+    }}
+    {for spare in spares {
+      <span>{spare}</span>
+    }}
+    <em>End of shelf</em>
+  </section>
+}

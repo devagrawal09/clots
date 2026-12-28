@@ -6,7 +6,7 @@ export default component Groups() {
       { serial: 42, name: "Elm" },
     ],
   };
-  labels = map(groups.entries, entry => { serial: entry.serial, label: "Group: " + entry.name });
+  labels key serial = map(groups.entries, entry => { serial: entry.serial, label: "Group: " + entry.name });
 
   <section>
     <b>Groups</b>

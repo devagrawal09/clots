@@ -32,6 +32,9 @@ export default component Panels() {
     <Panel label={title} items={left} />
     {if open {
       <Panel label={"Other"} items={right} />
+    } else {
+      <Choice name={"Offline"} />
     }}
+    <span>View:{title}.</span>
   </section>
 }
