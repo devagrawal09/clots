@@ -132,6 +132,8 @@ list. Screen readers then see only the rows that are built, so the policy has to
 - Changes appear at once. There are no animations.
 - When drawing changes, the drawing pass visits the whole projected scene and rewrites only draw data that differs.
 - When an update can change where elements are, which are visible, or how they are grouped, accessibility may compare every element before sending updates.
+- The host's screen-reader focus is the focused control while it's visible, otherwise none.
+  The control must have an accessibility node; this does not move keyboard focus.
 - `Semantics.receiver` has an optional setting, `.OrderedIdentity`, that sends less when rows only
   move. It gets the order wrong when rows move and hide in the same update. The default is `.Stock`.
 

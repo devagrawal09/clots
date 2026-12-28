@@ -152,16 +152,6 @@ fn ax_decorative(r: Records, c: Catalog, i: u64) -> bool {
         c.templates[t-1].nodes[local-1].decorative
 }
 
-fn ax_decorative_path(r: Records, c: Catalog, id: Handle) -> bool {
-    let h = id
-    while h.slot != 0 {
-        let i = h.slot.to_u64()-1
-        if ax_decorative(r, c, i) { return true }
-        h = r.nodes[i].parent
-    }
-    false
-}
-
 fn Semantics.wire(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection, id: Handle,
     editor: Editor) -> Option<ui.engine.A11yNode> {
     let i = id.slot.to_u64() - 1
@@ -334,11 +324,8 @@ pub fn Semantics.sync(mut ax: Semantics, r: Records, layout: Layout, p: Projecti
 
 pub fn Semantics.sync_with_catalog(mut ax: Semantics, r: Records, c: Catalog, layout: Layout,
     p: Projection, input: Interaction, editor: Editor, changes: Changes) -> Status {
-    let focus = if output_live(r, input.focus) { r.nodes[input.focus.slot.to_u64() - 1].key } else { ui.Id.none() }
-    let previous_focus = ax.focus
-    ax.delta.reset(focus, previous_focus != focus)
+    ax.delta.reset(ui.Id.none(), false)
     ax.delta_ordered = ax.receiver is .OrderedIdentity
-    ax.focus = focus
     ax.rebuilt = 0
     ax.byte_growths = 0
     ax.scratch_bytes = 0
@@ -415,15 +402,15 @@ pub fn Semantics.sync_with_catalog(mut ax: Semantics, r: Records, c: Catalog, la
         })
     }
     for pair in ax.lost { ax.delta.removed.push(pair.1) }
-    // Full-mode stock publishes logical focus changes only, even when
-    // opacity removes the focused wire. Window eviction is a separate policy.
-    if !r.window.ranges.is_empty() &&
-        !focus.is_none() && ax.slots[input.focus.slot.to_u64()-1].wire is .None &&
-        !ax_decorative_path(r, c, input.focus) {
-        ax.focus = ui.Id.none()
-        ax.delta.focus = ax.focus
-        ax.delta.focus_changed = previous_focus != ax.focus
+    // Native focus names a published AX node. A node can reappear without
+    // keyboard focus moving; its receiver has already forgotten the old focus.
+    let focus = ui.Id.none()
+    if output_live(r, input.focus) && ax.slots[input.focus.slot.to_u64()-1].wire is .Some(wire) {
+        focus = ui.Id { bits: wire.id }
     }
+    ax.delta.focus = focus
+    ax.delta.focus_changed = ax.focus != focus
+    ax.focus = focus
     ax.revision = changes.revision
     ax.editing = editor.id
     ax.field_revision = editor.field.rev

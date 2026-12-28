@@ -15,7 +15,7 @@ pub fn deliver_access(host: u64, packet: AxPacket) -> bool needs { ui.WindowHost
     if packet.focus_changed || packet.nodes.len() != 0 || packet.removed.len() != 0 {
         let flag: u64 = if packet.focus_changed { 1 } else { 0 }
         // Stock Window.stage_a11y zeroes the payload of an absent focus
-        // option. The retained packet may still carry the logical ID.
+        // option. The retained packet may still carry the current AX ID.
         let focus = if packet.focus_changed { packet.focus.bits } else { 0u64 }
         if ui.WindowHost.a11y_update(host, packet.nodes.view_of(), packet.removed.view_of(),
             packet.bytes.view_of(), focus, flag) == 0 { return false }

@@ -24,6 +24,7 @@ pub struct Loop {
     // of possible IDs until it acknowledges the removals.
     priv ax_host: u64 = 0
     priv ax_sent: Map<u64, bool> = Map.new<u64, bool>()
+    priv ax_sent_focus: Option<ui.Id> = .Some(ui.Id.none())
 }
 
 pub fn Loop.new() -> Loop {
@@ -124,9 +125,10 @@ pub fn Loop.recover(mut w: Loop, catalog: Catalog, limits: Constraints) -> Statu
     present_current(mut w, catalog, limits, true, true)
 }
 
-priv fn complete_access(ax: Semantics, sent: Map<u64, bool>) -> AxPacket {
+priv fn complete_access(ax: Semantics, sent: Map<u64, bool>, sent_focus: Option<ui.Id>) -> AxPacket {
     let packet = AxPacket {}
     ax.pack_full(mut packet)
+    packet.focus_changed = sent_focus != .Some(packet.focus)
     let live = Map.with_capacity<u64, bool>(packet.nodes.len())
     for node in packet.nodes { live.insert(node.id, true) }
     for id in sent.keys_view() {
@@ -135,14 +137,18 @@ priv fn complete_access(ax: Semantics, sent: Map<u64, bool>) -> AxPacket {
     move packet
 }
 
-priv fn send_frame_access(mut sent: Map<u64, bool>, host: u64, packet: AxPacket, cursor: ui.ImeCursor)
+priv fn send_frame_access(mut sent: Map<u64, bool>, mut sent_focus: Option<ui.Id>, host: u64,
+    packet: AxPacket, cursor: ui.ImeCursor)
     -> bool needs { ui.WindowHost } {
     if host != 0 && !deliver_access(host, packet) {
         for node in packet.nodes { sent.insert(node.id, true) }
+        // A failed native write can have applied part of the packet.
+        sent_focus = .None
         return false
     }
     for id in packet.removed { let _ = sent.remove(id) }
     for node in packet.nodes { sent.insert(node.id, true) }
+    if packet.focus_changed { sent_focus = .Some(packet.focus) }
     if host == 0 { return true }
     let one: [ui.ImeCursor; 1] = [cursor]
     ui.WindowHost.set_ime_cursor(host, one) == 1
@@ -166,9 +172,10 @@ priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, forc
     if changed_host {
         w.ax_host = limits.host
         w.ax_sent.clear()
+        w.ax_sent_focus = .None
     }
-    if full_access || changed_host { w.ax.delta = complete_access(w.ax, w.ax_sent) }
-    if !send_frame_access(mut w.ax_sent, limits.host, w.ax.delta, w.editor.cursor) { return .Rebuild }
+    if full_access || changed_host { w.ax.delta = complete_access(w.ax, w.ax_sent, w.ax_sent_focus) }
+    if !send_frame_access(mut w.ax_sent, mut w.ax_sent_focus, limits.host, w.ax.delta, w.editor.cursor) { return .Rebuild }
     if limits.host != 0 {
         if force || w.paint.changed || w.revision == 0 {
             if !submit(limits.host, w.fb, ui.PRESENT_SYNC_TX) { return .Rebuild }
@@ -187,8 +194,8 @@ priv fn publish(mut w: Loop) {
 /// A host retry never invokes a handler, consumes input or reapplies a tape.
 pub fn Loop.retry(mut w: Loop) -> Status needs { ui.WindowHost } {
     if w.pending == 0 || w.pending_host == 0 { return .Invalid }
-    let packet = complete_access(w.ax, w.ax_sent)
-    if !send_frame_access(mut w.ax_sent, w.pending_host, packet, w.editor.cursor) { return .Rebuild }
+    let packet = complete_access(w.ax, w.ax_sent, w.ax_sent_focus)
+    if !send_frame_access(mut w.ax_sent, mut w.ax_sent_focus, w.pending_host, packet, w.editor.cursor) { return .Rebuild }
     if !submit(w.pending_host, w.fb, ui.PRESENT_SYNC_TX) { return .Rebuild }
     publish(mut w)
     .Ok

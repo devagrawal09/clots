@@ -1,0 +1,70 @@
+namespace ui_checks
+
+fn visible_focus_tape(revision: u64, style: u32) -> clots.Tape {
+    let t = clots.Tape.new()
+    t.begin(revision)
+    if revision == 1 {
+        t.mount(ROOT, 1, 1, ui.key("list"))
+        t.text(row_hole(ROOT, 2), "Open")
+        t.bind(row_hole(ROOT, 3), 1, 1)
+    }
+    t.style(row_hole(ROOT, 1), style)
+    t.commit()
+    move t
+}
+
+fn visible_accessibility_focus() needs { ui.WindowHost } {
+    let t = clots.Template {}
+    let list = part(mut t, 0, "", .Scroll, ui.Box.fixed(120.0, 96.0))
+    let button = part(mut t, list, "open", .Button, ui.Box.fixed(80.0, 32.0), 0, .Press)
+    port(mut t, list, .Style)
+    port(mut t, button, .Text)
+    port(mut t, button, .Bind)
+    let styles: Vec<ui.Style> = [ui.Style {}, ui.Style { opacity: 0.0 }]
+    let c = clots.Catalog { templates: [move t], light: styles.clone(), dark: move styles }
+    let w = clots.Loop.new()
+    let key = ui.key("list").child("open")
+    let events = clots.Events {}
+    let tab = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: ui.engine.HOST_KEY_TAB, b: 0, mods: 0, t_ns: 0 }
+    assert w.turn(c, visible_focus_tape(1, 1), VIEW, false) is .Ok
+    assert w.event(c, 0, tab, mut events) is .Ok
+    assert w.refresh(c, VIEW) is .Ok
+    let focused = w.input.focus
+    assert focused.slot != 0 && w.r.nodes[focused.slot.to_u64()-1].key == key
+    assert w.ax.delta.focus_changed && w.ax.delta.focus == key
+    let messages = 1u64
+
+    assert w.turn(c, visible_focus_tape(2, 2), VIEW, false) is .Ok
+    assert w.input.focus == focused
+    let .Some(hidden) = w.p.resolve_pose(w.r, w.layout, focused) else { assert false; return }
+    assert hidden.alpha == 0.0
+    let dropped = for id in w.ax.delta.removed { if id == key.bits { break true } } else { false }
+    assert dropped
+    let hidden_focus = w.ax.delta.focus_changed && w.ax.delta.focus.is_none()
+    if w.ax.delta.focus_changed { messages += 1 }
+
+    assert w.turn(c, visible_focus_tape(3, 1), VIEW, false) is .Ok
+    assert w.input.focus == focused
+    let .Some(shown) = w.p.resolve_pose(w.r, w.layout, focused) else { assert false; return }
+    assert shown.alpha == 1.0
+    let restored = for node in w.ax.delta.nodes { if node.id == key.bits { break true } } else { false }
+    assert restored
+    // Stock misses this notification: it puts the wire back without
+    // restoring the host focus it lost when the wire disappeared.
+    assert w.ax.delta.focus_changed && w.ax.delta.focus == key
+    assert hidden_focus
+    messages += 1
+
+    assert w.refresh(c, VIEW) is .Ok
+    if w.ax.delta.focus_changed { messages += 1 }
+    assert w.recover(c, VIEW) is .Ok
+    if w.ax.delta.focus_changed { messages += 1 }
+    assert messages == 3 && w.input.focus == focused
+    let full = clots.AxPacket {}
+    w.ax.pack_full(mut full)
+    assert full.focus == key
+    events.items.clear()
+    let enter = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: ui.engine.HOST_KEY_ENTER, b: 0, mods: 0, t_ns: 0 }
+    assert w.event(c, 0, enter, mut events) is .Ok
+    assert events.items.len() == 1 && events.items[0].kind is .Activate && events.items[0].target.id == focused
+}
