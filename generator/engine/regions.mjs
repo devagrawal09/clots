@@ -57,6 +57,7 @@ export function regions(plan) {
       r.ports.push({type, node, local, env, ...data});
       if (['Disabled','Selected','Checked'].includes(type)) r.fields.push(`last${local}: bool = false`);
       if (type === 'Presentation') r.fields.push(`last${local}: NativeStyle = NativeStyle {}`);
+      if (type === 'Field') r.fields.push(`seen${node}: u64 = 0`, `ack${node}: bool = false`);
       if (type === 'Text' || type === 'Field') r.fields.push(`last${local}: str = ""`);
     };
     // Keep adjacent text and expression runs on one native line. Plain inline
@@ -113,11 +114,16 @@ export function regions(plan) {
         need(element, `unknown-element ${v.tag}`);
         const button = element.kind === 'button', field = element.kind === 'field';
         const checkbox = field && v.attrs.some(a=>a.name === 'type' && a.e.v === 'checkbox');
+        const form = v.tag === 'form';
+        const submit = button && v.attrs.some(a=>a.name === 'type' && a.e.v === 'submit');
+        const multiline = v.tag === 'textarea';
+        const hint = v.attrs.find(a=>a.name === 'placeholder')?.e;
+        if (hint) need(hint.k === 'lit' && typeof hint.v === 'string','dynamic placeholder');
         const composite = button && v.children.some(x=>x.k === 'el');
-        const kind = composite ? 'Pressable' : button ? 'Button' : field ? 'Field' : 'Col';
+        const kind = composite ? 'Pressable' : button ? 'Button' : checkbox ? 'Check' : field ? 'Field' : 'Col';
         const style = v.attrs.find(a => a.name === 'style')?.e;
         const textual = ['inline','text'].includes(element.kind);
-        const node = r.nodes.push({parent,kind,style,role:textual ? 'Group' : element.role,
+        const node = r.nodes.push({parent,kind,style,form,checkbox,multiline,submit,hint:hint?.v,role:textual ? 'Group' : element.role,
           textRole:textual ? element.role : 'Label'});
         if (button) {
           function label(children) {
@@ -130,13 +136,16 @@ export function regions(plan) {
           port('Text', node, {parts:label(v.children)});
           if (composite) walk(r,node,v.children,env,stack);
         } else if (!field) walk(r, node, v.children, env, stack);
-        if (field && !checkbox) port('Field',node,{parts:[{e:v.attrs.find(a=>a.name === 'value')?.e ?? {k:'lit',v:''}}]});
+        const value = v.attrs.find(a=>a.name === 'value')?.e;
+        if (field && !checkbox && value) port('Field',node,{parts:[{e:value}]});
+        const eventName = form ? 'onSubmit' : checkbox ? 'onChange' : field ? 'onInput' : button ? 'onClick' : null;
+        const eventKind = form ? 'Submit' : checkbox ? 'Checked' : field ? 'Field' : 'Activate';
         for (const {name,e} of v.attrs) {
           if (name === 'style') port('Presentation',node,{e});
           else if (name === 'disabled' || name === 'checked') port(name === 'checked' ? 'Checked' : 'Disabled',node,{e});
           else if (name === 'aria-pressed') port('Selected',node,{e});
-          else if (button && name === 'onClick') port('Bind',node,{site:sites.push({r,env,event:e,node})});
-          else need(['class','type','for','id','role','placeholder','value','onInput','onChange','onSubmit'].includes(name)
+          else if (name === eventName) port('Bind',node,{site:sites.push({r,env,event:e,node,eventKind,controlled:!!value})});
+          else need(['class','type','for','id','role','placeholder','value'].includes(name)
             || name.startsWith('aria-') || name.startsWith('data-'), `attribute ${name}`);
         }
       }

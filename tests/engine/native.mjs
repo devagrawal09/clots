@@ -2,9 +2,6 @@
 //   node --conditions=browser tests/engine/notes.mjs m2 > ORACLE.json
 //   node --conditions=browser tests/engine/native.mjs ENTRY.rx ORACLE.json
 // Set BLOOD_SRC and BLOOD_BIN as for tests/engine/check.mjs.
-// M2 compares text, button labels, disabled/value/checked state, and
-// outstanding request IDs/methods. It does not dispatch typing, focus,
-// checkbox changes or submit; enabled submit bindings arrive in M3.
 import assert from 'node:assert/strict';
 import {quote} from '../../generator/engine/expressions.mjs';
 import {spawnSync} from 'node:child_process';
@@ -23,10 +20,15 @@ export function nativeTrace(events) {
   const arms = events.map((event, step) => {
     let lines;
     if (step === 0) lines = ['app.start(mut t)', 'true'];
-    else if (event.kind === 'click') {
-      assert.ok(uint(event.button), `invalid click index at step ${step}`);
-      const i = `${event.button}u64`;
-      lines = [`if ${i} >= buttons.len() { return false }`, `app.click(records, buttons[${i}], mut t)`];
+    else if (['click','input','change','key'].includes(event.kind)) {
+      const key = event.kind === 'key';
+      const type = key ? event.target.kind : event.kind === 'click' ? 'button' : 'input';
+      const index = key ? event.target.index : event[type];
+      assert.ok(uint(index) && ['input','button'].includes(type));
+      if (key) assert.ok(['Tab','Enter'].includes(event.key));
+      const code = key ? `ui.engine.HOST_KEY_${event.key.toUpperCase()}` : '0';
+      const value = event.kind === 'input' ? `.Some(${quote(event.value)})` : '.None';
+      lines = [`native_control(mut app, mut w, catalog, ${type}s[${index}], ${code}, ${value}, mut t)`];
     } else if (event.kind === 'reply' && typeof event.ok === 'boolean') {
       assert.ok(uint(event.request) && event.request !== 0, `invalid request id at step ${step}`);
       const id = `${event.request}u64`;
@@ -34,12 +36,12 @@ export function nativeTrace(events) {
         `let method = for r in app.requests { if r.id == ${id} { break r.method.clone() } } else { return false }`,
         `app.accept(${id}, host_failure(method, ${quote(event.error.message)}), mut t)`,
       ];
-    } else throw Error(`unsupported M2 event at step ${step}: ${event.kind}`);
+    } else throw Error(`unsupported event at step ${step}: ${event.kind}`);
     return `        ${step} => {\n${lines.map(line => `            ${line}`).join('\n')}\n        }`;
   });
   return `fn native_steps() -> u64 { ${events.length}u64 }
 
-fn native_step(step: u64, mut app: App, records: clots.Records, buttons: Vec<clots.Handle>, mut t: clots.Tape) -> bool {
+fn native_step(step: u64, mut app: App, mut w: clots.Loop, catalog: clots.Catalog, buttons: Vec<clots.Handle>, inputs: Vec<clots.Handle>, mut t: clots.Tape) -> bool needs { ui.WindowHost } {
     match step {
 ${arms.join('\n')}
         _ => false
@@ -63,10 +65,11 @@ export function nativeFrames(stdout) {
   return blocks.map((block, i) => {
     const [head, ...rows] = block.split('\n');
     assert.equal(head, `frame ${i}`, 'unexpected native frame header');
-    const frame = {leaves: [], buttons: [], inputs: [], pending: []};
+    const frame = {focus:null, leaves: [], buttons: [], inputs: [], pending: []};
     for (const row of rows) {
       let m;
-      if ((m = /^T (.*)$/u.exec(row))) addLeaf(frame, unhex(m[1]));
+      if ((m = /^F (button|input) (\d+)$/u.exec(row))) frame.focus = {kind:m[1], index:Number(m[2])};
+      else if ((m = /^T (.*)$/u.exec(row))) addLeaf(frame, unhex(m[1]));
       else if ((m = /^B ([01]) (.*)$/u.exec(row))) {
         const text = unhex(m[2]);
         frame.buttons.push({text, disabled: m[1] === '1'});
@@ -88,6 +91,7 @@ export function nativeFrames(stdout) {
 function expectedFrame(frame) {
   assert.ok(Array.isArray(frame.nativeLeaves), 'regenerate the Solid trace with nativeLeaves');
   return {
+    focus: frame.focus,
     leaves: frame.nativeLeaves,
     buttons: frame.buttons.map(({text, disabled}) => {
       assert.equal(typeof text, 'string', 'regenerate the Solid trace with raw button text');
@@ -127,7 +131,7 @@ export function compareNative({code,hosts}, suite, entry) {
     assert.ok(actual.length <= expected.length, `${label}: too many native frames`);
     for (const [i, frame] of actual.entries()) {
       const context = `${label} frame ${i} (recorded step ${frames[i].recordedStep ?? '?'}, ${events[i].kind})`;
-      for (const channel of ['leaves', 'buttons', 'inputs', 'pending']) {
+      for (const channel of ['leaves', 'buttons', 'inputs', 'pending', ...(expected[i].focus === undefined ? [] : ['focus'])]) {
         assert.deepEqual(frame[channel], expected[i][channel], `${context}: ${channel}`);
       }
     }
@@ -141,10 +145,10 @@ export function compareNative({code,hosts}, suite, entry) {
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const [entry, oracleFile, mode, ...extra] = process.argv.slice(2);
-  assert.ok(entry && oracleFile && !extra.length && (!mode || mode === '--before-input'), 'usage: native.mjs ENTRY.rx ORACLE.json [--before-input]');
+  assert.ok(entry && oracleFile && !extra.length && (!mode || ['--before-input','m3','m4'].includes(mode)), 'usage: native.mjs ENTRY.rx ORACLE.json [--before-input|m3|m4]');
   const oracle = JSON.parse(read(oracleFile));
-  const suite = oracle.suites?.find(suite => suite.milestone === (mode ? 'm4' : 'm2')) ?? oracle;
-  if (mode) {
+  const suite = oracle.suites?.find(suite => suite.milestone === (mode === '--before-input' ? 'm4' : mode ?? 'm2')) ?? oracle;
+  if (mode === '--before-input') {
     const end = suite.events.findIndex(event => !['mount','reply','click'].includes(event.kind));
     assert.ok(end > 0 && suite.events.slice(0,end).some(e => e.kind === 'reply' && !e.ok));
     suite.events.length = suite.frames.length = end;

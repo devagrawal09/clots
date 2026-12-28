@@ -35,7 +35,7 @@ export function emitter(plan) {
     need(!active.has(def), `recursive-call ${def.name}`);
     active = new Set(active).add(def);
     const inner = new Map(env);
-    for (const [i, p] of def.params.entries()) inner.set(p.name ?? p, {value: args[i] ?? 'Value {}'});
+    for (const [i, p] of def.params.entries()) inner.set(p.name ?? p, typeof args[i] === 'object' ? args[i] : {value: args[i] ?? 'Value {}'});
     if (def.k === 'fn' && def.tail) {
       for (const d of def.decls.toSorted((a,b) => plan.order.get(a) - plan.order.get(b))) {
         need(d.k === 'eq', `fn declaration ${d.k}`);
@@ -130,6 +130,8 @@ export function emitter(plan) {
         return emit(`number(${e.op === '%' ? 'remainder' : 'divide'}(numeric(${a}), numeric(${b})))`);
       }
       case 'call': {
+        // Native submission has no browser navigation default to cancel.
+        if (e.f.k === 'member' && e.f.p === 'preventDefault' && binding(e.f.o,env)?.event) return emit('Value {}');
         const callee = binding(e.f, env);
         // The reader checks optional calls at their definition, including
         // guards. There is no callback body to expand at an omitted site.
@@ -279,6 +281,16 @@ export function emitter(plan) {
   return {expr, key, ask, continuations, invoke(e, env, out) {
     const fn = binding(e, env);
     need(fn?.def, 'expected event callback');
-    apply(fn, [], out, false, new Set());
+    const args = [];
+    if (fn.def.params.length) {
+      const target = letVar(out, 'allocate(mut app.heap, .Record)');
+      const input = letVar(out, 'string_value(mut app.heap, std.text.from_utf8_lossy(bytes.view_of()[event.value.at..event.value.at+event.value.len]))');
+      out.push(`put(mut app.heap, ${target}, ${key('value')}, ${input})`,
+        `put(mut app.heap, ${target}, ${key('checked')}, flag(event.checked))`);
+      const record = letVar(out,'allocate(mut app.heap, .Record)');
+      for (const name of ['target','currentTarget']) out.push(`put(mut app.heap, ${record}, ${key(name)}, ${target})`);
+      args.push({value:record,event:true});
+    }
+    apply(fn, args, out, false, new Set());
   }};
 }

@@ -1,5 +1,6 @@
 // Replay the recorded Notes app on the pinned RX compiler and Solid 2.0.6.
 //   node --conditions=browser tests/engine/notes.mjs [all|m2|m3|m4] [notes-dir] > notes.json
+//   node --conditions=browser tests/engine/notes.mjs controls [fixture-dir] > controls.json
 // Run npm ci --prefix tests/engine and scripts/setup.sh first. No browser/Blood.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -9,6 +10,7 @@ import {pathToFileURL} from 'node:url';
 import {compileSolid} from './solid.mjs';
 
 const defaultDir = resolve(import.meta.dirname, '../../examples/notes');
+const controlsDir = join(import.meta.dirname, 'controls');
 const milestones = ['m2', 'm3', 'm4'];
 
 // The milestone paths are subsets of the actual recording, run from fresh
@@ -187,7 +189,7 @@ const keyAttrs = ['data-folder', 'data-note'];
 function snapshot(root, focused, identities) {
   const view = controls(root);
   if (!view.live.includes(focused) || disabled(focused)) focused = null;
-  const main = findOne(view.live, n => n.tag === 'main', 'Notes document');
+  const main = findOne(view.live, n => n.tag === 'main', 'main document element');
   const parts = [];
   const rows = [];
   function visit(node, depth) {
@@ -254,53 +256,41 @@ async function settle(app) {
   app.flush();
 }
 
-async function replay(compiled, memoryHost, scenario, recording, milestone) {
+// Run positional events against the same renderer, control defaults and
+// host observation, whether decoded from a recording or authored directly.
+async function replay(compiled, memoryHost, turns, milestone) {
   const wire = observedHost(memoryHost);
   const app = compiled.mount({api: wire.api});
   const identities = {nodes: new WeakMap(), next: 1};
   const events = [], frames = [];
-  const steps = milestone === 'm2' ? m2Steps : milestone === 'm3' ? m3Steps : scenario.map((_, i) => i + 1);
   let previous, focused, requestCount = 0;
   try {
-    for (const [index, recordedStep] of steps.entries()) {
-      const authored = scenario[recordedStep - 1];
+    for (const [index, {authored, prepare, verify, recordedStep}] of turns.entries()) {
       try {
-        const [op, id, ok] = authored;
-        let event;
-        if (op === 'mount') event = {kind: 'mount'};
-        else if (op === 'reply') {
-          const pending = wire.host.pending();
-          const recorded = milestone === 'm4';
-          if (!recorded) {
-            assert.equal(pending.length, 1, 'immediate reply must follow the only pending request');
-            assert.deepEqual(frames.at(-1).requests.map(r => r.request), [pending[0][0]],
-              'immediate reply must follow the turn that made the request');
-          }
-          const request = recorded ? id : pending[0][0];
-          wire.host.reply(request, recorded ? ok : true);
+        let event = prepare(previous, wire.host.pending(), frames.at(-1));
+        if (event.kind === 'reply') {
+          const {request, ok} = event;
+          wire.host.reply(request, ok);
           await settle(app);
           const reply = wire.replies.get(request);
           assert.ok(reply, `request ${request} did not settle`);
+          assert.equal(reply.ok, ok, `request ${request} settled differently than scripted`);
           event = {kind: 'reply', request, ...reply};
         } else {
-          event = positional(previous, authored);
-          focused = dispatch(previous, event);
+          if (event.kind !== 'mount') focused = dispatch(previous, event);
+          await settle(app);
         }
-        if (op !== 'reply') await settle(app);
         const {view, focused: liveFocus, tree, frame} = snapshot(app.root, focused, identities);
         focused = liveFocus;
         previous = view;
         const pending = wire.host.pending().map(([request]) => wire.requests.find(r => r.request === request));
         assert.ok(pending.every(Boolean));
-        if (milestone === 'm4') {
-          const header = `${String(recordedStep).padStart(2, '0')} ${JSON.stringify(authored)}`;
-          checkRecorded(recording[index], `${header}\npending ${JSON.stringify(wire.host.pending())}\n${tree}`, recordedStep);
-        }
+        verify?.(tree, wire.host.pending());
         events.push(event);
         frames.push({...frame, recordedStep, requests: wire.requests.slice(requestCount), pending});
         requestCount = wire.requests.length;
       } catch (error) {
-        throw Error(`${milestone} event ${index + 1}, recording step ${recordedStep}: ${JSON.stringify(authored)}`, {cause: error});
+        throw Error(`${milestone} event ${index + 1}: ${JSON.stringify(authored)}`, {cause: error});
       }
     }
     assert.deepEqual(wire.host.pending(), [], `${milestone}: pending requests after the last frame`);
@@ -308,6 +298,32 @@ async function replay(compiled, memoryHost, scenario, recording, milestone) {
   } finally {
     app.close();
   }
+}
+
+function notesTurns(scenario, recording, milestone) {
+  const steps = milestone === 'm2' ? m2Steps : milestone === 'm3' ? m3Steps : scenario.map((_, i) => i + 1);
+  const recorded = milestone === 'm4';
+  return steps.map((recordedStep, index) => {
+    const authored = scenario[recordedStep - 1];
+    return {
+      authored, recordedStep,
+      prepare(previous, pending, last) {
+        const [op, id, ok] = authored;
+        if (op === 'mount') return {kind: 'mount'};
+        if (op !== 'reply') return positional(previous, authored);
+        if (recorded) return {kind: 'reply', request: id, ok};
+        assert.equal(pending.length, 1, 'immediate reply must follow the only pending request');
+        const request = pending[0][0];
+        assert.deepEqual(last.requests.map(r => r.request), [request],
+          'immediate reply must follow the turn that made the request');
+        return {kind: 'reply', request, ok: true};
+      },
+      verify: recorded ? (tree, pending) => {
+        const header = `${String(recordedStep).padStart(2, '0')} ${JSON.stringify(authored)}`;
+        checkRecorded(recording[index], `${header}\npending ${JSON.stringify(pending)}\n${tree}`, recordedStep);
+      } : undefined,
+    };
+  });
 }
 
 export async function notesOracles(dir, selected = milestones) {
@@ -321,14 +337,28 @@ export async function notesOracles(dir, selected = milestones) {
   const {memoryHost} = await import(pathToFileURL(join(dir, 'host.mjs')).href);
   const compiled = await compileSolid(join(dir, 'app.rx'));
   const suites = [];
-  for (const milestone of selected) suites.push(await replay(compiled, memoryHost, scenario, recording, milestone));
+  for (const milestone of selected) suites.push(await replay(compiled, memoryHost,
+    notesTurns(scenario, recording, milestone), milestone));
   return {version: 1, solid: '2.0.6', suites};
 }
 
+export async function controlsOracle(dir = controlsDir) {
+  dir = resolve(dir);
+  const events = JSON.parse(readFileSync(join(dir, 'events.json'), 'utf8'));
+  assert.equal(events[0]?.kind, 'mount', 'control trace must begin at mount');
+  assert.ok(events.slice(1).every(e => e.kind !== 'mount'), 'control trace may mount only once');
+  const {memoryHost} = await import(pathToFileURL(join(dir, 'host.mjs')).href);
+  const compiled = await compileSolid(join(dir, 'app.rx'));
+  const suite = await replay(compiled, memoryHost,
+    events.map((event, i) => ({authored: event, recordedStep: i + 1, prepare: () => event})), 'm3');
+  return {version: 1, solid: '2.0.6', suites: [suite]};
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const [milestone = 'all', dir = defaultDir, ...rest] = process.argv.slice(2);
-  assert.ok(!rest.length && ['all', ...milestones].includes(milestone),
-    'usage: notes.mjs [all|m2|m3|m4] [notes-dir]');
-  const data = await notesOracles(dir, milestone === 'all' ? milestones : [milestone]);
+  const [milestone = 'all', dir, ...rest] = process.argv.slice(2);
+  assert.ok(!rest.length && ['all', 'controls', ...milestones].includes(milestone),
+    'usage: notes.mjs [all|m2|m3|m4|controls] [fixture-dir]');
+  const data = milestone === 'controls' ? await controlsOracle(dir)
+    : await notesOracles(dir ?? defaultDir, milestone === 'all' ? milestones : [milestone]);
   console.log(JSON.stringify(data, null, 2));
 }
