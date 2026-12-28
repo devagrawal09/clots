@@ -309,7 +309,11 @@ export function emitter(plan) {
     if (error) {
       const caught = frame(error);
       caught.env = new Map(caught.env);
-      if (caught.name) caught.env.set(caught.name,{value:'answer'});
+      if (caught.name) {
+        const reason = letVar(no, 'allocate(mut app.heap, .Record)');
+        no.push(`put(mut app.heap, ${reason}, ${key('message')}, answer)`);
+        caught.env.set(caught.name, {value:reason});
+      }
       resume(caught,no);
     }
     const site = continuations.length + 1;

@@ -1,0 +1,19 @@
+import { settle } from "./api"
+
+export default component Booking() {
+  source status := "Idle"
+  action book(ticket: number) {
+    try {
+      await settle(ticket)
+      status := "Booked"
+    } catch (error) {
+      status := "Failed: " + error.message
+    }
+  }
+
+  <main>
+    <button onClick={() => { book(-1) }}>Send invalid ticket</button>
+    <button onClick={() => { book(1) }}>Send valid ticket</button>
+    <p>{status}</p>
+  </main>
+}
