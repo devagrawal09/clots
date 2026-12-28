@@ -17,3 +17,26 @@ may still use an operation the native generator does not implement.
 
 See the [check commands](docs/layout.md#checks) and [engine design](docs/engine.md). The older
 25-app survey tested a retired generator and does not describe the current CLI.
+
+## Native operations and markup
+
+The [operation table](frontend/reader/operations.ts) is the reader's allowlist.
+It distinguishes receivers using the TypeScript projection: a record's `replace`
+field does not become a string operation just because of its name.
+
+- Strings: `split`, `replace`, `replaceAll`, `padStart`, `padEnd`, `repeat`,
+  and `localeCompare` are not lowered. This includes plain-text replacements and
+  splits, not only regex variants.
+- Lists: `flatMap`, `reduce`, `concat`, and `with` are not lowered.
+  RX's `indexOf(list, predicate)` is distinct from `list.indexOf(value)`.
+- Numbers: `toFixed` and `toString` are not lowered. The pinned RX checker
+  does not expose ambient JS globals such as `Number`, `parseInt`, `parseFloat`,
+  `Math`, `isNaN`, or `isFinite`.
+- The native reader accepts `<br />` and `<hr />` subject to RX's HTML
+  nesting rules. It refuses `select`, `option`, `progress`, `meter`, `datalist`,
+  and `img`, which lack native widgets, and the `title` attribute, which lacks
+  a native tooltip. The reader does not blanket-refuse forms.
+
+Run `node --conditions=browser --conditions=development tests/engine/operations.mjs`
+to compare all enabled operations through pinned RX against real JavaScript.
+Add `--native` with `BLOOD_BIN` and `BLOOD_SRC` set to compare the native output too.

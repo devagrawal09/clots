@@ -110,7 +110,7 @@ export function emitter(plan) {
       }
       case 'tpl': {
         let s = sub({k:'lit', v:''});
-        for (const p of e.parts) s = emit(`plus(mut app.heap, ${s}, ${sub(typeof p === 'string' ? {k:'lit',v:p} : p)})`);
+        for (const p of e.parts) s = emit(`plus(mut app.heap, ${s}, ${emit(`to_text(mut app.heap, ${sub(typeof p === 'string' ? {k:'lit',v:p} : p)})`)})`);
         return s;
       }
       case 'arr': case 'rec': {
@@ -124,7 +124,11 @@ export function emitter(plan) {
       }
       case 'index': case 'member': {
         const obj = sub(e.o);
-        if (e.k === 'index') return emit(`index_value(mut app.heap, ${obj}, ${sub(e.i)})`);
+        if (e.k === 'index') {
+          const index = sub(e.i);
+          if (domain(e.o) === 'record') return emit(`record_item(mut app.heap, ${obj}, ${index}, ${draft})`);
+          return emit(`index_value(mut app.heap, ${obj}, ${index})`);
+        }
         if (e.k === 'member' && e.p === 'length' && domain(e.o) !== 'record')
           return emit(`length(mut app.heap, ${obj})`);
         const at = emit(`member(app.heap, ${obj}, ${key(e.p)})`);
@@ -175,14 +179,34 @@ export function emitter(plan) {
             const index = emit(`text_search(app.heap, ${value}, ${values[0]}, ${from}, ${reverse})`);
             return emit(name === 'includes' ? `flag(${index} >= 0)` : `number(${index}.to_f64())`);
           }
+          if (name === 'concat') return values.reduce((a,b) => emit(`plus(mut app.heap, ${a}, ${b})`), value);
+          const start = values[0] ? `numeric(${values[0]})` : '0.0';
+          const end = values[1] ? `slice_end(${values[1]})` : 'std.f64.INFINITY';
+          if (name === 'startsWith' || name === 'endsWith') {
+            const pos = name === 'endsWith' ? end : values[1] ? `numeric(${values[1]})` : '0.0';
+            return emit(`flag(text_edge(app.heap, ${value}, ${values[0]}, ${pos}, ${name === 'endsWith'}))`);
+          }
+          if (name === 'at' || name === 'charAt') return emit(`relative_item(mut app.heap, ${value}, ${start}, ${name === 'charAt'})`);
+          if (name === 'substring') return emit(`substring(mut app.heap, ${value}, ${start}, ${end})`);
           if (name === 'slice') return emit(`slice_text(mut app.heap, ${value}, ${values[0] ? `numeric(${values[0]})` : '0.0'}, ${values[1] ? `slice_end(${values[1]})` : 'std.f64.INFINITY'})`);
           need(false, `string operation ${name}`);
         }
-        need(['toSorted','map','filter','indexOf','findIndex','some','find','slice'].includes(name), `call ${name}`);
-        const xs = sub(seq), len = emit(`read_size(mut app.heap, ${xs})`);
-        const search = ['indexOf','findIndex','some','find'].includes(name);
-        const result = emit(search ? name === 'some' ? 'flag(false)' : name === 'find' ? 'Value {}' : 'number(-1.0)' : 'allocate(mut app.heap, .List)');
-        const i = temp(), body = [], row = letVar(body, `fetch(mut app.heap, offset(${xs}, ${i}), ${draft})`);
+        const xs = sub(seq);
+        if (name === 'at') return emit(`relative_item(mut app.heap, ${xs}, numeric(${sub(args[0])}), false)`);
+        if (name === 'join') return emit(`join_list(mut app.heap, ${xs}, ${args.length ? sub(args[0]) : 'Value {}'})`);
+        if (method && ['includes','indexOf','lastIndexOf'].includes(name)) {
+          const needle = sub(args[0]), reverse = name === 'lastIndexOf';
+          const start = args[1] ? `numeric(${sub(args[1])})` : reverse ? 'std.f64.INFINITY' : '0.0';
+          return emit(`list_position(mut app.heap, ${xs}, ${needle}, ${start}, ${reverse}, ${name === 'includes'})`);
+        }
+        need(['toSorted','map','filter','indexOf','findIndex','some','find','findLast','every','slice','toReversed'].includes(name), `call ${name}`);
+        const len = emit(`read_size(mut app.heap, ${xs})`);
+        const search = ['indexOf','findIndex','some','every','find','findLast'].includes(name);
+        const result = emit(!search ? 'allocate(mut app.heap, .List)' : name === 'some' ? 'flag(false)' : name === 'every' ? 'flag(true)' :
+          ['find','findLast'].includes(name) ? 'Value {}' : 'number(-1.0)');
+        const step = temp(), body = [];
+        const i = ['findLast','toReversed'].includes(name) ? letVar(body,`${len} - 1 - ${step}`) : step;
+        const row = letVar(body, `fetch(mut app.heap, offset(${xs}, ${i}), ${draft})`);
         let start = '0', end = len;
         if (name === 'toSorted') {
           const fn = args[0] && binding(args[0], env);
@@ -194,7 +218,7 @@ export function emitter(plan) {
           compare.push(`if !(${greater}) { break }`, `${j} -= 1`);
           body.push(`let ${j} = ${i}`, `while ${j} > 0 ${block(compare)}`,
             `app.heap.objects[${result}.ref_id].fields.insert(${j}, Cell { value: ${row}, next: ${row} }) catch { std.NotFound => { assert false } }`);
-        } else if (name === 'slice') {
+        } else if (name === 'slice' || name === 'toReversed') {
           const bounds = args.map((x,i) => emit(`bound(${i ? 'slice_end' : 'numeric'}(${sub(x)}), ${len})`));
           start = bounds[0] ?? start;
           end = bounds[1] ?? end;
@@ -203,11 +227,12 @@ export function emitter(plan) {
           const fn = binding(args[0], env);
           need(fn?.def, `expected ${name} callback`);
           const v = apply(fn, [row, `number(${i}.to_f64())`, xs], body, draft, active);
-          if (search) body.push(`if truth(app.heap, ${v}) { ${result} = ${name === 'some' ? 'flag(true)' : name === 'find' ? row : `number(${i}.to_f64())`}; break }`);
+          if (name === 'every') body.push(`if !truth(app.heap, ${v}) { ${result} = flag(false); break }`);
+          else if (search) body.push(`if truth(app.heap, ${v}) { ${result} = ${name === 'some' ? 'flag(true)' : ['find','findLast'].includes(name) ? row : `number(${i}.to_f64())`}; break }`);
           else if (name === 'filter') body.push(`if truth(app.heap, ${v}) { put(mut app.heap, ${result}, 0, ${row}) }`);
           else body.push(`put(mut app.heap, ${result}, 0, ${v})`);
         }
-        out.push(`for ${i} in ${start}..${end} ${block(body)}`);
+        out.push(`for ${step} in ${start}..${end} ${block(body)}`);
         return result;
       }
       default: need(false, `expression ${e.k} ${e.name ?? ''}`);

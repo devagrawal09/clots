@@ -112,6 +112,7 @@ priv fn text_search(h: Heap, value: Value, query: Value, start: f64, reverse: bo
 
 priv fn js_string(mut h: Heap, value: Value) -> Value {
     if value.tag is .String { return value }
+    if value.tag is .List { return join_list(mut h, value, Value {}) }
     let text = display(h, value)
     string_value(mut h, text)
 }
@@ -119,4 +120,53 @@ priv fn lexical_order(mut h: Heap, a: Value, b: Value) -> i64 {
     let x = js_string(mut h, a)
     let y = js_string(mut h, b)
     compare_values(h, x, y)
+}
+
+priv fn text_edge(h: Heap, value: Value, query: Value, at: f64, end: bool) -> bool {
+    let pos = clamp_index(at, h.objects[value.ref_id].units.len())
+    let n = h.objects[query.ref_id].units.len()
+    if end && pos < n { return false }
+    let start = if end { pos - n } else { pos }
+    text_search(h, value, query, start.to_f64(), false) == start.to_i64()
+}
+priv fn substring(mut h: Heap, value: Value, a: f64, b: f64) -> Value {
+    let n = h.objects[value.ref_id].units.len()
+    let x = clamp_index(a, n)
+    let y = clamp_index(b, n)
+    slice_text(mut h, value, std.num.min(x, y).to_f64(), std.num.max(x, y).to_f64())
+}
+priv fn relative_item(mut h: Heap, items: Value, at: f64, char_at: bool) -> Value {
+    let len = length(mut h, items).d
+    let i = if at.is_nan() { 0.0 } else { std.f64.trunc(at) }
+    if i < 0.0 && !char_at { i += len }
+    let value = index_value(mut h, items, number(i))
+    if char_at && value.tag is .Missing { return string_value(mut h, "") }
+    value
+}
+priv fn list_position(mut h: Heap, xs: Value, needle: Value, start: f64, reverse: bool, includes: bool) -> Value {
+    let n = read_size(mut h, xs)
+    let at = if start.is_nan() { 0.0 } else { std.f64.trunc(start) }
+    if at < 0.0 { at += n.to_f64() }
+    if !reverse && at < 0.0 { at = 0.0 }
+    if reverse && at >= n.to_f64() { at = n.to_f64() - 1.0 }
+    while at >= 0.0 && at < n.to_f64() {
+        let v = fetch(mut h, offset(xs, at.to_u64()), false)
+        if includes && unchanged(h, v, needle) { return flag(true) }
+        if !includes && same(h, v, needle) { return number(at) }
+        at += if reverse { -1.0 } else { 1.0 }
+    }
+    if includes { flag(false) } else { number(-1.0) }
+}
+priv fn join_list(mut h: Heap, xs: Value, separator: Value) -> Value {
+    let sep = if separator.tag is .Missing { string_value(mut h, ",") } else { separator }
+    let units: Vec<u16> = []
+    let n = read_size(mut h, xs)
+    for i in 0..n {
+        if i != 0 { append_value(h, sep, false, mut units) }
+        let value = fetch(mut h, offset(xs, i), false)
+        if value.tag is .Missing | .Null { continue }
+        let item = js_string(mut h, value)
+        append_value(h, item, false, mut units)
+    }
+    unit_string(mut h, move units)
 }

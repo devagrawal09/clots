@@ -117,10 +117,14 @@ function emitRegion(r, emit) {
       update.push(`let state = ${state}`, `if fresh || state != ${last} { t.state(${hole}, state); ${last} = state }`);
     }
     if (p.type === 'Text' || p.type === 'Field') {
-      const values = p.parts.map(part => emit.expr(part.e ?? {k:'lit',v:part.s},p.env,update));
+      // Scope temporary reads to their hole. Otherwise every temporary in
+      // every sibling remains nested in the same Blood lexical environment.
+      const body = [];
+      const values = p.parts.map(part => emit.expr(part.e ?? {k:'lit',v:part.s},p.env,body));
+      body.push(`label(app.heap, [${values.join(', ')}])`);
 
       const last = `${path}.last${p.local}`;
-      update.push(`let value = label(app.heap, [${values.join(', ')}])`, p.type === 'Field'
+      update.push(`let value = ${block(body)}`, p.type === 'Field'
         ? `if fresh || value != ${last} { t.field(${hole}, app.revision, value); ${last} = move value }`
         : `text(mut t, ${hole}, mut ${last}, move value, fresh)`);
     }

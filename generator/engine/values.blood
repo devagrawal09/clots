@@ -405,3 +405,14 @@ priv fn index_value(mut h: Heap, obj: Value, index: Value) -> Value {
     }
     fetch(mut h, at, false)
 }
+
+priv fn record_item(mut h: Heap, value: Value, key: Value, draft: bool) -> Value {
+    let name = display(h, key)
+    let n = read_size(mut h, value)
+    for i in 0..n {
+        if field_name(h.objects[value.ref_id].fields[i].key) == name {
+            return fetch(mut h, offset(value, i), draft)
+        }
+    }
+    Value {}
+}
