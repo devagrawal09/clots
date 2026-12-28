@@ -53,8 +53,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=12 node=3 selected=false
@@ -109,8 +112,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=12 node=3 selected=false
@@ -176,8 +182,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=12 node=3 selected=false
@@ -243,8 +252,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=12 node=3 selected=false
@@ -310,8 +322,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=12 node=3 selected=false
@@ -378,8 +393,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=12 node=3 selected=false
@@ -414,7 +432,7 @@ main
           text "Body"
         textarea id="note-body" value="Notebook and charger.\nAdd a raincoat and boots." disabled=false focus
         div
-          button type="submit" disabled=true
+          button type="submit" disabled=false
             text "Save"
           button type="button" disabled=false
             text "Delete"
@@ -446,8 +464,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=22 node=6 selected=false
@@ -495,8 +516,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=22 node=6 selected=false
@@ -555,8 +579,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=22 node=6 selected=false
@@ -615,8 +642,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=22 node=6 selected=false
@@ -676,8 +706,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=22 node=6 selected=false
@@ -737,8 +770,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=22 node=6 selected=false
@@ -798,8 +834,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=12 node=8 selected=false
@@ -854,8 +893,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=12 node=8 selected=false
@@ -922,8 +964,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=12 node=8 selected=false
@@ -990,8 +1035,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=12 node=8 selected=false
@@ -1035,6 +1083,7 @@ main
 
 20 ["pin",13]
 pending []
+accepted [[6,"pinNote",13,true]]
 main
   h1
     text "Notebook"
@@ -1058,8 +1107,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=13 node=10 selected=false
@@ -1103,6 +1155,7 @@ main
 
 21 ["pin",12]
 pending []
+accepted [[7,"pinNote",12,false]]
 main
   h1
     text "Notebook"
@@ -1126,8 +1179,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=13 node=10 selected=false
@@ -1171,6 +1227,7 @@ main
 
 22 ["pin",13]
 pending []
+accepted [[8,"pinNote",13,false]]
 main
   h1
     text "Notebook"
@@ -1194,8 +1251,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=11 node=9 selected=true
@@ -1262,8 +1322,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="  RAINCOAT " disabled=false focus
       ul
         li data-note=11 node=9 selected=true
@@ -1316,8 +1379,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="no such note" disabled=false focus
       p
         text "No matching notes."
@@ -1365,8 +1431,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false focus
       ul
         li data-note=11 node=11 selected=true
@@ -1433,8 +1502,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=11 node=11 selected=true
@@ -1501,8 +1573,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=11 node=11 selected=true
@@ -1576,8 +1651,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=11 node=11 selected=true
@@ -1644,8 +1722,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=11 node=11 selected=true
@@ -1688,7 +1769,7 @@ main
           text "Saved"
 
 30 ["click","Save"]
-pending [[6,"save",11,"Coast trip","Notebook and charger.\nAdd a raincoat and boots."]]
+pending [[9,"save",11,"Coast trip","Notebook and charger.\nAdd a raincoat and boots."]]
 main
   h1
     text "Notebook"
@@ -1712,8 +1793,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=11 node=11 selected=true
@@ -1756,7 +1840,7 @@ main
           text "Saving"
 
 31 ["click","Delete"]
-pending [[6,"save",11,"Coast trip","Notebook and charger.\nAdd a raincoat and boots."]]
+pending [[9,"save",11,"Coast trip","Notebook and charger.\nAdd a raincoat and boots."]]
 main
   h1
     text "Notebook"
@@ -1780,8 +1864,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=11 node=11 selected=true
@@ -1831,7 +1918,8 @@ main
             text "Cancel"
 
 32 ["click","Confirm delete"]
-pending [[6,"save",11,"Coast trip","Notebook and charger.\nAdd a raincoat and boots."]]
+pending [[9,"save",11,"Coast trip","Notebook and charger.\nAdd a raincoat and boots."]]
+accepted [[10,"deleteNote",11]]
 main
   h1
     text "Notebook"
@@ -1855,8 +1943,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=13 node=12 selected=false
@@ -1904,8 +1995,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=13 node=12 selected=false
@@ -1953,8 +2047,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=13 node=12 selected=false
@@ -2002,8 +2099,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=13 node=12 selected=false
@@ -2051,8 +2151,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=13 node=12 selected=false
@@ -2077,6 +2180,7 @@ main
 
 37 ["press","Folder name","Enter"]
 pending []
+accepted [[11,"createFolder","Archive"]]
 main
   h1
     text "Notebook"
@@ -2105,8 +2209,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       p
         text "This folder is empty."
@@ -2147,8 +2254,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="anything" disabled=false focus
       p
         text "This folder is empty."
@@ -2189,8 +2299,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false focus
       p
         text "This folder is empty."
@@ -2231,8 +2344,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=21 node=15 selected=false
@@ -2285,8 +2401,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=21 node=15 selected=true
@@ -2351,8 +2470,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=21 node=15 selected=true
@@ -2417,8 +2539,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=21 node=15 selected=true
@@ -2454,7 +2579,7 @@ main
           text "Saved"
 
 44 ["press","Save","Enter"]
-pending [[7,"save",21,"Kitchen garden","Basil on the sill.\nMint in a separate pot."]]
+pending [[12,"save",21,"Kitchen garden","Basil on the sill.\nMint in a separate pot."]]
 main
   h1
     text "Notebook"
@@ -2483,8 +2608,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=21 node=15 selected=true
@@ -2549,8 +2677,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=21 node=15 selected=true
@@ -2586,7 +2717,7 @@ main
           text "Could not save. Your draft is still here."
 
 46 ["click","Save"]
-pending [[8,"save",21,"Kitchen garden","Basil on the sill.\nMint in a separate pot."]]
+pending [[13,"save",21,"Kitchen garden","Basil on the sill.\nMint in a separate pot."]]
 main
   h1
     text "Notebook"
@@ -2615,8 +2746,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=21 node=15 selected=true
@@ -2681,8 +2815,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=21 node=15 selected=true
@@ -2719,6 +2856,7 @@ main
 
 48 ["pin",22]
 pending []
+accepted [[14,"pinNote",22,true]]
 main
   h1
     text "Notebook"
@@ -2747,8 +2885,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=22 node=16 selected=false
@@ -2813,8 +2954,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=22 node=16 selected=true
@@ -2878,8 +3022,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=22 node=16 selected=true
@@ -2922,6 +3069,7 @@ main
 
 51 ["click","Confirm delete"]
 pending []
+accepted [[15,"deleteNote",22]]
 main
   h1
     text "Notebook"
@@ -2950,8 +3098,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=21 node=15 selected=false
@@ -2997,8 +3148,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=21 node=15 selected=false
@@ -3016,6 +3170,7 @@ main
 
 53 ["click","Add"]
 pending []
+accepted [[16,"createFolder","Later"]]
 main
   h1
     text "Notebook"
@@ -3049,8 +3204,11 @@ main
         button type="submit" disabled=false focus
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       p
         text "This folder is empty."
@@ -3096,8 +3254,11 @@ main
         button type="submit" disabled=false
           text "Add"
     section
-      h2
-        text "Notes"
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
         li data-note=13 node=18 selected=false
@@ -3119,3 +3280,2934 @@ main
         text "Editor"
       p
         text "Select a note to start editing."
+
+55 ["click","New note"]
+pending [[17,"createNote",1]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false focus
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+56 ["reply",17,true]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=23 node=20 selected=true
+          button selected=true disabled=false
+            strong
+              text "Untitled"
+            span
+          input type="checkbox" aria-label="Pin Untitled" checked=false disabled=false
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="" disabled=false focus
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+
+57 ["field","Title","New page"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=23 node=20 selected=true
+          button selected=true disabled=false
+            strong
+              text "Untitled"
+            span
+          input type="checkbox" aria-label="Pin Untitled" checked=false disabled=false
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="New page" disabled=false focus
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=false
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+
+58 ["field","Body","Line one.\nLine two."]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=23 node=20 selected=true
+          button selected=true disabled=false
+            strong
+              text "Untitled"
+            span
+          input type="checkbox" aria-label="Pin Untitled" checked=false disabled=false
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="New page" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Line one.\nLine two." disabled=false focus
+        div
+          button type="submit" disabled=false
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+
+59 ["click","Save"]
+pending [[18,"save",23,"New page","Line one.\nLine two."]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=23 node=20 selected=true
+          button selected=true disabled=false
+            strong
+              text "New page"
+            span
+              text "Line one. Line two."
+          input type="checkbox" aria-label="Pin New page" checked=false disabled=false
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="New page" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Line one.\nLine two." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+60 ["reply",18,true]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=23 node=20 selected=true
+          button selected=true disabled=false
+            strong
+              text "New page"
+            span
+              text "Line one. Line two."
+          input type="checkbox" aria-label="Pin New page" checked=false disabled=false
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="New page" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Line one.\nLine two." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+61 ["pin",23]
+pending [[19,"pinNote",23,true]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=23 node=20 selected=true
+          button selected=true disabled=false
+            strong
+              text "New page"
+            span
+              text "Line one. Line two."
+          input type="checkbox" aria-label="Pin New page" checked=true disabled=false focus
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="New page" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Line one.\nLine two." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+62 ["reply",19,true]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=23 node=20 selected=true
+          button selected=true disabled=false
+            strong
+              text "New page"
+            span
+              text "Line one. Line two."
+          input type="checkbox" aria-label="Pin New page" checked=true disabled=false focus
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="New page" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Line one.\nLine two." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+63 ["pin",23]
+pending [[20,"pinNote",23,false]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=23 node=20 selected=true
+          button selected=true disabled=false
+            strong
+              text "New page"
+            span
+              text "Line one. Line two."
+          input type="checkbox" aria-label="Pin New page" checked=false disabled=false focus
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="New page" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Line one.\nLine two." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+64 ["reply",20,false]
+pending []
+main
+  h1
+    text "Notebook"
+  p role="alert"
+    text "Could not change the pin."
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=23 node=20 selected=true
+          button selected=true disabled=false
+            strong
+              text "New page"
+            span
+              text "Line one. Line two."
+          input type="checkbox" aria-label="Pin New page" checked=true disabled=false focus
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="New page" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Line one.\nLine two." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+65 ["click","Delete"]
+pending []
+main
+  h1
+    text "Notebook"
+  p role="alert"
+    text "Could not change the pin."
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=23 node=20 selected=true
+          button selected=true disabled=false
+            strong
+              text "New page"
+            span
+              text "Line one. Line two."
+          input type="checkbox" aria-label="Pin New page" checked=true disabled=false
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="New page" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Line one.\nLine two." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false focus
+            text "Delete"
+        p role="status"
+          text "Saved"
+        div
+          p
+            text "Delete this note?"
+          button type="button" disabled=false
+            text "Confirm delete"
+          button type="button" disabled=false
+            text "Cancel"
+
+66 ["click","Confirm delete"]
+pending [[21,"deleteNote",23]]
+main
+  h1
+    text "Notebook"
+  p role="alert"
+    text "Could not change the pin."
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+67 ["reply",21,false]
+pending []
+main
+  h1
+    text "Notebook"
+  p role="alert"
+    text "Could not delete the note."
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=23 node=21 selected=true
+          button selected=true disabled=false
+            strong
+              text "New page"
+            span
+              text "Line one. Line two."
+          input type="checkbox" aria-label="Pin New page" checked=true disabled=false
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="New page" disabled=false focus
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Line one.\nLine two." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+68 ["click","Delete"]
+pending []
+main
+  h1
+    text "Notebook"
+  p role="alert"
+    text "Could not delete the note."
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "3"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=23 node=21 selected=true
+          button selected=true disabled=false
+            strong
+              text "New page"
+            span
+              text "Line one. Line two."
+          input type="checkbox" aria-label="Pin New page" checked=true disabled=false
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="New page" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="Line one.\nLine two." disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false focus
+            text "Delete"
+        p role="status"
+          text "Saved"
+        div
+          p
+            text "Delete this note?"
+          button type="button" disabled=false
+            text "Confirm delete"
+          button type="button" disabled=false
+            text "Cancel"
+
+69 ["click","Confirm delete"]
+pending [[22,"deleteNote",23]]
+main
+  h1
+    text "Notebook"
+  p role="alert"
+    text "Could not delete the note."
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+70 ["reply",22,true]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+71 ["field","Folder name","Rejected folder"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="Rejected folder" disabled=false focus
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+72 ["click","Add"]
+pending [[23,"createFolder","Rejected folder"]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="Rejected folder" disabled=false
+        button type="submit" disabled=false focus
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+73 ["reply",23,false]
+pending []
+main
+  h1
+    text "Notebook"
+  p role="alert"
+    text "Could not create the folder."
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false focus
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+74 ["field","Folder name","Research"]
+pending []
+main
+  h1
+    text "Notebook"
+  p role="alert"
+    text "Could not create the folder."
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="Research" disabled=false focus
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+75 ["click","Add"]
+pending [[24,"createFolder","Research"]]
+main
+  h1
+    text "Notebook"
+  p role="alert"
+    text "Could not create the folder."
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=true disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="Research" disabled=false
+        button type="submit" disabled=false focus
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
+            strong
+              text "House plants"
+            span
+              text "Water the fern on Friday."
+          input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
+            strong
+              text "Weekend plans"
+            span
+              text "Visit the market. Bring a basket."
+          input type="checkbox" aria-label="Pin Weekend plans" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+76 ["reply",24,true]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false focus
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      p
+        text "This folder is empty."
+      ul
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+77 ["click","New note"]
+pending [[25,"createNote",5]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false focus
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      p
+        text "This folder is empty."
+      ul
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+78 ["reply",25,true]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "1"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=24 node=23 selected=true
+          button selected=true disabled=false
+            strong
+              text "Untitled"
+            span
+          input type="checkbox" aria-label="Pin Untitled" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="" disabled=false focus
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+
+79 ["field","Title","First"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "1"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=24 node=23 selected=true
+          button selected=true disabled=false
+            strong
+              text "Untitled"
+            span
+          input type="checkbox" aria-label="Pin Untitled" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="First" disabled=false focus
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=false
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+
+80 ["click","Save"]
+pending [[26,"save",24,"First",""]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "1"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=24 node=23 selected=true
+          button selected=true disabled=false
+            strong
+              text "First"
+            span
+          input type="checkbox" aria-label="Pin First" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="First" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+81 ["field","Title","Second"]
+pending [[26,"save",24,"First",""]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "1"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=24 node=23 selected=true
+          button selected=true disabled=false
+            strong
+              text "First"
+            span
+          input type="checkbox" aria-label="Pin First" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Second" disabled=false focus
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=false
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+82 ["click","Save"]
+pending [[26,"save",24,"First",""],[27,"save",24,"Second",""]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "1"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=24 node=23 selected=true
+          button selected=true disabled=false
+            strong
+              text "Second"
+            span
+          input type="checkbox" aria-label="Pin Second" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Second" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+83 ["reply",27,true]
+pending [[26,"save",24,"First",""]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "1"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=24 node=23 selected=true
+          button selected=true disabled=false
+            strong
+              text "Second"
+            span
+          input type="checkbox" aria-label="Pin Second" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Second" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+84 ["reply",26,true]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "1"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=24 node=23 selected=true
+          button selected=true disabled=false
+            strong
+              text "Second"
+            span
+          input type="checkbox" aria-label="Pin Second" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="Second" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+85 ["field","Title","While deleting"]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "1"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=24 node=23 selected=true
+          button selected=true disabled=false
+            strong
+              text "Second"
+            span
+          input type="checkbox" aria-label="Pin Second" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="While deleting" disabled=false focus
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=false
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saved"
+
+86 ["click","Save"]
+pending [[28,"save",24,"While deleting",""]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "1"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=24 node=23 selected=true
+          button selected=true disabled=false
+            strong
+              text "While deleting"
+            span
+          input type="checkbox" aria-label="Pin While deleting" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="While deleting" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+          text "Saving"
+
+87 ["click","Delete"]
+pending [[28,"save",24,"While deleting",""]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "1"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=24 node=23 selected=true
+          button selected=true disabled=false
+            strong
+              text "While deleting"
+            span
+          input type="checkbox" aria-label="Pin While deleting" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="While deleting" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false focus
+            text "Delete"
+        p role="status"
+          text "Saving"
+        div
+          p
+            text "Delete this note?"
+          button type="button" disabled=false
+            text "Confirm delete"
+          button type="button" disabled=false
+            text "Cancel"
+
+88 ["click","Confirm delete"]
+pending [[28,"save",24,"While deleting",""],[29,"deleteNote",24]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      p
+        text "This folder is empty."
+      ul
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+89 ["reply",29,true]
+pending [[28,"save",24,"While deleting",""]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      p
+        text "This folder is empty."
+      ul
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+90 ["reply",28,true]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      p
+        text "This folder is empty."
+      ul
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+91 ["click","New note"]
+pending [[30,"createNote",5]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false focus
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      p
+        text "This folder is empty."
+      ul
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+92 ["reply",30,false]
+pending []
+main
+  h1
+    text "Notebook"
+  p role="alert"
+    text "Could not create the note."
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false focus
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      p
+        text "This folder is empty."
+      ul
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+93 ["click","New note"]
+pending [[31,"createNote",5]]
+main
+  h1
+    text "Notebook"
+  p role="alert"
+    text "Could not create the note."
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "0"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false focus
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      p
+        text "This folder is empty."
+      ul
+    section
+      h2
+        text "Editor"
+      p
+        text "Select a note to start editing."
+
+94 ["reply",31,true]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "1"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=25 node=24 selected=true
+          button selected=true disabled=false
+            strong
+              text "Untitled"
+            span
+          input type="checkbox" aria-label="Pin Untitled" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="" disabled=false focus
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+
+95 ["click","New note"]
+pending [[32,"createNote",5]]
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "1"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false focus
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=25 node=24 selected=true
+          button selected=true disabled=false
+            strong
+              text "Untitled"
+            span
+          input type="checkbox" aria-label="Pin Untitled" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="" disabled=false
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
+
+96 ["reply",32,true]
+pending []
+main
+  h1
+    text "Notebook"
+  div
+    aside
+      h2
+        text "Folders"
+      nav aria-label="Folders"
+        button data-folder=1 node=1 selected=false disabled=false
+          span
+            text "Inbox"
+          span
+            text "2"
+        button data-folder=2 node=2 selected=false disabled=false
+          span
+            text "Ideas"
+          span
+            text "1"
+        button data-folder=3 node=14 selected=false disabled=false
+          span
+            text "Archive"
+          span
+            text "0"
+        button data-folder=4 node=17 selected=false disabled=false
+          span
+            text "Later"
+          span
+            text "0"
+        button data-folder=5 node=22 selected=true disabled=false
+          span
+            text "Research"
+          span
+            text "2"
+      form
+        input aria-label="Folder name" placeholder="Folder" value="" disabled=false
+        button type="submit" disabled=false
+          text "Add"
+    section
+      div
+        h2
+          text "Notes"
+        button disabled=false
+          text "New note"
+      input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
+      ul
+        li data-note=26 node=25 selected=true
+          button selected=true disabled=false
+            strong
+              text "Untitled"
+            span
+          input type="checkbox" aria-label="Pin Untitled" checked=false disabled=false
+        li data-note=25 node=24 selected=false
+          button selected=false disabled=false
+            strong
+              text "Untitled"
+            span
+          input type="checkbox" aria-label="Pin Untitled" checked=false disabled=false
+    section
+      h2
+        text "Editor"
+      form
+        label for="note-title"
+          text "Title"
+        input id="note-title" value="" disabled=false focus
+        label for="note-body"
+          text "Body"
+        textarea id="note-body" value="" disabled=false
+        div
+          button type="submit" disabled=true
+            text "Save"
+          button type="button" disabled=false
+            text "Delete"
+        p role="status"
