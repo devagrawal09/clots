@@ -41,6 +41,7 @@ function emitCell(r, cell, emit) {
   if (e.k === 'await') {
     body.push(`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`, `put(mut app.heap, ${source}, 0, Value {})`,
       `put(mut app.heap, ${source}, 0, number(1.0))`, `put(mut app.heap, ${source}, 0, Value {})`);
+    if (key) body.push(`app.heap.objects[${source}.ref_id].projection = ${emit.key(key)}`);
     emit.ask(e,env,source,body);
     return [`if fresh ${block(body)}`, `app.heap.roots.push(${source}.ref_id)`];
   }

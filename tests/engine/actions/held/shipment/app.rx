@@ -1,0 +1,19 @@
+import { shipment } from "./api"
+
+component Tag(props) {
+  source initial := peek(props.text)
+  <p>Parcel {props.text}, originally {initial}</p>
+}
+
+export default component Dock() {
+  source page := 1
+  parcels key id = await shipment(page)
+  <main>
+    <button onClick={() => { page := n => n + 1 }}>Next</button>
+    {errored fallback(error) { <p>Unavailable</p> } {
+    {loading fallback { <p>Waiting</p> } {
+      {for item in parcels { <Tag text={item.label} /> }}
+    }}
+    }}
+  </main>
+}

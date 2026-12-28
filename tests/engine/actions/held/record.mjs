@@ -17,6 +17,7 @@ const {chromium} = require('playwright');
 const ref = resolve(here, '../../../../frontend/upstream/ref');
 
 export const scenarios = {
+  'shipment/app': [[1], 'Next', [2]],
   'birth': ['Open', 'Rename', [1]],
   'row-birth': ['Insert', 'Relocate', [1], 'Append', [2], 'Walk in'],
   'caught-error': ['Send invalid ticket', [1, 'Ticket refused', false],
@@ -44,11 +45,16 @@ export async function record(name) {
     import main from "./${entry}";
     const pending = new Map();
     let serial = 0;
-    const app = createApp({root: document.getElementById("root"), api: {settle(ticket) {
+    function wait(method, ticket) {
       const job = Promise.withResolvers();
-      pending.set(++serial, {...job, ticket});
+      pending.set(++serial, {...job, ticket, method});
       return job.promise;
-    }}});
+    }
+    const app = createApp({root: document.getElementById("root"), api: {
+      settle: ticket => wait('settle', ticket),
+      shipment: page => wait('shipment', page === 1 ? [{id:1,label:'oak'}, {id:2,label:'fir'}]
+        : [{id:2,label:'pine'}, {id:1,label:'ash'}]),
+    }});
     app.mount(main(app));
     window.test = {flush, pending, reply(id, message) {
       const job = pending.get(id);
@@ -98,7 +104,7 @@ export async function record(name) {
         nativeLeaves: [...document.querySelectorAll('main > :is(button, p), main form button')].map(el => el.textContent),
         buttons: [...document.querySelectorAll('button')].map(b => ({text: b.textContent, disabled: b.disabled})),
         inputs: [],
-        pending: [...test.pending.keys()].map(request => ({request, method: 'settle'})),
+        pending: [...test.pending.keys()].map(request => ({request, method: test.pending.get(request).method})),
         error: test.error(),
       };
     });

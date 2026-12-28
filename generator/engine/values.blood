@@ -40,6 +40,7 @@ priv struct Object {
     inputs: Vec<QuestionInput> = []
     waiting: bool = false
     ticket: u64 = 0
+    projection: u64 = 0
     loading: bool = false
     failure: Value = Value {}
     memo: Callback = Callback {}

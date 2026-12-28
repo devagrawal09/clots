@@ -1,0 +1,2 @@
+export type Parcel = { id: number; label: string }
+export pure fn shipment(page: number): Promise<Parcel[]>

@@ -95,7 +95,12 @@ priv fn App.reply(mut app: App, id: u64, ok: bool, value: Value, mut t: clots.Ta
         let failure = if ok { Value {} } else { value }
         app.heap.objects[target.ref_id].failure = failure
         store(mut app.heap, offset(target, 2), failure)
-        if ok { store(mut app.heap, offset(target, 0), value) }
+        if ok {
+            let key = app.heap.objects[target.ref_id].projection
+            let old = app.heap.objects[target.ref_id].fields[0].value
+            let answer = if key == 0 { value } else { project(mut app.heap, old, value, key) }
+            store(mut app.heap, offset(target, 0), answer)
+        }
         store(mut app.heap, offset(target, 1), number(if ok { 0.0 } else { -1.0 }))
         reconsider_1(mut app)
         publish(mut app.heap)
