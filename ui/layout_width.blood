@@ -205,12 +205,6 @@ fn layout_grow_w(mut l: Layout, r: Records, c: Catalog, i: u64, all: bool) needs
             let j = li(s)
             s = layout_next(l, r, j, assign_all)
             if !assign_all && !l.cells[j].needs_x { continue }
-            if !assign_all && l.cells[j].sample != 0 {
-                let source = li(l.cells[j].sample)
-                l.cells[j].target.x = l.cells[source].target.x
-                l.cells[j].target.w = l.cells[source].target.w
-                continue
-            }
             layout_place(mut l, j)
             let w = clamp_width(r, j, across_len(l.cells[j].width, room, l.boxes[j].natural.w))
             let off: f32 = match align { .Center => (room - w) / 2.0, .End => room - w, _ => 0.0 }

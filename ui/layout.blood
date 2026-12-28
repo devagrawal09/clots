@@ -33,9 +33,6 @@ pub struct Layout {
     measured: u64 = 0
     placed: u64 = 0
     probes: u64 = 0
-    shared_rows: u64 = 0
-    shared_boxes: u64 = 0
-    priv samples: Vec<u32> = []
     indexed_runs: u64 = 0
     fallback_runs: u64 = 0
     fallback_reason: LayoutFallback = .None
@@ -146,8 +143,6 @@ struct LayoutCell {
     fold_y: f32 = 0.0
     ordered_below: bool = false
     fixed_line: bool = false
-    sample: u32 = 0
-    copies: u32 = 0
     within: bool = false
     heap: u32 = 0
     position: u32 = 0
@@ -327,12 +322,8 @@ priv fn widths(mut l: Layout, r: Records, c: Catalog, i: u64, full: bool) -> i32
                 return -1
             }
         }
-        let candidate = max_index && !l.samples.is_empty() && l.boxes[j].id != r.nodes[j].id
-            && layout_run_id(r, i, j) != 0
-        let result = if candidate && layout_share_line(mut l, r, c, j) { 1i32 }
-            else { widths(mut l, r, c, j, all) }
+        let result = widths(mut l, r, c, j, all)
         if result < 0 { return -1 }
-        if candidate && l.cells[j].sample == 0 { layout_sample_line(mut l, r, j) }
         if max_index { layout_width_update(mut l, order, j) }
         let empty_fixed = fixed_line && r.nodes[j].first.slot == 0 && r.nodes[j].kind is .Col(_)
             && l.cells[j].height is .Fixed(_) && l.cells[j].width is .Fixed(_)
@@ -495,12 +486,7 @@ priv fn finish_boxes(mut l: Layout, r: Records, i: u64) -> bool {
     }
     let arrange = y_changed || l.cells[i].stack || old.h != next.h || old.w != next.w
         || (l.cells[i].dynamic && l.cells[i].ordered_below)
-    if (arrange || fresh || old != next) && l.cells[i].sample == 0 { layout_place(mut l, i) }
-    if l.cells[i].sample != 0 && layout_publish_line(mut l, r, i) {
-        finish_cell(mut l, i)
-        return true
-    }
-    if l.cells[i].sample != 0 { layout_place(mut l, i) }
+    if arrange || fresh || old != next { layout_place(mut l, i) }
     if l.cells[i].fixed_line {
         finish_line(mut l, r, i)
         l.cells[i].assigned_base = base_at(l, r, i, next.h, true)
@@ -532,8 +518,6 @@ priv fn finish_boxes(mut l: Layout, r: Records, i: u64) -> bool {
 @inline(always)
 priv fn finish_cell(mut l: Layout, i: u64) {
     l.cells[i].fixed_line = false
-    l.cells[i].sample = 0
-    l.cells[i].copies = 0
     l.cells[i].queued = false
     l.cells[i].mask = 0
     l.cells[i].child = 0
@@ -564,15 +548,6 @@ pub fn Layout.solve(mut layout: Layout, r: Records, catalog: Catalog, constraint
     layout.measured = 0
     layout.placed = 0
     layout.probes = 0
-    layout.shared_rows = 0
-    layout.shared_boxes = 0
-    layout.samples.clear()
-    // Records can publish a whole contiguous insertion as one splice.
-    // The hint does not imply how many instance roots were attached.
-    if !changes.splices.is_empty() && r.window.ranges.is_empty()
-        && (changes.splices.len() > 1 || changes.splices[0].kind is .Insert) {
-        for _ in 0..catalog.templates.len() { layout.samples.push(0) }
-    }
     layout.epoch += 1
     layout.indexed_runs = 0
     layout.fallback_runs = 0
