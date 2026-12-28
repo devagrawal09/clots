@@ -1,0 +1,33 @@
+import { settle } from "./api"
+
+component Ticket(props) {
+  source place := peek(props.town)
+  source number := peek(props.day)
+  source label := peek(props.stamp)
+  <p>Ticket {props.id}: {place}/{number}/{label}; now {props.stamp}</p>
+}
+
+export default component Booth() {
+  source rows := [1]
+  source town := "east"
+  source day := 4
+  stamp = town + str(day)
+  action insert() {
+    rows := [2, 1]
+    day := 5
+    try { await settle(1) } catch (error) { rows := [1] }
+  }
+  action append() {
+    day := 6
+    rows := [1, 2, 3]
+    try { await settle(2) } catch (error) { rows := [1] }
+  }
+  <main>
+    <button onClick={() => { insert() }}>Insert</button>
+    <button onClick={() => { append() }}>Append</button>
+    <button onClick={() => { town := "west" }}>Relocate</button>
+    <button onClick={() => { rows := [2, 4]; day := 7 }}>Walk in</button>
+    <p>At {stamp}</p>
+    {for id in rows { <Ticket id={id} day={day} stamp={stamp} town={town} /> }}
+  </main>
+}

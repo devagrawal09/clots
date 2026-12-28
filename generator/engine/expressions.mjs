@@ -77,7 +77,7 @@ export function emitter(plan) {
       return emit(`if ${value}.tag is .Missing | .Null { Value {} } else ${block(lines)}`);
     }
     const b = binding(e, env);
-    if (b?.source) return emit(draft === 'latest'
+    if (b?.source) return emit(draft === 'birth' ? `initial_read(mut app, ${b.source})` : draft === 'latest'
       ? `latest_source(mut app, ${b.source})`
       : `fetch(mut app.heap, offset(${b.source}, 0), ${draft})`);
     if (b?.value) return b.value;

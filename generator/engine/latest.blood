@@ -146,3 +146,14 @@ priv fn promote_forecast(mut h: Heap, source: Value, value: Value) -> Value {
     h.objects[source.ref_id].forecast = Forecast {}
     latest
 }
+
+// An untracked initializer sees signal writes immediately, but a dirty memo
+// still holds its previous value until its place in the same FIFO turn.
+priv fn initial_read(mut app: App, source: Value) -> Value {
+    let value = latest_source(mut app, source)
+    let o = app.heap.objects[source.ref_id]
+    if o.forecast.active && !app.cutoff.is_empty() && precedes(app.cutoff, o.forecast.observer.rank) {
+        return o.fields[0].value
+    }
+    value
+}

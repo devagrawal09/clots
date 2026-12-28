@@ -17,6 +17,8 @@ const {chromium} = require('playwright');
 const ref = resolve(here, '../../../../frontend/upstream/ref');
 
 export const scenarios = {
+  'birth': ['Open', 'Rename', [1]],
+  'row-birth': ['Insert', 'Relocate', [1], 'Append', [2], 'Walk in'],
   'caught-error': ['Send invalid ticket', [1, 'Ticket refused', false],
     'Send valid ticket', [2], 'Send valid ticket', [3, 'Offline', true]],
   'joined-waits': ['Order east', 'Order west', 'Apply both fees', [1], [2]],

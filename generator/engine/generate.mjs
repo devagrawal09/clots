@@ -3,6 +3,7 @@ import {block, emitter, quote} from './expressions.mjs';
 import {styleCode, stylePrelude} from './styles.mjs';
 import {hostPrelude} from './hosts.mjs';
 import {unicodeTables} from './unicode.mjs';
+import {prepareOwners, takeOwners} from './owners.mjs';
 import {regions} from './regions.mjs';
 
 // Presentation is separate from instance lifetime and expression lowering.
@@ -60,7 +61,7 @@ function emitCell(r, cell, emit) {
     ...(!memo ? [`app.heap.objects[${source}.ref_id].backed = ${result}.tag is .List | .Record`] : []),
     `put(mut app.heap, ${source}, 0, ${result})`])} else { store(mut app.heap, offset(${source}, 0), ${result}) }`);
   if (memo) body.push(`app.heap.objects[${source}.ref_id].memo_reads = std.mem.replace(mut app.heap.reads, [])`);
-  return [`if fresh${memo ? ` || memo_changed(mut app, ${source})` : ''} ${block(body)}`,
+  return [`if fresh${memo ? ` || memo_changed(mut app, ${source})` : ` && ${source}.ref_id == 0`} ${block(body)}`,
     `app.heap.roots.push(${source}.ref_id)`, ...(memo ? [`watch(mut app.heap, ${source})`, `observe_memo(mut app.heap, ${source}, ${r.path}.floor)`] : [])];
 }
 
@@ -74,6 +75,7 @@ function emitRows(p, hole) {
     'let positions = matches(app.heap, values, xs)', `let rows: Vec<Region${c.id}> = []`,
     `for j in positions ${block([`if j == old.len() { rows.push(${item}) }`,
       `else { rows.push(std.mem.replace(mut ${base}[j], ${item})) }`])}`,
+    ...(c.initialize ? takeOwners(c) : []),
     `for ${i} in 0..${base}.len() { if ${c.path}.id.slot != 0 { ${drop(c)} } }`,
     `${base} = move rows`, 'let next: Vec<clots.Inst> = []',
     `for ${i} in 0..${base}.len() ${block([`${c.path}.item = fetch(mut app.heap, offset(xs, ${i}), false)`,`${c.path}.floor = app.heap.objects[${p.each.source}.ref_id].observer.height + 1`,
@@ -94,6 +96,9 @@ function questions(r,emit) {
     const scan = `reconsider_${child.id}(mut app${args(child)})`;
     lines.push(child.list ? `for ${child.indices.at(-1)} in 0..${child.base}.len() { ${scan} }` : scan);
   }
+  if (!r.parent && r.initialize) lines.push('let change = app.heap.current', 'app.heap.current = 0',
+    'let failure = app.heap.failure', 'app.heap.failure = Value {}', 'prepare_1(mut app)',
+    'app.heap.failure = failure', 'app.heap.current = change');
   return `priv fn reconsider_${r.id}(mut app: App${params(r)}) ${block(lines)}`;
 }
 
@@ -337,6 +342,7 @@ ${styles}
 ${hostCode}
 ${mailbox}
 pub struct App {
+    priv cutoff: Vec<u64> = []
     priv root: Region1 = Region1 {}
     priv effects: Vec<Effect> = []
     priv expected: Vec<Expected> = []
@@ -382,6 +388,7 @@ pub fn App.route(mut app: App, records: clots.Records, event: clots.Routed, byte
     true
 }
 pub fn app_catalog() -> clots.Catalog ${block(['let c = clots.Catalog {}', ...templates.map(template), 'move c'])}
+${prepareOwners(templates,emit)}
 ${templates.map(r => questions(r,emit)).join('\n')}
 ${templates.map(r => emitRegion(r,emit)).join('\n\n')}
 ${templates.map(r => accessPlan(r,emit)).join('\n')}
