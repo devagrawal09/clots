@@ -220,8 +220,9 @@ export class ProjectionMap {
         break;
       }
       case "id": if (!ts.isIdentifier(n) || n.text !== e.name) this.mismatch(`read of ${e.name}`, n); break;
-      case "peek": case "latest": this.expr(e.e, n); break; // erased by the projection
-      case "pending": case "throw": this.expr(e.e, this.need(n, ts.isCallExpression).arguments[0]); break;
+      case "peek": this.expr(e.e, n); break; // erased by the projection
+      case "latest": case "pending": case "throw":
+        this.expr(e.e, this.need(n, ts.isCallExpression).arguments[0]); break;
       case "await": {
         if (ts.isAwaitExpression(n)) {
           if (e.init) this.unsupported("await-initial in an action or event handler", n);
@@ -352,6 +353,7 @@ export class ProjectionMap {
         case "el": {
           if (!m.tag) { this.children(m.children, this.need(n, ts.isJsxFragment).children); break; }
           const open = ts.isJsxElement(n) ? n.openingElement : this.need(n, ts.isJsxSelfClosingElement);
+          if (open.tagName.getText(this.source) === "__.Dyn") this.unsupported(`component-valued prop: ${m.tag}`, open);
           if (open.tagName.getText(this.source) !== m.tag || open.attributes.properties.length !== m.attrs.length) {
             this.mismatch(`view <${m.tag}>`, open);
           }

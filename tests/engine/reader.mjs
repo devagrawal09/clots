@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readPlan} from '../../frontend/reader/read.ts';
+import {legacyGuesses} from '../../frontend/rx-source.mjs';
 
 const entry = join(import.meta.dirname, 'inline.rx');
 const plan = source => readPlan(entry, path => {
@@ -51,6 +52,25 @@ rejects(() => plan(`
   component Again() { <Again/> }
   export default component Root() { <Again/> }
 `), /recursive-component: Again/);
+rejects(() => plan(`
+  component Show(props: { icon: Component }) { <props.icon /> }
+  export default component Root() { <p/> }
+`), /component-valued prop: props\.icon/);
+rejects(() => plan(`
+  component Show({ icon: Icon }: { icon: Component }) { <Icon /> }
+  export default component Root() { <p/> }
+`), /component-valued prop: Icon/);
+rejects(() => app(`rest = {id: "here"}\n<div {...rest}/>`), /attribute spread: div/);
+rejects(() => app(`value = {a: 1, b: 2}\n{a, ...rest} = value\n<p>{rest.b}</p>`), /object rest destructuring/);
+
+const legacy = `export default component Root() {
+  source count = 0
+  action older() { optimistic count := 2 }
+  action newer() { guess count := 3 }
+  // optimistic count := 4
+  <main>optimistic count := 5<p>{"optimistic count := 6"}</p></main>
+}`;
+assert.equal(legacyGuesses(legacy), legacy.replace('optimistic count := 2', 'guess      count := 2'));
 
 const guarded = app(`
   source open := true

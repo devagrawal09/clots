@@ -195,8 +195,10 @@ comparison still uses the older generator and host interface during the migratio
 ## Status
 
 clots is an experiment. It is not affiliated with or endorsed by Blood, Solid or ReactiveScript.
-It is built against Blood v0.0.25 and a November 2026 snapshot of the RX compiler. RX has moved on
-since then, so current RX code may not work.
+It is built against Blood v0.0.25 and ReactiveScript `00d07749`, with the checks
+running on Solid 2.0.6. The language is still changing; see `frontend/pins.json`
+for the exact supported snapshot. RX now spells an optimistic write `guess`.
+Clots still reads the earlier spelling `optimistic` in existing apps.
 
 ## Licence
 

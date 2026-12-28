@@ -36,7 +36,7 @@ try {
     return state;
   }, assert, { mutate });
 
-  const file = join(folder, "recording.txt");
+  const file = process.env.CLOTS_RECORDING ?? join(folder, "recording.txt");
   const text = frames.map(frame => JSON.stringify(frame)).join("\n") + "\n";
   if (write) writeFileSync(file, text);
   else {

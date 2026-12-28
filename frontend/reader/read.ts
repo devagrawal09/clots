@@ -9,6 +9,7 @@ import { PRELUDE, projectModules, type Projected } from "#rx/types/project.ts";
 import type { Decl, Expr, Markup, Program, Stmt } from "#rx/src/ast.ts";
 import type { Plan, Type } from "./schema.ts";
 import { ProjectionMap, unwrap } from "./projection-map.ts";
+import { legacyGuesses } from "../rx-source.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const operationPrelude = projectOperationPrelude(PRELUDE);
@@ -95,7 +96,10 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   if (!entry.endsWith(".rx") || entry.endsWith(".d.rx")) throw new Error(`${entry}: rx-entry-required`);
   const set = loadModules(entry, p => {
     if (!/\.rx$/.test(p)) return undefined;
-    try { return read(p); }
+    try {
+      const source = read(p);
+      return source === undefined || p.endsWith(".d.rx") ? source : legacyGuesses(source);
+    }
     catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw e;
@@ -109,6 +113,15 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   for (const p of set.programs.values()) for (const d of p.decls) {
     if (d.k === "import" && d.resolved && !set.programs.has(d.resolved)) {
       throw new Error(`${entry}:${d.line}: missing-rx-module-body: ${d.from}`);
+    }
+    if (d.k === "import" && d.declared && !d.resolved) {
+      const declarations = set.declarations?.get(d.declared) ?? [];
+      for (const {name} of d.names) {
+        const item = declarations.find(item => item.name === name);
+        if (item?.kind === "comp" || (item?.kind === "fn" && item.shape === "comp")) {
+          throw new Error(`${entry}:${d.line}: unsupported JavaScript component import: ${name}`);
+        }
+      }
     }
   }
   // Virtual paths preserve the relative RX module layout without exposing host
@@ -605,19 +618,17 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
 
   for (const d of imports) {
     if (d.k !== "import") continue;
-    const clauses = source.statements.flatMap(s => ts.isImportDeclaration(s) &&
-      ts.isStringLiteral(s.moduleSpecifier) && s.moduleSpecifier.text === d.from && s.importClause ? [s.importClause] : []);
     const entries = new Map<string, Type>();
-    for (const { name, alias } of d.names) {
-      const n = clauses.flatMap(clause => {
-        if (name === "default") return clause.name?.text === alias ? [clause.name] : [];
-        const named = clause.namedBindings;
-        return named && ts.isNamedImports(named) ? named.elements.filter(e => e.name.text === alias).map(e => e.name) : [];
-      })[0];
+    for (const { alias } of d.names) {
+      // The projector can bind a .d.rx import either with a TS import or
+      // with a local ambient declaration. Resolve the checked local alias
+      // rather than looking for one particular spelling in the projection.
+      const local = c.resolveName(alias, source, ts.SymbolFlags.Value | ts.SymbolFlags.Type | ts.SymbolFlags.Alias, true);
+      const n = local?.declarations?.[0];
       if (!n) throw new Error(`${entry}:${d.line}: missing-host-signature: ${alias}`);
-      const symbol = resolvedSymbol(c, n);
-      if (symbol && !(symbol.flags & ts.SymbolFlags.Value)) continue;
-      const s = at(n).getCallSignatures();
+      const symbol = local.flags & ts.SymbolFlags.Alias ? c.getAliasedSymbol(local) : local;
+      if (!(symbol.flags & ts.SymbolFlags.Value)) continue;
+      const s = c.getTypeOfSymbolAtLocation(symbol, n).getCallSignatures();
       if (s.length !== 1) throw new Error(`${entry}:${d.line}: invalid-host-signature: ${alias}`);
       const sig = signature(s[0], n);
       if (sig.kind !== "fn" || !sig.params.every(isData) || !isData(sig.result)) {
@@ -668,7 +679,9 @@ function validate(entry: string, p: Program) {
       case "await":
         if (e.stream) refuse("await-stream");
         expr(e.e); if (e.init) expr(e.init); break;
-      case "catch": expr(e.e); expr(e.alt); break;
+      case "catch":
+        if (e.e.k === "await") refuse("catch on an await expression");
+        expr(e.e); expr(e.alt); break;
       case "bin": expr(e.l); expr(e.r); break;
       case "if": expr(e.c); expr(e.t); expr(e.f); break;
       case "tpl": e.parts.forEach(p => { if (typeof p !== "string") expr(p); }); break;
@@ -679,6 +692,7 @@ function validate(entry: string, p: Program) {
         expr(e.f); e.args.forEach(expr); break;
       case "arr": e.items.forEach(expr); break;
       case "rec": e.fields.forEach(f => expr("spread" in f ? f.spread : f.v)); break;
+      case "omit": refuse("object rest destructuring"); break;
       case "fn": if (e.stmts) stmts(e.stmts); else expr(e.body); break;
       case "pre": refuse("previous-instant read (pre)", e.name); break;
       case "use": refuse("context read (use)", e.name); break;
@@ -705,8 +719,13 @@ function validate(entry: string, p: Program) {
     line = d.line;
     switch (d.k) {
       case "typedecl": break;
-      case "source": expr(d.init); break;
-      case "eq": if (d.deferred) refuse("deferred-memo", d.name); expr(d.e); break;
+      case "source":
+        if (d.init.k === "catch" && d.init.e.k === "await") refuse("catch on a standing question", d.name);
+        expr(d.init); break;
+      case "eq":
+        if (d.deferred) refuse("deferred-memo", d.name);
+        if (d.e.k === "catch" && d.e.e.k === "await") refuse("catch on a standing question", d.name);
+        expr(d.e); break;
       case "fn":
         if (d.params.some(p => p.ref)) refuse("ref-parameter", d.name);
         decls(d.decls); expr(d.tail); break;
@@ -728,11 +747,13 @@ function validate(entry: string, p: Program) {
       case "text": break;
       case "read": expr(m.e); break;
       case "el":
+        if (m.tag.includes(".")) refuse("component-valued prop", m.tag);
         if (/^[a-z]/.test(m.tag) && !elements.has(m.tag)) {
           if (["select", "option", "progress", "meter", "datalist", "img"].includes(m.tag)) refuse("element", m.tag);
           refuse("unknown-element", m.tag);
         }
         for (const a of m.attrs) {
+          if (a.name === "...") refuse("attribute spread", m.tag);
           if (/^[a-z]/.test(m.tag) && a.name === "title") refuse("attribute", `${m.tag}.${a.name}`);
           if (/^[a-z]/.test(m.tag) && a.name === "ref" && !isRefElement(m.tag)) refuse("ref", m.tag);
           if (/^[a-z]/.test(m.tag) && /^on(?::)?(?:drag|drop)/i.test(a.name)) refuse("browser-drag-payload", a.name);

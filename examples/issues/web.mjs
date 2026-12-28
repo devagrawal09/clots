@@ -6,6 +6,7 @@ import { build } from "esbuild";
 import { transform } from "@solidjs/compiler";
 import { assertSolidRuntime } from "../../frontend/solid-runtime.mjs";
 import { webViews } from "../../frontend/web-views.mjs";
+import { legacyGuesses } from "../../frontend/rx-source.mjs";
 
 const here = import.meta.dirname;
 const ref = resolve(here, "../../frontend/upstream/ref");
@@ -16,7 +17,11 @@ export async function serve(folder = here, hosted = true) {
   const [{ loadModules }, { checkModules }, { compileModules }] = await Promise.all([
     rx("src/modules.ts"), rx("src/check.ts"), rx("compile/emit.ts"),
   ]);
-  const set = loadModules(join(folder, "app.rx"), path => existsSync(path) ? readFileSync(path, "utf8") : undefined);
+  const set = loadModules(join(folder, "app.rx"), path => {
+    if (!existsSync(path)) return;
+    const source = readFileSync(path, "utf8");
+    return path.endsWith(".rx") && !path.endsWith(".d.rx") ? legacyGuesses(source) : source;
+  });
   const { diags } = checkModules(set);
   if (diags.length) throw Error(diags.map(d => `${d.file}:${d.line} ${d.code}: ${d.msg}`).join("\n"));
   const { files, entry } = compileModules(webViews(set));
