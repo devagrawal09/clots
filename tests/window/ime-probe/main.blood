@@ -41,13 +41,19 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
     let sh = ui.Window.open(300.0, 120.0, "IME check", .Light, .Standard {})
     assert sh.is_open()
     defer { sh.close() }
-    let root = clots.Template { nodes: [clots.Spec { kind: .Col(.Start), box: ui.Box.fill() }],
-        holes: [clots.HoleSpec { node: 1, port: .Rows }] }
+    let root = clots.Template {
+        nodes: [clots.Spec { kind: .Col(.Start), box: ui.Box.fill() },
+            clots.Spec { parent_local: 1, name: clots.Span { len: 1 }, label: clots.Span { len: 1 },
+                kind: .Text, box: ui.Box.fixed(90.0, 20.0) }],
+        holes: [clots.HoleSpec { node: 1, port: .Rows }, clots.HoleSpec { node: 2, port: .LabelFor }],
+        bytes: [76u8]
+    }
     let field = clots.Template {
         nodes: [clots.Spec { kind: .Button, action: .Field, box: ui.Box.fixed(200.0, 28.0) }],
         holes: [clots.HoleSpec { node: 1, port: .Bind }, clots.HoleSpec { node: 1, port: .Disabled },
             clots.HoleSpec { node: 1, port: .Field }]
     }
+    t.label_for(hole(ROOT, 2), .Some(hole(B)))
     let c = clots.Catalog { templates: [move root, move field] }
     let w = clots.Loop.new()
     let limits = clots.Constraints { width: 300.0, height: 120.0, host: sh.host_handle() }
@@ -78,9 +84,17 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
         hear(out, mut said)
     } else if how >= 7 {
         let out = clots.Events {}
-        if how < 9 {
-            assert w.event(c, limits.host, event(ui.engine.EV_DOWN, 100*16, 14*16), mut out) is .Ok
-            assert w.event(c, limits.host, event(ui.engine.EV_UP, 100*16, 14*16), mut out) is .Ok
+        if how != 9 {
+            let address = if how == 10 { hole(ROOT, 2) } else { hole(A) }
+            let .Some(id) = w.r.resolve(c, address) else { assert false; return false }
+            let .Some(pose) = w.p.resolve_pose(w.r, w.layout, id) else { assert false; return false }
+            let x = ((pose.presented.x+pose.presented.w*0.5)*16.0).to_i32()
+            let y = ((pose.presented.y+pose.presented.h*0.5)*16.0).to_i32()
+            let before = w.input.focus
+            assert w.event(c, limits.host, event(ui.engine.EV_DOWN, x, y), mut out) is .Ok
+            assert w.input.focus == before
+            assert w.event(c, limits.host, event(ui.engine.EV_UP, x, y), mut out) is .Ok
+            if how == 10 { assert w.input.focus != before }
         } else {
             assert w.event(c, limits.host, event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB), mut out) is .Ok
         }
@@ -101,6 +115,11 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
         hear(w.take_ref_events(), mut said)
     }
     let remains = Probe.marked(0)
+    if how == 4 {
+        let out = clots.Events {}
+        w.finish_input(limits.host, 1, mut out)
+        hear(out, mut said)
+    }
     // The input method only continues a word that still belongs to it.
     if remains == 1 {
         assert Probe.mark(2) == 1
@@ -115,7 +134,7 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
         assert Probe.choose(0) == 1
         drain(sh, mut w, c, limits, mut said)
     }
-    let want = if how < 3 || how == 7 || how == 9 { " field1=に" }
+    let want = if how < 3 || how == 4 || how == 7 || how == 9 || how == 10 { " field1=に" }
         else if how == 6 { " field1=remote日本" } else if how == 8 { " field1=日本" } else { "" }
     let ok = remains == (if how == 6 { 1u32 } else { 0u32 }) && said == want
     let status = if ok { "ok" } else { "wrong" }
@@ -126,7 +145,7 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.SystemStdio, ui.WindowHost, Probe } {
         let ok = true
-        for how in 0..10u64 { if !probe(how)? { ok = false } }
+        for how in 0..11u64 { if !probe(how)? { ok = false } }
         if ok { 0 } else { 1 }
     }
 }
