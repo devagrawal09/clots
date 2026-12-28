@@ -41,9 +41,10 @@ export function emitter(plan) {
     }
     if (def.k === 'fn' && !def.stmts) return expr(def.body, inner, out, draft, active);
     const body = [];
-    steps(def.stmts ?? def.body, inner, body, active);
+    const result = letVar(out, 'Value {}');
+    steps(def.stmts ?? def.body, inner, body, active, result);
     out.push(`while true ${block([...body, 'break'])}`);
-    return 'Value {}';
+    return result;
   }
   function expr(e, env, out, draft = false, active = new Set()) {
     const sub = (x, lines = out) => expr(x, env, lines, draft, active);
@@ -83,7 +84,7 @@ export function emitter(plan) {
       case 'index': case 'member': {
         const obj = sub(e.o);
         if (e.k === 'member' && e.p === 'length' && plan.types.get(e.o)?.kind !== 'record')
-          return emit(`length(app.heap, ${obj})`);
+          return emit(`length(mut app.heap, ${obj})`);
         const at = emit(e.k === 'index' ? `offset(${obj}, ${sub(e.i)}.n.to_u64())` : `member(app.heap, ${obj}, ${key(e.p)})`);
         return emit(`fetch(mut app.heap, ${at}, ${draft})`);
       }
@@ -115,7 +116,7 @@ export function emitter(plan) {
         const method = e.f.k === 'member', name = method ? e.f.p : e.f.name;
         const [seq, ...args] = method ? [e.f.o,...e.args] : e.args;
         if (!method && name === 'str') return emit(`to_text(mut app.heap, ${sub(seq)})`);
-        if (!method && name === 'len') return emit(`length(app.heap, ${sub(seq)})`);
+        if (!method && name === 'len') return emit(`length(mut app.heap, ${sub(seq)})`);
         if (name === 'trim') return emit(`string_value(mut app.heap, std.text.trim(display(app.heap, ${sub(seq)})))`);
         if (name === 'toLowerCase') return emit(`lower_text(mut app.heap, ${sub(seq)})`);
         if (name === 'includes' && plan.types.get(seq)?.kind === 'string')
@@ -125,7 +126,7 @@ export function emitter(plan) {
           return emit(`slice_text(mut app.heap, ${value}, ${bounds[0] ?? '0i64'}, ${bounds[1] ?? '9007199254740991i64'})`);
         }
         need(['toSorted','map','filter','indexOf','findIndex','some','find','slice'].includes(name), `call ${name}`);
-        const xs = sub(seq), len = emit(`size(app.heap, ${xs})`);
+        const xs = sub(seq), len = emit(`read_size(mut app.heap, ${xs})`);
         const search = ['indexOf','findIndex','some','find'].includes(name);
         const result = emit(search ? name === 'some' ? 'flag(false)' : name === 'find' ? 'Value {}' : 'number(-1i64)' : 'allocate(mut app.heap, .List)');
         const i = temp(), body = [], row = letVar(body, `fetch(mut app.heap, offset(${xs}, ${i}), ${draft})`);
@@ -157,7 +158,7 @@ export function emitter(plan) {
       default: need(false, `expression ${e.k} ${e.name ?? ''}`);
     }
   }
-  function steps(stmts, env, out, active) {
+  function steps(stmts, env, out, active, result) {
     const sub = e => expr(e, env, out, false, active);
     for (const s of stmts) {
       if (s.k === 'refresh') {
@@ -167,11 +168,11 @@ export function emitter(plan) {
       } else if (s.k === 'let') env.set(s.name, {value: sub(s.e)});
       else if (s.k === 'expr') sub(s.e);
       else if (s.k === 'action') apply({def:{...s,params:[]},env}, [], out, false, active);
-      else if (s.k === 'return') { if (s.e) sub(s.e); out.push('break'); break; }
+      else if (s.k === 'return') { if (s.e) out.push(`${result} = ${sub(s.e)}`); out.push('break'); break; }
       else if (s.k === 'sif') {
         const yes = [], no = [], condition = sub(s.c);
-        steps(s.t, new Map(env), yes, active);
-        steps(s.f, new Map(env), no, active);
+        steps(s.t, new Map(env), yes, active, result);
+        steps(s.f, new Map(env), no, active, result);
         out.push(`if truth(app.heap, ${condition}) ${block(yes)} else ${block(no)}`);
       } else if (s.k === 'write') {
         const root = env.get(s.target.name)?.source;
@@ -181,7 +182,7 @@ export function emitter(plan) {
           const obj = letVar(out, `fetch(mut app.heap, ${place}, true)`);
           place = letVar(out, typeof part === 'string' ? `member(app.heap, ${obj}, ${key(part)})` : `offset(${obj}, ${sub(part)}.n.to_u64())`);
         }
-        const value = s.e.k === 'fn' ? apply(binding(s.e, env), [letVar(out, `fetch(mut app.heap, ${place}, true)`)], out, true, active) : sub(s.e);
+        const value = s.e.k === 'fn' ? apply(binding(s.e, env), [letVar(out, `fetch(mut app.heap, ${place}, true)`)], out, false, active) : sub(s.e);
         out.push(`stage(mut app.heap, ${place}, ${value})`);
       } else need(false, `statement ${s.k}`);
     }

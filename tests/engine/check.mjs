@@ -38,6 +38,9 @@ const fixtures = new Map([
   [list('board-identity'), board],
   [list('groups'), turns([], [[0, ['Group: Oak', 'Group: Maple', 'Group: Elm']]])],
   [list('warehouse'), turns([1, 2, 5, 1], [[3, ['Figs', 'Hold', 'Units 12']]])],
+  [local('growth'), [0, 1].map(button => ({name: button ? 'copy' : 'path', clicks: [button, button],
+    checkpoints: [[1, ['2', 'set', '3', '8']], [2, ['3', 'set', '3', '8', '8']]]}))],
+  [local('drafts'), turns([0, 1, 0], [[1, ['5', '13']], [3, ['5', '28', '2', '4']]])],
   [local('projection'), turns([2, 0, 1, 3, 0], [
     [0, ['Fig', '1:Fi:0', '2:Pe:0']], [2, ['None', '1:Pl:1', '2:Pe:0']], [5, ['Pear', '1:Pl:1', '2:Pe:1']],
   ])],

@@ -5,16 +5,17 @@ namespace clots_app
 @derive(Copy, Eq)
 priv enum Tag { Missing, Number, Decimal, Theme, Flag, String, Record, List }
 @derive(Copy, Eq)
-priv struct Value { tag: Tag = .Missing, n: i64 = 0, d: f64 = 0.0, ref_id: u64 = 0 }
+priv struct Value { tag: Tag = .Missing, n: i64 = 0, d: f64 = 0.0, ref_id: u64 = 0, draft: bool = false }
 @derive(Copy)
-priv struct Place { owner: u64, index: u64 }
+priv struct Place { owner: u64, index: u64, key: u64 = 0, draft: bool = false }
 @derive(Copy)
-priv struct Read { at: Place, version: u64 }
+priv struct Read { at: Place, version: u64, extent: bool = false, absent: bool = false }
 @derive(Copy)
 priv struct Cell { value: Value, next: Value, version: u64 = 0, key: u64 = 0 }
 priv struct Object {
     string: str = ""
     fields: Vec<Cell> = []
+    added: u64 = 0
     live: bool = false
     vacant: bool = false
 }
@@ -66,7 +67,7 @@ priv fn truth(h: Heap, v: Value) -> bool {
     }
 }
 priv fn same(h: Heap, a: Value, b: Value) -> bool {
-    a == b || (a.tag is .String && b.tag is .String && h.objects[a.ref_id].string == h.objects[b.ref_id].string)
+    committed(a) == committed(b) || (a.tag is .String && b.tag is .String && h.objects[a.ref_id].string == h.objects[b.ref_id].string)
 }
 priv fn plus(mut h: Heap, a: Value, b: Value) -> Value {
     if a.tag is .String || b.tag is .String {
@@ -75,22 +76,38 @@ priv fn plus(mut h: Heap, a: Value, b: Value) -> Value {
     }
     decimal(numeric(a) + numeric(b))
 }
-priv fn size(h: Heap, v: Value) -> u64 { h.objects[v.ref_id].fields.len() }
-priv fn offset(v: Value, i: u64) -> Place { Place { owner: v.ref_id, index: i } }
+// The updater argument is a view of its target's draft. A captured source
+// is still a committed read, even if reached in the same callback.
+priv fn committed(v: Value) -> Value { Value { draft: false, ..v } }
+priv fn size(h: Heap, v: Value) -> u64 {
+    let o = h.objects[v.ref_id]
+    if v.draft { o.fields.len() } else { o.fields.len() - o.added }
+}
+priv fn read_size(mut h: Heap, v: Value) -> u64 {
+    let n = size(h, v)
+    if h.tracking && v.ref_id != 0 { h.reads.push(Read { at: offset(v, 0), version: n, extent: true }) }
+    n
+}
+priv fn offset(v: Value, i: u64) -> Place { Place { owner: v.ref_id, index: i, draft: v.draft } }
 priv fn member(h: Heap, v: Value, key: u64) -> Place {
     for i in 0..size(h, v) {
         if h.objects[v.ref_id].fields[i].key == key { return offset(v, i) }
     }
-    offset(v, size(h, v))
+    Place { owner: v.ref_id, index: size(h, v), key, draft: v.draft }
 }
 priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
-    if at.index >= h.objects[at.owner].fields.len() { return Value {} }
-    let c = h.objects[at.owner].fields[at.index]
+    let pending = at.draft || draft
+    let o = h.objects[at.owner]
+    if at.index >= o.fields.len() || (!pending && at.index >= o.fields.len() - o.added) {
+        if h.tracking && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true }) }
+        return Value {}
+    }
+    let c = o.fields[at.index]
     if h.tracking { h.reads.push(Read { at, version: c.version }) }
-    if draft { c.next } else { c.value }
+    if pending { Value { draft: true, ..c.next } } else { c.value }
 }
 priv fn put(mut h: Heap, v: Value, key: u64, value: Value) {
-    let c = Cell { key, value, next: value }
+    let c = Cell { key, value: committed(value), next: committed(value) }
     if key != 0 {
         let at = member(h, v, key)
         if at.index < size(h, v) { h.objects[v.ref_id].fields[at.index] = c; return }
@@ -98,7 +115,8 @@ priv fn put(mut h: Heap, v: Value, key: u64, value: Value) {
     h.objects[v.ref_id].fields.push(c)
 }
 priv fn spread(mut h: Heap, to: Value, from: Value, draft: bool) {
-    for i in 0..size(h, from) {
+    let n = read_size(mut h, from)
+    for i in 0..n {
         let key = h.objects[from.ref_id].fields[i].key
         let value = fetch(mut h, offset(from, i), draft)
         put(mut h, to, key, value)
@@ -112,6 +130,7 @@ priv fn store(mut h: Heap, at: Place, value: Value) {
 }
 priv fn publish(mut h: Heap) {
     for i in 1..h.objects.len() {
+        h.objects[i].added = 0
         for j in 0..h.objects[i].fields.len() {
             let value = h.objects[i].fields[j].next
             store(mut h, Place { owner: i, index: j }, value)
@@ -119,7 +138,15 @@ priv fn publish(mut h: Heap) {
     }
 }
 priv fn changed(h: Heap, reads: Vec<Read>) -> bool {
-    for r in reads { if h.objects[r.at.owner].fields[r.at.index].version != r.version { return true } }
+    for r in reads {
+        let o = h.objects[r.at.owner]
+        if r.extent {
+            if o.fields.len() != r.version { return true }
+        } else if r.absent {
+            if r.at.key == 0 { if r.at.index < o.fields.len() { return true } }
+            else { for c in o.fields { if c.key == r.at.key { return true } } }
+        } else if o.fields[r.at.index].version != r.version { return true }
+    }
     false
 }
 priv fn mark(mut h: Heap, i: u64) {
@@ -145,7 +172,13 @@ priv fn collect(mut h: Heap) {
     }
 }
 priv fn stage(mut h: Heap, at: Place, value: Value) {
-    h.objects[at.owner].fields[at.index].next = value
+    // Grow only the unpublished suffix. Point reads and list iteration still
+    // see the previous extent until the whole action has finished.
+    while h.objects[at.owner].fields.len() <= at.index {
+        h.objects[at.owner].fields.push(Cell { key: at.key, value: Value {}, next: Value {} })
+        h.objects[at.owner].added += 1
+    }
+    h.objects[at.owner].fields[at.index].next = committed(value)
 }
 priv fn bound(n: i64, len: u64) -> u64 {
     if n < 0 { if -n > len.to_i64() { 0 } else { (len.to_i64() + n).to_u64() } }
@@ -158,7 +191,8 @@ priv fn project(mut h: Heap, old: Value, next: Value, key: u64) -> Value {
     // filter/sort may still be visible through the caller's original source.
     let result = allocate(mut h, .List)
     let used = Vec.filled<bool>(size(h, old), false)
-    for i in 0..size(h, next) {
+    let n = read_size(mut h, next)
+    for i in 0..n {
         let row = fetch(mut h, offset(next, i), false)
         let id = member(h, row, key)
         let k = fetch(mut h, id, false)
@@ -179,7 +213,8 @@ priv fn project(mut h: Heap, old: Value, next: Value, key: u64) -> Value {
             let val = fetch(mut h, src, false)
             store(mut h, offset(copy, j), val)
         }
-        for j in 0..size(h, row) {
+        let count = read_size(mut h, row)
+        for j in 0..count {
             let name = h.objects[row.ref_id].fields[j].key
             if member(h, copy, name).index == size(h, copy) {
                 let val = fetch(mut h, offset(row, j), false)
@@ -219,9 +254,9 @@ priv fn matches(h: Heap, old: Vec<Value>, next: Value) -> Vec<u64> {
     }
     move result
 }
-priv fn length(h: Heap, v: Value) -> Value {
+priv fn length(mut h: Heap, v: Value) -> Value {
     if v.tag is .String { return number(std.utf16.utf8_to_utf16(h.objects[v.ref_id].string).len().to_i64()) }
-    number(size(h, v).to_i64())
+    number(read_size(mut h, v).to_i64())
 }
 priv fn to_text(mut h: Heap, v: Value) -> Value {
     let s = display(h, v)

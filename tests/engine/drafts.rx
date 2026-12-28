@@ -1,0 +1,11 @@
+export default component Drafts() {
+  source a := 1
+  source b := 2
+  source items := [1, 2, 3]
+  <main>
+    <button onClick={() => { a := 5; b := v => v + a; b := v => v + 10 }}>Update</button>
+    <button onClick={() => { items := old => { return old.filter(x => { if (x == 2) return false; return true }).map(x => { return x + 1 }) } }}>Map</button>
+    <span>{a}</span><span>{b}</span>
+    {for x in items { <span>{x}</span> }}
+  </main>
+}
