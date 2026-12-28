@@ -1,0 +1,163 @@
+namespace clots_app
+
+priv shareable extern service WakeProbe {
+    fn gate(stage: u32) -> u32 = "wake_probe_gate"
+    fn next(stage: u32) -> u32 = "wake_probe_next"
+}
+
+priv linear struct WakeLinks {
+    handle: std.sync.Channel<clots.WindowWake>
+    replies: std.sync.Channel<u32>
+    seen: std.sync.Channel<u32>
+}
+
+priv linear struct WakeWorker {
+    check: bool
+    handle: std.sync.Receiver<clots.WindowWake>
+    replies: std.sync.Sink<u32>
+    seen: std.sync.Receiver<u32>
+}
+
+priv struct WakeFixture { app: App, links: u64, check: bool }
+
+priv fn wait_for(seen: std.sync.Receiver<u32>, wanted: u32) {
+    loop {
+        match seen.recv_timeout(4_000_000_000u64) {
+            .Ok(value) => if value == wanted { return },
+            .Err(_) => { assert false; return }
+        }
+    }
+}
+
+priv fn reply_worker(move worker: WakeWorker) -> bool needs { WakeProbe, clots.WindowWakeHost } {
+    let WakeWorker { handle, replies, seen, check } = move worker
+    defer {
+        handle.release()
+        replies.release()
+        seen.release()
+    }
+    let .Ok(wake) = handle.recv_timeout(4_000_000_000u64) else { return false }
+    if check {
+        // Deliver during the initial emit, after its pending latch was cleared.
+        wait_for(seen, 0)
+        for _ in 0..64 { assert wake.wake() }
+        return replies.try_send(1) is .Ok
+    }
+    for stage in 1u32..3u32 {
+        assert WakeProbe.gate(stage) == 1u32
+        if stage == 1 {
+            // The main thread is gated in the native wait; drop initial emits.
+            while seen.try_recv() is .Ok(_) {}
+        }
+        assert replies.try_send(stage) is .Ok
+        for _ in 0..64 { assert wake.wake() }
+        let _ = WakeProbe.next(0)
+        if stage == 1 {
+            assert seen.recv_timeout(4_000_000_000u64) is .Ok(1)
+            // Allow a wrongly queued second wake time to get routed.
+            assert WakeProbe.gate(0) == 1u32
+            assert seen.try_recv() is .Err
+            let _ = WakeProbe.next(1)
+            wait_for(seen, 3)
+        } else {
+            let typed = false
+            let replied = false
+            while !typed || !replied {
+                match seen.recv_timeout(4_000_000_000u64) {
+                    .Ok(4) => { typed = true },
+                    .Ok(2) => { replied = true },
+                    .Ok(_) => {},
+                    .Err(_) => { assert false; return false }
+                }
+            }
+        }
+    }
+    assert WakeProbe.next(2) == 1u32
+    !wake.wake()
+}
+
+impl clots.WindowApp for WakeFixture {
+    fn wake_ready(mut a: WakeFixture, wake: clots.WindowWake) {
+        std.hot.with_box<WakeLinks, ()>(a.links, |links| {
+            assert links.handle.try_send(wake) is .Ok
+        })
+    }
+
+    fn emit_window(mut a: WakeFixture, mut tape: clots.Tape) -> bool {
+        if a.check {
+            let changed = a.app.emit(mut tape)
+            if a.app.revision == 1 {
+                std.hot.with_box<WakeLinks, ()>(a.links, |links| {
+                    assert links.seen.try_send(0) is .Ok
+                    assert links.replies.with_receiver(|r| r.recv_timeout(4_000_000_000u64)) is .Ok(1)
+                })
+                a.app.text = "ready"
+                a.app.field_revision += 1
+                a.app.dirty = true
+            } else { assert changed && a.app.revision == 2 }
+            return changed
+        }
+        let reply = std.hot.with_box<WakeLinks, u32>(a.links, |links| {
+            let reply = match links.replies.try_recv() { .Ok(stage) => stage, .Err(_) => 0u32 }
+            assert links.seen.try_send(reply) is .Ok
+            reply
+        })
+        if reply != 0 { a.app.dirty = true }
+        a.app.emit(mut tape)
+    }
+
+    fn route_window(mut a: WakeFixture, r: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
+        if !a.app.route(r, event, bytes) { return false }
+        let typed = if a.app.text == "a" { 3u32 } else if a.app.text == "ab" { 4u32 } else { 0u32 }
+        if typed != 0 {
+            std.hot.with_box<WakeLinks, ()>(a.links, |links| {
+                assert links.seen.try_send(typed) is .Ok
+            })
+        }
+        true
+    }
+}
+
+fn native_wake_check() -> u8
+    needs { std.sys.Env, std.sys.Stdio, std.sys.Threads, ui.WindowHost, clots.AppearanceHost, clots.WindowWakeHost, WakeProbe }
+    fails { std.sys.IoError } {
+    let handle = std.sync.Channel.new<clots.WindowWake>(1)
+    let replies = std.sync.Channel.new<u32>(1)
+    let seen = std.sync.Channel.unbounded<u32>()
+    let receive_handle = handle.with_receiver(|receiver| receiver.share())
+    let receive_seen = seen.with_receiver(|receiver| receiver.share())
+    let links = match std.hot.try_box_new<WakeLinks>(WakeLinks { handle: move handle, replies: move replies, seen: move seen }) {
+        .Ok(box) => box,
+        .Err(links) => {
+            let WakeLinks { handle, replies, seen } = move links
+            handle.release()
+            replies.release()
+            seen.release()
+            receive_handle.release()
+            receive_seen.release()
+            return 1
+        }
+    }
+    defer {
+        let WakeLinks { handle, replies, seen } = std.hot.box_into_inner<WakeLinks>(links)
+        handle.release()
+        replies.release()
+        seen.release()
+    }
+    let send_reply = std.hot.with_box<WakeLinks, std.sync.Sink<u32>>(links, |w| w.replies.sink())
+    let check = (std.sys.Env.arg(0) ?? "") == "check"
+    let worker = WakeWorker { check, handle: move receive_handle, replies: move send_reply, seen: move receive_seen }
+    let thread = match std.sys.Thread.spawn(move worker, std.sys.Thread.Options {}, reply_worker) {
+        .Ok(t) => move t,
+        .Err(err) => {
+            let WakeWorker { handle, replies, seen, check: _ } = move err.arg
+            handle.release()
+            replies.release()
+            seen.release()
+            fail err.error
+        }
+    }
+    let code = clots.run_window(WakeFixture { app: App.new(0), links, check }, app_catalog()) catch { _ => 1u8 }
+    if !check { let _ = WakeProbe.next(3) }
+    if std.sys.Thread.join(move thread) { code } else { 1u8 }
+}

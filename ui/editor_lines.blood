@@ -1,0 +1,128 @@
+namespace clots
+
+/// Keep byte offsets into the document and shaped horizontal stops. A
+/// newline has one document byte but no glyph on its visual line.
+struct EditorLine {
+    start: u64
+    end: u64
+    stops: Vec<u64>
+    offsets: Vec<f32>
+    ink: f32
+}
+
+struct EditorLines {
+    rows: Vec<EditorLine> = []
+    height: f32 = 1.0
+}
+
+fn editor_text(value: str, multiline: bool) -> str {
+    if !multiline { return ui.field_single_line(value) }
+    let text: str = ""
+    let at = 0u64
+    let previous_cr = false
+    while at < value.len {
+        let cp = std.text.decode_char(value, at)
+        at += cp.len
+        if cp.c == '\n' && previous_cr { previous_cr = false; continue }
+        previous_cr = cp.c == '\r'
+        if previous_cr || cp.c == '\n' || cp.c == 0x2028 || cp.c == 0x2029 || cp.c == 0x85 { text.push("\n") }
+        else if cp.c == '\t' || (cp.c >= 32 && (cp.c < 127 || cp.c >= 160)) { text.push_char(cp.c) }
+    }
+    text
+}
+
+fn shaped_editor_line(text: str, start: u64, font: ui.Font, host: u64) -> EditorLine needs { ui.WindowHost } {
+    let stops: Vec<u64> = [0u64]
+    let at = 0u64
+    while at < text.len {
+        at = text.next_grapheme(at)
+        stops.push(at)
+    }
+    let offsets: Vec<f32> = []
+    let size = font.effective_pt()
+    if ui.host_field_offsets(host, std.bytes.of_str(text), size, font.measure_key().to_u64(), stops, mut offsets) != stops.len() {
+        offsets.clear()
+        offsets.push(0.0)
+        let x: f32 = 0.0
+        for i in 1..stops.len() {
+            x += std.text.grapheme_width(text[stops[i-1]..stops[i]]).to_f32() * size * 7.0 / 13.0
+            offsets.push(x)
+        }
+    }
+    let ink: f32 = 0.0
+    for x in offsets { ink = std.num.max(ink, x) }
+    EditorLine { start, end: start+text.len, stops: move stops, offsets: move offsets, ink }
+}
+
+fn editor_lines(text: str, width: f32, font: ui.Font, host: u64) -> EditorLines needs { ui.WindowHost } {
+    let font_line = if host == 0 {
+        ui.engine.TextSystem.empty(ui.OutlineText {}, font)
+    } else { ui.engine.HostText { handle: host, fontset_rev: 0 }.empty(font) }
+    let result = EditorLines { height: std.num.max<f32>(1.0, font_line.h) }
+    let begin = 0u64
+    for end in 0..(text.len+1) {
+        if end != text.len && text.byte(end) != 10u8 { continue }
+        let paragraph = shaped_editor_line(text[begin..end], begin, font, host)
+        if paragraph.ink <= width || width <= 0.0 || paragraph.stops.len() < 3 {
+            result.rows.push(move paragraph)
+        } else {
+            let first = 0u64
+            while first+1 < paragraph.stops.len() {
+                let last = first + 1
+                let break_at = 0u64
+                let used: f32 = 0.0
+                while last < paragraph.stops.len() {
+                    let lo = paragraph.stops[last-1]
+                    let hi = paragraph.stops[last]
+                    let advance = std.f32.abs(paragraph.offsets[last] - paragraph.offsets[last-1])
+                    if last > first+1 && used+advance > width { break }
+                    used += advance
+                    if std.text.is_whitespace(std.text.decode_char(text, begin+lo).c) { break_at = last }
+                    last += 1
+                }
+                let natural = last-1
+                let cut = if last < paragraph.stops.len() && break_at > first { break_at } else { natural }
+                let a = begin+paragraph.stops[first]
+                let b = begin+paragraph.stops[cut]
+                result.rows.push(shaped_editor_line(text[a..b], a, font, host))
+                first = cut
+            }
+        }
+        begin = end+1
+    }
+    move result
+}
+
+fn editor_row(lines: EditorLines, byte: u64, affinity: Option<u64>) -> u64 {
+    if affinity is .Some(i) && i < lines.rows.len() && byte >= lines.rows[i].start && byte <= lines.rows[i].end { return i }
+    let i = lines.rows.len()
+    while i > 0 {
+        i -= 1
+        if byte >= lines.rows[i].start { return i }
+    }
+    0
+}
+
+fn editor_x(line: EditorLine, byte: u64) -> f32 {
+    let at = if byte < line.start { 0 } else { byte-line.start }
+    let j = line.stops.len()
+    while j > 0 {
+        j -= 1
+        if line.stops[j] <= at { return line.offsets[j] }
+    }
+    0.0
+}
+
+fn editor_hit_line(line: EditorLine, x: f32) -> u64 {
+    let nearest = 0u64
+    for j in 1..line.stops.len() {
+        if std.f32.abs(x-line.offsets[j]) < std.f32.abs(x-line.offsets[nearest]) { nearest = j }
+    }
+    line.start+line.stops[nearest]
+}
+
+fn editor_line_width(line: EditorLine, width: f32) -> f32 {
+    // The compositor clips the editor's viewport, not individual lines.
+    // Don't ask the native backend to truncate before that clip is applied.
+    std.num.max(width, line.ink+2.0)
+}

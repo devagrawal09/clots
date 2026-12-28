@@ -58,6 +58,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         composing()?
         displaced_accessibility()
         accessibility_set_size()
+        recover_loses_removals()
+        refused_delivery_keeps_the_prepared_frame()
         if fresh_screens(90, 60)? { 0 } else { 1 }
     }
 }

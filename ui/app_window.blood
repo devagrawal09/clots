@@ -5,6 +5,23 @@ namespace clots
 pub trait WindowApp {
     fn emit_window(mut app: Self, mut tape: Tape) -> bool
     fn route_window(mut app: Self, records: Records, event: Routed, bytes: Vec<u8>) -> bool
+    /// Called by both runners before the first emit. Keep a copy for background replies.
+    fn wake_ready(mut app: Self, wake: WindowWake) {}
+}
+
+/// A sendable notification handle, not window ownership or access to app state.
+@derive(Copy)
+pub struct WindowWake { priv token: u64 }
+
+/// After publishing a reply to the app's mailbox, request an emit on the window
+/// thread. Returns true if accepted (including coalescing), false after detach.
+pub fn WindowWake.wake(wake: WindowWake) -> bool needs { WindowWakeHost } {
+    WindowWakeHost.post(wake.token) == 1u32
+}
+
+/// Supply at the entry point that starts the background producer.
+pub shareable extern service WindowWakeHost {
+    priv fn post(token: u64) -> u32 = "clots_window_wake_post"
 }
 
 pub struct WindowOptions {
@@ -17,9 +34,18 @@ pub struct WindowOptions {
 
 pub extern service AppearanceHost {
     fn dark() -> u32 = "clots_system_dark"
+    priv fn wake_attach(host: u64, kind: u32) -> u64 = "clots_window_wake_attach"
+    priv fn wake_detach(token: u64) = "clots_window_wake_detach"
+    priv fn wake_take(token: u64, mask: u32) -> u32 = "clots_window_wake_take"
     @c_symbol("clots_live_resize")
     fn live_resize_sym() -> std.ffi.CFn<ui.LiveEventCAbi>
 }
+
+priv const WINDOW_WAKE_EVENT: u32 = 0x434c4f54u32
+priv const APP_PENDING: u32 = 1u32
+priv const APPEARANCE_PENDING: u32 = 2u32
+// Blood takes a finite timeout. Empty returns do not query either the app or appearance.
+priv const NATIVE_WAIT_MS: u64 = 86_400_000u64
 
 priv fn system_dark() -> bool needs { AppearanceHost } { AppearanceHost.dark() == 1u32 }
 
@@ -29,6 +55,7 @@ struct AppWindow {
     engine: Loop = Loop.new()
     limits: Constraints
     dark: bool
+    wake: WindowWake = WindowWake { token: 0 }
 }
 
 fn window_theme(dark: bool) -> ui.tokens.Theme { if dark { .Dark } else { .Light } }
@@ -57,12 +84,24 @@ priv fn settle_window(mut w: AppWindow, status: Status) -> bool needs { ui.Windo
     false
 }
 
-fn update_window<A: WindowApp>(mut w: AppWindow, mut app: A, force: bool) -> bool needs { ui.WindowHost } {
+fn refresh_window(mut w: AppWindow, force: bool) -> bool needs { ui.WindowHost } {
+    let status = w.engine.refresh(w.catalog, w.limits, force, .Some(w.dark))
+    settle_window(mut w, status)
+}
+
+fn emit_window<A: WindowApp>(mut w: AppWindow, mut app: A, force: bool) -> bool needs { ui.WindowHost } {
     let theme = Option<bool>.Some(w.dark)
     let status = if app.emit_window(mut w.tape) {
         w.engine.turn(w.catalog, w.tape, w.limits, force, theme)
     } else { w.engine.refresh(w.catalog, w.limits, force, theme) }
     settle_window(mut w, status)
+}
+
+fn update_window<A: WindowApp>(mut w: AppWindow, mut app: A, force: bool) -> bool needs { ui.WindowHost, AppearanceHost } {
+    // An ordinary input emit can service the pending notification too. Clear
+    // before querying, so a reply published during the query can request another.
+    if w.wake.token != 0 { let _ = AppearanceHost.wake_take(w.wake.token, APP_PENDING) }
+    emit_window(mut w, mut app, force)
 }
 
 fn window_route<A: WindowApp>(mut w: AppWindow, mut app: A, out: Events) {
@@ -71,7 +110,7 @@ fn window_route<A: WindowApp>(mut w: AppWindow, mut app: A, out: Events) {
     }
 }
 
-fn window_event<A: WindowApp>(mut w: AppWindow, mut app: A, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+fn window_event<A: WindowApp>(mut w: AppWindow, mut app: A, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, AppearanceHost } {
     if !w.engine.ready() && !settle_window(mut w, .Rebuild) { return false }
     if ev.kind == ui.engine.EV_RESIZE {
         if ev.a <= 0 || ev.b <= 0 { return true }
@@ -145,7 +184,12 @@ priv fn run_native_window<A: WindowApp>(move app: A, move catalog: Catalog, move
     if !sh.set_min_size(min_width.to_f32(), min_height.to_f32()) {
         return window_error("could not set minimum window size")?
     }
-    let w = AppWindow { catalog: move catalog, dark,
+    let token = AppearanceHost.wake_attach(sh.host_handle(), WINDOW_WAKE_EVENT)
+    if token == 0 { return window_error("could not attach window wake")? }
+    defer { AppearanceHost.wake_detach(token) }
+    let wake = WindowWake { token }
+    app.wake_ready(wake)
+    let w = AppWindow { catalog: move catalog, dark, wake,
         limits: Constraints { width, height, host: sh.host_handle() } }
     w.engine.paint.window_chrome = true
     if !update_window(mut w, mut app, true) { return window_error("could not display initial frame")? }
@@ -154,21 +198,32 @@ priv fn run_native_window<A: WindowApp>(move app: A, move catalog: Catalog, move
         if false { let _ = live_resize(0, events[0], 0) }
         let context = std.hot.box_new<AppWindow>(move w)
         if context == 0 { return window_error("could not prepare live resize")? }
-        let n = sh.poll_live(150, mut events, AppearanceHost.live_resize_sym(), context)
+        let n = sh.poll_live(NATIVE_WAIT_MS, mut events, AppearanceHost.live_resize_sym(), context)
         w = std.hot.box_into_inner<AppWindow>(context)
-        let next_dark = system_dark()
-        if next_dark != w.dark {
-            w.dark = next_dark
-            if !sh.set_theme(window_theme(next_dark)) || !update_window(mut w, mut app, true) {
-                return window_error("could not display new appearance")?
+        if n == 0 { continue }
+        for j in 0..n {
+            if events[j].kind == ui.engine.EV_QUIT { return 0 }
+        }
+        // Take pending work on every nonempty batch: if the Blood inbox was
+        // full, existing events are already sufficient to wake this loop.
+        if AppearanceHost.wake_take(token, APPEARANCE_PENDING) != 0 {
+            let next_dark = system_dark()
+            if next_dark != w.dark {
+                w.dark = next_dark
+                if !sh.set_theme(window_theme(next_dark)) || !refresh_window(mut w, true) {
+                    return window_error("could not display new appearance")?
+                }
             }
         }
         for j in 0..n {
             let ev = events[j]
-            if ev.kind == ui.engine.EV_QUIT { return 0 }
+            if ev.kind == WINDOW_WAKE_EVENT { continue }
             if !window_event(mut w, mut app, ev) {
                 return window_error("could not update window")?
             }
+        }
+        if AppearanceHost.wake_take(token, APP_PENDING) != 0 && !emit_window(mut w, mut app, false) {
+            return window_error("could not update window")?
         }
     }
     0

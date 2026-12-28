@@ -371,7 +371,8 @@ priv fn record_mount(mut r: Records, catalog: Catalog, mut changes: Changes, id:
         let handle = record_new_node(mut r, Node {
             id: Handle {}, key: node_key, instance: id, local: (i + 1).to_u32(), parent,
             kind: s.kind, box: s.box, viewport_width_minus: s.viewport_width_minus, fixed_x: s.fixed_x, fixed_y: s.fixed_y,
-            style_token: s.style_token, style_revision: changes.revision, text: label, role: s.role, action: s.action, flags: s.flags,
+            style_token: s.style_token, style_revision: changes.revision, text: label, role: s.role, action: s.action,
+            multiline: s.multiline, flags: s.flags,
             binding: Binding { instance: id, owner }, tab_stop: s.tab_stop ?? (s.action is .Press || s.action is .Field),
             inherit_hover: s.inherit_hover, blocks_input: s.blocks_input, tier: s.tier, z: s.z,
             clip_children: clips, transition: s.transition, fade_exit: s.fade_exit, payload: s.payload
@@ -855,7 +856,7 @@ priv fn record_write_text(mut r: Records, catalog: Catalog, mut changes: Changes
                 line_break_changed = has_old_break != record_has_newline(value)
             }
             mask = PAINT | SEMANTICS
-            if measured || line_break_changed { mask = mask | SIZE }
+            if measured || line_break_changed || (field && r.nodes[i].multiline && !(r.nodes[i].box.h is .Fixed(_))) { mask = mask | SIZE }
         }
         r.release(old)
         let saved = r.put(value)

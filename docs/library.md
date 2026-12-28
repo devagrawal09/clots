@@ -47,22 +47,31 @@ With `host: 0` in `Constraints` the library runs without a window. The checks us
 ## The ready-made Mac window
 
 `build-app.mjs` adds the same [small entry point](../examples/window/main.blood) to each app.
-The entry point creates the app and its `Catalog`, adapts its two methods to `clots.WindowApp`,
+The entry point creates the app and its `Catalog`, adapts its methods to `clots.WindowApp`,
 and calls `clots.run_window(app, catalog, options)`. An app can use the same window by hand.
 
 | App method | Contract |
 |---|---|
 | `emit_window(mut app, mut tape) -> bool` | Seal a full initial tape, then a new revision for each model update. Return false when there are no edits. |
 | `route_window(mut app, records, event, bytes) -> bool` | Handle a routed event against the displayed revision. `bytes` holds the event's text payload; the app may reject events it does not handle. |
+| `wake_ready(mut app, wake: clots.WindowWake)` | Optional, default no-op. Both runners hand over a wake handle before the first emit. `app check` consumes pending wakes between commands and before its final tree. |
+
+For background replies, publish to a thread-safe mailbox first, then call `wake.wake() -> bool`
+from the worker. The wake call needs `clots.WindowWakeHost`; provide it at the app entry point
+that starts the worker. The handle is copyable and does not share the app or window state. The next
+`emit_window` runs on the window thread and should drain the mailbox. Pending wakes coalesce
+into one emit query, which normal input can also service; the window does not poll the mailbox.
+A retained wake returns false after the runner detaches it during close.
 
 `WindowOptions` sets the title, starting width and height, and minimum width and height (points).
 For a built app, `app --title "My window" --size 900 600` overrides the title and starting size.
 The window owns input, focus, hover and scrolling; it doesn't inspect app state or know which
 controls are present. Resizes and interaction changes can publish without an app revision.
 The native appearance follows macOS and chooses the catalog's light or dark styles; the same
-appearance also applies to the window chrome. If delivery fails, the window retries the same
-frame without routing the input again. If layout or projection needs to be rebuilt, it rebuilds
-from the current records. A failure it cannot repair closes the window and reports an error.
+appearance also applies to the window chrome and updates on native appearance changes.
+If delivery fails, the window retries the same frame without routing the input again. If layout
+or projection needs to be rebuilt, it rebuilds from the current records. A failure it cannot
+repair closes the window and reports an error.
 
 Run `app check` for the visible accessibility tree without showing a window. Commands run in
 order; a final tree is always printed:
@@ -75,9 +84,24 @@ app check focus 'Search titles' type task scroll 200 130 160 tree
 Use `press LABEL` for the first visible enabled button with that label, `focus LABEL` for a text
 field, `hover LABEL` to move over a control, and `leave` to move away. `scroll X Y DELTA` takes
 points; positive values move down. `key` accepts `tab`, `shift-tab`, `enter`, `space`, `up`, `down`,
-`page-up`, `page-down`, `home`, `end`, and the text-edit shortcuts `select-all`, `copy`, `cut`,
-and `paste`. Clipboard shortcuts use the system clipboard. `png PATH` reads the real renderer's
+`page-up`, `page-down`, `home`, `end`, arrows, and the text-edit shortcuts `select-all`, `copy`, `cut`,
+`paste`, `undo`, and `redo`. Use `select START END` for UTF-8 byte offsets (snapped to graphemes),
+or `drag X Y X Y` for pointer selection. Clipboard shortcuts in check mode use a private buffer,
+not the system clipboard. `png PATH` reads the real renderer's
 offscreen frame; it does not capture the desktop. The check can resize below the native minimum.
+
+## Text controls
+
+Use a `.Button` spec with `action: .Field`, a `.Bind` hole for its handler, and a `.Field` hole for
+its value. `multiline: true` on that same spec allows newlines, wraps text to the field's width,
+and scrolls the text to keep the caret visible. With a bounded box, the field scrolls internally;
+with a hugging height it can grow with the text. A multiline edit lays out the text again, even
+in a long note.
+
+`Tape.field(hole, revision, text)` publishes the model value. `.Field` events carry the new
+complete text in their `value` byte span and name its `field_revision`. Echo the text with that
+revision. A new app value replaces local text; an unchanged app value or an echo preserves
+the local selection and undo history. The same rules apply to single-line fields.
 
 ## Building only the visible rows
 
@@ -106,7 +130,6 @@ list. Screen readers then see only the rows that are built, so the policy has to
 ## Limits
 
 - Changes appear at once. There are no animations.
-- Text fields have one line.
 - When an update can change where elements are, which are visible, or how they are grouped, accessibility may compare every element before sending updates.
 - `Semantics.receiver` has an optional setting, `.OrderedIdentity`, that sends less when rows only
   move. It gets the order wrong when rows move and hide in the same update. The default is `.Stock`.

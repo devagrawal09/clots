@@ -479,9 +479,7 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
             }
             if mods.cmd || mods.ctrl || mods.opt { return .Ok }
             if key is .Tab {
-                let next = project_tab_layout(p, r, l, input.focus, mods.shift)
-                project_focus(p, r, mut input, mut out, next, true)
-                if next is .Some(hit) { project_reveal_focus(p, r, l, mut input, mut out, hit.id) }
+                project_tab_route(p, r, l, mut input, mut out, mods.shift)
             } else if key is .Enter | .Space && !mods.shift {
                 if input.focused is .Some(target) && project_displayed_layout(p, r, l, target.key) is .Some(shown)
                     && target.id == shown.id && project_bound(r, target.binding, shown.binding)

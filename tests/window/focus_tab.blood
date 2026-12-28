@@ -1,0 +1,125 @@
+namespace clots_app
+
+fn tab_button(mut t: clots.Template, parent: u32, name: str) -> u32 {
+    node(mut t, parent, name, .Button, fixture_box(20.0), 0, name, .Some(.Button), .Press)
+}
+
+fn tab_space(mut t: clots.Template, parent: u32, height: f32) {
+    let _ = node(mut t, parent, "space", .Spacer, fixture_box(height))
+}
+
+fn tab_catalog() -> clots.Catalog {
+    let t = clots.Template {}
+    let root = node(mut t, 0, "", .Col(.Start), ui.Box.fill())
+    let _ = tab_button(mut t, root, "first")
+    let outer = node(mut t, root, "outer", .Scroll, fixture_box(90.0), 1)
+    tab_space(mut t, outer, 130.0)
+    let disabled = node(mut t, outer, "disabled", .Col(.Start), ui.Box {})
+    t.nodes[disabled.to_u64()-1].flags = ui.DISABLED
+    let _ = tab_button(mut t, disabled, "skip-disabled")
+    let hidden = node(mut t, outer, "hidden", .Col(.Start), ui.Box {}, 2)
+    let _ = tab_button(mut t, hidden, "skip-hidden")
+    let clipped = node(mut t, outer, "clipped", .Col(.Start), fixture_box(20.0), 1)
+    tab_space(mut t, clipped, 80.0)
+    let _ = tab_button(mut t, clipped, "skip-clipped")
+    let inner = node(mut t, outer, "inner", .Scroll, fixture_box(66.0), 1)
+    tab_space(mut t, inner, 130.0)
+    let _ = tab_button(mut t, inner, "nested-first")
+    let _ = node(mut t, inner, "inner-gap", .Spacer, fixture_box(85.0))
+    let _ = tab_button(mut t, inner, "nested-last")
+    let _ = node(mut t, outer, "outer-gap", .Spacer, fixture_box(85.0))
+    let _ = tab_button(mut t, outer, "outer-last")
+    // This fixed mask exposes only the top of its inner scroll. The
+    // scroll's ordinary nearest bottom edge would still hide the button.
+    let mask = node(mut t, root, "mask", .Col(.Start), fixture_box(70.0), 1)
+    tab_space(mut t, mask, 40.0)
+    let masked = node(mut t, mask, "scroll", .Scroll, fixture_box(60.0))
+    tab_space(mut t, masked, 120.0)
+    let _ = tab_button(mut t, masked, "masked")
+    let _ = node(mut t, masked, "tail", .Spacer, fixture_box(60.0))
+    let _ = tab_button(mut t, root, "last")
+    clots.Catalog { templates: [move t], light: tab_styles(), dark: tab_styles() }
+}
+
+fn tab_styles() -> Vec<ui.Style> {
+    [ui.Style { clip_children: true, border_w: 4.0 }, ui.Style { opacity: 0.0 }]
+}
+
+fn tab_handle(w: clots.Loop, key: ui.Id) -> clots.Handle {
+    for n in w.r.nodes { if n.id.slot != 0 && n.key == key { return n.id } }
+    assert false
+    clots.Handle {}
+}
+
+fn tab_hit(w: clots.Loop, key: ui.Id) -> bool {
+    let h = tab_handle(w, key)
+    let .Some((pose, clip)) = w.p.resolve_geometry(w.r, w.layout, h) else { return false }
+    let a = ui.engine.clip_to(clip.rect, pose.presented)
+    if !(a.w > 0.0 && a.h > 0.0) { return false }
+    w.p.pick_layout(w.r, w.layout, .Control, a.x+a.w*0.5, a.y+a.h*0.5) is .Some(p) && p.id == h
+}
+
+fn tab_step(mut w: clots.Loop, c: clots.Catalog, limits: clots.Constraints,
+    key: ui.Id, reverse: bool, min_scrolls: u64) needs { std.sys.Stdio, ui.WindowHost } {
+    let prior = w.input.focus
+    let events = clots.Events {}
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: ui.engine.HOST_KEY_TAB,
+        b: 0, mods: if reverse { 2u32 } else { 0u32 }, t_ns: 0 }
+    assert w.event(c, 0, ev, mut events) is .Ok
+    let h = tab_handle(w, key)
+    assert w.input.focus == h && w.input.focus_visible
+    let start = if prior.slot == 0 { 0u64 } else { 1u64 }
+    assert events.items.len() >= start+1
+    let count = events.items.len()-start-1
+    if !(if min_scrolls == 0 { count == 0 } else { count >= min_scrolls }) {
+        std.sys.Stdio.eprintln("Tab target ${h.slot}: unexpected scroll event count ${count}")
+        assert false
+    }
+    if start == 1 { assert events.items[0].kind is .Blur && events.items[0].target.id == prior }
+    assert events.items[start].kind is .Focus && events.items[start].target.id == h
+    for k in start+1..events.items.len() {
+        assert events.items[k].kind is .Scroll
+        assert w.p.admits(w.r, events.items[k])
+    }
+    assert w.refresh(c, limits) is .Ok
+    assert tab_hit(w, key)
+}
+
+fn focus_tab() -> u8 needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let c = tab_catalog()
+    let tape = clots.Tape.new()
+    tape.begin(1)
+    tape.mount(ROOT, 1, 1, STOCK_ROOT)
+    tape.commit()
+    let w = clots.Loop.new()
+    let limits = clots.Constraints { width: 260.0, height: 240.0 }
+    assert w.turn(c, tape, limits, false) is .Ok
+    let outer = STOCK_ROOT.child("outer")
+    let inner = outer.child("inner")
+    let first = STOCK_ROOT.child("first")
+    let nested = inner.child("nested-first")
+    let deeper = inner.child("nested-last")
+    let low = outer.child("outer-last")
+    let masked = STOCK_ROOT.child("mask").child("scroll").child("masked")
+    let last = STOCK_ROOT.child("last")
+    assert !tab_hit(w, nested)
+    assert !tab_hit(w, low)
+    tab_step(mut w, c, limits, first, false, 0)
+    tab_step(mut w, c, limits, nested, false, 2)
+    tab_step(mut w, c, limits, deeper, false, 1)
+    tab_step(mut w, c, limits, low, false, 1)
+    assert !tab_hit(w, masked)
+    tab_step(mut w, c, limits, masked, false, 1)
+    tab_step(mut w, c, limits, last, false, 0)
+    tab_step(mut w, c, limits, first, false, 0)
+    tab_step(mut w, c, limits, last, true, 0)
+    tab_step(mut w, c, limits, masked, true, 0)
+    tab_step(mut w, c, limits, low, true, 0)
+    assert !tab_hit(w, deeper)
+    tab_step(mut w, c, limits, deeper, true, 1)
+    assert !tab_hit(w, nested)
+    tab_step(mut w, c, limits, nested, true, 1)
+    tab_step(mut w, c, limits, first, true, 0)
+    std.sys.Stdio.write_out("Tab and Shift-Tab reveal clipped controls through nested scroll ports\n")?
+    0
+}

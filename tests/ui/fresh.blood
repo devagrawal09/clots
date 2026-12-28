@@ -432,11 +432,52 @@ fn FreshRun.compare(mut f: FreshRun, c: clots.Catalog) -> str needs { ui.WindowH
     ""
 }
 
-fn fresh_run(seed: u64, turns: u64, mut short: [u64; 3]) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+// Stop the update at a phase boundary. None of this work was delivered to
+// the host. A rebuild must recover from its possibly ahead working columns
+// and reconcile against the receiver, not diff against the abandoned work.
+fn FreshRun.interrupt(mut f: FreshRun, c: clots.Catalog, phase: u64) needs { ui.WindowHost } {
+    if phase == 0 {
+        let bad = clots.Tape.new()
+        bad.begin(f.w.revision)
+        bad.text(screen_hole(FOOT_TEXT), "must not apply")
+        bad.commit()
+        assert f.w.turn(c, bad, f.limits, false) is .Invalid
+        assert f.w.ready()
+        return
+    }
+    let t = f.tape()
+    for _ in 0..(f.next(4)+1) { f.edit(mut t) }
+    // Ensure the failed update is observable even if the random edit was a no-op.
+    f.s.foot = "Recovered ${f.revision}"
+    t.text(screen_hole(FOOT_TEXT), f.s.foot)
+    t.commit()
+    assert f.w.r.apply_layout(c, t, mut f.w.changes, mut f.w.layout_refusal) is .Ok
+    if phase >= 2 { assert f.w.layout.solve(f.w.r, c, f.limits, f.w.changes) is .Ok }
+    if phase >= 3 { assert f.w.r.set_heights(f.w.layout.heights) is .Ok }
+    if phase >= 4 { assert f.w.p.project_indexed(f.w.r, c, f.w.layout, f.w.changes, mut f.w.input) is .Ok }
+    if phase >= 5 {
+        let id = if f.w.input.focus.slot != 0 { f.w.input.focus } else { f.w.editor.id }
+        if id.slot != 0 && id.slot.to_u64() <= f.w.r.nodes.len() {
+            let n = f.w.r.nodes[id.slot.to_u64()-1]
+            if n.id == id && n.action is .Field { let _ = f.w.p.keep_editor_pose(f.w.r, f.w.layout, id) }
+        }
+        assert f.w.editor.sync(0, f.w.r, c, f.w.p, f.w.input) is .Ok
+    }
+    if phase >= 6 {
+        assert f.w.ax.sync_with_catalog(f.w.r, c, f.w.layout, f.w.p, f.w.input, f.w.editor, f.w.changes) is .Ok
+    }
+    if phase >= 7 {
+        assert f.w.paint.assemble(f.w.r, c, f.w.layout, f.w.p, f.w.editor, f.w.changes, mut f.w.fb) is .Ok
+    }
+}
+
+fn fresh_run(seed: u64, turns: u64, mut short: [u64; 3], mut interrupted: [u64; 8])
+    -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     let shape = seed % 3
     let c = fresh_catalog(shape)
     let f = FreshRun { random: seed.wrapping_mul(0x9e3779b97f4a7c15u64) | 1, s: FreshScreen { shape, plain: seed % 4 < 2 } }
     let fields = seed % 2 == 0
+    let stops = seed % 8
     for turn in 0..turns {
         f.did = ""
         if turn == 0 {
@@ -457,7 +498,11 @@ fn fresh_run(seed: u64, turns: u64, mut short: [u64; 3]) -> bool needs { std.sys
                     assert f.w.refresh(c, f.limits, true, .Some(f.s.dark)) is .Ok
                 }
                 4 => {
-                    f.did.push(" recover")
+                    let phase = stops % 8
+                    stops += 1
+                    interrupted[phase] += 1
+                    f.did.push(" failed phase $phase")
+                    f.interrupt(c, phase)
                     assert f.w.recover(c, f.limits) is .Ok
                 }
                 _ => {
@@ -486,7 +531,9 @@ fn fresh_run(seed: u64, turns: u64, mut short: [u64; 3]) -> bool needs { std.sys
 fn fresh_screens(seeds: u64, turns: u64) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     let bad = 0u64
     let short: [u64; 3] = [0, 0, 0]
-    for seed in 1..(seeds+1) { if !fresh_run(seed, turns, mut short)? { bad += 1 } }
+    let interrupted: [u64; 8] = [0; 8]
+    for seed in 1..(seeds+1) { if !fresh_run(seed, turns, mut short, mut interrupted)? { bad += 1 } }
     std.sys.Stdio.write_out("kept screens against new ones: $seeds runs of $turns turns, $bad wrong; short accessibility ${short[0]}, short drawing ${short[1]}, rows as a run ${short[2]}\n")?
+    for count in interrupted { if count == 0 { return false } }
     bad == 0 && short[0] != 0 && short[1] != 0 && short[2] != 0
 }

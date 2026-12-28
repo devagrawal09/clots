@@ -248,7 +248,7 @@ fn paint_anchor(r: Records, c: Catalog, p: Projection, expanded: Vec<ProjectionV
 }
 
 fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e: Editor, i: u64, pose: Pose, inherited: Clip,
-    pal: ui.Theme, ring: bool, mut band: InkBand, mut fb: ui.engine.FrameBuffers) -> bool {
+    pal: ui.Theme, ring: bool, mut band: InkBand, mut fb: ui.engine.FrameBuffers) -> bool needs { ui.WindowHost } {
     let st = output_style(r, c, i)
     let box = pose.presented
     let state = paint_state(pose)
@@ -319,7 +319,29 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
         ui.engine.clip_rounded_to(own, own_r, tr, [0.0, 0.0, 0.0, 0.0])
     } else { (clip, radii.to_array()) }
     let f = st.font
-    if (composed || editing || output_len(r, text) != 0) && f.effective_pt() > 0.0 &&
+    if field && r.nodes[i].multiline {
+        let font = ui.Font { face: ui.engine.effective_face(f, st), ..f }
+        let ink = paint_color(state, st.color, st.hover_color, st.pressed_color, pal.text)
+        let .Some(base) = a.backdrop(r, c, l, p, pose.id, pal) else { return false }
+        let flags = (if layer { 128u8 } else { 0u8 }) | (if luminance(ink) < base { ui.engine.RUN_ON_LIGHT } else { ui.engine.RUN_ON_DARK })
+        let area_clip = ui.engine.clip_to(rc, tr)
+        if active {
+            a.area_lines(e.field.value, e.area.rows, e.area.scroll, pose, tr, area_clip, rr, font, ink, flags, mut band, mut fb)
+        } else {
+            let sid = if output_len(r, value) == 0 { text } else { value }
+            let shown = if sid.slot == 0 { "" } else { std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1].bytes.view_of()) }
+            let scroll = 0.0
+            for saved in e.parked {
+                if saved.multiline && saved.pick.id == pose.id && saved.model_stamp == value {
+                    shown = saved.field.value.clone()
+                    scroll = saved.area.scroll
+                    break
+                }
+            }
+            let lines = editor_lines(shown, tr.w, font, l.limits.host)
+            a.area_lines(shown, lines, scroll, pose, tr, area_clip, rr, font, ink, flags, mut band, mut fb)
+        }
+    } else if (composed || editing || output_len(r, text) != 0) && f.effective_pt() > 0.0 &&
         paint_touches(if button { box } else { tr }, clip, 16.0 * f.effective_scale()) {
         fb.glyph_layers |= if layer { 2u8 } else { 1u8 }
         let ink = paint_color(state, st.color, st.hover_color, st.pressed_color, pal.text)
@@ -356,15 +378,40 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
     }
     if active {
         for m in e.marks {
-            if !paint_touches(m.at.offset(box.x, box.y), own, 1.5) { continue }
-            let slot = a.slot(own, ui.CornerRadii.from_array(own_r), false)
+            let mark_clip = if e.multiline { ui.engine.clip_to(rc, tr) } else { own }
+            let mark_radii = if e.multiline { rr } else { own_r }
+            if !paint_touches(m.at.offset(box.x, box.y), mark_clip, 1.5) { continue }
+            let slot = a.slot(mark_clip, ui.CornerRadii.from_array(mark_radii), false)
             let flags = ui.engine.quad_flags_for_band(band.number, layer) | ui.engine.QUAD_FIELD_MARK
             a.surface(SurfaceRecipe { local: m.at, fill: m.fill, stroke: m.border_color, width: m.border_w,
                 corners: ui.CornerRadii.new(m.radius, m.radius, m.radius, m.radius) },
-                Placement { x: box.x, y: box.y, clip: own, slot, flags, alpha: pose.alpha }, mut fb)
+                Placement { x: box.x, y: box.y, clip: mark_clip, slot, flags, alpha: pose.alpha }, mut fb)
         }
     }
     true
+}
+
+fn Paint.area_lines(mut a: Paint, text: str, lines: EditorLines, want_scroll: f32, pose: Pose, viewport: ui.Rect,
+    clip: ui.Rect, radii: [f32; 4], font: ui.Font, ink: ui.Color, flags: u8, mut band: InkBand,
+    mut fb: ui.engine.FrameBuffers) {
+    let height = lines.height
+    let scroll = std.num.min(want_scroll, ui.nonneg_f32(lines.rows.len().to_f32()*height-viewport.h))
+    for i in 0..lines.rows.len() {
+        let row = lines.rows[i]
+        let y = i.to_f32()*height-scroll
+        if y >= viewport.h { break }
+        if y+height <= 0.0 || row.end == row.start { continue }
+        let line = ui.Rect.new(viewport.x, viewport.y+y, editor_line_width(row, viewport.w), height)
+        let b = if ink.a*pose.alpha > 0.0 { band.place(line, clip, true) } else { band.number }
+        let slot = a.slot(clip, ui.CornerRadii.from_array(radii), b != 0)
+        let box = pose.presented
+        let recipe = GlyphRecipe { local: line.offset(-box.x, -box.y), ink,
+            face: font.face, size: font.effective_pt(), align: flags, slide: 0.0 }
+        a.ink_bottom = std.num.max(a.ink_bottom, line.bottom())
+        fb.glyph_layers |= if pose.overlay { 2u8 } else { 1u8 }
+        a.glyph(recipe, Placement { x: box.x, y: box.y, clip, slot, flags: b, alpha: pose.alpha },
+            text[row.start..row.end], mut fb)
+    }
 }
 
 // A change list covers one turn. It can speak for the retained frame only if
@@ -384,7 +431,7 @@ fn Paint.drew(mut a: Paint, r: Records, l: Layout, p: Projection) {
 /// Projection owns viewport seek and edge overdraw. Never walk all dirty
 /// handles, all rows or all clips here, even when a theme invalidates them.
 pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout, p: Projection,
-    editor: Editor, changes: Changes, mut fb: ui.engine.FrameBuffers) -> Status {
+    editor: Editor, changes: Changes, mut fb: ui.engine.FrameBuffers) -> Status needs { ui.WindowHost } {
     a.changed = !a.valid
     if !a.valid { fb.clear() }
     a.repacked = 0
@@ -470,7 +517,7 @@ pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout
 }
 
 pub fn assemble(r: Records, catalog: Catalog, layout: Layout, p: Projection, editor: Editor,
-    changes: Changes, mut fb: ui.engine.FrameBuffers) -> Status {
+    changes: Changes, mut fb: ui.engine.FrameBuffers) -> Status needs { ui.WindowHost } {
     let paint = Paint.new()
     paint.assemble(r, catalog, layout, p, editor, changes, mut fb)
 }

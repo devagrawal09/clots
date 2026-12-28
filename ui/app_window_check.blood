@@ -55,22 +55,40 @@ priv fn check_visible(w: AppWindow, label: str, command: str) -> Option<(i32, i3
 priv fn check_key(word: str) -> Option<ui.engine.HostEvent> {
     let code = match word {
         "tab" | "shift-tab" => ui.engine.HOST_KEY_TAB
-        "enter" => ui.engine.HOST_KEY_ENTER
+        "enter" | "shift-enter" => ui.engine.HOST_KEY_ENTER
         "space" => ui.engine.HOST_KEY_SPACE
-        "up" => ui.engine.HOST_KEY_UP
-        "down" => ui.engine.HOST_KEY_DOWN
+        "up" | "shift-up" => ui.engine.HOST_KEY_UP
+        "down" | "shift-down" => ui.engine.HOST_KEY_DOWN
+        "left" | "shift-left" | "word-left" | "shift-word-left" => ui.engine.HOST_KEY_LEFT
+        "right" | "shift-right" | "word-right" | "shift-word-right" => ui.engine.HOST_KEY_RIGHT
         "page-up" => ui.engine.HOST_KEY_PAGE_UP
         "page-down" => ui.engine.HOST_KEY_PAGE_DOWN
-        "home" => ui.engine.HOST_KEY_HOME
-        "end" => ui.engine.HOST_KEY_END
+        "home" | "shift-home" => ui.engine.HOST_KEY_HOME
+        "end" | "shift-end" => ui.engine.HOST_KEY_END
+        "backspace" | "word-backspace" => ui.engine.HOST_KEY_BACKSPACE
+        "delete" | "word-delete" => ui.engine.HOST_KEY_DELETE
         "select-all" => 97
         "copy" => 99
         "paste" => 118
         "cut" => 120
+        "undo" | "redo" => 122
         _ => return .None
     }
-    let mods: u32 = match word { "shift-tab" => 2, "select-all" | "copy" | "paste" | "cut" => 1, _ => 0 }
+    let mods: u32 = if word == "redo" { 3 } else if word.starts_with("shift-word-") { 6 }
+        else if word.starts_with("shift-") { 2 } else if word.starts_with("word-") { 4 }
+        else if word == "select-all" || word == "copy" || word == "paste" || word == "cut" || word == "undo" { 1 }
+        else { 0 }
     .Some(check_event(ui.engine.EV_KEY, code, 0, mods))
+}
+
+priv fn check_cell(mut out: std.bytes.Bytes, value: str) {
+    for byte in std.bytes.of_str(value) {
+        if byte == 10 { out.push_str("\\n") }
+        else if byte == 9 { out.push_str("\\t") }
+        else if byte == 13 { out.push_str("\\r") }
+        else if byte == 92 { out.push_str("\\\\") }
+        else { out.push_byte(byte) }
+    }
 }
 
 priv fn check_tree(w: AppWindow) needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -86,22 +104,37 @@ priv fn check_tree(w: AppWindow) needs { std.sys.Stdio } fails { std.sys.IoError
         if shown.w <= 0.0 || shown.h <= 0.0 { continue }
         let label = check_label(packet, n.label_at, n.label_len)
         let value = check_label(packet, n.value_at, n.value_len)
-        text.push_str("${n.id} parent=${n.parent} role=${n.role} flags=${n.flags} ${n.x},${n.y},${n.w},${n.h}\t${label}\t${value}\n")
+        text.push_str("${n.id} parent=${n.parent} role=${n.role} flags=${n.flags} ${n.x},${n.y},${n.w},${n.h}\t")
+        check_cell(mut text, label)
+        text.push_byte(9)
+        check_cell(mut text, value)
+        text.push_byte(10)
     }
     std.sys.Stdio.write_out(text.view_of())?
 }
 
 fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: WindowOptions)
-    -> u8 needs { std.sys.Env, std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    -> u8 needs { std.sys.Env, std.sys.Stdio, ui.WindowHost, AppearanceHost } fails { std.sys.IoError } {
     let sh = ui.Window.open(options.width.to_f32(), options.height.to_f32(), options.title, .Light, .Headless { scale: .Scale1x })
     if !sh.is_open() { return window_error("could not open offscreen surface")? }
     defer { sh.close() }
     let limits = Constraints { width: options.width.to_f32(), height: options.height.to_f32(), host: sh.host_handle() }
-    let w = AppWindow { catalog: move catalog, dark: false, limits }
+    // Kind zero is a latch only. Checks drive their own event sequence.
+    let token = AppearanceHost.wake_attach(sh.host_handle(), 0)
+    if token == 0 { return window_error("could not attach window wake")? }
+    defer { AppearanceHost.wake_detach(token) }
+    let wake = WindowWake { token }
+    app.wake_ready(wake)
+    let w = AppWindow { catalog: move catalog, dark: false, limits, wake }
     w.engine.paint.window_chrome = true
     if !update_window(mut w, mut app, true) { return window_error("could not display initial frame")? }
     let at = 1u64
-    while std.sys.Env.arg(at) is .Some(command) {
+    let clipboard: str = ""
+    loop {
+        while AppearanceHost.wake_take(token, APP_PENDING) != 0 {
+            if !emit_window(mut w, mut app, false) { return window_error("could not update window")? }
+        }
+        let .Some(command) = std.sys.Env.arg(at) else { break }
         at += 1
         match command {
             "size" | "resize" => {
@@ -143,9 +176,37 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
                 }
             }
             "key" => {
-                let .Some(ev) = check_key(check_arg(at)) else { return window_error("unknown key")? }
+                let key = check_arg(at)
+                let .Some(ev) = check_key(key) else { return window_error("unknown key")? }
                 at += 1
-                if !window_event(mut w, mut app, ev) { return window_error("key failed")? }
+                if key == "copy" || key == "cut" || key == "paste" {
+                    let out = Events {}
+                    if !w.engine.editor.local_clipboard(w.limits.host, key, mut clipboard, mut out) {
+                        return window_error("clipboard needs a focused editable field")?
+                    }
+                    window_route(mut w, mut app, out)
+                    if !update_window(mut w, mut app, false) { return window_error("clipboard failed")? }
+                } else if !window_event(mut w, mut app, ev) { return window_error("key failed")? }
+            }
+            "select" => {
+                let anchor = std.num.parse_u64(check_arg(at)) catch { _ => return window_error("select needs two UTF-8 byte offsets")? }
+                let caret = std.num.parse_u64(check_arg(at+1)) catch { _ => return window_error("select needs two UTF-8 byte offsets")? }
+                at += 2
+                if !w.engine.editor.select(w.limits.host, anchor, caret) { return window_error("select needs a focused editable field")? }
+                if !update_window(mut w, mut app, false) { return window_error("select failed")? }
+            }
+            "drag" => {
+                let .Some(x) = check_coord(at) else { return window_error("drag needs x y x y")? }
+                let .Some(y) = check_coord(at+1) else { return window_error("drag needs x y x y")? }
+                let .Some(to_x) = check_coord(at+2) else { return window_error("drag needs x y x y")? }
+                let .Some(to_y) = check_coord(at+3) else { return window_error("drag needs x y x y")? }
+                at += 4
+                if !window_event(mut w, mut app, check_event(ui.engine.EV_MOVE, x, y)) ||
+                    !window_event(mut w, mut app, check_event(ui.engine.EV_DOWN, x, y)) ||
+                    !window_event(mut w, mut app, check_event(ui.engine.EV_MOVE, to_x, to_y)) ||
+                    !window_event(mut w, mut app, check_event(ui.engine.EV_UP, to_x, to_y)) {
+                    return window_error("drag failed")?
+                }
             }
             "type" => {
                 let .Some(value) = std.sys.Env.arg(at) else { return window_error("type needs text")? }

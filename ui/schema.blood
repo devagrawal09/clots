@@ -29,6 +29,7 @@ pub struct Spec {
     label: Span = Span {}
     role: Option<ui.engine.Role> = .None
     action: ui.engine.Action = .Scope
+    multiline: bool = false
     flags: u8 = 0
     tab_stop: Option<bool> = .None
     decorative: bool = false
@@ -87,6 +88,7 @@ pub struct Node {
     role: Option<ui.engine.Role> = .None
     flags: u8 = 0
     action: ui.engine.Action = .Scope
+    multiline: bool = false
     binding: Binding = Binding {}
     tab_stop: bool = false
     inherit_hover: bool = false

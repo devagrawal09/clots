@@ -6,25 +6,48 @@ import {join, resolve} from 'node:path';
 import {build, checkSetup, packageFile, read, root, workspace} from '../../scripts/blood.mjs';
 
 checkSetup();
-if (!process.argv[2]) throw Error('usage: check.mjs OUT');
+if (!process.argv[2]) throw Error('usage: check.mjs OUT [--native-wake]');
+const nativeWake = process.argv.includes('--native-wake');
 const out = resolve(process.argv[2]);
 if (existsSync(out) && readdirSync(out).length) throw Error(`${out} is not empty`);
 workspace(out);
 const app = join(out, 'apps/clots_app');
 mkdirSync(app);
-for (const file of ['fixture.blood', 'stock.blood']) {
+for (const file of ['fixture.blood', 'stock.blood', 'focus_tab.blood']) {
   writeFileSync(join(app, file), read(join(import.meta.dirname, file)));
 }
 const main = read(join(root, 'examples/window/main.blood')).replace('App.new()', 'App.new(0)');
 const entry = '        clots.run_window(App.new(0), app_catalog())?';
 assert.ok(main.includes(entry));
+let pkg = packageFile('clots_app');
+let checkNative = '';
+if (nativeWake) {
+  for (const file of ['wake.blood', 'wake.m']) {
+    writeFileSync(join(app, file), read(join(import.meta.dirname, file)));
+  }
+  checkNative = `else if (std.sys.Env.var("CLOTS_TEST_NATIVE_WAKE") ?? "") == "1" {
+            provide { std.sys.Threads.Live, clots.WindowWakeHost, WakeProbe } { native_wake_check()? }
+        } `;
+  pkg = pkg.replace('caps: [.Env, .Stdio]', 'caps: [.Env, .Stdio, .Scheduler]').replace(/\n}\s*$/, `
+    ffi: .Some { value: Ffi {
+        symbols: ["wake_probe_gate", "wake_probe_next"]
+        macos: Link { c_sources: ["wake.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit"] }
+    } }
+}
+`);
+}
 writeFileSync(join(app, 'main.blood'), main.replace(entry,
-  `        if (std.sys.Env.arg(0) ?? "") == "parity" { parity()? } else {\n${entry}\n        }`));
-writeFileSync(join(app, 'package.blood'), packageFile('clots_app'));
+  `        if (std.sys.Env.arg(0) ?? "") == "parity" { parity()? }
+        else if (std.sys.Env.arg(0) ?? "") == "focus-tab" { focus_tab()? }
+        else if (std.sys.Env.var("CLOTS_TEST_TEXTAREA") ?? "") == "yes" {
+            clots.run_window(App.new(0), textarea_catalog())?
+        } ${checkNative}else {\n${entry}\n        }`));
+writeFileSync(join(app, 'package.blood'), pkg);
 const binary = join(out, 'app');
 build(out, 'clots_app', binary);
 const run = args => execFileSync(binary, args, {encoding: 'utf8'});
 console.log(run(['parity']).trim());
+console.log(run(['focus-tab']).trim());
 for (const [w, h] of [[900, 600], [600, 400], [160, 120]]) {
   for (const theme of ['light', 'dark']) {
     const png = join(out, `${w}x${h}-${theme}.png`);
@@ -40,3 +63,19 @@ for (const [w, h] of [[900, 600], [600, 400], [160, 120]]) {
   }
 }
 console.log('ready-made window: resize, theme, text entry, selection, nested scroll and PNG');
+for (const theme of ['light', 'dark']) {
+  const png = join(out, `textarea-${theme}.png`);
+  const tree = execFileSync(binary, ['check', 'size', '190', '200', 'theme', theme,
+    'focus', 'Type here', 'type', 'e\u0301👩‍💻', 'key', 'enter', 'type', 'soft wrapping across a narrow field with extra words',
+    'select', '0', '3', 'key', 'cut', 'key', 'paste', 'key', 'undo', 'key', 'redo', 'select', '0', '3', 'png', png],
+  {encoding: 'utf8', env: {...process.env, CLOTS_TEST_TEXTAREA: 'yes'}});
+  assert.match(tree, /\tType here\té👩‍💻\\nsoft wrapping across a narrow field with extra words\n/);
+}
+console.log('multiline: controlled text, grapheme editing, selection, clipboard, undo/redo and PNG');
+if (nativeWake) {
+  const awakened = execFileSync(binary, ['check'], {encoding: 'utf8', env: {...process.env, CLOTS_TEST_NATIVE_WAKE: '1'}});
+  assert.match(awakened, /\tType here\tready\n/);
+  console.log('offscreen: a burst during initial emit delivers one reply without user input');
+  execFileSync(binary, [], {env: {...process.env, CLOTS_TEST_NATIVE_WAKE: '1'}, timeout: 15000, stdio: 'inherit'});
+  console.log('native window: idle wake burst coalesced; reply while typing; idle appearance and wake after close');
+}

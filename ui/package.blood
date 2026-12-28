@@ -1,10 +1,13 @@
 Package {
     name: "clots"
     caps: []
-    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.authority" }, Dep { name: "ui.tokens" }]
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.authority" }, Dep { name: "ui.tokens" },
+        Dep { name: "ui.doc" }]
     ffi: .Some { value: Ffi {
-        symbols: ["clots_system_dark", "clots_live_resize"]
-        linux: Link { c_sources: ["linux/appearance.c"] }
-        macos: Link { c_sources: ["mac/appearance.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit"] }
+        symbols: ["clots_system_dark", "clots_live_resize", "clots_window_wake_attach",
+            "clots_window_wake_detach", "clots_window_wake_post", "clots_window_wake_take"]
+        linux: Link { c_sources: ["linux/appearance.c", "native/window_wake.c"] }
+        macos: Link { c_sources: ["mac/appearance.m", "native/window_wake.c"],
+            c_flags: ["-fobjc-arc"], frameworks: ["AppKit"] }
     } }
 }

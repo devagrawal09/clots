@@ -40,7 +40,13 @@ The engine check compares visible text with the same RX on Solid. The list check
 accessibility and hit tests with hand-written views. The four inputs are checked RX. Previously the
 board identity variant was constructed in the check and the Groups plan was edited by hand.
 
-The library check compares kept and fresh screens after random edits, including what the host
-receives in accessibility updates. It also checks composition, hover, scrolling and resize.
-The ready-made window test compares nested scrolling with stock UI and exercises resize,
-focus, text edits, themes and PNG output offscreen.
+The library check makes random edits and input on one kept screen. After every turn it compares the
+drawing, hit tests and accessibility tree with a screen built from nothing in the same state, and
+checks that the updates sent to the host add up to the same tree.
+
+The tracker and list checks also run once with a deliberate mistake, to show that they would notice one.
+
+The window check compares wheel offsets with stock UI for independent and nested scroll areas.
+It then uses the ready-made window offscreen to check resize, focus, text edits, themes, and PNG
+output. Add `--native-wake` after the build directory to open a real test window on macOS and
+check background replies while idle and typing, appearance changes, and wake handles after close.
