@@ -70,6 +70,8 @@ try {
   await step('Audit first');
   await step(11, ['launch=55;finish=31','guess 2#21']);
   await step(-10);
+  await step('Write around', ['before=0;after=0']);
+  await step(12, ['before=1;after=1']);
   assert.equal(pending.size,0);
 } finally { app.close(); }
 if (process.argv.includes('--solid-only')) {
