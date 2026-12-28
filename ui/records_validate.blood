@@ -85,6 +85,7 @@ priv fn preview_check_template(mut p: RecordPreview, catalog: Catalog, template:
         let s = t.nodes[i]
         if s.parent_local.to_u64() > i || !record_span_valid(bytes, s.name) || !record_span_valid(bytes, s.label)
             || !preview_token(catalog, s.style_token) { return false }
+        if s.access_name is .Some(name) && !record_span_valid(bytes, name) { return false }
         if s.parent_local != 0 {
             let parent_kind = t.nodes[s.parent_local.to_u64() - 1].kind
             if s.name.len == 0 || !preview_container(parent_kind) || record_zero_columns(parent_kind) { return false }
@@ -305,6 +306,11 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
             .Text { hole, bytes } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
                 if !(h.port is .Text) || !record_span_valid(tape.bytes.view_of(), bytes) { return .None }
+            }
+            .AccessName { hole, bytes } => {
+                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                if !(h.port is .AccessName)
+                    || (bytes is .Some(span) && !record_span_valid(tape.bytes.view_of(), span)) { return .None }
             }
             .Style { hole, token } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }

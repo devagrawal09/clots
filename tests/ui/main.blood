@@ -57,6 +57,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         idle_paint()
         displaced_accessibility()
         accessibility_set_size()
+        independent_access_name()
+        access_name_validation_and_retirement()
         recover_loses_removals()
         refused_delivery_keeps_the_prepared_frame()
         if fresh_screens(90, 60)? { 0 } else { 1 }

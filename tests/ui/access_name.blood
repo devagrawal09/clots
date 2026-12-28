@@ -1,0 +1,126 @@
+namespace ui_checks
+
+const NAME_PORT: clots.Hole = clots.Hole { instance: ROOT, local: 1 }
+const VALUE_PORT: clots.Hole = clots.Hole { instance: ROOT, local: 2 }
+const NAME_ROOT: ui.Id = ui.key("named-field")
+const NAME_VIEW: clots.Constraints = clots.Constraints { width: 240.0, height: 100.0 }
+
+fn named_field() -> clots.Template {
+    let t = clots.Template {}
+    t.bytes.push_str("ExampleSearch titles")
+    t.nodes.push(clots.Spec {
+        kind: .Button, action: .Field, box: ui.Box.fixed(200.0, 32.0),
+        label: clots.Span { len: 7 }, access_name: .Some(clots.Span { at: 7, len: 13 })
+    })
+    t.holes.push(clots.HoleSpec { node: 1, port: .AccessName })
+    t.holes.push(clots.HoleSpec { node: 1, port: .Field })
+    move t
+}
+
+fn assert_field_ax(packet: clots.AxPacket, label: str, value: str) {
+    assert packet.nodes.len() == 1 && packet.removed.is_empty()
+    let n = packet.nodes[0]
+    assert n.id == NAME_ROOT.bits && n.role == ui.engine.Role.TextField.raw()
+    let a = n.label_at.to_u64()
+    let b = n.value_at.to_u64()
+    let bytes = packet.bytes.view_of()
+    assert std.bytes.eq(bytes[a..a+n.label_len.to_u64()], label)
+    assert std.bytes.eq(bytes[b..b+n.value_len.to_u64()], value)
+}
+
+fn independent_access_name() needs { ui.WindowHost } {
+    let c = clots.Catalog { templates: [named_field()] }
+    let w = clots.Loop.new()
+    let t = clots.Tape.new()
+    let full = clots.AxPacket {}
+    for rev in 1..8u64 {
+        t.begin(rev)
+        if rev == 1 { t.mount(ROOT, 1, 1, NAME_ROOT) }
+        if rev == 2 || rev == 3 { t.access_name(NAME_PORT, .Some("Find a book")) }
+        if rev == 4 { t.access_name(NAME_PORT, .Some("")) }
+        if rev == 5 { t.access_name(NAME_PORT, .None) }
+        if rev == 6 { t.field(VALUE_PORT, 1, "Dune") }
+        if rev == 7 { t.access_name(NAME_PORT, .Some("Book search")) }
+        t.commit()
+        assert w.turn(c, t, NAME_VIEW, false) is .Ok
+        let name = match rev {
+            1 => "Search titles"
+            2 | 3 => "Find a book"
+            4 => ""
+            5 | 6 => "Example"
+            _ => "Book search"
+        }
+        let value = if rev < 6 { "" } else { "Dune" }
+        w.ax.pack_full(mut full)
+        assert_field_ax(full, name, value)
+        if rev == 3 {
+            assert w.changes.dirty.is_empty() && w.ax.delta.nodes.is_empty()
+        } else { assert_field_ax(w.ax.delta, name, value) }
+        if rev != 1 && rev != 6 {
+            assert !w.paint.changed
+            for d in w.changes.dirty { assert d.mask == clots.SEMANTICS }
+        }
+        let painted = if rev < 6 { "Example" } else { "Dune" }
+        assert w.fb.runs.len() == 1
+        let run = w.fb.runs[0]
+        let at = run.byte_off.to_u64()
+        assert std.bytes.eq(w.fb.text.view_of()[at..at+run.byte_len.to_u64()], painted)
+    }
+}
+
+fn access_name_validation_and_retirement() {
+    let c = clots.Catalog { templates: [
+        clots.Template {
+            nodes: [clots.Spec { kind: .Col(.Start) }],
+            holes: [clots.HoleSpec { node: 1, port: .Rows }]
+        },
+        named_field()
+    ] }
+    let r = clots.Records.new()
+    let d = clots.Changes {}
+    let t = clots.Tape.new()
+    let row = clots.Inst { slot: 2, generation: 1 }
+    let name = clots.Hole { instance: row, local: 1 }
+    let value = clots.Hole { instance: row, local: 2 }
+
+    t.begin(1)
+    t.mount(ROOT, 1, 1, ui.key("root"))
+    t.mount(row, 2, 2, NAME_ROOT)
+    t.insert(NAME_PORT, row, clots.Inst {})
+    t.commit()
+    c.templates[1].nodes[0].access_name = .Some(clots.Span { at: 7, len: 14 })
+    assert r.apply(c, t, mut d) is .Invalid && r.revision == 0
+    c.templates[1].nodes[0].access_name = .Some(clots.Span { at: 7, len: 13 })
+    assert r.apply(c, t, mut d) is .Ok
+    let .Some(h) = r.resolve(c, name) else { assert false; return }
+    let i = h.slot.to_u64()-1
+    let .Some(initial) = r.nodes[i].access_name else { assert false; return }
+
+    for bad in 0..3u64 {
+        t.begin(2)
+        t.access_name(name, .Some("valid"))
+        t.access_name(if bad == 0 { value } else { name }, .Some("é"))
+        t.commit()
+        if bad == 1 {
+            t.calls[2] = .AccessName { hole: name, bytes: .Some(clots.Span { at: 6, len: 1 }) }
+        } else if bad == 2 {
+            t.calls[2] = .AccessName { hole: name, bytes: .Some(clots.Span { at: 7, len: 1 }) }
+        }
+        assert r.apply(c, t, mut d) is .Invalid
+        assert r.revision == 1 && r.nodes[i].access_name == .Some(initial)
+    }
+
+    t.begin(2)
+    t.access_name(name, .Some("replaced"))
+    t.commit()
+    assert r.apply(c, t, mut d) is .Ok
+    let .Some(replaced) = r.nodes[i].access_name else { assert false; return }
+    assert replaced.slot == initial.slot && replaced.generation > initial.generation
+
+    t.begin(3)
+    t.remove(NAME_PORT, row)
+    t.commit()
+    assert r.apply(c, t, mut d) is .Ok
+    assert r.resolve(c, name) is .None && r.nodes[i].access_name is .None
+    assert r.strings[replaced.slot.to_u64()-1].id.slot == 0
+}

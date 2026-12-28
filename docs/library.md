@@ -26,6 +26,7 @@ number of the hole:
 |---|---|
 | `mount` | make a new instance of a template |
 | `text`, `style`, `field`, `state` | set a text, a style, a text field's value, or an on/off state |
+| `access_name` | set or clear the accessibility label override, without changing what is drawn |
 | `bind` | say which handler an element reports to |
 | `insert`, `moveBefore`, `remove` | change the rows of a list |
 | `show` | switch a conditional part |
@@ -122,6 +123,14 @@ in its `value` byte span and names its `field_revision`. Echo that revision to a
 edit. A field takes the app's value when that value is different from the last one it took,
 and the app has seen everything typed so far. An echo or an unchanged app value preserves
 selection and undo. These rules apply while the field is focused, blurred, or disabled.
+
+Use `Spec.label` for the visible placeholder and `Spec.access_name` for a separate accessibility
+name. Both are spans into `Template.bytes`. Declare a `Port.AccessName` hole to update the name
+with `Tape.access_name(hole, .Some(name))`.
+`.None` clears the override and uses the visible label again; `.Some("")` is an explicitly empty
+name. Blood v0.0.25 exposes only an accessibility label and value. With an explicit name the
+placeholder isn't announced separately. Without one the placeholder remains the accessibility
+label, never the value. The value is still the field's text.
 
 Input-method marked text is only displayed until it commits. Its choice goes to the field
 where the composition started, even if focus has already moved elsewhere. If the field

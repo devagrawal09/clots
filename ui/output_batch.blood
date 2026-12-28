@@ -118,6 +118,11 @@ fn Semantics.batch_node(mut ax: Semantics, r: Records, c: Catalog, l: Layout,
     id: Handle, mut b: AxBatch) -> bool {
     let i = id.slot.to_u64()-1
     let n = r.nodes[i]
+    let label = ax_label(n)
+    if !output_string(r, label) { return false }
+    let len = output_len(r, label).to_u32()
+    let same = ax.slots[i].bytes.len() == len.to_u64() &&
+        (len == 0 || ax_same(ax.slots[i].bytes, r.strings[label.slot.to_u64()-1].bytes))
     let root = id == b.next
     let target = ui.Rect.zero()
     let transform = b.transform
@@ -136,10 +141,11 @@ fn Semantics.batch_node(mut ax: Semantics, r: Records, c: Catalog, l: Layout,
             n.instance != r.nodes[b.row.slot.to_u64()-1].instance { return false }
         // A stable Start row has no relative vertical movement to transmit
         // to its zero-inset leaves. Preserve only same-generation live
-        // records with no dirty, layout, projection or inherited change.
-        if b.reuse && ax.slots[i].id == id && ax.slots[i].expanded != ax.epoch &&
+        // records with no label, layout, projection or inherited change.
+        if b.reuse && same && ax.slots[i].id == id && ax.slots[i].expanded != ax.epoch &&
             ax.slots[i].token == n.style_token && ax.slots[i].flags == n.flags &&
-            !(n.action is .Field) && ax.slots[i].wire is .Some(w) &&
+            n.value.slot == 0 && !(n.action is .Field) && ax.slots[i].wire is .Some(w) &&
+            w.label_len == len && w.value_len == 0 &&
             w.parent == r.nodes[b.row.slot.to_u64()-1].key.bits {
             ax.slots[i].seen = ax.epoch
             ax.slots[i].changed = false
@@ -151,7 +157,7 @@ fn Semantics.batch_node(mut ax: Semantics, r: Records, c: Catalog, l: Layout,
     }
     let st = output_style(r, c, i)
     if !project_span_opaque(st) || project_clips(n, st) || ax_decorative(r, c, i) ||
-        n.value.slot != 0 || n.action is .Field || !output_string(r, n.text) { return false }
+        n.value.slot != 0 || n.action is .Field { return false }
     let .Some(role) = ax_role(n) else { return false }
     let pi = n.parent.slot.to_u64()-1
     let .Some(parent) = ax.slots[pi].wire else { return false }
@@ -165,7 +171,6 @@ fn Semantics.batch_node(mut ax: Semantics, r: Records, c: Catalog, l: Layout,
         b.transform = Transform { dx: at.x-target.x, dy: at.y-target.y }
         ax.batch_rows += 1
     }
-    let len = output_len(r, n.text).to_u32()
     let wire = ui.engine.A11yNode {
         id: n.key.bits, parent: parent.id, role: role.raw(), flags: n.flags | (parent.flags & ui.DISABLED),
         x: box.x-origin.x, y: box.y-origin.y, w: box.w, h: box.h,
@@ -179,12 +184,10 @@ fn Semantics.batch_node(mut ax: Semantics, r: Records, c: Catalog, l: Layout,
             ax.slots[i].token == n.style_token && ax.slots[i].area.x == box.x &&
             old is .Some(prior) && (ui.engine.A11yNode { y: wire.y, ..prior }) == wire
     }
-    let same = ax.slots[i].bytes.len() == len.to_u64() &&
-        (len == 0 || ax_same(ax.slots[i].bytes, r.strings[n.text.slot.to_u64()-1].bytes))
     if !same {
         ax.slots[i].bytes.clear()
         if len.to_u64() > ax.slots[i].bytes.cap() { ax.byte_growths += 1 }
-        if len != 0 { ax.slots[i].bytes.push_bytes(r.strings[n.text.slot.to_u64()-1].bytes.view_of()) }
+        if len != 0 { ax.slots[i].bytes.push_bytes(r.strings[label.slot.to_u64()-1].bytes.view_of()) }
     }
     if old is .Some(_) { ax.compared += 1 }
     ax.slots[i].changed = old != .Some(wire) || !same

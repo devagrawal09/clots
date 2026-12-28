@@ -26,6 +26,7 @@ pub enum Call {
     Theme { dark: bool }
     Scroll { hole: Hole, y: f32 }
     Commit
+    AccessName { hole: Hole, bytes: Option<Span> }
 }
 
 pub struct Tape {
@@ -72,6 +73,11 @@ pub fn Tape.mount(mut t: Tape, instance: Inst, template: u32, owner: u64, key: u
 pub fn Tape.text(mut t: Tape, hole: Hole, value: str) {
     let bytes = save(mut t, value)
     record(mut t, .Text { hole, bytes })
+}
+/// Set the AX label override; None restores the visible text as the AX label.
+pub fn Tape.access_name(mut t: Tape, hole: Hole, name: Option<str>) {
+    let bytes: Option<Span> = if name is .Some(value) { .Some(save(mut t, value)) } else { .None }
+    record(mut t, .AccessName { hole, bytes })
 }
 pub fn Tape.style(mut t: Tape, hole: Hole, token: u32) {
     record(mut t, .Style { hole, token })
@@ -139,6 +145,10 @@ pub fn Tape.log(t: Tape) -> std.bytes.Bytes {
                 number(mut out, template.to_u64()); number(mut out, owner); number(mut out, key.bits)
             }
             .Text { hole, bytes } => { address(mut out, "text", hole); payload(mut out, t.bytes, bytes) }
+            .AccessName { hole, bytes } => {
+                address(mut out, "access_name", hole)
+                if bytes is .Some(span) { payload(mut out, t.bytes, span) } else { out.push_str(" none") }
+            }
             .Style { hole, token } => { address(mut out, "style", hole); number(mut out, token.to_u64()) }
             .Bind { hole, site, occurrence } => {
                 address(mut out, "bind", hole); number(mut out, site.to_u64()); number(mut out, occurrence)
