@@ -1,0 +1,47 @@
+namespace clots_app
+
+const SEED_COUNT: u64 = 120
+
+pub struct Host {
+    priv next_issue: u64
+}
+
+pub fn Host.open(home: Option<str>) -> Host {
+    Host { next_issue: SEED_COUNT + 1 }
+}
+
+priv fn issue_title(id: u64) -> str {
+    let title = if id % 2 == 1 { "issue $id" } else { "task $id" }
+    if id <= SEED_COUNT && id % 4 == 3 {
+        title.push(" — a long title with details that wrap onto more than one line")
+    }
+    move title
+}
+
+priv fn starting_assignee(id: u64) -> str {
+    if id % 2 == 1 { "" } else { "alex" }
+}
+
+pub fn Host.loadIssues(mut host: Host) -> Result<Vec<LoadIssuesResultItem>, str> {
+    let rows = Vec.with_capacity<LoadIssuesResultItem>(SEED_COUNT)
+    for i in 0..SEED_COUNT {
+        let id = i + 1
+        rows.push(LoadIssuesResultItem { id: id.to_f64(), title: issue_title(id), assignee: starting_assignee(id) })
+    }
+    .Ok(move rows)
+}
+
+pub fn Host.newIssue(mut host: Host) -> Result<NewIssueResult, str> {
+    let id = host.next_issue
+    if id > 9_007_199_254_740_991u64 { return .Err("Out of issue IDs") }
+    host.next_issue += 1
+    .Ok(NewIssueResult { id: id.to_f64(), title: issue_title(id), assignee: starting_assignee(id) })
+}
+
+pub fn Host.assignIssue(mut host: Host, id: f64) -> Result<str, str> {
+    if !(id >= 1.0 && id < host.next_issue.to_f64()) || id != id.to_u64().to_f64() {
+        return .Err("Unknown issue")
+    }
+    // The adapter returns an answer, not an edit of any RX row.
+    .Ok("sam")
+}
