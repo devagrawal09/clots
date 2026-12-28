@@ -7,7 +7,7 @@ const PROBE_Y: [f32; 21] = [-1.0, 2.0, 22.0, 24.0, 34.0, 48.0, 59.0, 79.0, 80.0,
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.SystemEnv, std.sys.SystemStdio, ui.WindowHost } {
         let wrong = (std.sys.Env.arg(0) ?? "") == "wrong"
-        if !wrong { composing()? }
+        if !wrong { composing()?; window_input() }
         if !board_case(wrong)? || !identity_case(false)? || !groups_case()?
             || !counts_case(100)? || !counts_case(10000)?
             || !work_case(100)? || !work_case(10000)? { 1 } else { 0 }

@@ -313,11 +313,40 @@ fn project_activate(p: Projection, mut out: Events, target: Pick) {
     if target.action == 1 && target.binding.site != 0 { project_event(mut out, p, target, .Activate) }
 }
 
-fn project_wheel(p: Projection, r: Records, mut i: Interaction, mut out: Events, x: f32, y: f32, dx: f32, dy: f32) -> Status {
-    if !std.f32.is_finite(dy) || dy == 0.0 {
-        // No horizontal scroll lane in layout or scrolling.
-        return if dx != 0.0 { .Invalid } else { .Ok }
+fn project_scroll_delta(p: Projection, mut i: Interaction, mut out: Events,
+    target: Pick, at: u64, dy: f32) -> f32 {
+    let scroll = p.scrolls[at]
+    let pending = if at < i.scrolls.len() && i.scrolls[at].id == scroll.id { i.scrolls[at] } else { scroll }
+    let old = pending.offset
+    let offset = project_clamp(old+dy, scroll.limit)
+    let units = -1i64
+    if scroll.limit_units >= 0 {
+        let start = if pending.offset_units >= 0 && ui.engine.points(pending.offset_units) == old {
+            pending.offset_units
+        } else { ui.engine.height_units(old) }
+        let delta = ui.engine.units(dy)
+        units = if delta >= 0 { std.num.min(scroll.limit_units, window_unit_add(start, delta)) }
+            else { std.num.max(0i64, start + delta) }
+        offset = ui.engine.points(units)
     }
+    if old == offset && (units < 0 || pending.offset_units == units) { return 0.0 }
+    if i.scrolls.len() != p.scrolls.len() {
+        i.scrolls.clear()
+        for s in p.scrolls { i.scrolls.push(s) }
+    }
+    i.scrolls[at].offset = offset
+    i.scrolls[at].offset_units = units
+    let queued = false
+    for id in i.pending_scroll { if id == scroll.id { queued = true; break } }
+    if !queued { i.pending_scroll.push(scroll.id) }
+    project_event(mut out, p, target, .Scroll, offset, units)
+    offset - old
+}
+
+fn project_wheel(p: Projection, r: Records, mut i: Interaction, mut out: Events, x: f32, y: f32, dy: f32) -> Status {
+    // A trackpad regularly emits an isolated horizontal sample. There is
+    // no horizontal lane, but this isn't a rejected scene or input stream.
+    if !std.f32.is_finite(dy) || dy == 0.0 { return .Ok }
     let before = p.hits.len()
     loop {
         let (hit, count) = project_hit_at(p, .Scroll, x, y, 1, 0, p.hit_base, before)
@@ -326,37 +355,73 @@ fn project_wheel(p: Projection, r: Records, mut i: Interaction, mut out: Events,
         let row = p.hits[h]
         let .Some(target) = row.pick else { break }
         if !project_pick_live(r, target) { break }
-        let at = row.scroll.to_u64()-1
-        let scroll = p.scrolls[at]
-        let pending = if at < i.scrolls.len() && i.scrolls[at].id == scroll.id { i.scrolls[at] } else { scroll }
-        let old = pending.offset
-        let offset = project_clamp(old+dy, scroll.limit)
-        let units = -1i64
-        if scroll.limit_units >= 0 {
-            let start = if pending.offset_units >= 0 && ui.engine.points(pending.offset_units) == old {
-                pending.offset_units
-            } else { ui.engine.height_units(old) }
-            let delta = ui.engine.units(dy)
-            units = if delta >= 0 { std.num.min(scroll.limit_units, window_unit_add(start, delta)) }
-                else { std.num.max(0i64, start + delta) }
-            offset = ui.engine.points(units)
-        }
-        if old != offset || (units >= 0 && pending.offset_units != units) {
-            if i.scrolls.len() != p.scrolls.len() {
-                i.scrolls.clear()
-                for s in p.scrolls { i.scrolls.push(s) }
-            }
-            i.scrolls[at].offset = offset
-            i.scrolls[at].offset_units = units
-            let queued = false
-            for id in i.pending_scroll { if id == scroll.id { queued = true; break } }
-            if !queued { i.pending_scroll.push(scroll.id) }
-            project_event(mut out, p, target, .Scroll, offset, units)
-            break
-        }
+        let n = out.items.len()
+        let _ = project_scroll_delta(p, mut i, mut out, target, row.scroll.to_u64()-1, dy)
+        if out.items.len() != n { break }
         before = h
     }
     .Ok
+}
+
+fn project_reveal_focus(p: Projection, r: Records, l: Layout, mut i: Interaction, mut out: Events, id: Handle) {
+    let .Some(frame) = project_exact(p, r, l, id) else { return }
+    let y = frame.pose.presented.y
+    let h = frame.pose.presented.h
+    let parent = r.nodes[id.slot.to_u64()-1].parent
+    while project_live(r, parent) {
+        let at = project_scroll_ix(p, parent)
+        let node = r.nodes[parent.slot.to_u64()-1]
+        if at != 0 {
+            let port = p.scrolls[at.to_u64()-1].viewport
+            if port.h > 0.0 {
+                let dy = if y < port.y { y - port.y }
+                    else { std.num.max<f32>(0.0, y + std.num.min(h, port.h) - port.y - port.h) }
+                if dy != 0.0 {
+                    y -= project_scroll_delta(p, mut i, mut out, project_pick(node), at.to_u64()-1, dy)
+                }
+            }
+        }
+        parent = node.parent
+    }
+}
+
+fn project_keyboard_scroll(p: Projection, r: Records, mut i: Interaction, mut out: Events, key: ui.KeyIn) {
+    let parent = i.focus
+    while project_live(r, parent) {
+        let at = project_scroll_ix(p, parent)
+        let node = r.nodes[parent.slot.to_u64()-1]
+        if at != 0 {
+            let scroll = p.scrolls[at.to_u64()-1]
+            let dy = match key {
+                .Up => -32.0
+                .Down => 32.0
+                .PageUp => -scroll.viewport.h
+                .PageDown => scroll.viewport.h
+                .Home => -scroll.limit
+                .End => scroll.limit
+                _ => return
+            }
+            let n = out.items.len()
+            let _ = project_scroll_delta(p, mut i, mut out, project_pick(node), at.to_u64()-1, dy)
+            if out.items.len() != n { return }
+        }
+        parent = node.parent
+    }
+    let (at, _) = project_hit_at(p, .Scroll, i.x, i.y, 1, 0, p.hit_base, p.hits.len())
+    let scroll: Option<Scroll> = if at is .Some(j) && p.hits[j].scroll != 0 {
+        .Some(p.scrolls[p.hits[j].scroll.to_u64()-1])
+    } else { Option<Scroll>.None }
+    let dy = match key {
+        .Up => -32.0
+        .Down => 32.0
+        .PageUp => if scroll is .Some(s) { -s.viewport.h } else { 0.0 }
+        .PageDown => if scroll is .Some(s) { s.viewport.h } else { 0.0 }
+        .Home => if scroll is .Some(s) { -s.limit } else { 0.0 }
+        .End => if scroll is .Some(s) { s.limit } else { 0.0 }
+        _ => 0.0
+    }
+    let (x, y) = (i.x, i.y)
+    let _ = project_wheel(p, r, mut i, mut out, x, y, dy)
 }
 
 pub fn Projection.route(p: Projection, r: Records, mut input: Interaction,
@@ -406,7 +471,7 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
             project_press(mut input, Handle {})
             project_hover(mut input, r, .None)
         }
-        .Wheel { x, y, dx, dy, .. } => { return project_wheel(p, r, mut input, mut out, x, y, dx, dy) }
+        .Wheel { x, y, dy, .. } => { return project_wheel(p, r, mut input, mut out, x, y, dy) }
         .Key { key, mods } => {
             if input.focus.slot != 0 && !input.focus_visible {
                 input.focus_visible = true
@@ -416,12 +481,15 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
             if key is .Tab {
                 let next = project_tab_layout(p, r, l, input.focus, mods.shift)
                 project_focus(p, r, mut input, mut out, next, true)
+                if next is .Some(hit) { project_reveal_focus(p, r, l, mut input, mut out, hit.id) }
             } else if key is .Enter | .Space && !mods.shift {
                 if input.focused is .Some(target) && project_displayed_layout(p, r, l, target.key) is .Some(shown)
                     && target.id == shown.id && project_bound(r, target.binding, shown.binding)
                     && !(key is .Space && target.action == 2) {
                     project_activate(p, mut out, shown)
                 }
+            } else if key is .Up | .Down | .PageUp | .PageDown | .Home | .End {
+                project_keyboard_scroll(p, r, mut input, mut out, key)
             } else if key is .Hotkey { id: _ } { return .Invalid }
         }
         .Activate { id } => {
@@ -431,6 +499,7 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
             if id.is_none() { project_focus(p, r, mut input, mut out, .None, false) }
             else if project_displayed_layout(p, r, l, id.bits) is .Some(shown) {
                 project_focus(p, r, mut input, mut out, .Some(shown), true)
+                project_reveal_focus(p, r, l, mut input, mut out, shown.id)
             }
         }
         .Pan { .. } => { return .Invalid }

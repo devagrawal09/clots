@@ -42,6 +42,9 @@ struct SurfaceSlot { recipe: SurfaceRecipe, at: Placement }
 struct GlyphSlot { recipe: GlyphRecipe, at: Placement, start: u32, len: u32 }
 
 pub struct Paint {
+    // The ready-made host supplies state colors when a control's catalog
+    // specifies only a base color. Raw scenes keep their explicit styles.
+    window_chrome: bool = false
     changed: bool = false
     repacked: u64 = 0
     rewritten: u64 = 0
@@ -89,7 +92,18 @@ fn paint_color(state: u8, base: Option<ui.Color>, hover: Option<ui.Color>,
     base ?? fallback
 }
 
-fn paint_fill(st: ui.Style, state: u8, button: bool, pal: ui.Theme) -> ui.Color {
+fn paint_fill(st: ui.Style, state: u8, button: bool, pal: ui.Theme, chrome: bool = false) -> ui.Color {
+    if chrome && button && st.bg is .Some(fill) {
+        let down = (state & (ui.engine.PRESS | ui.engine.FOCUS)) != 0
+        let hover = (state & ui.engine.HOVER) != 0
+        if down && st.pressed_bg is .Some(c) { return c }
+        if (down || hover) && st.hover_bg is .Some(c) { return c }
+        if down || hover {
+            let amount: f32 = if down { 0.22 } else { 0.11 }
+            return ui.Color { r: fill.r + (pal.text.r - fill.r)*amount,
+                g: fill.g + (pal.text.g - fill.g)*amount, b: fill.b + (pal.text.b - fill.b)*amount, ..fill }
+        }
+    }
     let fallback = if !button { ui.Color.clear() }
         else if (state & (ui.engine.PRESS | ui.engine.FOCUS)) != 0 { pal.border }
         else if (state & ui.engine.HOVER) != 0 { pal.surface } else { pal.bg }
@@ -121,7 +135,7 @@ fn Paint.backdrop(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection
                     up
                 }
             }
-            let fill = paint_fill(output_style(r, c, i), paint_state(pose), kind is .Button, pal)
+            let fill = paint_fill(output_style(r, c, i), paint_state(pose), kind is .Button, pal, a.window_chrome)
             if fill.a * pose.alpha >= 0.5 { return .Some(luminance(fill)) }
         }
         h = r.nodes[i].parent
@@ -237,7 +251,7 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
     let radii = inherited.radii
     let body = !(kind is .Text | .Spacer | .Icon | .Surface { slot: _ })
     if body && box.w > 0.0 && box.h > 0.0 {
-        let fill = paint_fill(st, state, button, pal)
+        let fill = paint_fill(st, state, button, pal, a.window_chrome)
         let width = ui.nonneg_f32(st.border_w)
         let border = paint_color(state, st.border, st.hover_border, st.pressed_border,
             if width > 0.0 { pal.border } else { ui.Color.clear() })

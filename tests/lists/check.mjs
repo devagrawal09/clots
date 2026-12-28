@@ -70,7 +70,7 @@ for (const [name, plan] of Object.entries({board, board_identity, groups, wareho
 }
 
 put('package.blood', packageFile('lists'));
-for (const file of ['main.blood', 'stock.blood', 'cases.blood', 'field.blood']) put(file, read(join(here, file)));
+for (const file of ['main.blood', 'stock.blood', 'cases.blood', 'field.blood', 'window_input.blood']) put(file, read(join(here, file)));
 // Run the same turns against both versions of the board.
 const cases = read(join(here, 'cases.blood'));
 const boardEnd = cases.indexOf('fn groups_turn(');

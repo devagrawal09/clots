@@ -1,0 +1,48 @@
+namespace lists
+
+fn input_event(kind: u32, a: i32, b: i32) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, a, b, mods: 0, t_ns: 0 }
+}
+
+fn window_input() needs { ui.WindowHost } {
+    let c = clots.Catalog {
+        templates: [clots.Template { bytes: [98, 115], nodes: [
+            clots.Spec { kind: .Scroll, box: ui.Box.fill() },
+            clots.Spec { parent_local: 1, name: clots.Span { len: 1 }, kind: .Button, action: .Press,
+                box: ui.Box.fixed(80.0, 30.0), style_token: 1 },
+            clots.Spec { parent_local: 1, name: clots.Span { at: 1, len: 1 }, kind: .Spacer, box: ui.Box.fixed(80.0, 300.0) }
+        ] }],
+        light: [ui.Style { bg: .Some(ui.Theme.light().surface) }],
+        dark: [ui.Style { bg: .Some(ui.Theme.dark().surface) }]
+    }
+    let t = clots.Tape.new()
+    t.begin(1)
+    t.mount(clots.Inst { slot: 1, generation: 1 }, 1, 1, ui.key("root"))
+    t.commit()
+    let limits = clots.Constraints { width: 100.0, height: 100.0 }
+    let w = clots.Loop.new()
+    w.paint.window_chrome = true
+    assert w.turn(c, t, limits, false) is .Ok
+    let before = std.simd.f16x4.to_array(w.fb.quads[0].fill)[0]
+    let out = clots.Events {}
+    assert w.event(c, 0, input_event(ui.engine.EV_MOVE, 16, 16), mut out) is .Ok
+    assert w.refresh(c, limits) is .Ok
+    let over = std.simd.f16x4.to_array(w.fb.quads[0].fill)[0]
+    assert w.paint.changed && before != over
+    assert w.event(c, 0, input_event(ui.engine.EV_DOWN, 16, 16), mut out) is .Ok
+    assert w.refresh(c, limits) is .Ok
+    assert w.paint.changed && over != std.simd.f16x4.to_array(w.fb.quads[0].fill)[0]
+    assert w.event(c, 0, input_event(ui.engine.EV_UP, -16, -16), mut out) is .Ok
+    assert w.event(c, 0, input_event(ui.engine.EV_MOVE, -16, -16), mut out) is .Ok
+    assert w.refresh(c, limits) is .Ok
+    assert before == std.simd.f16x4.to_array(w.fb.quads[0].fill)[0]
+    assert w.event(c, 0, input_event(ui.engine.EV_MOVE, 16, 16), mut out) is .Ok
+    assert w.event(c, 0, input_event(ui.engine.EV_SCROLL, 16, 0), mut out) is .Ok
+    assert w.event(c, 0, input_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_DOWN, 0), mut out) is .Ok
+    assert w.refresh(c, limits) is .Ok && w.p.scrolls[0].offset == 32.0
+    limits.width = 140.0
+    assert w.refresh(c, limits, true, .Some(true)) is .Ok
+    assert w.r.dark && w.revision == 1 && w.p.scrolls[0].offset == 32.0
+    assert w.recover(c, limits) is .Ok
+    assert w.ready() && w.revision == 1 && w.p.scrolls[0].offset == 32.0
+}
