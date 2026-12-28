@@ -44,13 +44,9 @@ async function run(file, turns, recordings) {
     assert.equal(pending.size, 0);
   } finally { app.close(); }
   if (recordings) {
-    // Both Chromium runs use the pinned compiler and Solid 2.0.6. Only
-    // 00d07749 snapshots a whole store inside latest; the pin checks
-    // the retired $TARGET. Verify the pin too, before comparing native.
-    assert.deepEqual(frames.map(f=>f.nativeLeaves.slice(f.buttons.length)), recordings.pin);
-    for (const [i,f] of frames.entries()) {
-      f.nativeLeaves = [...f.nativeLeaves.slice(0,f.buttons.length), ...recordings['00d07749'][i]];
-    }
+    // The active pin now snapshots whole stores. Compare its actual
+    // output to the corrected Chromium recording, without patching frames.
+    assert.deepEqual(frames.map(f=>f.nativeLeaves.slice(f.buttons.length)), recordings['00d07749']);
   }
   if (process.argv.includes('--solid-only')) console.log(frames.map(f => f.nativeLeaves.slice(3)));
   else compareNative(await generate(entry), {events,frames},entry);

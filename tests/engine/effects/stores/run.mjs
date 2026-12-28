@@ -1,7 +1,6 @@
 // CHROMIUM=/path/to/chrome-headless-shell node --conditions=browser tests/engine/effects/stores/run.mjs
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
-import {mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -15,39 +14,22 @@ const engine = join(root, 'tests/engine');
 const from = path => import(pathToFileURL(path).href);
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
 const text = path => readFile(path, 'utf8');
-const pin = 'fdbcad921c6bc1cae59cbebe9905eeabc480e88f';
-const main = '00d07749677398fa3ca0178d0d86c01c08e9c033';
-const mainFiles = {
-  'rt-web.ts': '2dc576c12196539940d8ba525e9caa9e297e6f745aac26cd44edc74e231edebc',
-  'rt.ts': 'e11f0911dae64f03979c565c406328efa5dd8e2b83cb20ae6348973603fa6a39',
-  'prims-solid.ts': '2fab34d87264feb4ccbcbb7aad020202499436c1fe742bfa6149559463e715da',
-  'holds.ts': 'ae08310a86d302fd041eb419df28dae391a66272a0bd0a0aa51e2ef26566b812',
-};
 
 function observe(source, target, replacement) {
   assert.equal(source.split(target).length, 2, `expected exactly one insertion site: ${target}`);
   return source.replace(target, replacement);
 }
 
-async function inStage(mainRef, use) {
+async function inStage(use) {
   const stage = await mkdtemp(join(tmpdir(), 'clots-store-effects-'));
   const app = join(stage, 'examples/fixture');
   const tests = join(stage, 'tests/engine');
   try {
     await Promise.all([mkdir(app, {recursive: true}), mkdir(tests, {recursive: true})]);
-    let web = observe(await text(join(notes, 'web.mjs')), 'host, flush, error:',
+    const web = observe(await text(join(notes, 'web.mjs')), 'host, flush, error:',
       'host, flush, log: () => app.log.slice(), error:');
-    let universal = observe(await text(join(engine, 'solid.mjs')), 'root: app.root, takeFocus,',
+    const universal = observe(await text(join(engine, 'solid.mjs')), 'root: app.root, takeFocus,',
       'root: app.root, takeFocus, log: () => app.log.slice(),');
-    if (mainRef) {
-      // Isolate the runtime change: both variants compile the RX and JSX
-      // with the original builders and the same installed Solid packages.
-      web = observe(web, 'join(ref, "compile/rt-web.ts")', JSON.stringify(join(mainRef, 'compile/rt-web.ts')));
-      universal = observe(universal, 'new URL("compile/rt.ts", ref).href',
-        JSON.stringify(pathToFileURL(join(mainRef, 'compile/rt.ts')).href));
-      universal = observe(universal, 'context.parentURL?.startsWith(upstream) ||',
-        `context.parentURL?.startsWith(upstream) || context.parentURL?.startsWith(${JSON.stringify(pathToFileURL(`${mainRef}/`).href)}) ||`);
-    }
     await Promise.all([
       symlink(join(root, 'frontend'), join(stage, 'frontend')),
       symlink(join(notes, 'node_modules'), join(app, 'node_modules')),
@@ -147,19 +129,12 @@ async function universalFrames(compile, file, events) {
 
 const visible = frames => frames.map(({log, ...frame}) => frame);
 
-export async function captureStores({mainRef} = {}) {
-  assert.equal((await json(join(root, 'frontend/pins.json'))).reactivescript.commit, pin);
-  if (mainRef) {
-    mainRef = await realpath(mainRef);
-    for (const [file, expected] of Object.entries(mainFiles)) {
-      const actual = createHash('sha256').update(await readFile(join(mainRef, 'compile', file))).digest('hex');
-      assert.equal(actual, expected, `${file}: expected unmodified RX main ${main}`);
-    }
-  }
+export async function captureStores() {
+  const pin = (await json(join(root, 'frontend/pins.json'))).reactivescript.commit;
   const {chromium} = await from(join(notes, 'node_modules/playwright/index.mjs'));
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM});
   try {
-    const capture = ref => inStage(ref, async ({file, serveNotes, compileSolid}) => {
+    const suites = await inStage(async ({file, serveNotes, compileSolid}) => {
       const suites = [];
       const scripts = await json(join(here, 'events.json'));
       for (const [name, events] of Object.entries(scripts)) {
@@ -184,21 +159,25 @@ export async function captureStores({mainRef} = {}) {
       }
       return suites;
     });
-    const runs = [{variant: 'pin', runtime: pin, suites: await capture()}];
-    if (mainRef) runs.push({variant: 'main', runtime: main, suites: await capture(mainRef)});
+    const runs = [{variant: 'main', runtime: pin, suites}];
     return {version: 1, compiler: pin, chromium: browser.version(), solid: '2.0.6',
-      nativeReference: mainRef ? {variant: 'main', renderer: 'chromium'} : null, runs};
+      nativeReference: {variant: 'main', renderer: 'chromium'}, runs};
   } finally {
     await browser.close();
   }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const args = process.argv.slice(2);
-  assert.ok(args.length === 0 || (args.length === 2 && args[0] === '--main-ref'),
-    'usage: run.mjs [--main-ref PATH/TO/reactivescript-main/ref]');
-  const trace = await captureStores({mainRef: args[1]});
+  assert.equal(process.argv.length, 2, 'usage: run.mjs');
+  const trace = await captureStores();
   assertStores(trace);
-  if (args[1]) assert.deepEqual(reference(trace), await json(join(here, 'reference.json')));
+  const recorded = await json(join(here, 'reference.json'));
+  const actual = reference(trace);
+  // The old recording used a patched-in runtime with the previous compiler.
+  // Keep its provenance and compare its semantic frame data unchanged.
+  assert.deepEqual(
+    {runtime: actual.runtime, solid: actual.solid, suites: actual.suites},
+    {runtime: recorded.runtime, solid: recorded.solid, suites: recorded.suites},
+  );
   console.log(JSON.stringify(trace, null, 2));
 }

@@ -1,34 +1,19 @@
-# RX store inputs: pinned and corrected runtimes
+# RX store inputs on Solid 2.0.6
 
 Run from the checkout after `scripts/setup.sh`,
 `npm ci --prefix tests/engine`, and `npm ci --prefix examples/notes`:
 
 ```sh
 CHROMIUM=/path/to/chrome-headless-shell \
-  node --conditions=browser tests/engine/effects/stores/run.mjs > store-effects-pin.json
-```
-
-For both runtimes, unpack exact RX main `00d07749677398fa3ca0178d0d86c01c08e9c033`
-outside the checkout (no install needed) and pass its `ref` folder:
-
-```sh
-rx_main=$(mktemp -d)
-curl -fsSL https://codeload.github.com/solidjs/reactivescript/tar.gz/00d07749677398fa3ca0178d0d86c01c08e9c033 \
-  | tar -xz -C "$rx_main" --strip-components=1
-CHROMIUM=/path/to/chrome-headless-shell \
-  node --conditions=browser tests/engine/effects/stores/run.mjs \
-  --main-ref "$rx_main/ref" > store-effects.json
+  node --conditions=browser tests/engine/effects/stores/run.mjs > store-effects.json
 ```
 
 Run `node --conditions=browser tests/engine/effects/stores/native.mjs` with Blood configured to compare the 38 native-compatible frames to `reference.json`.
-The two-runtime command above also checks this compact recording against the newly observed Chromium frames.
-
-Observed on the Clots `a5e26a4` build route, RX compiler pin
-`fdbcad921c6bc1cae59cbebe9905eeabc480e88f`, Solid `2.0.6`, Chromium
-`161.0.8219.4`. Only the RX runtime changes between the two runs. The four
-upstream runtime file hashes are checked before using main. No compiler,
-package, or production pin is changed. The pinned universal development
-runtime may issue `STRICT_READ_UNTRACKED` diagnostics to stderr.
+The browser command uses the entire pin `00d07749677398fa3ca0178d0d86c01c08e9c033`
+and compares the same frames with that existing recording. The recording's
+metadata still describes its original run: the `fdbcad92` compiler with
+just the `00d07749` runtime substituted, using Solid `2.0.6` on Chromium
+`161.0.8219.4`. No frame data was replaced for the pin update.
 
 The drivers reuse the Notes web and engine universal builders, not a
 hand-written Solid app. They run the unmodified fixtures and then compile
@@ -39,12 +24,28 @@ log call to its rendered journal and expected input value.
 
 Each trace has positional `mount` and `click` events, `nativeLeaves`, DOM
 outputs, independent RX logs, and a list of Chromium/universal discrepancies.
-Use `runs[variant=main].suites[].chromium` for native expectations; the old
-pin is kept as evidence of the compatibility bug, not a native oracle.
+Use `runs[variant=main].suites[].chromium` for native expectations. The old
+pin's run can be reproduced using the previous script from before the pin
+update; its frames show the compatibility bug, not native expectations.
 `minimal.rx`, `matrix.rx`, and `computed.rx` generate natively.
 `drafts.rx` deliberately uses actual JS draft `push`/`pop`, not native
 operations; its trace has `nativeCompatible: false`. `matrix.rx` covers the
 comparison-friendly append-by-index and slice removal forms.
+
+## Changed frames from the old pin
+
+Frame numbers are zero-based. Chromium and universal agreed, and the new
+compiler plus runtime produced no additional changes beyond the previously
+tested runtime replacement.
+
+| Fixture | Frames differing from `fdbcad92` | New effect applies, or stops applying |
+|---|---|---|
+| `minimal` | 1 | `whole` now records the field edit. |
+| `matrix` | 1–24 | `list` applies on 1–7; `book` on 10–21; `child` additionally applies on 15–19. Other differences are the accumulated journal, including equal/no-op steps. |
+| `drafts` | 1–6 | `list` applies on 1–2, `book` on 3–6, `child` on 5–6. |
+| `computed` | 10 | `filterMemo` and `filterInline` stop applying on a swap with equal full output. |
+
+These 32 differences are expected effect fixes, not new expected app behavior.
 
 ## Observed rules
 
