@@ -27,5 +27,32 @@
     {"kind":"input","input":1,"value":"keep my draft"},
     {"kind":"click","button":8}
   ],
-  "relations": [{"kind":"mount"}, {"kind":"click","button":0}]
+  "relations": [{"kind":"mount"}, {"kind":"click","button":0}],
+  "ordering": [
+    {"kind":"mount"},
+    {"kind":"click","button":0},
+    {"kind":"click","button":3},
+    {"kind":"click","button":0},
+    {"kind":"click","button":1},
+    {"kind":"click","button":2},
+    {"kind":"click","button":4},
+    {"kind":"click","button":0},
+    {"kind":"click","button":4},
+    {"kind":"click","button":1},
+    {"kind":"click","button":3},
+    {"kind":"click","button":2}
+  ],
+  "lifecycle:alternate": [
+    {"kind":"mount"},
+    {"kind":"click","button":6},
+    {"kind":"click","button":0},
+    {"kind":"click","button":3},
+    {"kind":"click","button":0},
+    {"kind":"click","button":4},
+    {"kind":"click","button":5},
+    {"kind":"click","button":0},
+    {"kind":"click","button":7},
+    {"kind":"click","button":0}
+  ],
+  "creating": [{"kind":"mount"}, {"kind":"click","button":0}, {"kind":"click","button":1}, {"kind":"click","button":0}, {"kind":"click","button":2}]
 }

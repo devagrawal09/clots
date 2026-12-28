@@ -71,7 +71,9 @@ callers can drain them with `take_ref_events` after successful publication.
 Long chains of focus handlers yield to native input polling every 64 turns
 and continue without discarding requests. Offscreen check mode drains the
 chain before running the next command, but reports a possible focus loop if
-eight consecutive batches of 64 turns still leave work pending.
+eight consecutive batches of 64 turns still leave work pending. This check-only
+512-update limit also counts host replies, so a large ready mailbox can trip it
+without any focus handler. Normal windows have no such limit.
 
 Bind a root node to receive `.Shortcut` events for command/control/option chords, Escape,
 function keys and Blood hotkey events. The first enabled, bound root receives `event.key`
@@ -163,6 +165,8 @@ uses that color because Blood's `View.text_field` uses its configured text color
 Input-method marked text is only displayed until it commits. Its choice goes to the field
 where the composition started, even if focus has already moved elsewhere. If the field
 takes a new app value while composing, the composition continues at the end of that value.
+Cmd+A, paste or undo during preedit can discard the half-typed word. Commit
+that word first if you want to keep it.
 
 ## Building only the visible rows
 

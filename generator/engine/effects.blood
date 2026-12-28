@@ -1,9 +1,114 @@
 namespace clots_app
 
+// An edge keeps its registration position while its owner and read survive.
+// Rank encodes the FIFO path through the dirty heap: a source write precedes
+// computed notifications, whose own heap order precedes the outgoing edge.
+@derive(Copy)
+priv struct Link { read: Read, position: u64 }
+priv struct Observer {
+    links: Vec<Link> = []
+    height: u64 = 0
+    computed: bool = false
+    rank: Vec<u64> = []
+}
+priv fn sequence(mut h: Heap) -> u64 { h.sequence += 1; h.sequence }
+priv fn listen(mut h: Heap) {
+    assert !h.tracking && h.reads.is_empty()
+    h.tracking = true
+    h.listening = true
+}
+priv fn heard(mut h: Heap) -> Vec<Read> {
+    h.tracking = false
+    h.listening = false
+    std.mem.replace(mut h.reads, [])
+}
+priv fn height(h: Heap, reads: Vec<Read>, floor: u64) -> u64 {
+    let level = floor
+    for read in reads {
+        let input = h.objects[read.at.owner].observer
+        if input.computed && input.height >= level { level = input.height + 1 }
+    }
+    level
+}
+// Creating children is itself a computation. A fresh owner inherits its
+// creator's queue position, including when mounts and updates interleave.
+priv fn creation(parent: Vec<u64>, creator: Observer, depth: u64) -> Vec<u64> {
+    let rank: Vec<u64> = []
+    if creator.rank.is_empty() {
+        for n in parent { rank.push(n) }
+    } else {
+        for i in 0..depth { rank.push(creator.height + depth - i) }
+        for n in creator.rank { rank.push(n) }
+    }
+    move rank
+}
+priv fn show_observer(mut h: Heap, old: Observer, floor: u64) -> Observer {
+    let reads = heard(mut h)
+    let result = subscribe(mut h, old, reads, floor)
+    for link in result.links { h.roots.push(link.read.at.owner) }
+    move result
+}
+priv fn precedes(a: Vec<u64>, b: Vec<u64>) -> bool {
+    for i in 0..a.len() {
+        if i == b.len() { return false }
+        if a[i] != b[i] { return a[i] < b[i] }
+    }
+    a.len() < b.len()
+}
+priv fn notification(h: Heap, observer: Observer) -> Vec<u64> {
+    let first: Vec<u64> = []
+    for link in observer.links {
+        let read = link.read
+        let o = h.objects[read.at.owner]
+        let i = read.at.index
+        let end = o.fields.len() - o.added
+        let different = if read.extent { end != read.version }
+            else if read.absent { i < end }
+            else { i >= end || o.fields[i].version != read.version }
+        if !different && o.failure.ref_id == read.failure { continue }
+        let rank: Vec<u64> = []
+        if o.observer.computed && !o.observer.rank.is_empty() {
+            rank.push(o.observer.height + 1)
+            for n in o.observer.rank { rank.push(n) }
+        } else {
+            rank.push(0)
+            let index = if read.extent { read.version } else { i }
+            rank.push(if index < end { o.fields[index].notified } else { 0 })
+        }
+        rank.push(link.position)
+        if first.is_empty() || precedes(rank, first) { first = move rank }
+    }
+    move first
+}
+priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64) -> Observer {
+    let next = Observer { height: height(h, reads, floor), rank: notification(h, old) }
+    for read in reads {
+        let position = 0u64
+        for link in old.links {
+            let prev = link.read
+            if prev.at.owner == read.at.owner && prev.at.index == read.at.index && prev.at.key == read.at.key && prev.extent == read.extent {
+                position = link.position
+                break
+            }
+        }
+        if position == 0 { position = sequence(mut h) }
+        next.links.push(Link { read, position })
+    }
+    move next
+}
+priv fn observe_memo(mut h: Heap, source: Value, reads: Vec<Read>, floor: u64) {
+    let old = std.mem.replace(mut h.objects[source.ref_id].observer, Observer {})
+    let next = subscribe(mut h, old, reads, floor)
+    next.computed = true
+    h.objects[source.ref_id].observer = move next
+}
+
 // Jobs capture values and source cells, never the index of a retained row.
 priv struct Command { target: clots.Hole, op: clots.RefAction }
 priv struct Callback { site: u64 = 0, saved: Vec<Value> = [] }
 priv struct Effect {
+    birth: Vec<u64> = []
+    observer: Observer = Observer {}
     owner: clots.Inst
     site: u64
     inputs: Value = Value {}
@@ -25,8 +130,9 @@ priv fn copy_input(mut h: Heap, value: Value, plain: bool) -> Value {
     // A different proxy compares against the previous observation, not
     // against a row that may have been edited in this very same change.
     if plain && h.objects[value.ref_id].backed { h.objects[result.ref_id].observed = value.ref_id }
-    for i in 0..size(h, value) {
+    for i in 0..read_size(mut h, value) {
         let cell = h.objects[value.ref_id].fields[i]
+        let _ = fetch(mut h, offset(value, i), false)
         let child = copy_input(mut h, if value.draft { Value { draft: true, ..cell.next } } else { cell.value }, plain)
         put(mut h, result, cell.key, child)
     }
@@ -45,21 +151,63 @@ priv fn same_input(h: Heap, a: Value, b: Value) -> bool {
     }
     true
 }
-priv fn queue_effect(mut app: App, move next: Effect) {
+@derive(Copy)
+priv struct Expected { owner: clots.Inst, site: u64 }
+// Use only last delivered inputs and the complete walk, never subscription
+// state, to predict which owner/site pairs should apply in this publication.
+priv fn expect_effect(mut app: App, owner: clots.Inst, site: u64, inputs: Value) {
+    if inputs.ref_id == 0 { return }
+    for old in app.effects {
+        if old.owner == owner && old.site == site && same_input(app.heap, old.inputs, inputs) { return }
+    }
+    app.expected.push(Expected { owner, site })
+}
+priv fn verify_jobs(mut app: App) {
+    for job in app.live {
+        if job.apply.site == 0 { continue }
+        let found = false
+        for i in 0..app.expected.len() {
+            if app.expected[i].owner == job.owner && app.expected[i].site == job.site {
+                let _ = app.expected.remove(i) catch { std.NotFound => { assert false; return } }
+                found = true
+                break
+            }
+        }
+        assert found
+    }
+    assert app.expected.is_empty()
+}
+priv fn queue_effect(mut app: App, move next: Effect, floor: u64) {
+    let reads = heard(mut app.heap)
+    let mounted = false
     for i in 0..app.effects.len() {
         if app.effects[i].owner != next.owner || app.effects[i].site != next.site { continue }
         let old = app.effects.remove(i) catch { std.NotFound => { assert false; return } }
-        if next.inputs.ref_id == 0 || same_input(app.heap, old.inputs, next.inputs) {
+        mounted = true
+        if next.inputs.ref_id == 0 { app.live.push(move old); return }
+        old.observer = subscribe(mut app.heap, old.observer, reads, floor)
+        if old.observer.rank.is_empty() || same_input(app.heap, old.inputs, next.inputs) {
             // Keep the latest comparison sample even when no apply is due.
             // Cleanup still captures the arguments of its actual apply.
-            if next.inputs.ref_id != 0 { old.inputs = next.inputs }
+            old.inputs = next.inputs
             app.live.push(move old)
             return
         }
+        next.observer = std.mem.replace(mut old.observer, Observer {})
         next.cleanup = std.mem.replace(mut old.cleanup, Callback {})
         break
     }
     if next.inputs.ref_id == 0 { return }
+    if !mounted {
+        next.observer = subscribe(mut app.heap, next.observer, reads, floor)
+        if next.birth.is_empty() { next.observer.rank.push(0) }
+        for n in next.birth { next.observer.rank.push(n) }
+        next.observer.rank.push(sequence(mut app.heap))
+    } else {
+        let rank: Vec<u64> = [next.observer.height + 1]
+        for n in next.observer.rank { rank.push(n) }
+        next.observer.rank = move rank
+    }
     app.due = true
     app.live.push(move next)
 }
@@ -70,6 +218,7 @@ priv fn keep_jobs(mut app: App) {
     }
     for e in app.live {
         app.heap.roots.push(e.inputs.ref_id)
+        for link in e.observer.links { app.heap.roots.push(link.read.at.owner) }
         for value in e.apply.saved { app.heap.roots.push(value.ref_id) }
         for value in e.cleanup.saved { app.heap.roots.push(value.ref_id) }
     }
@@ -92,8 +241,13 @@ priv fn run_effects(mut app: App, mut t: clots.Tape) {
         if old.cleanup.site != 0 { let _ = apply_job(mut app, old.cleanup) }
     }
     let live = std.mem.replace(mut app.live, [])
-    for i in 0..live.len() {
-        if live[i].apply.site == 0 { continue }
+    while true {
+        let i = live.len()
+        for j in 0..live.len() {
+            if live[j].apply.site == 0 { continue }
+            if i == live.len() || precedes(live[j].observer.rank, live[i].observer.rank) { i = j }
+        }
+        if i == live.len() { break }
         if live[i].cleanup.site != 0 { let _ = apply_job(mut app, live[i].cleanup) }
         let job = std.mem.replace(mut live[i].apply, Callback {})
         live[i].cleanup = apply_job(mut app, job)

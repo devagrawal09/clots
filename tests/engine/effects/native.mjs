@@ -10,7 +10,7 @@ const trace = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 assertEffects(trace);
 for (const {name,events,frames} of trace.suites) {
   if (process.argv[3] && name !== process.argv[3]) continue;
-  const entry = join(import.meta.dirname, `${name}.rx`);
+  const entry = join(import.meta.dirname, `${name.split(":")[0]}.rx`);
   const expected = frames.map(frame => ({...frame, pending: [], nativeLeaves: [
     ...frame.buttons.map(b=>b.text), ...Object.values(frame.outputs), ...frame.rows.map(row=>`Row ${row.id}`),
   ].filter(s=>s.trim())}));

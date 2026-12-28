@@ -40,7 +40,7 @@ export async function withFixture(name, use, source) {
 }
 
 async function replay(browser, name, stream) {
-  return withFixture(name, async url => {
+  return withFixture(name.split(':')[0], async url => {
     const page = await browser.newPage({viewport: {width: 900, height: 720}});
     page.setDefaultTimeout(4000);
     const errors = [];
@@ -132,7 +132,14 @@ function appended(frames) {
   });
 }
 
-export function assertEffects({suites: [{frames: lifecycle}, {frames: focus}]}) {
+export function assertEffects({suites}) {
+  const [{frames: lifecycle}, {frames: focus}] = suites;
+  const named = name => suites.find(suite => suite.name === name).frames;
+  assert.deepEqual(appended(named('ordering')), [
+    'FDABC12', 'A12DFC', '', 'A12DFC', 'BA12DFC', 'AB12DFC', '', 'A12DF', 'C', 'BA12DFC', '', 'AB12DFC',
+  ], 'FIFO by actual writes and dependency height; row subscriptions survive moves');
+  assert.deepEqual(appended(named('creating')), ['TM1', 'T1MC', '2T1MC', 'T12M', 'T31MC'],
+    'new owners join existing effects at their creator’s queue position');
   assert.deepEqual(appended(lifecycle), [
     '|first:0:zero:peek0|second:0:zero|mount|child:0|row:1:0|row:2:0',
     '|clean:0:zero|first:1:both:peek0|second:1:both|row-clean:1:0|row:1:1|row-clean:2:0|row:2:1|child-clean:0|child:1',

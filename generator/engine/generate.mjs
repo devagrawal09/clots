@@ -56,7 +56,7 @@ function emitCell(r, cell, emit) {
     ...(!memo ? [`app.heap.objects[${source}.ref_id].backed = ${result}.tag is .List | .Record`] : []),
     `put(mut app.heap, ${source}, 0, ${result})`])} else { store(mut app.heap, offset(${source}, 0), ${result}) }`);
   return [`if fresh${memo ? ` || changed(app.heap, ${reads})` : ''} ${block(body)}`,
-    `app.heap.roots.push(${source}.ref_id)`, ...(memo ? [`watch(mut app.heap, ${source}, ${reads})`, `for dep in ${reads} { app.heap.roots.push(dep.at.owner) }`] : [])];
+    `app.heap.roots.push(${source}.ref_id)`, ...(memo ? [`watch(mut app.heap, ${source}, ${reads})`, `observe_memo(mut app.heap, ${source}, ${reads}, ${r.path}.floor)`, `for dep in ${reads} { app.heap.roots.push(dep.at.owner) }`] : [])];
 }
 
 function emitRows(p, hole) {
@@ -71,7 +71,8 @@ function emitRows(p, hole) {
       `else { rows.push(std.mem.replace(mut ${base}[j], ${item})) }`])}`,
     `for ${i} in 0..${base}.len() { if ${c.path}.id.slot != 0 { ${drop(c)} } }`,
     `${base} = move rows`, 'let next: Vec<clots.Inst> = []',
-    `for ${i} in 0..${base}.len() ${block([`${c.path}.item = fetch(mut app.heap, offset(xs, ${i}), false)`,draw(c),`next.push(${c.path}.id)`])}`,
+    `for ${i} in 0..${base}.len() ${block([`${c.path}.item = fetch(mut app.heap, offset(xs, ${i}), false)`,`${c.path}.floor = app.heap.objects[${p.each.source}.ref_id].observer.height + 1`,
+      `if ${c.path}.id.slot == 0 { ${c.path}.birth = creation(${c.parent.path}.birth, app.heap.objects[${p.each.source}.ref_id].observer, 1) }`,draw(c),`next.push(${c.path}.id)`])}`,
     `reconcile(mut t, ${hole}, old, next)`];
 }
 
@@ -134,9 +135,14 @@ function refPlan(r,emit) {
 }
 function effectPlan(r, emit) {
   const lines = [`if ${r.path}.id.slot == 0 { return }`];
-  for (const [index,{d,env}] of r.effects.entries()) {
+  for (const {d,env,site,child:c} of r.observers) {
+    if (c) {
+      const scan = `effects_${c.id}(mut app${args(c)})`;
+      lines.push(c.list ? `for ${c.indices.at(-1)} in 0..${c.base}.len() { ${scan} }` : scan);
+      continue;
+    }
     const inner = new Map(env);
-    const body = ['app.heap.pending_read = false', 'app.heap.loading = false', 'app.heap.failure = Value {}',
+    const body = ['listen(mut app.heap)', 'app.heap.pending_read = false', 'app.heap.loading = false', 'app.heap.failure = Value {}',
       'let inputs = allocate(mut app.heap, .List)'];
     for (const [i,e] of d.inputs.entries()) {
       const value = emit.expr(e,env,body);
@@ -145,17 +151,11 @@ function effectPlan(r, emit) {
     }
     body.push('if app.heap.pending_read || app.heap.loading { inputs = Value {} }',
       `let job = ${emit.callback(d,inner)}`,
-      `queue_effect(mut app, Effect { owner: ${r.path}.id, site: ${index+1}, inputs, apply: move job })`);
+      `let birth: Vec<u64> = []`, `for n in ${r.path}.birth { birth.push(n) }`,
+      `expect_effect(mut app, ${r.path}.id, ${site}, inputs)`,
+      `queue_effect(mut app, Effect { birth: move birth, owner: ${r.path}.id, site: ${site}, inputs, apply: move job }, ${r.path}.floor)`);
     lines.push(`if true ${block(body)}`);
   }
-  const children = r.ports.filter(p=>p.child).map(p=>p.child);
-  function visit(c) {
-    const scan = `effects_${c.id}(mut app${args(c)})`;
-    return c.list ? `for ${c.indices.at(-1)} in 0..${c.base}.len() { ${scan} }` : scan;
-  }
-  // On mount child owners are created in view order. Existing list owners
-  // observe updates in the parent queue, before conditional child queues.
-  lines.push(`if app.revision == 1 ${block(children.map(visit))} else ${block(children.toSorted((a,b)=>Number(b.list)-Number(a.list)).map(visit))}`);
   return `priv fn effects_${r.id}(mut app: App${params(r)}) ${block(lines)}`;
 }
 
@@ -223,8 +223,18 @@ function emitRegion(r, emit) {
           `if fallback_${c.id} { t.show(${hole}, 0, clots.Inst {}); ${drop(c)} }`);
         continue;
       }
+      // Solid Show owns three computations: condition value, truth memo,
+      // and the memo creating the chosen branch. Track the condition reads
+      // to account for memo chains feeding that first computation.
+      if (!p.fallback) update.push('listen(mut app.heap)');
       const x = p.fallback ? `flag(fallback_${p.fallback})` : emit.expr(p.test,p.env,update);
-      update.push(`if ${p.invert ? '!' : ''}truth(app.heap, ${x}) ${block([`let entering = ${c.path}.id.slot == 0`, draw(c),
+      const observer = `${path}.show${c.id}`;
+      if (!p.fallback) {
+        r.fields.push(`show${c.id}: Observer = Observer {}`);
+        update.push(`${observer} = show_observer(mut app.heap, ${observer}, ${path}.floor)`);
+      }
+      update.push(`if ${p.invert ? '!' : ''}truth(app.heap, ${x}) ${block([`let entering = ${c.path}.id.slot == 0`, `${c.path}.floor = ${p.fallback ? `${path}.floor` : `${observer}.height + 3`}`,
+        ...(!p.fallback ? [`if entering { ${c.path}.birth = creation(${path}.birth, ${observer}, 3) }`] : []), draw(c),
         `if entering { t.show(${hole}, 1, ${c.path}.id) }`])} else if ${c.path}.id.slot != 0 ` +
         block([`t.show(${hole}, 0, clots.Inst {})`, drop(c)]));
     }
@@ -233,7 +243,7 @@ function emitRegion(r, emit) {
       update.push(...emitRows(p, hole));
     }
   }
-  return [`priv struct Region${id} ${block(['id: clots.Inst = clots.Inst {}', ...r.fields])}`,
+  return [`priv struct Region${id} ${block(['id: clots.Inst = clots.Inst {}', 'floor: u64 = 0', 'birth: Vec<u64> = []', ...r.fields])}`,
     `priv fn draw_${id}(mut app: App, mut t: clots.Tape${params(r)}) ${block(update)}`,
     `priv fn release_${id}(mut app: App${params(r)}) ${block([...release,
       `app.slots.retired.push(${path}.id.slot)`, `${path} = Region${id} {}`])}`].join('\n');
@@ -270,6 +280,7 @@ ${mailbox}
 pub struct App {
     priv root: Region1 = Region1 {}
     priv effects: Vec<Effect> = []
+    priv expected: Vec<Expected> = []
     priv live: Vec<Effect> = []
     priv due: bool = false
     priv bindings: Vec<Callback> = []
@@ -331,12 +342,14 @@ priv fn render(mut app: App, mut t: clots.Tape) {
     refs_1(mut app)
     if app.bindings.is_empty() {
         effects_1(mut app)
+        verify_jobs(mut app)
         keep_jobs(mut app)
     } else {
         app.due = true
         for job in app.bindings { for value in job.saved { app.heap.roots.push(value.ref_id) } }
         for e in app.effects {
             app.heap.roots.push(e.inputs.ref_id)
+            for link in e.observer.links { app.heap.roots.push(link.read.at.owner) }
             for value in e.cleanup.saved { app.heap.roots.push(value.ref_id) }
         }
     }

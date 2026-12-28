@@ -15,6 +15,8 @@ priv struct Cell {
     value: Value
     next: Value
     version: u64 = 0
+    staged: u64 = 0
+    notified: u64 = 0
     key: u64 = 0
     change: u64 = 0
     written: bool = false
@@ -28,6 +30,7 @@ priv struct Object {
     fields: Vec<Cell> = []
     added: u64 = 0
     signal: bool = false
+    observer: Observer = Observer {}
     backed: bool = false
     observed: u64 = 0
     influence: u64 = 0
@@ -45,6 +48,8 @@ priv struct Heap {
     roots: Vec<u64> = []
     reads: Vec<Read> = []
     tracking: bool = false
+    listening: bool = false
+    sequence: u64 = 0
     pending_read: bool = false
     loading: bool = false
     failure: Value = Value {}
@@ -186,7 +191,7 @@ priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
     let pending = at.draft || draft
     let o = h.objects[at.owner]
     if at.index == 0 && o.failure.ref_id != 0 && h.failure.ref_id == 0 { h.failure = o.failure }
-    if at.index == 0 && !h.tracking {
+    if at.index == 0 && (!h.tracking || h.listening) {
         if o.waiting { h.pending_read = true }
         if o.loading { h.loading = true }
     }
@@ -228,9 +233,10 @@ priv fn store(mut h: Heap, at: Place, value: Value) {
     let signal = h.objects[at.owner].signal
     let equal = if signal { unchanged(h, c.value, value) } else { same_store_value(h, c.value, value) }
     if !equal {
-        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value, next: value, version: c.version + 1 }
+        let notified = if c.staged != 0 { c.staged } else { sequence(mut h) }
+        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value, next: value, version: c.version + 1, notified }
     } else {
-        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value: c.value, next: c.value, version: c.version }
+        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value: c.value, next: c.value, version: c.version, notified: c.notified }
     }
 }
 priv fn changed(h: Heap, reads: Vec<Read>) -> bool {

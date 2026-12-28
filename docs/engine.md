@@ -87,6 +87,14 @@ A container's target can be a different element. Clots refuses that read by name
 
 `effect (a, b)` runs after the first settled screen and when a listed value changes; `$0` and `$1` are its inputs.
 Its writes start a new change. Cleanup runs before the next apply or when the owning component or row leaves.
+At creation effects enter the queue when their owner is created; on updates a changed input notifies its subscribers in registration order, and the queue runs FIFO within increasing dependency and creator heights.
+A source contributes no height. A memo contributes its own height plus one,
+as does the computation that creates an owner. Solid 2.0.6 creates rows in a
+map computation; its Show computes the condition, then truth, then the active
+branch. Moving an owner does not re-register its reads. A separate full walk
+checks the entire set of changed owner/site pairs against the jobs before
+publication settles; missing a subscription is an assertion failure.
+
 A whole store reads every field. In computed lists the same row counts as equal; different rows compare by contents.
 [Store effects](../tests/engine/effects/stores/README.md) and whole-store `latest` use RX runtime `00d07749` for comparison because the pin misses Solid 2.0.6 store snapshots.
 
@@ -179,6 +187,8 @@ inspect the first settled frame without opening a visible window. `settle` waits
 five seconds per outstanding reply, including requests launched by earlier replies;
 put it after a save to inspect the outcome. Reuse the same temporary `HOME` to check persistence without touching real files. A plain `tree` never waits for a slow host.
 
+In `check` only, more than 512 updates in a row without the app going idle is reported as a possible focus loop, also when they come from host replies and no ref or effect is involved. A normal window keeps running and polls for input between batches.
+
 One background thread creates a single `Host` for the window and runs one call at a time
 in launch order: a second save starts only after the first method returns, even if its
 caller has already left the screen. No mutex, thread, queue, or wake code belongs in
@@ -246,10 +256,16 @@ loop. Append `m3` for the editing trace or `m4` for the full saving and failure 
 `tests/engine/chromium-ax.mjs` checks control names, lifetimes and linked label clicks against Chromium.
 `tests/engine/hosted-presentation.mjs` compares authored styles against native light and dark output for all three traces and the controls fixture.
 `tests/engine/disk/check.mjs` runs the [real mailbox and restart tests](../tests/engine/disk/README.md) in temporary homes.
+The pinned RX runtime has a known bug in nested functional writes: a setter
+at a nested path can receive the wrong prior value. Do not rely on that
+browser behavior as the specification for a native functional update.
+
 For effect, ref, lifetime and selection comparisons, run:
 
 ```sh
 trace=$(mktemp)
+node --conditions=browser tests/engine/admission/chromium.mjs
+node --conditions=browser tests/engine/admission/check.mjs
 node --conditions=browser tests/engine/effects/chromium.mjs > "$trace"
 node --conditions=browser tests/engine/effects/native.mjs "$trace"
 ```

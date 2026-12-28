@@ -9,7 +9,7 @@ export function regions(plan) {
     const base = parent ? `${parent.path}.child${id}` : 'app.root';
     const path = list ? `${base}[i${id}]` : base;
     const indices = [...(parent?.indices ?? []), ...(list ? [`i${id}`] : [])];
-    const r = {id, path, indices, parent, list, base, nodes: [], ports: [], fields: [], cells: [], effects: [], access: []};
+    const r = {id, path, indices, parent, list, base, nodes: [], ports: [], fields: [], cells: [], effects: [], access: [], observers: []};
     templates.push(r);
     if (parent) parent.fields.push(`child${id}: ${list ? `Vec<Region${id}> = []` : `Region${id} = Region${id} {}`}`);
     if (list) r.fields.push('item: Value = Value {}');
@@ -49,7 +49,7 @@ export function regions(plan) {
         // `source x = expr` is writable, but unlike `:=` its derivation
         // runs again when an observed input changes (including a reply).
         env.set(d.name, cell(r, env, d.init ?? d.e, d.k === 'eq' || d.question, d.key));
-      } else if (d.k === 'effect') r.effects.push({d,env});
+      } else if (d.k === 'effect') r.observers.push({d,env,site:r.effects.push(d)});
       else need(d.k === 'typedecl', `declaration ${d.k}`);
     }
     return env;
@@ -58,7 +58,7 @@ export function regions(plan) {
     const port = (type, node, data) => {
       const local = r.ports.length + 1;
       r.ports.push({type, node, local, env, ...data});
-      if (data.child) r.access.push({child:data.child});
+      if (data.child) { r.access.push({child:data.child}); r.observers.push({child:data.child}); }
       if (type === 'Text' && r.nodes[node-1].kind !== 'Pressable') r.access.push({text:local});
       if (['Disabled','Selected','Checked'].includes(type)) r.fields.push(`last${local}: bool = false`);
       if (type === 'Presentation') r.fields.push(`last${local}: NativeStyle = NativeStyle {}`);

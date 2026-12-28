@@ -75,6 +75,7 @@ priv fn stage(mut h: Heap, at: Place, value: Value, optimistic: bool) {
         h.objects[at.owner].added += 1
     }
     let c = h.objects[at.owner].fields[at.index]
+    if c.staged == 0 { c.staged = sequence(mut h) }
     c.change = join_changes(mut h, c.change, h.current)
     if optimistic {
         c.guessed = true
@@ -97,7 +98,7 @@ priv fn publish(mut h: Heap) {
             if c.change == 0 { continue }
             if h.changes[leader(h, c.change)].waiting != 0 {
                 if c.guessed {
-                    if !unchanged(h, c.value, c.guess) { c.version += 1 }
+                    if !unchanged(h, c.value, c.guess) { c.version += 1; c.notified = c.staged; c.staged = 0 }
                     c.value = c.guess
                     h.objects[i].fields[j] = c
                 } else if j >= visible && h.objects[i].added == 0 { h.objects[i].added = end - j }
