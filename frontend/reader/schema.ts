@@ -12,4 +12,6 @@ export type Plan = {
   entry: string;
   modules: Map<string, Program>;
   types: Map<object, Type>;
+  // Projected lexical declaration order already accounts for forward reads.
+  order: Map<object, number>;
 };

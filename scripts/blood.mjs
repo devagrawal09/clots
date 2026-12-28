@@ -15,15 +15,13 @@ export function checkSetup({blood = true} = {}) {
 
 /** Read an .rx file (and what it imports) into a checked plan. */
 export async function plan(entry) {
-  const {loadTsxModules} = await import('../frontend/tsx/modules.ts');
-  const {resolvePlanV2} = await import('../frontend/plan/resolve-v2.ts');
-  const options = {compose: true};
-  return resolvePlanV2(loadTsxModules(resolve(entry), read, options), options);
+  const {readPlan} = await import('../frontend/reader/read.ts');
+  return readPlan(resolve(entry), read);
 }
 
-export async function generate(entry, options) {
-  const generator = await import('../generator/generate.mjs');
-  return generator.generate(await plan(entry), options);
+export async function generate(entry) {
+  const generator = await import('../generator/engine/generate.mjs');
+  return generator.generate(await plan(entry));
 }
 
 /** Prepare a new Blood workspace in `out`: Blood's own packages plus the clots library. */

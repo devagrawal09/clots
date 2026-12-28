@@ -13,7 +13,16 @@ import {spawn, spawnSync} from 'node:child_process';
 import {existsSync, mkdirSync, readdirSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
-import {build, checkSetup, generate, packageFile, read, root, workspace} from './blood.mjs';
+import {build, checkSetup, packageFile, read, root, workspace} from './blood.mjs';
+
+// The stock tracker comparison still needs the legacy window and host ABI.
+import {loadTsxModules} from '../frontend/tsx/modules.ts';
+import {resolvePlanV2} from '../frontend/plan/resolve-v2.ts';
+import {generate as legacy} from '../generator/generate.mjs';
+function generate(entry, options) {
+  const settings = {compose: true};
+  return legacy(resolvePlanV2(loadTsxModules(entry, read, settings), settings), options);
+}
 
 const here = join(root, 'examples/tracker');
 const CHANNELS = ['draw', 'a11y', 'hit'];

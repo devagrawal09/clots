@@ -1,0 +1,215 @@
+namespace clots_app
+
+// Scalars travel by value, arrays and records by identity. A source or memo
+// owns a single slot. Its fields have independent versions for memo reads.
+@derive(Copy, Eq)
+priv enum Tag { Missing, Number, Flag, String, Record, List }
+@derive(Copy, Eq)
+priv struct Value { tag: Tag = .Missing, n: i64 = 0, ref_id: u64 = 0 }
+@derive(Copy)
+priv struct Place { owner: u64, index: u64 }
+@derive(Copy)
+priv struct Read { at: Place, version: u64 }
+@derive(Copy)
+priv struct Cell { value: Value, next: Value, version: u64 = 0, key: u64 = 0 }
+priv struct Object {
+    string: str = ""
+    fields: Vec<Cell> = []
+    live: bool = false
+    vacant: bool = false
+}
+priv struct Heap {
+    objects: Vec<Object> = [Object {}]
+    free: Vec<u64> = []
+    roots: Vec<u64> = []
+    reads: Vec<Read> = []
+    tracking: bool = false
+}
+priv fn allocate(mut h: Heap, tag: Tag) -> Value {
+    let i = h.free.try_pop() ?? 0u64
+    if i == 0 { i = h.objects.len(); h.objects.push(Object {}) }
+    h.objects[i].vacant = false
+    Value { tag, ref_id: i }
+}
+priv fn number(n: i64) -> Value {
+    assert n >= -9007199254740991i64 && n <= 9007199254740991i64
+    Value { tag: .Number, n }
+}
+priv fn flag(b: bool) -> Value { Value { tag: .Flag, n: if b { 1i64 } else { 0i64 } } }
+priv fn string_value(mut h: Heap, s: str) -> Value {
+    let v = allocate(mut h, .String)
+    h.objects[v.ref_id].string = s.clone()
+    v
+}
+priv fn display(h: Heap, v: Value) -> str {
+    match v.tag {
+        .String => h.objects[v.ref_id].string.clone()
+        .Number => "${v.n}"
+        .Flag => if v.n == 0 { "false" } else { "true" }
+        .Missing => ""
+        _ => "[object Object]"
+    }
+}
+priv fn truth(h: Heap, v: Value) -> bool {
+    match v.tag {
+        .String => h.objects[v.ref_id].string.len != 0
+        .Number | .Flag => v.n != 0
+        .Missing => false
+        _ => true
+    }
+}
+priv fn same(h: Heap, a: Value, b: Value) -> bool {
+    a == b || (a.tag is .String && b.tag is .String && h.objects[a.ref_id].string == h.objects[b.ref_id].string)
+}
+priv fn plus(mut h: Heap, a: Value, b: Value) -> Value {
+    if a.tag is .String || b.tag is .String {
+        let s = "${display(h, a)}${display(h, b)}"
+        return string_value(mut h, s)
+    }
+    number(a.n + b.n)
+}
+priv fn size(h: Heap, v: Value) -> u64 { h.objects[v.ref_id].fields.len() }
+priv fn offset(v: Value, i: u64) -> Place { Place { owner: v.ref_id, index: i } }
+priv fn member(h: Heap, v: Value, key: u64) -> Place {
+    for i in 0..size(h, v) {
+        if h.objects[v.ref_id].fields[i].key == key { return offset(v, i) }
+    }
+    offset(v, size(h, v))
+}
+priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
+    if at.index >= h.objects[at.owner].fields.len() { return Value {} }
+    let c = h.objects[at.owner].fields[at.index]
+    if h.tracking { h.reads.push(Read { at, version: c.version }) }
+    if draft { c.next } else { c.value }
+}
+priv fn put(mut h: Heap, v: Value, key: u64, value: Value) {
+    let c = Cell { key, value, next: value }
+    if key != 0 {
+        let at = member(h, v, key)
+        if at.index < size(h, v) { h.objects[v.ref_id].fields[at.index] = c; return }
+    }
+    h.objects[v.ref_id].fields.push(c)
+}
+priv fn spread(mut h: Heap, to: Value, from: Value, draft: bool) {
+    for i in 0..size(h, from) {
+        let key = h.objects[from.ref_id].fields[i].key
+        let value = fetch(mut h, offset(from, i), draft)
+        put(mut h, to, key, value)
+    }
+}
+priv fn store(mut h: Heap, at: Place, value: Value) {
+    let c = h.objects[at.owner].fields[at.index]
+    if !same(h, c.value, value) {
+        h.objects[at.owner].fields[at.index] = Cell { key: c.key, value, next: value, version: c.version + 1 }
+    } else { h.objects[at.owner].fields[at.index].next = c.value }
+}
+priv fn publish(mut h: Heap) {
+    for i in 1..h.objects.len() {
+        for j in 0..h.objects[i].fields.len() {
+            let value = h.objects[i].fields[j].next
+            store(mut h, Place { owner: i, index: j }, value)
+        }
+    }
+}
+priv fn changed(h: Heap, reads: Vec<Read>) -> bool {
+    for r in reads { if h.objects[r.at.owner].fields[r.at.index].version != r.version { return true } }
+    false
+}
+priv fn mark(mut h: Heap, i: u64) {
+    if i == 0 || h.objects[i].live { return }
+    h.objects[i].live = true
+    for j in 0..h.objects[i].fields.len() {
+        let child = h.objects[i].fields[j].value.ref_id
+        mark(mut h, child)
+    }
+}
+priv fn collect(mut h: Heap) {
+    for i in 0..h.roots.len() {
+        let root = h.roots[i]
+        mark(mut h, root)
+    }
+    h.roots.clear()
+    for i in 1..h.objects.len() {
+        if h.objects[i].live { h.objects[i].live = false }
+        else if !h.objects[i].vacant {
+            h.objects[i] = Object { vacant: true }
+            h.free.push(i)
+        }
+    }
+}
+priv fn stage(mut h: Heap, at: Place, value: Value) {
+    h.objects[at.owner].fields[at.index].next = value
+}
+priv fn bound(n: i64, len: u64) -> u64 {
+    if n < 0 { if -n > len.to_i64() { 0 } else { (len.to_i64() + n).to_u64() } }
+    else if n > len.to_i64() { len } else { n.to_u64() }
+}
+
+// Only an explicit projection key reconciles fresh records by field.
+priv fn project(mut h: Heap, old: Value, next: Value, key: u64) {
+    for i in 0..size(h, next) {
+        let row = h.objects[next.ref_id].fields[i].value
+        let id = member(h, row, key)
+        let k = h.objects[id.owner].fields[id.index].value
+        for j in 0..size(h, old) {
+            let prev = h.objects[old.ref_id].fields[j].value
+            let pk = member(h, prev, key)
+            if !same(h, k, h.objects[pk.owner].fields[pk.index].value) { continue }
+            for f in 0..size(h, row) {
+                let c = h.objects[row.ref_id].fields[f]
+                let dst = member(h, prev, c.key)
+                store(mut h, dst, c.value)
+            }
+            store(mut h, offset(next, i), prev)
+            break
+        }
+    }
+}
+
+// Match equal ends first, then remaining occurrences left-to-right.
+priv fn matches(h: Heap, old: Vec<Value>, next: Value) -> Vec<u64> {
+    let count = size(h, next)
+    let result = Vec.filled<u64>(count, old.len())
+    let used = Vec.filled<bool>(old.len(), false)
+    let a = 0u64
+    let b = old.len()
+    let c = count
+    while a < b && a < c && same(h, old[a], h.objects[next.ref_id].fields[a].value) {
+        result[a] = a
+        a += 1
+    }
+    while b > a && c > a && same(h, old[b - 1], h.objects[next.ref_id].fields[c - 1].value) {
+        b -= 1
+        c -= 1
+        result[c] = b
+    }
+    for i in a..c {
+        for j in a..b {
+            if !used[j] && same(h, old[j], h.objects[next.ref_id].fields[i].value) {
+                used[j] = true
+                result[i] = j
+                break
+            }
+        }
+    }
+    move result
+}
+priv fn length(h: Heap, v: Value) -> Value {
+    if v.tag is .String { return number(std.utf16.utf8_to_utf16(h.objects[v.ref_id].string).len().to_i64()) }
+    number(size(h, v).to_i64())
+}
+priv fn to_text(mut h: Heap, v: Value) -> Value {
+    let s = display(h, v)
+    string_value(mut h, s)
+}
+priv fn compare_values(h: Heap, a: Value, b: Value) -> i64 {
+    if !(a.tag is .String) { return a.n - b.n }
+    let left = std.utf16.utf8_to_utf16(h.objects[a.ref_id].string)
+    let right = std.utf16.utf8_to_utf16(h.objects[b.ref_id].string)
+    for i in 0..left.len() {
+        if i >= right.len() { return 1 }
+        if left[i] < right[i] { return -1 }
+        if left[i] > right[i] { return 1 }
+    }
+    if left.len() == right.len() { 0 } else { -1 }
+}

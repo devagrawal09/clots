@@ -259,32 +259,6 @@ export function typePlan(plan: Plan & { bindings?: unknown[]; value?: Expression
           else { want(expr(seg.index, locals), NUMBER, 'store index'); t = arrayItem(t, 'index'); }
         }
         want(expr(s.value, locals), t, 'write of ' + s.source);
-      } else if (s.op === 'listInsert' || s.op === 'listRemove' || s.op === 'listMove' || s.op === 'listReplace' || s.op === 'listEdit') {
-        // The target is an array; a key is a scalar field of its rows.
-        const n = names.get(s.source);
-        if (!n || n.kind === 'action') return fail(s.op + ' of ' + s.source + ', not a source');
-        let t = n.type;
-        for (const seg of s.path ?? []) {
-          if ('key' in seg) t = t.k === 'record' ? t.fields.find(([k]) => k === seg.key)?.[1] ?? fail('no field ' + seg.key + ' in ' + printType(t)) : fail('field ' + seg.key + ' of a ' + printType(t));
-          else if (t.k === 'record') t = recordIndex(t, seg.index);
-          else { want(expr(seg.index, locals), NUMBER, 'store index'); t = arrayItem(t, 'index'); }
-        }
-        const item = arrayItem(t, s.op);
-        const field = (key: string) => item.k === 'record' ? item.fields.find(([k]) => k === key)?.[1] ?? fail('no field ' + key + ' in ' + printType(item)) : fail('field ' + key + ' of a ' + printType(item));
-        const ref = (r: { index: Expression } | { key: string; equals: Expression }) => {
-          if ('index' in r) return want(expr(r.index, locals), NUMBER, s.op + ' index');
-          const k = field(r.key);
-          if (k.k !== 'number' && k.k !== 'string' && k.k !== 'boolean') fail(s.op + ' key ' + r.key + ' must be a scalar');
-          want(expr(r.equals, locals), k, s.op + ' key ' + r.key);
-        };
-        const row = 'bind' in s && s.bind !== undefined ? new Map(locals).set(s.bind, item) : locals;
-        if (s.op === 'listInsert') { if (s.at) ref(s.at); s.rows.forEach(r => want(expr(r, locals), item, 'row of ' + s.source)); }
-        else {
-          ref(s.row);
-          if (s.op === 'listMove' && s.to) ref(s.to);
-          if (s.op === 'listReplace') want(expr(s.value, row), item, 'row of ' + s.source);
-          if (s.op === 'listEdit') for (const f of s.fields) want(expr(f.value, row), field(f.key), 'field ' + f.key + ' of ' + s.source);
-        }
       } else if (s.op === 'optimistic') {
         const n = names.get(s.source);
         if (!n || n.kind !== 'value') return fail('guess of ' + s.source);

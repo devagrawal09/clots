@@ -9,8 +9,7 @@ import { isTsxDraftWrite } from '../tsx/lower.ts';
 import { evalSitesOf, type EvalSite } from '../eval/sites.ts';
 import { InterfaceError, parseInterface, parseType, printInterface, sameInterface, type BindingDecl } from '../eval/interface.ts';
 import { conforms, printType, typePlan, type Type } from './types.ts';
-import { planDiagnostics, PlanSourceError } from './source-diagnostic.ts';
-import { isListStep, lowerDraft, lowerWholeLists, type Lowered } from './list-ops.ts';
+import { planDiagnostics } from './source-diagnostic.ts';
 
 export type Scalar = string | number | boolean;
 export type Lambda = { param: string; body: Expression };
@@ -62,28 +61,7 @@ export type Step =
   /** v2.3: a handler's call of a function prop (`props.onPick(x)`): a callback or an action its site passed. */
   | { op: 'call'; prop: string; args: Expression[] }
   /** v2.1: Solid's refresh(memo) and affects(memo), on an async memo. */
-  | { op: 'refresh' | 'affects'; source: string }
-  /** One row of the list at `source`/`path` inserted, removed, moved, replaced, or replaced by a
-   *  copy with some fields changed. `inSetter`: an operand reads `source`, and sees the list being written. `bind`: the
-   *  local that holds the row being replaced while `value` or `fields` are evaluated. */
-  | { op: 'listInsert'; source: string; path?: PathSegment[]; at?: RowPlace; rows: Expression[]; inSetter?: true }
-  | { op: 'listRemove'; source: string; path?: PathSegment[]; row: RowRef; inSetter?: true }
-  | { op: 'listMove'; source: string; path?: PathSegment[]; row: RowRef; to?: RowPlace; inSetter?: true }
-  | { op: 'listReplace'; source: string; path?: PathSegment[]; row: RowRef; bind?: string; value: Expression; inSetter?: true }
-  | { op: 'listEdit'; source: string; path?: PathSegment[]; row: RowRef; bind?: string; fields: { key: string; value: Expression }[]; inSetter?: true };
-/** One row of a list. By key: the first row of the list being written whose `key` field equals the
- *  value; when none does the step does nothing. `unguarded`: the source had no `if (i >= 0)`, so a missing key is index
- *  -1 and the step goes on by index, as JavaScript does. `all`: every matching row (remove, replace and edit only). */
-export type RowRef =
-  | { index: Expression }
-  | { key: string; equals: Expression; unguarded?: true; all?: true };
-/** Where a row goes: an index, or beside the first row with a key. `slot` (listMove only): the index that row had
- *  before the moved row was taken out. `distinct` (listMove only): do nothing when it is the moved row itself. */
-export type RowPlace =
-  | { index: Expression }
-  | { key: string; equals: Expression; side: 'before' | 'after' | 'slot'; unguarded?: true; distinct?: true };
-/** A list write that kept whole-list handling, or a hazard in one that was lowered. */
-export type PlanWarning = { message: string; file: string; line?: number; column?: number };
+  | { op: 'refresh' | 'affects'; source: string };
 export type View =
   /** v2.3: an element with a value attribute lists every attribute in `attrs`, in
    *  source order, and has no `events`. */
@@ -242,21 +220,8 @@ export function confident(e: Expr, arithmetic = false): Confident {
  *  write to one is refused. */
 /** `async`: also accept plan v2.1's forms; a plan that uses none of them is the v2
  *  plan byte for byte. Without it (the v2 builder) they are refused as before. */
-export function resolvePlanV2(set: ModuleSet, opts: { bindings?: BindingDecl[]; async?: boolean; compose?: boolean;
-  /** Also lower today's whole-list shapes to row steps where the list can never be held. Off by
-   *  default: it changes the plan of programs admitted before the row steps existed. */
-  listOps?: boolean;
-  /** Called for each list write that keeps whole-list handling and for each lowered hazard. Never changes the plan. */
-  onWarning?: (warning: PlanWarning) => void } = {}): Plan {
+export function resolvePlanV2(set: ModuleSet, opts: { bindings?: BindingDecl[]; async?: boolean; compose?: boolean } = {}): Plan {
   const refuse = planDiagnostics(set);
-  // A warning is located exactly as a refusal at the same node would be.
-  const warn = (message: string, node?: object) => {
-    if (!opts.onWarning) return;
-    try { refuse(message, node, set.entry); } catch (e) {
-      if (e instanceof PlanSourceError) opts.onWarning({ message, file: e.location.file, line: e.location.line, column: e.location.column });
-      else opts.onWarning({ message, file: set.entry });
-    }
-  };
   const atSource = <T>(node: object | undefined, run: () => T): T => {
     try { return run(); } catch (e) {
       if (!(e instanceof Error) || (e.constructor !== Error && !(e instanceof InterfaceError))) throw e;
@@ -307,8 +272,6 @@ export function resolvePlanV2(set: ModuleSet, opts: { bindings?: BindingDecl[]; 
   };
   let temporary = 0, snapshot = 0;
   // Where each whole-list write came from, and the row edits that stand only if their list is never held.
-  const stepSource = new WeakMap<Step, object>();
-  const provisional = new Map<Step, string>();
 
   // ------------------------------------------------------------- hosts, the module's imports
   const hosts: Host[] = [];
@@ -363,7 +326,6 @@ export function resolvePlanV2(set: ModuleSet, opts: { bindings?: BindingDecl[]; 
     const searches: Expression[] = [];
     const writesBySource = new Map<string, PathSegment[][]>();
     const pathSites: Extract<Stmt, { k: 'write' }>[] = [];
-    const listTargets = new Set<string>();
     // v2.3: each prop this component reads, as a value (`props.x`) or as a function it calls (`props.f(…)`).
     const useProp = (name: string, kind: Component['props'][number]['kind']) => {
       const had = body.props.find(p => p.name === name);
@@ -588,73 +550,8 @@ export function resolvePlanV2(set: ModuleSet, opts: { bindings?: BindingDecl[]; 
         if (st.e.k === 'fn') return [{ op: 'optimistic', source: target.name, updater: lambda(st.e, s, locals) }];
         return [{ op: 'optimistic', source: target.name, value: expression(st.e, s, locals) }];
       }
-      if (st.e.k === 'fn') {
-        // A draft block is a run of row steps on this list.
-        const segments = st.target.path.map((p): PathSegment =>
-          typeof p === 'string' ? { key: p } : { index: expression(p, s, locals) });
-        const lowered = lowerDraft(st.e, locals, {
-          expression: (e, scope) => expression(e, s, scope),
-          letStep: (name, value, scope) => {
-            const bind = '$let:' + snapshot++;
-            const made: Step = { op: 'let', bind, value: expression(value, s, scope) };
-            scope.set(name, { op: 'local', name: bind });
-            return made;
-          },
-          fresh: prefix => prefix + ':' + snapshot++,
-          resolved: name => symbols.some(x => x.name === name),
-          warn: message => warn(message, st),
-        });
-        const own = (node: unknown): boolean => !!node && typeof node === 'object' && (Array.isArray(node) ? node.some(own)
-          : (('op' in node && node.op === 'read' && 'source' in node && node.source === target.name) || Object.values(node).some(own)));
-        const attach = (step: Lowered): Step => {
-          if (step.op === 'if') return { ...step, then: (step.then as Lowered[]).map(attach), else: (step.else as Lowered[]).map(attach) };
-          if (!isListStep(step)) {
-            if (own(step)) throw new Error('a draft block reads its own source by name outside a list operation: read the draft');
-            return step as Step;
-          }
-          const { op, ...rest } = step as { op: string };
-          return { op, source: target.name, ...(path ? { path: segments } : {}), ...rest, ...(own(rest) ? { inSetter: true } : {}) } as Step;
-        };
-        if (!writesBySource.has(target.name)) writesBySource.set(target.name, []);
-        writesBySource.get(target.name)!.push(segments);
-        listTargets.add(target.name);
-        return lowered.map(attach);
-      }
       const before: Step[] = [];
       let value: Expression;
-      // `xs := map(xs, r => r.key == k ? { ...r, f: v } : r)`. A plan object has no spread, so this
-      // is a row edit or nothing: the pass after the build keeps it only where the list can never be held.
-      const copyEdit = (): Step | undefined => {
-        const call = st.e;
-        if (!opts.listOps || st.k !== 'write' || call.k !== 'call' || call.f.k !== 'id' || call.f.name !== 'map' || locals.has('map') || symbols.some(x => x.name === 'map')) return;
-        const [array, f] = call.args;
-        if (call.args.length !== 2 || f.k !== 'fn' || f.stmts || f.params.length !== 1 || f.body.k !== 'if') return;
-        const p = f.params[0], { c, t, f: otherwise } = f.body;
-        const first = t.k === 'rec' ? t.fields[0] : undefined;
-        if (otherwise.k !== 'id' || otherwise.name !== p || t.k !== 'rec' || !first || !('spread' in first) || first.spread.k !== 'id' || first.spread.name !== p) return;
-        if (c.k !== 'bin' || c.op !== '==' || t.fields.slice(1).some(x => !('key' in x) || x.key === '__proto__')) return;
-        if (st.target.path.some(x => typeof x !== 'string') || symbols.some(x => x.name === p)) return;
-        let list: Expression = { op: 'read', source: target.name };
-        for (const key of st.target.path as string[]) list = { op: 'get', object: list, key };
-        if (JSON.stringify(expression(array, s, locals)) !== JSON.stringify(list)) return;
-        const scope = new Map(locals).set(p, { op: 'local', name: p });
-        const test = expression(c, s, scope) as { op: 'eq'; left: Expression; right: Expression };
-        const field = (e: Expression) => e.op === 'get' && e.object.op === 'local' && e.object.name === p ? e.key : undefined;
-        const key = field(test.left) ?? field(test.right), equals = field(test.left) !== undefined ? test.right : test.left;
-        if (key === undefined || JSON.stringify(equals).includes(JSON.stringify({ op: 'local', name: p }))) return;
-        const fields = t.fields.slice(1).map(x => ({ key: (x as { key: string }).key, value: expression((x as { v: Expr }).v, s, scope) }));
-        const uses = JSON.stringify(fields).includes(JSON.stringify({ op: 'local', name: p }));
-        return { op: 'listEdit', source: target.name, ...(path ? { path: (st.target.path as string[]).map(key => ({ key })) } : {}),
-          row: { key, equals, all: true }, ...(uses ? { bind: p } : {}), fields };
-      };
-      const edit = copyEdit();
-      if (edit) {
-        provisional.set(edit, 'object spreads are outside plan v2');
-        stepSource.set(edit, st);
-        if (!writesBySource.has(target.name)) writesBySource.set(target.name, []);
-        writesBySource.get(target.name)!.push(edit.op === 'listEdit' ? edit.path ?? [] : []);
-        return [edit];
-      }
       if (st.e.k === 'await') {
         if (!inAction) throw new Error('a plain handler never awaits');
         if (st.e.init || st.e.stream) throw new Error('only await host(…) is supported');
@@ -671,7 +568,6 @@ export function resolvePlanV2(set: ModuleSet, opts: { bindings?: BindingDecl[]; 
       if (!writesBySource.has(target.name)) writesBySource.set(target.name, []);
       writesBySource.get(target.name)!.push(segments);
       const written: Step = { op: 'write', source: target.name, ...(path ? { path: segments } : {}), value, ...(path && isTsxDraftWrite(st) ? { inSetter: true } : {}) };
-      stepSource.set(written, st);
       return [...before, written];
     }));
 
@@ -1009,11 +905,6 @@ export function resolvePlanV2(set: ModuleSet, opts: { bindings?: BindingDecl[]; 
   const main = build(entry, true);
   const built: Component[] = others.map(d => { const b = build(d, false); return { name: d.name, props: b.props, sources: b.sources, memos: b.memos, actions: b.actions, markup: b.markup }; });
   finish();
-  lowerWholeLists([{ name: entry.name, ...main }, ...built], {
-    enabled: !!opts.listOps, provisional,
-    warn: (step, message) => warn(message, stepSource.get(step)),
-    refuse: (step, message) => refuse(message, stepSource.get(step)),
-  });
   // Only the components the entry applies, directly or not, in declaration order.
   const reached = built.length ? checkApplications(entry.name, main.markup, built, (site, run) => atSource(viewSource.get(site) ?? entry, run)) : new Set<string>();
   const components = built.filter(c => reached.has(c.name));

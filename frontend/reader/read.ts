@@ -144,7 +144,8 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
       const line = d.file === sf && d.start !== undefined ? lines[sf.getLineAndCharacterOfPosition(d.start).line] : undefined;
       return `${entry}${line ? `:${line}` : ""}: TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`;
     }).join("\n"));
-    return { entry, modules: set.programs, types: collectTypes(entry, map, checker, components) };
+    const order = new Map([...map.values].map(([key, node]) => [key, node.pos] as const));
+    return { entry, modules: set.programs, order, types: collectTypes(entry, map, checker, components) };
   }
 }
 
@@ -154,7 +155,7 @@ function supplied(site: ts.JsxOpeningLikeElement): Map<string, ts.Expression | u
     const init = p.initializer;
     out.set(p.name.getText(), init && ts.isJsxExpression(init) ? init.expression : undefined);
   }
-  if (ts.isJsxElement(site.parent) && site.parent.children.some(n => !ts.isJsxText(n))) out.set("children", undefined);
+  if (ts.isJsxOpeningElement(site) && ts.isJsxElement(site.parent) && site.parent.children.some(n => !ts.isJsxText(n))) out.set("children", undefined);
   return out;
 }
 
@@ -256,6 +257,9 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker, comp
     if (ts.isTypeAliasDeclaration(n) || ts.isInterfaceDeclaration(n)) {
       const symbol = c.getSymbolAtLocation(n.name);
       if (symbol) type = convert(c.getDeclaredTypeOfSymbol(symbol), n);
+    }
+    if ((key as Decl).k === "source" && type.kind === "unknown") {
+      throw new Error(`${entry}: unknown-type: ${(key as Extract<Decl, {k: "source"}>).name}`);
     }
     types.set(key, type);
   }

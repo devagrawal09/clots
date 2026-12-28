@@ -14,20 +14,25 @@ struct Screen {
 }
 
 fn Screen.open(host: u64) -> Screen {
-    Screen { app: App.new(0), engine: clots.Loop.new(), tape: clots.Tape.new(),
+    Screen { app: App {}, engine: clots.Loop.new(), tape: clots.Tape.new(),
         catalog: app_catalog(), limits: clots.Constraints { width: WIDTH, height: HEIGHT, host } }
 }
 
 /// Apply the app's pending change, if there is one, and draw it.
 fn Screen.update(mut s: Screen) -> bool needs { ui.WindowHost } {
-    if !s.app.emit(mut s.tape) { return true }
+    if s.app.revision == 0 { s.app.start(mut s.tape) }
+    if s.app.revision == s.engine.r.revision { return true }
     s.engine.turn(s.catalog, s.tape, s.limits, false) is .Ok
 }
 
 fn Screen.event(mut s: Screen, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
     let out = clots.Events {}
     if !(s.engine.event(s.catalog, s.limits.host, ev, mut out) is .Ok) { return false }
-    for item in out.items { let _ = s.app.route(s.engine.r, item, []) }
+    for item in out.items {
+        if item.kind is .Activate && item.revision == s.engine.r.revision {
+            let _ = s.app.click(s.engine.r, item.target.id, mut s.tape)
+        }
+    }
     s.update()
 }
 
