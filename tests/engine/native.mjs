@@ -109,12 +109,12 @@ export function compareNative({code,hosts}, suite, entry) {
     const app = join(out, 'apps', appName), binary = join(out, 'native-parity');
     mkdirSync(app);
     writeHost(app, entry, hosts);
-    writeFileSync(join(app, 'package.blood'), packageFile(appName, true));
-    const delivery = read(join(import.meta.dirname, 'native-host.blood')).replace(/^namespace clots_app/, '');
+    writeFileSync(join(app, 'package.blood'), packageFile(appName, hosts.length > 0));
+    const delivery = read(join(import.meta.dirname, hosts.length ? 'native-host.blood' : 'native-plain.blood')).replace(/^namespace clots_app/, '');
     writeFileSync(join(app, 'generated.blood'), `${code}\n${delivery}\n${trace}`);
     copyFileSync(join(import.meta.dirname, 'native-main.blood'), join(app, 'main.blood'));
     build(out, appName, binary);
-    const run = spawnSync(binary, [], {encoding: 'utf8', maxBuffer: 16 * 1024 * 1024});
+    const run = spawnSync(binary, [], {cwd:out, env:{...process.env, HOME:out}, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024});
     if (run.error) throw run.error;
     const startedFrame = [...run.stdout.matchAll(/^frame (\d+)$/gm)].at(-1)?.[1];
     // Report the first published mismatch even if it also causes a later

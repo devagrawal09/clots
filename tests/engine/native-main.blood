@@ -66,41 +66,35 @@ fn native_visit(r: clots.Records, catalog: clots.Catalog, id: clots.Handle,
     }
 }
 
-pub fn main() fails { std.sys.IoError } {
-    provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Threads.Live,
-        std.sys.SystemFs, std.sys.Clock.Live, ui.WindowHost, clots.WindowWakeHost } {
-        let (links, thread) = start_mailbox()?
-        defer { drain_host(links, move thread); close_mailbox(links) }
-        let delivery = Delivery { links }
-        let app = App {}
-        let engine = clots.Loop.new()
-        let t = clots.Tape.new()
-        let catalog = app_catalog()
-        let limits = clots.Constraints { width: 900.0, height: 600.0, host: 0 }
-        let buttons: Vec<clots.Handle> = []
-        for step in 0..native_steps() {
-            std.sys.Stdio.write_out("frame $step\n")?
-            t = clots.Tape.new()
-            assert native_step(step, mut delivery, mut app, engine.r, buttons, mut t)
-            if t.sealed_revision() != 0 {
-                assert t.sealed_revision() == engine.revision + 1
-                assert engine.turn(catalog, t, limits, false) is .Ok
-            }
-            assert engine.ready()
-            delivery.launch(mut app)
-            buttons.clear()
-            let line = std.bytes.Bytes.new()
-            let root = engine.r.instances[engine.r.root.slot.to_u64() - 1]
-            for id in root.roots { native_visit(engine.r, catalog, id, mut buttons, mut line) }
-            for request in app.requests {
-                line.push_str("R ")
-                line.push_u64(request.id)
-                line.push_byte(32)
-                native_hex(mut line, std.bytes.of_str(request.method))
-                line.push_byte(10)
-            }
-            line.push_byte(10)
-            std.sys.Stdio.write_out(line.view_of())?
+fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    let app = App {}
+    let engine = clots.Loop.new()
+    let t = clots.Tape.new()
+    let catalog = app_catalog()
+    let limits = clots.Constraints { width: 900.0, height: 600.0, host: 0 }
+    let buttons: Vec<clots.Handle> = []
+    for step in 0..native_steps() {
+        std.sys.Stdio.write_out("frame $step\n")?
+        t = clots.Tape.new()
+        assert native_step(step, mut delivery, mut app, engine.r, buttons, mut t)
+        if t.sealed_revision() != 0 {
+            assert t.sealed_revision() == engine.revision + 1
+            assert engine.turn(catalog, t, limits, false) is .Ok
         }
+        assert engine.ready()
+        delivery.launch(mut app)
+        buttons.clear()
+        let line = std.bytes.Bytes.new()
+        let root = engine.r.instances[engine.r.root.slot.to_u64() - 1]
+        for id in root.roots { native_visit(engine.r, catalog, id, mut buttons, mut line) }
+        for request in app.requests {
+            line.push_str("R ")
+            line.push_u64(request.id)
+            line.push_byte(32)
+            native_hex(mut line, std.bytes.of_str(request.method))
+            line.push_byte(10)
+        }
+        line.push_byte(10)
+        std.sys.Stdio.write_out(line.view_of())?
     }
 }

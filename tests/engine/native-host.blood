@@ -30,3 +30,13 @@ priv fn Delivery.release(mut d: Delivery, mut app: App, id: u64, failure: Option
         d.ready.push(move message)
     }
 }
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.SystemStdio, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Threads.Live,
+        std.sys.SystemFs, std.sys.Clock.Live, ui.WindowHost, clots.WindowWakeHost } {
+        let (links, thread) = start_mailbox()?
+        defer { drain_host(links, move thread); close_mailbox(links) }
+        let delivery = Delivery { links }
+        native_replay(mut delivery)?
+    }
+}
