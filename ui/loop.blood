@@ -86,7 +86,10 @@ priv fn sync_editor(mut w: Loop, catalog: Catalog, host: u64) -> Status needs { 
         }
     }
     let synced = w.editor.sync(host, w.r, catalog, w.p, w.input)
-    if synced is .Ok { w.input.focus_rebound_from = Handle {} }
+    if synced is .Ok {
+        w.input.focus_rebound_from = Handle {}
+        w.editor.drop_retired_ime(w.r, host)
+    }
     synced
 }
 
@@ -246,6 +249,7 @@ priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, forc
     }
     w.host_outputs.ax_delivered = false
     if full_access || changed_host { w.ax.delta = complete_access(w.ax, w.ax_sent, w.ax_sent_focus) }
+    if !w.editor.flush_ime_restart(limits.host) { return .Rebuild }
     if !send_frame_access(mut w.ax_sent, mut w.ax_sent_focus, limits.host, mut w.host_outputs, w.ax.delta, w.editor.cursor) { return .Rebuild }
     if limits.host != 0 {
         if force || changed_host || w.paint.changed || w.revision == 0 {
@@ -310,6 +314,7 @@ pub fn Loop.retry(mut w: Loop) -> Status needs { ui.WindowHost } {
     // A cursor/frame failure after an accepted AX packet must not announce
     // its focus again. Only an unacknowledged AX write needs reconciliation.
     let packet = if w.host_outputs.ax_delivered { AxPacket {} } else { complete_access(w.ax, w.ax_sent, w.ax_sent_focus) }
+    if !w.editor.flush_ime_restart(w.pending_host) { return .Rebuild }
     if !send_frame_access(mut w.ax_sent, mut w.ax_sent_focus, w.pending_host, mut w.host_outputs, packet, w.editor.cursor) { return .Rebuild }
     if !submit(w.pending_host, w.fb, ui.PRESENT_SYNC_TX) { return .Rebuild }
     publish(mut w)
@@ -331,6 +336,14 @@ priv fn reveal_local_edit(mut w: Loop) {
         let out = Events {}
         reveal_edit(mut w, mut out)
     }
+}
+
+/// Close a native input batch after any queued host choice had a chance to
+/// arrive. If a click or focus change interrupted a mark, finish it locally.
+pub fn Loop.finish_input(mut w: Loop, host: u64, now: u64, mut out: Events) needs { ui.WindowHost } {
+    if !w.ready() { return }
+    w.editor.finish_interrupted(host, now, mut out)
+    reveal_edit(mut w, mut out)
 }
 
 pub fn Loop.event(mut w: Loop, catalog: Catalog, host: u64, ev: ui.engine.HostEvent, mut out: Events)

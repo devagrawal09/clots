@@ -49,11 +49,49 @@ pub struct Editor {
     priv pending_down: Option<(Pick, ui.engine.HostEvent)> = .None
     priv parked: Vec<ParkedField> = []
     priv composing: Option<Pick> = .None
+    priv ime_restart: bool = false
     parked_edit: u64 = 0
     reveal_edit: bool = false
 }
 
 pub fn Editor.new() -> Editor { Editor {} }
+
+// Blood clears the platform mark on an active-to-inactive transition.
+// Sending only the current (possibly new) active caret leaves it attached
+// to the window and a subsequent choice can be delivered to the wrong field.
+fn Editor.flush_ime_restart(mut e: Editor, host: u64) -> bool needs { ui.WindowHost } {
+    if !e.ime_restart { return true }
+    if host != 0 && (std.os.target() is .MacOs || ui.host_capabilities().has(ui.CAP_IME)) {
+        let off: [ui.ImeCursor; 1] = [ui.ImeCursor.inactive()]
+        if ui.WindowHost.set_ime_cursor(host, off) != 1 { return false }
+        if e.cursor.active != 0 {
+            let on: [ui.ImeCursor; 1] = [e.cursor]
+            if ui.WindowHost.set_ime_cursor(host, on) != 1 { return false }
+        }
+    }
+    e.ime_restart = false
+    true
+}
+
+priv fn Editor.restart_ime(mut e: Editor, host: u64) needs { ui.WindowHost } {
+    e.ime_restart = true
+    let _ = e.flush_ime_restart(host)
+}
+
+priv fn Editor.ended_locally(mut e: Editor, host: u64) needs { ui.WindowHost } {
+    if e.composing is .Some(owner) && owner.id == e.id
+        && e.area.mark is .None && e.area.cleared is .None {
+        e.composing = .None
+        e.restart_ime(host)
+    }
+}
+
+fn Editor.drop_retired_ime(mut e: Editor, r: Records, host: u64) needs { ui.WindowHost } {
+    if e.composing is .Some(owner) && !editor_live(r, owner.id) {
+        e.composing = .None
+        e.restart_ime(host)
+    }
+}
 
 priv fn editor_target(a: Pick, b: Pick) -> bool {
     a.id == b.id && a.key == b.key && a.action == b.action
@@ -123,6 +161,7 @@ pub fn Editor.select(mut e: Editor, host: u64, anchor: u64, caret: u64) -> bool 
     e.area.select(anchor, caret)
     e.unclamped_selection = .None
     editor_chrome(mut e, host)
+    e.ended_locally(host)
     true
 }
 
@@ -139,6 +178,7 @@ fn Editor.local_clipboard(mut e: Editor, host: u64, command: str, mut clipboard:
     let action = e.area.replace(if command == "paste" { clipboard } else { "" }, e.multiline)
     editor_result(mut e, target, action, mut out)
     editor_chrome(mut e, host)
+    e.ended_locally(host)
     true
 }
 
@@ -163,7 +203,8 @@ pub fn Editor.ime(mut e: Editor, host: u64, target: Option<Pick>, event: ui.engi
         // Clearing a mark is not a commit: the host can send the choice next.
         if event.mods != 0 {
             if e.composing is .Some(old) && !editor_target(old, current) {
-                e.finish_interrupted(host, event.t_ns, mut out)
+                // The OS is already sending its *new* mark. Do not discard it.
+                e.finish_interrupted(host, event.t_ns, mut out, false)
             }
             e.composing = .Some(current)
         } else if e.composing is .Some(old) && !editor_target(old, current) { return true }
@@ -196,15 +237,19 @@ priv fn Editor.finish_mark(mut e: Editor, host: u64, text: str, now: u64, mut ou
 
 /// End of a native input batch: an interrupted mark may have been discarded
 /// by the host instead of producing a choice. Commit its last shown text.
-fn Editor.finish_interrupted(mut e: Editor, host: u64, now: u64, mut out: Events) needs { ui.WindowHost } {
+fn Editor.finish_interrupted(mut e: Editor, host: u64, now: u64, mut out: Events,
+    reset_host: bool = true) needs { ui.WindowHost } {
     let .Some(owner) = e.composing else { return }
-    let text = ""
+    let text: Option<str> = .None
     if e.id == owner.id {
-        if e.area.finish_pending && e.area.cleared is .Some(m) { text = m.text.clone() }
+        if e.area.finish_pending && e.area.cleared is .Some(m) { text = .Some(m.text.clone()) }
     } else if e.parked_at(owner.id) is .Some(i) {
-        if e.parked[i].area.finish_pending && e.parked[i].area.cleared is .Some(m) { text = m.text.clone() }
+        if e.parked[i].area.finish_pending && e.parked[i].area.cleared is .Some(m) { text = .Some(m.text.clone()) }
     }
-    if !text.is_empty() { e.finish_mark(host, text, now, mut out) }
+    if text is .Some(value) {
+        e.finish_mark(host, value, now, mut out)
+        if reset_host { e.restart_ime(host) }
+    }
 }
 
 fn Editor.finish_ref(mut e: Editor, r: Records, host: u64, selected: Vec<Handle>, mut out: Events) -> bool
@@ -279,15 +324,18 @@ pub fn Editor.handle(mut e: Editor, host: u64, target: Option<Pick>, event: ui.e
         (e.area.mark is .Some(_) || e.area.cleared is .Some(_)) {
         e.area.dismiss()
         e.area.last_group = .Separate
-        e.composing = .None
         editor_chrome(mut e, host)
+        e.ended_locally(host)
         return true
     }
     let before = e.area.selection
     let action = e.area.key(host, event, e.viewport, e.multiline)
     editor_result(mut e, current, action, mut out)
     if e.area.selection.anchor != before.anchor || e.area.selection.caret != before.caret { e.unclamped_selection = .None }
-    if !(action is .Pass) { editor_chrome(mut e, host) }
+    if !(action is .Pass) {
+        editor_chrome(mut e, host)
+        e.ended_locally(host)
+    }
     !(action is .Pass)
 }
 
