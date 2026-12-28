@@ -20,8 +20,9 @@ and browser drag payloads by name: no native executable body or equivalent host 
 The typed plan keeps scoped definitions, structured types, ordered expressions, statements and
 markup. Preserve ordinary vs functional writes, initial value vs standing question, projection key,
 callback vs action, and host result types. Normalize methods to their operations, not patterns of
-writes. `find` returns `optional(T)`; guard the value once and map it to Blood `Option<T>`.
-`?.` maps Some; `??` only evaluates a default for None. Absence is not loading or failure.
+writes. `find` can yield a missing value. RX values use tags inside the engine; `Option<T>` is the
+host representation. `?.` guards a chain and `??` evaluates its right side only for null or
+missing. Absence is not loading or failure.
 
 ## State and updates
 
@@ -70,13 +71,15 @@ light/dark theme, name unknown fields in errors. No CSS, JSON sheet or invented 
 | `font: 16` or `font: { size: 16, face: "bold" }` | System font in points. Face defaults to `"regular"`. |
 | `scroll: true` | Vertical scroll container. |
 | `w`, `h` | A number in points, `"fill"` or `"hug"`, as in Blood. |
+| Sizes, min/max sizes, gap, padding, radius, border width, font size and opacity | A missing, negative, NaN or infinite value (including overflow to f32) leaves the property unset. Zero is valid. Finite opacity above 1 is clamped to 1. |
+| Optional style values | `undefined`, including an out-of-range list read, leaves the property unset. |
 
 ```rx
 <div style={{ direction: "row", gap: 8 }}> ... </div>
 <div style={{ scroll: true, h: "fill" }}> ... </div>
 ```
 
-Fields keep native revisions, selection, IME and undo until a controlled update. Checkbox change supplies
+**Planned for the reviewed controls merge.** Fields keep native revisions, selection, IME and undo until a controlled update. Checkbox change supplies
 checked. Submit button or single-line Enter dispatches submit unless canceled; textarea Enter inserts a line.
 
 ### Writing a native host
@@ -175,8 +178,9 @@ Ordinary writes wait with the launch and its actions. Writes to a held slot and 
 join; unrelated changes proceed. Only actual dependencies can hold a change. Keep committed state,
 held truth and visible guesses separate. Functional guesses compose on displayed values. Remove guesses
 and reveal truth with catch writes at settlement. Rejection does not undo plain writes.
-`latest` reads ahead; `pending` probes reads awaiting a new answer, not a guess or quiet refresh.
-`affects` marks until settlement. Loading catches first suspension, then keeps content on refresh.
+`latest` reads held values and `pending?` tests for a dependency refresh of a standing question.
+More general pending propagation and `affects` are planned. Loading catches first suspension,
+then keeps content on refresh.
 Errors reach the nearest boundary with their frame and remain through retry until recovery.
 
 ### Host turns and action settlement
@@ -210,17 +214,19 @@ reference code unchanged. Both builds require one Solid and one signals package,
 renderer: `@solidjs/web` in the browser or `@solidjs/universal` headless.
 
 `npm ci --prefix tests/engine` then `node --conditions=browser tests/engine/check.mjs` compares
-published text after every step. Board identity and Groups previously depended on a constructed
+published text, names, disabled state, row lifetimes, style values and theme after every step
+in light and dark. `tests/engine/operations.mjs --native` compares the enabled operation table
+with JavaScript, Solid and native values. `tests/engine/derived/check.mjs` checks writable
+`source x = expr` derivations across edits, delayed host replies, retry and refresh. Board identity and Groups previously depended on a constructed
 variant or hand-edited plan; all four list inputs are now checked RX files. Groups declares the key
 required by RX for its map to fresh records. After M5 restore the 100 vs 10,000 row work-count check;
 it is deliberately not a gate while the app walks from the root.
 
 The [mutation checks](../tests/engine/mutations.md) list the distinguishing frames and rejected
-events. For Notes, use `node --conditions=browser tests/engine/notes.mjs all > notes.json` and
+events. On a build with the reviewed controls runtime, use `node --conditions=browser tests/engine/notes.mjs all > notes.json` and
 `node --conditions=browser tests/engine/native.mjs examples/notes/app.rx notes.json`. The former
-replays the 18-, 50- and 54-step Solid traces. At M2 only the 18-step trace runs natively: mount
-shows loading and the next turn consumes the real typed host result. Automatic wake for background
-replies, user edits and focus are not covered by that trace.
+replays the 18-, 50- and 54-step Solid traces. Until that merge the main generator refuses fields,
+checkboxes and submit, including entries that would use those controls only after loading.
 
 ## Milestones
 

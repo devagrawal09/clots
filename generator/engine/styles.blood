@@ -23,8 +23,7 @@ impl std.Eq for NativeStyle {
 }
 
 priv fn native_style_number(v: Value) -> f64 {
-    assert v.tag is .Number
-    v.d
+    if v.tag is .Number && v.d >= 0.0 && v.d.to_f32().is_finite() { v.d } else { 0.0 }
 }
 
 priv fn native_style_points(v: Value) -> f32 {
@@ -40,23 +39,20 @@ priv fn native_style_axis(h: Heap, v: Value) -> ui.Sizing {
     if !(v.tag is .String) { return ui.Sizing.fixed(native_style_points(v)) }
     let word = display(h, v)
     if word == "fill" { return .Fill }
-    assert word == "hug"
     .Hug
 }
 
 priv fn native_style_align(h: Heap, v: Value) -> ui.Align {
-    assert v.tag is .String
     match display(h, v) {
         "start" => .Start
         "center" => .Center
         "end" => .End
         "baseline" => .Baseline
-        _ => { assert false; .Start }
+        _ => .Start
     }
 }
 
 priv fn native_style_justify(h: Heap, v: Value) -> ui.Justify {
-    assert v.tag is .String
     match display(h, v) {
         "start" => .Start
         "center" => .Center
@@ -64,19 +60,16 @@ priv fn native_style_justify(h: Heap, v: Value) -> ui.Justify {
         "space-between" => .SpaceBetween
         "space-around" => .SpaceAround
         "space-evenly" => .SpaceEvenly
-        _ => { assert false; .Start }
+        _ => .Start
     }
 }
 
 priv fn native_style_row(h: Heap, v: Value) -> bool {
-    assert v.tag is .String
     let word = display(h, v)
-    assert word == "row" || word == "col"
     word == "row"
 }
 
 priv fn native_style_scroll(v: Value) -> bool {
-    assert v.tag is .Flag
     v.n != 0
 }
 
@@ -96,7 +89,6 @@ priv fn native_style_font(mut h: Heap, v: Value) -> ui.Font {
     let face = native_style_member(mut h, v, STYLE_FACE)
     if face.tag is .Missing { return ui.Font.sized(size, ui.FACE_REGULAR) }
     let name = display(h, face)
-    assert name == "regular" || name == "bold"
     ui.Font.sized(size, if name == "bold" { ui.FACE_BOLD } else { ui.FACE_REGULAR })
 }
 
@@ -124,7 +116,6 @@ priv fn native_style_channel(v: Value, palette: ui.Theme) -> f32 {
 }
 
 priv fn native_style_color(mut h: Heap, v: Value, light: ui.Theme, dark: ui.Theme) -> (ui.Color, ui.Color) {
-    assert v.tag is .Record
     // ui.Color's native channels are linear sRGB with straight alpha.
     let r = native_style_member(mut h, v, STYLE_R)
     let g = native_style_member(mut h, v, STYLE_G)
@@ -139,14 +130,17 @@ priv fn native_style_color(mut h: Heap, v: Value, light: ui.Theme, dark: ui.Them
 }
 
 priv fn native_style(mut h: Heap, src: Value, box: ui.Box) -> NativeStyle {
-    assert src.tag is .Record
+    if !(src.tag is .Record) { return NativeStyle { box } }
     let light = ui.Theme.light()
     let dark = ui.Theme.dark()
     let result = NativeStyle { box }
     for i in 0..size(h, src) {
         let at = offset(src, i)
         let val = fetch(mut h, at, false)
-        if val.tag is .Missing { continue }
+        if val.tag is .Missing | .Null { continue }
+        // A missing or unusable measurement leaves the widget default
+        // intact. In particular, zero opacity is not the same as absent.
+        if val.tag is .Number && (!(val.d >= 0.0) || !val.d.to_f32().is_finite()) { continue }
         match h.objects[src.ref_id].fields[i].key {
             STYLE_W => result.box.w = native_style_axis(h, val)
             STYLE_H => result.box.h = native_style_axis(h, val)
@@ -204,7 +198,7 @@ priv fn native_style(mut h: Heap, src: Value, box: ui.Box) -> NativeStyle {
                 result.light.color = .Some(l)
                 result.dark.color = .Some(d)
             }
-            _ => assert false
+            _ => {}
         }
     }
     result

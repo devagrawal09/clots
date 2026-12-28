@@ -1,0 +1,10 @@
+export default component Bounds() {
+  source index := 0
+  samples = [4, -1, 0 / 0, 1 / 0, -1 / 0]
+  x = samples[index]
+  <main>
+    <button onClick={() => { index := index + 1 }}>Next {index}</button>
+    <div style={{w:x, h:x, minW:x, minH:x, maxW:x, maxH:x, gap:x, radius:x, opacity:x, font:x, borderWidth:x, pad:x}} />
+    <div style={{font:{size:x}, pad:{left:x, top:x, right:x, bottom:x}}} />
+  </main>
+}

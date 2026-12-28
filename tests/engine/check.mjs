@@ -134,7 +134,8 @@ function decodeStyle(words) {
   };
 }
 const f32 = value => Math.fround(value);
-const points = value => Math.max(0, f32(value));
+const valid = n => n >= 0 && Number.isFinite(f32(n));
+const points = value => valid(value) ? f32(value) : 0;
 const unit = value => Math.min(1, points(value));
 const presentationDefaults = {
   direction: 'col', scroll: false, gap: 0, minW: 0, minH: 0, maxW: 0, maxH: 0,
@@ -145,7 +146,11 @@ const presentationDefaults = {
 function expectedStyle(style) {
   // Compare style defaults too, so removing a property must clear it.
   // Unspecified width/height belong to the widget, not the style object.
-  return {...presentationDefaults, ...Object.fromEntries(Object.entries(style).filter(([, v]) => v != null).map(([k, v]) => {
+  return {...presentationDefaults, ...Object.fromEntries(Object.entries(style ?? {}).filter(([, v]) => v != null).map(([k, v]) => {
+    if (typeof v === 'number' && !valid(v)) {
+      if (k === 'w' || k === 'h') return [k, k === 'w' ? 'fill' : 'hug'];
+      return [k, presentationDefaults[k]];
+    }
     if (k === 'font') return [k, typeof v === 'number' ? {size: points(v), face: 'regular'}
       : {size: points(v.size), face: v.face ?? 'regular'}];
     if (k === 'pad') return [k, Object.fromEntries(['left', 'top', 'right', 'bottom']

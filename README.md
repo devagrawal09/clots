@@ -6,8 +6,7 @@ clots turns a small UI component into a native desktop app. You describe the scr
 button does. clots generates a program that builds the initial screen, then sends edits to the UI
 library as the data changes.
 
-**Status: experimental.** macOS only. It handles a subset of RX and refuses the rest
-by name.
+**Status: experimental.** macOS only. It handles a [subset of RX](GAPS.md). A passing RX type check alone does not guarantee native support.
 
 ## What it is
 

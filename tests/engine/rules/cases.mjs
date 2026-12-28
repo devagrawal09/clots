@@ -8,4 +8,5 @@ export default [
   ['tags', [0]],
   ['observed', [0, 1, 2]],
   ['style-words', [0, 0]],
+  ['style-numbers', [0, 0, 0, 0, 0]],
 ];

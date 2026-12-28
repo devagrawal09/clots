@@ -1,8 +1,8 @@
 export default component Styles() {
   source i := 0
-  faces = ["regular", "bold"]
-  directions = ["row", "col"]
-  widths = ["fill", "hug"]
+  faces: ("regular" | "bold")[] = ["regular", "bold"]
+  directions: ("row" | "col")[] = ["row", "col"]
+  widths: ("fill" | "hug")[] = ["fill", "hug"]
   <main>
     <button onClick={() => { i := i + 1 }}>Next</button>
     <div style={{direction: directions[i], w: widths[i]}}>

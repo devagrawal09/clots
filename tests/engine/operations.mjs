@@ -188,8 +188,8 @@ for (const [name, args] of [['log', '1'], ['until', '() => true'], ['onSettled',
 assert.doesNotThrow(() => readInline('captioner = { replace: () => "local" }; <p>{captioner.replace()}</p>'));
 assert.doesNotThrow(() => readInline(`
   source i := 0
-  words = ["regular", "bold"]
-  layouts = [{ w: "fill", gap: 3 }, { w: "hug", gap: 5 }]
+  words: ("regular" | "bold")[] = ["regular", "bold"]
+  layouts: {w: "fill" | "hug"; gap: number}[] = [{ w: "fill", gap: 3 }, { w: "hug", gap: 5 }]
   <main style={layouts[i]}><i style={{font: {size: 13, face: words[i]}}}>{i}</i><br/><hr/></main>
 `));
 assert.doesNotThrow(() => readInline('<form onSubmit={() => {}}><input type="checkbox" /></form>'));
