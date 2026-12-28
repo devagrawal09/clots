@@ -38,15 +38,26 @@ Do not combine parallel lanes with a shared build lock.
   [Solid traces](../notes.md) in both themes. `chromium` checks accessibility
   names and replays fresh effect traces. `forms` and `held` record and replay
   their own cases; `stores` verifies its saved reference before native replay.
+- `ui` runs both direct library suites in separate build directories.
+  `tests/ui` checks retained frames, input and recovery; `tests/controls` checks
+  form routing (including a submit button with its own binding), editor and IME
+  behavior, late echoes, and 200 seeds of randomized editing. Linux uses
+  `--hostless`, which omits the font-backed offscreen checks only. Mac also
+  runs those checks with its offscreen surface, plus `tests/window/check.mjs`
+  (including PNG comparisons), `tests/window/check-focus/check.mjs`, and
+  `tests/window/ime-probe/check.mjs`. Linux reports these Mac-only checks by name.
 - `preedit` checks the [accepted difference](../preedit/README.md) separately
   on each platform. It **does not count as a Solid match**.
 - `mistake-0`–`mistake-11` apply [one edit](mistakes.json) per temporary copy
   and require the exact expected failure. `drop-wait` and `--mutation` cover
   a lost wait and a stale palette. See [mutation checks](../mutations.md).
-- No group requires a visible window. Only `focus-loop` has a Linux-only path:
+- No group requires a visible window. `focus-loop` also has a Linux-only path:
   in its temporary build it skips the surface-open guard and supplies a synthetic
   wake host. On Mac it uses the unmodified native offscreen surface. Real Mac
   window/wake checks (`node tests/window/check.mjs OUT --native-wake`) and
   the [manual IME check](../preedit/README.md) are **additional**, not in 49.
+  `focus-loop` covers the hosted focus follow-up cases in
+  `tests/engine/mailbox/followups.mjs`; that standalone surface runner is not an
+  extra gate group.
 
 See [element and handler boundaries](skips.md) for omissions, reasons and coverage.

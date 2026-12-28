@@ -336,7 +336,8 @@ pub fn Projection.admits(p: Projection, r: Records, event: Routed) -> bool {
     }
     if !project_pick_live(r, t) { return false }
     match event.kind {
-        .Activate => (t.action == 1 || t.action == SUBMIT_ACTION) && t.binding.site != 0
+        .Activate => t.binding.site != 0 && (t.action == 1 || (t.action == SUBMIT_ACTION
+            && r.nodes[t.id.slot.to_u64()-1].submit_click))
         .Field => t.action == 2 && t.binding.site != 0
         .Scroll => t.action == 3
         .Focus | .Blur => t.action == 1 || t.action == 2 || t.action == CHECKBOX_ACTION || t.action == SUBMIT_ACTION

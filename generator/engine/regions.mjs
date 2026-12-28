@@ -187,7 +187,8 @@ export function regions(plan) {
         const role = authoredRole(v.tag, element.kind, attrs, env, r.nodes[parent-1]);
         checkAria(v.tag, attrs, env, button, role);
         const namedHeading = !role && element.role === 'Heading' && !!attrs['aria-label'];
-        const node = r.nodes.push({parent,kind,style,styleEnv:env,form,checkbox,multiline,submit,dynamicSubmit,hint:hint?.v,
+        const submit_click = (submit || dynamicSubmit) && v.attrs.some(a=>a.name === 'onClick');
+        const node = r.nodes.push({parent,kind,style,styleEnv:env,form,checkbox,multiline,submit,dynamicSubmit,submit_click,hint:hint?.v,
           role:textual && !namedHeading ? 'Group' : element.role,
           axRole:role?.native, axPresentation:role?.presentation,
           textRole:textual && !role && !namedHeading ? element.role : 'Label'});

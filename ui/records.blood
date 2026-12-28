@@ -388,7 +388,7 @@ priv fn record_mount(mut r: Records, catalog: Catalog, mut changes: Changes, id:
             tab_stop: s.tab_stop ?? (s.checkbox || s.submit || s.action is .Press || s.action is .Field),
             inherit_hover: s.inherit_hover, blocks_input: s.blocks_input, tier: s.tier, z: s.z,
             clip_children: clips, transition: s.transition, fade_exit: s.fade_exit, payload: s.payload,
-            checkbox: s.checkbox, form: s.form, submit: s.submit
+            checkbox: s.checkbox, form: s.form, submit: s.submit, submit_click: s.submit_click
         })
         let indexed = key_insert(mut r.keys, node_key.bits)
         record_key_work(mut r, indexed)

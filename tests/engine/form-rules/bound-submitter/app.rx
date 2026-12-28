@@ -1,0 +1,18 @@
+export default component Reservation() {
+  source clicks := 0
+  source submissions := 0
+  source clickedBeforeSubmit := 0
+  <main>
+    <form onSubmit={e => {
+      e.preventDefault()
+      submissions := submissions + 1
+      clickedBeforeSubmit := clicks
+    }}>
+      <input aria-label="Guest name" />
+      <button type="submit" onClick={() => { clicks := clicks + 1 }}>Reserve</button>
+    </form>
+    <p>{"Clicks: " + clicks}</p>
+    <p>{"Submissions: " + submissions}</p>
+    <p>{"Clicks seen on submit: " + clickedBeforeSubmit}</p>
+  </main>
+}

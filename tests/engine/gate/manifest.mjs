@@ -4,6 +4,23 @@ import mistakes from './mistakes.json' with {type: 'json'};
 
 const node = 'node --conditions=browser';
 const engine = `${node} tests/engine`;
+// Keep the same group names on each platform. Linux still runs every host-0
+// controls probe; these additions require the native macOS offscreen surface.
+export const macOnlyUI = {
+  'controls/offscreen window opens': null,
+  'controls/right-to-left drawn caret': null,
+  'controls/real-font caret clicks, single-line': null,
+  'controls/real-font caret clicks, multi-line': null,
+  'controls/real-font Down/Up caret movement, multi-line': null,
+  'controls/real-font random edits, single-line': null,
+  'controls/real-font random edits, multi-line': null,
+  'controls/real-font late answers': null,
+  'controls/real-font late hard-case reachability': null,
+  "controls/real-font random comparison against Blood's own field": null,
+  'tests/window/check.mjs': `${node} tests/window/check.mjs "$TMPDIR/window"`,
+  'tests/window/check-focus/check.mjs': `${node} tests/window/check-focus/check.mjs "$TMPDIR/window-focus"`,
+  'tests/window/ime-probe/check.mjs': `${node} tests/window/ime-probe/check.mjs "$TMPDIR/window-ime"`,
+};
 export const groups = {
   reader: `${engine}/reader.mjs && ${engine}/host-errors.mjs && ${engine}/web-views.mjs && ` +
     '(cd frontend && node_modules/.bin/tsc --noEmit --types node --strict --skipLibCheck --allowImportingTsExtensions --target es2022 --module nodenext reader/read.ts)',
@@ -22,7 +39,8 @@ export const groups = {
   'drop-wait': `${engine}/actions/held/check.mjs --drop-wait`,
   'focus-loop': `${engine}/gate/focus.mjs`,
   lists: `${node} tests/lists/check.mjs`,
-  ui: `${node} tests/ui/check.mjs "$TMPDIR/ui"`,
+  ui: `${node} tests/ui/check.mjs "$TMPDIR/ui" && ${node} tests/controls/check.mjs "$TMPDIR/controls"` +
+    (process.platform === 'darwin' ? ` && ${Object.values(macOnlyUI).filter(Boolean).join(' && ')}` : ' --hostless'),
   tracker: `${node} scripts/check-tracker.mjs "$TMPDIR/tracker"`,
 };
 for (const name of ['m2', 'm3', 'm4', 'controls', '--mutation']) {

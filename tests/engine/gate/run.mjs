@@ -5,7 +5,7 @@ import {once} from 'node:events';
 import {closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {isAbsolute, join} from 'node:path';
 import {root} from '../../../scripts/blood.mjs';
-import {groups} from './manifest.mjs';
+import {groups, macOnlyUI} from './manifest.mjs';
 
 process.chdir(root);
 const args = process.argv.slice(2);
@@ -51,6 +51,9 @@ if (resume) assert.equal(readFileSync(manifest, 'utf8'), request, 'different com
 else writeFileSync(manifest, request);
 const results = [];
 console.log(header, out);
+const skips = selected.includes('ui') && process.platform !== 'darwin'
+  ? Object.keys(macOnlyUI).map(name => `SKIP Mac only: ${name}`) : [];
+for (const line of skips) console.log(line);
 const queue = [];
 for (const name of selected) {
   if (resume) {
@@ -102,7 +105,7 @@ try {
   clean();
   const pass = results.filter(line => line.startsWith('PASS')).length;
   const summary = `${pass}/${selected.length} passed; see ${out}`;
-  writeFileSync(join(out, 'summary.log'), [header, ...results, summary, ''].join('\n'));
+  writeFileSync(join(out, 'summary.log'), [header, ...skips, ...results, summary, ''].join('\n'));
   console.log(summary);
   if (pass !== selected.length) process.exitCode = 1;
 } finally { rmSync(work, {recursive: true, force: true}); }

@@ -420,7 +420,9 @@ pub fn Projection.activate(p: Projection, r: Records, id: Handle) -> Option<Rout
     let node = r.nodes[id.slot.to_u64()-1]
     let target = project_pick(node)
     if !project_pick_live(r, target) { return .None }
-    if target.action == SUBMIT_ACTION && target.binding.site == 0 { return p.submit_target(r, id) }
+    if target.action == SUBMIT_ACTION && (!node.submit_click || target.binding.site == 0) {
+        return p.submit_target(r, id)
+    }
     if target.binding.site == 0 { return .None }
     if target.action == CHECKBOX_ACTION {
         .Some(Routed { revision: p.revision, target, kind: .Checked, checked: (node.flags & ui.CHECKED) == 0 })

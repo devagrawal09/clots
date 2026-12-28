@@ -21,7 +21,7 @@ function template(r) {
       Field: 'kind: .Button, role: .Some(.TextField), action: .Field, box: ui.Box.fixed(180.0, 32.0)',
       Button: 'kind: .Button, role: .Some(.Button), action: .Press, box: ui.Box.fixed(180.0, 32.0)',
     }[n.kind];
-    const attrs = ['form','submit','multiline'].filter(k=>n[k]).map(k=>`, ${k}: true`).join('');
+    const attrs = ['form','submit','submit_click','multiline'].filter(k=>n[k]).map(k=>`, ${k}: true`).join('');
     const ax = n.axRole ? `, ax_role: .Some(.${n.axRole})` : n.axPresentation ? ', ax_presentation: true' : '';
     if (n.hint) lines.push(`let hint = name_span(mut t, ${quote(n.hint)})`);
     lines.push(`let name = name_span(mut t, "n${i + 1}")`,

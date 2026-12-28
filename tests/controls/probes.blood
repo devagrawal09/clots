@@ -270,9 +270,9 @@ fn form_probes(mut r: Report) needs { std.sys.Stdio, ui.WindowHost } fails { std
     let s = Screen.open([SINGLE, SUBMIT], 300.0, 60.0, true)
     s.enter(0)
     s.key(enter)
-    r.say("Enter in a field submits once", 0, "${s.submits} ${s.changes}", "1 0")?
+    r.say("Enter in a field submits once, not to the button's own binding", 0, "${s.submits} ${s.presses} ${s.changes}", "1 0 0")?
     s.click(1)
-    r.say("a click submits once", 0, "${s.submits}", "1")?
+    r.say("a click submits once, not to the button's own binding", 0, "${s.submits} ${s.presses}", "1 0")?
     s.disable(1, true)
     s.enter(0)
     s.key(enter)
@@ -313,6 +313,16 @@ fn form_probes(mut r: Report) needs { std.sys.Stdio, ui.WindowHost } fails { std
     }
 }
 
+fn form_host_probes(mut r: Report, first: u64, seeds: u64, host: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    for kind in [SINGLE, MULTI] {
+        caret_places(mut r, kind, host)?
+        random_edits(mut r, kind, first, seeds, host)?
+    }
+    random_answers(mut r, first, seeds, host)?
+    // Without a font the two guess widths differently.
+    if host != 0 { random_stock(mut r, first, seeds, host)? }
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.SystemEnv, std.sys.SystemStdio, ui.WindowHost } {
         let r = Report {}
@@ -321,18 +331,23 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         form_probes(mut r)?
         let seeds = std.num.parse_u64(std.sys.Env.arg(0) ?? "200") catch { _ => 200u64 }
         let first = std.num.parse_u64(std.sys.Env.arg(1) ?? "1") catch { _ => 1u64 }
-        let window = ui.Window.open(300.0, 300.0, "controls", .Light, .Headless { scale: .Scale1x })
-        defer { window.close() }
-        let hosts: Vec<u64> = [0]
-        if window.is_open() { hosts.push(window.host_handle()); drawn_probes(mut r, window.host_handle())? } else { r.say("offscreen window opens", 0, "no", "yes")? }
-        for host in hosts {
-            for kind in [SINGLE, MULTI] {
-                caret_places(mut r, kind, host)?
-                random_edits(mut r, kind, first, seeds, host)?
+        form_host_probes(mut r, first, seeds, 0)?
+        if std.sys.Env.arg(2) == .Some("--hostless") {
+            for name in ["offscreen window opens", "right-to-left drawn caret", "real-font caret clicks, single-line",
+                "real-font caret clicks, multi-line", "real-font Down/Up caret movement, multi-line",
+                "real-font random edits, single-line", "real-font random edits, multi-line",
+                "real-font late answers", "real-font late hard-case reachability", "real-font random comparison against Blood's own field"] {
+                std.sys.Stdio.write_out("SKIP Mac only: controls/$name\n")?
             }
-            random_answers(mut r, first, seeds, host)?
-            // Without a font the two guess widths differently.
-            if host != 0 { random_stock(mut r, first, seeds, host)? }
+        } else {
+            let window = ui.Window.open(300.0, 300.0, "controls", .Light, .Headless { scale: .Scale1x })
+            defer { window.close() }
+            if window.is_open() {
+                drawn_probes(mut r, window.host_handle())?
+                form_host_probes(mut r, first, seeds, window.host_handle())?
+            } else {
+                r.say("offscreen window opens", 0, "no", "yes")?
+            }
         }
         random_tabs(mut r, first, seeds)?
         std.sys.Stdio.write_out("${r.run} checks, ${r.bad} wrong\n")?

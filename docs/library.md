@@ -49,7 +49,10 @@ displayed state until a tape accepts that value. Its accessibility role is `Swit
 
 Set `Spec.form` on a container and bind its submit handler with `Port.Bind`. A `.Button` with
 `Spec.submit`, or Enter from an editable single-line field, reports one `.Submit` to the nearest
-form's binding. An unbound inner form does not submit an outer form.
+form's binding, even if the button has a binding of its own. An unbound inner form does not submit
+an outer form. A generated app can opt a bound button into `Spec.submit_click`: the library then
+reports `.Activate` instead, and the app runs the click handler and decides whether to submit after
+the resulting updates settle.
 `Tape.state` with `Port.Disabled` (or the initial `ui.DISABLED` flag) dims the element and its
 descendants and removes them from focus and input routing while preserving their accessibility nodes.
 
