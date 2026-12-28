@@ -33,6 +33,17 @@ pub fn App.answer(mut app: App, id: u64, mut t: clots.Tape) -> bool {
         if app.requests[i].id != id { continue }
         let call = to_call(mut app.heap, app.requests[i])
         let reply = run_host(mut app.host, move call)
+        return app.accept(id, move reply, mut t)
+    }
+    false
+}
+
+// Replies cross the host boundary by typed variant and ID, never by a view
+// handle. A duplicate, stale or mismatched response must not resume a caller.
+pub fn App.accept(mut app: App, id: u64, move reply: HostReply, mut t: clots.Tape) -> bool {
+    for request in app.requests {
+        if request.id != id { continue }
+        if request.method != reply_method(reply) { return false }
         let (ok, value) = from_reply(mut app.heap, move reply)
         return app.reply(id, ok, value, mut t)
     }

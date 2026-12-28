@@ -178,6 +178,12 @@ export function hostPrelude(plan, emit) {
     `pub fn run_host(mut host: Host, move call: HostCall) -> HostReply ${block([
       `match move call ${block([...dispatch, `.${invalid}(error) => .${invalid}(move error)`])}`,
     ])}`,
+    `priv fn host_failure(method: str, message: str) -> HostReply ${block([
+      `match method ${block([...methods.map(m => `${quote(m.name)} => .${m.variant}(.Err(message.clone()))`), `_ => .${invalid}(message.clone())`])}`,
+    ])}`,
+    `priv fn reply_method(reply: HostReply) -> str ${block([
+      `match reply ${block([...methods.map(m => `.${m.variant}(_) => ${quote(m.name)}`), `.${invalid}(_) => ""`])}`,
+    ])}`,
     `priv fn from_reply(mut h: Heap, move reply: HostReply) -> (bool, Value) ${block([
       `match move reply ${block([...fromReply, `.${invalid}(error) => (false, string_value(mut h, error))`])}`,
     ])}`,

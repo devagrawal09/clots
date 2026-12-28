@@ -1,4 +1,4 @@
-// Headless native differential for a mount / click / successful reply trace.
+// Headless native differential for mount, click and typed host reply traces.
 //   node --conditions=browser tests/engine/notes.mjs m2 > ORACLE.json
 //   node --conditions=browser tests/engine/native.mjs ENTRY.rx ORACLE.json
 // Set BLOOD_SRC and BLOOD_BIN as for tests/engine/check.mjs.
@@ -6,6 +6,7 @@
 // outstanding request IDs/methods. It does not dispatch typing, focus,
 // checkbox changes or submit; enabled submit bindings arrive in M3.
 import assert from 'node:assert/strict';
+import {quote} from '../../generator/engine/expressions.mjs';
 import {spawnSync} from 'node:child_process';
 import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -26,9 +27,13 @@ export function nativeTrace(events) {
       assert.ok(uint(event.button), `invalid click index at step ${step}`);
       const i = `${event.button}u64`;
       lines = [`if ${i} >= buttons.len() { return false }`, `app.click(records, buttons[${i}], mut t)`];
-    } else if (event.kind === 'reply' && event.ok === true) {
+    } else if (event.kind === 'reply' && typeof event.ok === 'boolean') {
       assert.ok(uint(event.request) && event.request !== 0, `invalid request id at step ${step}`);
-      lines = [`app.answer(${event.request}u64, mut t)`];
+      const id = `${event.request}u64`;
+      lines = event.ok ? [`app.answer(${id}, mut t)`] : [
+        `let method = for r in app.requests { if r.id == ${id} { break r.method.clone() } } else { return false }`,
+        `app.accept(${id}, host_failure(method, ${quote(event.error.message)}), mut t)`,
+      ];
     } else throw Error(`unsupported M2 event at step ${step}: ${event.kind}`);
     return `        ${step} => {\n${lines.map(line => `            ${line}`).join('\n')}\n        }`;
   });
@@ -135,14 +140,18 @@ export function compareNative({code,hosts}, suite, entry) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const [entry, oracleFile, ...extra] = process.argv.slice(2);
-  assert.ok(entry && oracleFile && !extra.length, 'usage: native.mjs ENTRY.rx ORACLE.json');
+  const [entry, oracleFile, mode, ...extra] = process.argv.slice(2);
+  assert.ok(entry && oracleFile && !extra.length && (!mode || mode === '--before-input'), 'usage: native.mjs ENTRY.rx ORACLE.json [--before-input]');
   const oracle = JSON.parse(read(oracleFile));
-  const suite = oracle.suites?.find(suite => suite.milestone === 'm2') ?? oracle;
-  assert.equal(suite.milestone, 'm2', 'expected a Solid M2 suite');
+  const suite = oracle.suites?.find(suite => suite.milestone === (mode ? 'm4' : 'm2')) ?? oracle;
+  if (mode) {
+    const end = suite.events.findIndex(event => !['mount','reply','click'].includes(event.kind));
+    assert.ok(end > 0 && suite.events.slice(0,end).some(e => e.kind === 'reply' && !e.ok));
+    suite.events.length = suite.frames.length = end;
+  }
   checkSetup();
   const program = await generate(entry);
   const label = basename(entry);
   const frames = compareNative(program, suite, entry);
-  console.log(`${label}: ${frames.length} frames match Solid M2 (leaves, controls, pending requests)`);
+  console.log(`${label}: ${frames.length} frames match Solid ${suite.milestone} (leaves, controls, pending requests)`);
 }
