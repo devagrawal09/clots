@@ -12,5 +12,8 @@
     "oxc-parser": "0.155.0",
     "solid-js": "2.0.6",
     "typescript": "6.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8"
   }
 }

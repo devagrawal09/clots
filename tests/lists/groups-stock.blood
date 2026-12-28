@@ -1,0 +1,29 @@
+namespace clots_app
+
+struct Stock { names: Vec<str> }
+
+fn stock_init() -> Stock { Stock { names: ["Oak", "Maple", "Elm"] } }
+
+fn stock_draw(s: Stock, mut v: ui.View<u64>) {
+    let root = v.open_col("document", ui.Box {})
+    let section = v.open_col("groups", ui.Box {})
+    let title = v.open_col("title", ui.Box {})
+    v.text_box("text", "Groups", .Fixed(180.0), .Fixed(24.0), ui.StyleId.none())
+    v.end(move title)
+    for name in s.names {
+        let row = v.open_col(name, ui.Box {})
+        let paragraph = v.open_col("paragraph", ui.Box {})
+        let span = v.open_col("label", ui.Box {})
+        v.text_box("text", "Group: $name", .Fixed(180.0), .Fixed(24.0), ui.StyleId.none())
+        v.end(move span)
+        v.end(move paragraph)
+        v.end(move row)
+    }
+    let footer = v.open_col("footer", ui.Box {})
+    v.text_box("text", "End", .Fixed(180.0), .Fixed(24.0), ui.StyleId.none())
+    v.end(move footer)
+    v.end(move section)
+    v.end(move root)
+}
+
+fn stock_on(mut s: Stock, move msg: u64, move cmds: ui.Cmds<u64>) -> ui.Cmds<u64> { move cmds }

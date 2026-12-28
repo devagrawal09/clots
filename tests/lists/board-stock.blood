@@ -1,0 +1,42 @@
+namespace clots_app
+
+struct BoardCard { title: str, checked: bool = false }
+struct Stock { cards: Vec<BoardCard> }
+
+fn stock_init() -> Stock {
+    Stock { cards: [
+        BoardCard { title: "Alpha" },
+        BoardCard { title: "Beta", checked: true },
+        BoardCard { title: "Gamma" },
+    ] }
+}
+
+fn stock_draw(s: Stock, mut v: ui.View<u64>) {
+    let root = v.open_col("document", ui.Box {})
+    let section = v.open_col("board", ui.Box {})
+    let title = v.open_col("heading", ui.Box {})
+    v.text_box("text", "Board", .Fixed(180.0), .Fixed(24.0), ui.StyleId.none())
+    v.end(move title)
+    for i in 0..s.cards.len() {
+        let card = s.cards[i]
+        let row = v.open_col("card-$i", ui.Box {})
+        let p = v.open_col("paragraph", ui.Box {})
+        let label = v.open_col("label", ui.Box {})
+        v.text_box("text", card.title, .Fixed(180.0), .Fixed(24.0), ui.StyleId.none())
+        v.end(move label)
+        v.button_box("toggle", if card.checked { "Undo" } else { "Check" },
+            .Fixed(180.0), .Fixed(32.0), ui.StyleId.none(), i)
+        v.end(move p)
+        v.end(move row)
+    }
+    let footer = v.open_col("footer", ui.Box {})
+    v.text_box("text", "End", .Fixed(180.0), .Fixed(24.0), ui.StyleId.none())
+    v.end(move footer)
+    v.end(move section)
+    v.end(move root)
+}
+
+fn stock_on(mut s: Stock, move card: u64, move cmds: ui.Cmds<u64>) -> ui.Cmds<u64> {
+    s.cards[card].checked = !s.cards[card].checked
+    move cmds
+}

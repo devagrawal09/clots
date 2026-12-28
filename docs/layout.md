@@ -3,22 +3,26 @@
 | Directory | What it holds |
 |---|---|
 | `frontend/` | Reads an RX component and turns it into a checked plan. TypeScript, run directly by Node. `sh scripts/setup.sh` puts the ReactiveScript compiler in `frontend/upstream/` |
-| `generator/` | Turns a plan and a style sheet into Blood. The `.blood` files in it are pieces of the generated code. See [generator.md](generator.md) |
+| `generator/` | Turns a checked plan into Blood. The `.blood` files in it are pieces of the generated code. See [generator.md](generator.md) |
 | `ui/` | The UI library that the generated code drives, as a Blood package called `clots`. See [library.md](library.md) |
-| `examples/todo/` | The todo list from the README: component, style sheet and generated Blood |
+| `examples/todo/` | The todo list from the README: component and generated Blood |
 | `examples/window/` | The small window program that `build-app.mjs` puts around a generated app |
 | `examples/tracker/` | An issue tracker, twice: generated from RX, and written by hand with Blood's own toolkit in `stock/` |
+| `tests/engine/` | Headless checks against Solid 2.0.6 |
 | `tests/lists/` | Four small lists, checked against hand-written versions |
 | `scripts/` | Setup, build, and the tracker check |
 
 ## Checks
 
-All of these need `sh scripts/setup.sh`, `BLOOD_SRC` and `BLOOD_BIN`, as in the README. The last
-argument is a new directory for the build. No window opens and nothing is timed.
+All of these need `sh scripts/setup.sh`, `BLOOD_SRC` and `BLOOD_BIN`, as in the README. Only the tracker
+needs a new build directory; the other checks remove their temporary builds. No window opens and nothing is timed.
 
 ```sh
 node --conditions=browser scripts/check-tracker.mjs build/tracker
-node --conditions=browser tests/lists/check.mjs build/lists
+npm ci --prefix tests/engine
+node --conditions=browser tests/engine/reader.mjs
+node --conditions=browser tests/engine/check.mjs
+node --conditions=browser tests/lists/check.mjs
 ```
 
 The tracker check runs the same steps through the generated tracker and the hand-written one, and
@@ -30,7 +34,6 @@ Before that it runs `examples/tracker/pending.blood`, which presses buttons and 
 is pending, and checks what is on screen after each action. The expected text is written in the
 check. There is no hand-written version to compare with.
 
-The list check does the same for four small lists. It also counts the work done for one change in a
-list of 100 rows and of 10,000 rows, and fails if the counts grow with the list.
-
-Both also run once with a deliberate mistake, to show that they would notice one.
+The engine check compares visible text with the same RX on Solid. The list check compares drawing,
+accessibility and hit tests with hand-written views. The four inputs are checked RX. Previously the
+board identity variant was constructed in the check and the Groups plan was edited by hand.

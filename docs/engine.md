@@ -72,6 +72,14 @@ and reveal truth with catch writes at settlement. Rejection does not undo plain 
 `affects` marks until settlement. Loading catches first suspension, then keeps content on refresh.
 Errors reach the nearest boundary with their frame and remain through retry until recovery.
 
+## Checks
+
+`npm ci --prefix tests/engine` then `node --conditions=browser tests/engine/check.mjs` compares
+published text after every step. Board identity and Groups previously depended on a constructed
+variant or hand-edited plan; all four list inputs are now checked RX files. Groups declares the key
+required by RX for its map to fresh records. After M5 restore the 100 vs 10,000 row work-count check;
+it is deliberately not a gate while the app walks from the root.
+
 ## Sealed steps
 
 1. One-file typed reader, values, list replacement and identity, branches, callbacks and sync functions.
