@@ -150,13 +150,10 @@ for (const prefix of ['', 'warehouse-']) {
       assert.equal(rebuilt, sent, `${prefix}${key}: accessibility records rebuilt but not sent`);
     }
   }
-  // A single stable-geometry label edit may rewrite its own run and
-  // text slot. Never walk an unchanged suffix just to rediscover that.
-  for (const [index, name] of [[4, 'rewritten bytes'], [5, 'pose visits']]) {
-    const small = paint.get('100 patch')[index], large = paint.get('10000 patch')[index];
-    assert.ok(small > 0 && large > 0 && large <= small + 8,
-      `${prefix || 'board-'}paint patch ${name}: ${small} -> ${large}`);
-  }
+  // Walking the scene does not require rewriting its unchanged draw data.
+  const smallBytes = paint.get('100 patch')[4], largeBytes = paint.get('10000 patch')[4];
+  assert.ok(smallBytes > 0 && largeBytes > 0 && largeBytes <= smallBytes + 8,
+    `${prefix || 'board-'}paint patch rewritten bytes: ${smallBytes} -> ${largeBytes}`);
   const names = ['layout.measured', 'layout.placed', 'layout.moved', 'projection.nodes_visited', 'projection.nodes_projected'];
   const growth = [];
   for (const step of ['patch', 'insert', 'remove']) {

@@ -107,9 +107,17 @@ list. Screen readers then see only the rows that are built, so the policy has to
 
 - Changes appear at once. There are no animations.
 - Text fields have one line.
+- When drawing changes, the drawing pass visits the whole projected scene and rewrites only draw data that differs.
 - When an update can change where elements are, which are visible, or how they are grouped, accessibility may compare every element before sending updates.
 - `Semantics.receiver` has an optional setting, `.OrderedIdentity`, that sends less when rows only
   move. It gets the order wrong when rows move and hide in the same update. The default is `.Stock`.
+
+## Speed, later
+
+- Skip drawing work for unchanged parts of any scene, without assuming a row shape. The single
+  label check used to count 4 visits at both 100 and 10,000 rows. It now counts 1,618 and
+  160,018 in the Board fixture and 2,118 and 210,018 in Warehouse. The check on how many bytes
+  are rewritten still applies.
 
 The [README](../README.md) lists the known defects, and [GAPS.md](../GAPS.md) lists what the generator
 cannot do yet.

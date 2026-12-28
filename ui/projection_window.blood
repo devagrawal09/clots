@@ -27,15 +27,6 @@ fn project_changed(mut p: Projection, id: Handle) {
     }
 }
 
-fn project_ax_range(mut p: Projection, id: Handle) {
-    if id.slot == 0 { return }
-    let ix = id.slot.to_u64()-1
-    if p.cache[ix].range_at != p.turn_stamp {
-        p.cache[ix].range_at = p.turn_stamp
-        p.ax_ranges.push(id)
-    }
-}
-
 fn project_clamp(x: f32, limit: f32) -> f32 {
     ui.engine.clamp(x, limit)
 }
@@ -120,7 +111,6 @@ fn project_prepare_scroll(mut p: Projection, r: Records, l: Layout, c: Catalog, 
         if (old > 0 || explicit) && !project_host_list(p, r, c, id) {
             p.scroll_moved = true
         }
-        project_ax_range(mut p, id)
         p.cache[ix].mark |= 1u8
     }
     if old == 0 {
@@ -919,7 +909,6 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
     p.turn_stamp += 1
     p.content_only = false
     p.changed.clear()
-    p.ax_ranges.clear()
     p.nodes_projected = 0
     p.nodes_visited = 0
     p.bounds_visited = 0
@@ -1093,7 +1082,6 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
         for root in r.instances[h.child.slot.to_u64()-1].roots {
             if project_live(r, root) {
                 let parent = r.nodes[root.slot.to_u64()-1].parent
-                project_ax_range(mut p, parent)
                 project_note_row(mut p, r, layout, r.nodes[root.slot.to_u64()-1], .Some(h.height))
                 project_span_note(mut p, r, layout, r.nodes[root.slot.to_u64()-1])
                 if !project_repair_contained(mut p, r, layout, r.nodes[root.slot.to_u64()-1], true) {
@@ -1130,7 +1118,6 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
         }
         p.cache[ix].mark |= 9u8
         project_changed(mut p, d.node)
-        if (d.mask & ORDER) != 0 && n.first.slot != 0 { project_ax_range(mut p, d.node) }
         if project_scroll(n) { project_queue_scroll(mut p, r, d.node, (d.mask & SCROLL) != 0) }
     }
     for k in 0..p.pending_bounds.len() {

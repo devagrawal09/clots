@@ -51,7 +51,6 @@ pub struct Projection {
     span_keys: Map<u64, Handle> = Map.new<u64, Handle>()
     changed: Vec<Handle> = []
     tabs: Vec<Handle> = []
-    ax_ranges: Vec<Handle> = []
     nodes_projected: u64 = 0
     clips_rebuilt: u64 = 0
     hit_tests: u64 = 0
@@ -176,7 +175,6 @@ struct ProjectCache {
     memo: u32 = 0
     mark: u8 = 0
     changed_at: u64 = 0
-    range_at: u64 = 0
     pass: u64 = 0
     sequence: u64 = 0
     tab_blocked: bool = false
