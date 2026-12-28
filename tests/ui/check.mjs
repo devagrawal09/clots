@@ -1,6 +1,6 @@
 // Run the library fixtures directly, without generated code or a window.
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, writeFileSync, copyFileSync} from 'node:fs';
+import {mkdirSync, writeFileSync, copyFileSync, readdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {build, packageFile, workspace} from '../../scripts/blood.mjs';
 
@@ -12,7 +12,9 @@ workspace(out);
 const app = join(out, 'apps/ui_checks');
 mkdirSync(app, {recursive: true});
 writeFileSync(join(app, 'package.blood'), packageFile('ui_checks'));
-copyFileSync(join(import.meta.dirname, 'main.blood'), join(app, 'main.blood'));
+for (const file of readdirSync(import.meta.dirname)) {
+  if (file.endsWith('.blood')) copyFileSync(join(import.meta.dirname, file), join(app, file));
+}
 const binary = join(out, 'ui-checks');
 build(out, 'ui_checks', binary);
 execFileSync(binary, [], {stdio: 'inherit'});

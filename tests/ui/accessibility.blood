@@ -1,0 +1,93 @@
+namespace ui_checks
+
+const CAPTION: clots.Hole = clots.Hole { instance: ROOT, local: 1 }
+const BUTTONS: clots.Hole = clots.Hole { instance: ROOT, local: 2 }
+const VIEW: clots.Constraints = clots.Constraints { width: 400.0, height: 400.0 }
+
+fn button_key(i: u64) -> ui.Id { ui.key("root").child("buttons").index(i) }
+
+fn caption_page() -> clots.Catalog {
+    let styles: Vec<ui.Style> = [ui.Style {}, ui.Style { pad: ui.Insets { top: 50.0,
+        ..ui.Insets.all(0.0) } }]
+    let c = clots.Catalog { light: styles.clone(), dark: move styles }
+    let page = clots.Template {}
+    page.bytes.push_str("caption")
+    page.nodes.push(clots.Spec { kind: .Col(.Start), box: ui.Box { w: .Fill, h: .Fill } })
+    page.nodes.push(clots.Spec { parent_local: 1, kind: .Button, action: .Press,
+        name: clots.Span { len: 7 }, label: clots.Span { len: 7 },
+        box: ui.Box { w: .Fixed(80.0), h: .Hug }, style_token: 1 })
+    page.holes.push(clots.HoleSpec { node: 2, port: .Style })
+    page.holes.push(clots.HoleSpec { node: 1, port: .Rows })
+    c.templates.push(move page)
+    let row = clots.Template {}
+    row.bytes.push_str("Open")
+    row.nodes.push(clots.Spec { kind: .Button, action: .Press, label: clots.Span { len: 4 },
+        box: ui.Box { w: .Fixed(80.0), h: .Fixed(32.0) } })
+    row.holes.push(clots.HoleSpec { node: 1, port: .Bind })
+    c.templates.push(move row)
+    move c
+}
+
+fn caption_tape(revision: u64, mount: bool, style: u32, count: u64 = 0) -> clots.Tape {
+    let t = clots.Tape.new()
+    t.begin(revision)
+    if mount {
+        t.mount(ROOT, 1, 1, ui.key("root"))
+        for i in 2..4u64 {
+            let id = clots.Inst { slot: i.to_u32(), generation: 1 }
+            t.mount(id, 2, i, button_key(i))
+            t.bind(clots.Hole { instance: id, local: 1 }, 1, i)
+            t.insert(BUTTONS, id, clots.Inst {})
+        }
+    }
+    if style != 0 { t.style(CAPTION, style) }
+    if count != 0 { t.window.lists.push(clots.ListSemantics { hole: BUTTONS, count }) }
+    t.commit()
+    move t
+}
+
+fn accessibility_set_size() needs { ui.WindowHost } {
+    let c = caption_page()
+    let w = clots.Loop.new()
+    assert w.turn(c, caption_tape(1, true, 1, 8), VIEW, false) is .Ok
+    // A host can change the logical set size without moving the mounted rows.
+    assert w.turn(c, caption_tape(2, false, 0, 9), VIEW, false) is .Ok
+    for i in 2..4u64 {
+        let size = for n in w.ax.delta.nodes { if n.id == button_key(i).bits { break n.set_size } } else { 0u32 }
+        assert size == 9
+    }
+}
+
+fn button_y(packet: clots.AxPacket, i: u64) -> f32 {
+    for n in packet.nodes { if n.id == button_key(i).bits { return n.y } }
+    assert false
+    0.0
+}
+
+fn displaced_accessibility() needs { ui.WindowHost } {
+    let c = caption_page()
+    let w = clots.Loop.new()
+    assert w.turn(c, caption_tape(1, true, 1), VIEW, false) is .Ok
+    assert w.p.has_spans
+    let before = clots.AxPacket {}
+    w.ax.pack_full(mut before)
+    assert w.turn(c, caption_tape(2, false, 2), VIEW, false) is .Ok
+
+    let f = clots.Loop.new()
+    assert f.turn(c, caption_tape(2, true, 2), VIEW, false) is .Ok
+    let expected = clots.AxPacket {}
+    f.ax.pack_full(mut expected)
+    let after = clots.AxPacket {}
+    w.ax.pack_full(mut after)
+    for i in 2..4u64 {
+        let y = button_y(expected, i)
+        assert button_y(before, i) != y
+        assert button_y(after, i) == y
+        assert button_y(w.ax.delta, i) == y
+    }
+    // Geometry is unchanged, but a command outside the payload allowlist
+    // must compare the tree. Unchanged records still must not be sent.
+    assert w.turn(c, caption_tape(3, false, 2), VIEW, false) is .Ok
+    assert w.p.content_only && w.ax.rebuilt == after.nodes.len()
+    assert w.ax.delta.nodes.is_empty()
+}

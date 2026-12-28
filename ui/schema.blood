@@ -143,6 +143,7 @@ pub struct Changes {
     revision: u64 = 0
     full: bool = false
     theme_changed: bool = false
+    ax_content_only: bool = false
     dirty: Vec<Dirty> = []
     retired: Vec<Handle> = []
     removed_keys: Vec<u64> = []

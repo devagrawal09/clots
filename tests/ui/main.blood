@@ -54,6 +54,8 @@ fn idle_paint() needs { ui.WindowHost } {
 pub fn main() -> u8 {
     provide { ui.WindowHost } {
         idle_paint()
+        displaced_accessibility()
+        accessibility_set_size()
         0
     }
 }

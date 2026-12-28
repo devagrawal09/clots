@@ -99,6 +99,7 @@ pub struct Projection {
     scroll_shape_changed: bool = false
     style_epoch: u64 = 0
     walk_pass: u64 = 0
+    content_only: bool = false
     turn_stamp: u64 = 0
     paint_reach: f32 = 16.0
 }

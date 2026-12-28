@@ -32,7 +32,8 @@ Before that it runs `examples/tracker/pending.blood`, which presses buttons and 
 is pending, and checks what is on screen after each action. The expected text is written in the
 check. There is no hand-written version to compare with.
 
-The list check does the same for four small lists. It also counts the work done for one change in a
-list of 100 rows and of 10,000 rows, and fails if the counts grow with the list.
+The list check does the same for four small lists. It compares layout, projection, and drawing work
+for changes in lists of 100 and 10,000 rows. It also checks exactly which accessibility records each
+update sends.
 
 Both also run once with a deliberate mistake, to show that they would notice one.

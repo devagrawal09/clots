@@ -173,4 +173,4 @@ for (const prefix of ['', 'warehouse-']) {
   }
   assert.equal(growth.length, 0, `unbounded ${prefix || 'board-'}engine work:\n${growth.join('\n')}`);
 }
-console.log('the work for one change does not grow with the list');
+console.log('layout, projection and drawing work checks passed');
