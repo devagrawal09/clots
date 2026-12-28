@@ -112,7 +112,9 @@ function emitRegion(r, emit) {
     }
     if (p.type === 'Bind') update.push(`if fresh { t.bind(${hole}, ${p.site}, 0) }`);
     if (['Checked','Disabled','Selected'].includes(p.type)) {
-      const value = emit.expr(p.e,p.env,update), last = `${path}.last${p.local}`;
+      const value = p.gates ? `flag(${p.gates.map(g => `truth(app.heap, ${emit.expr(g.e,g.env,update)})`).join(' || ')})`
+        : emit.expr(p.e,p.env,update);
+      const last = `${path}.last${p.local}`;
       const state = p.type === 'Selected' ? `display(app.heap, ${value}) == "true"` : `truth(app.heap, ${value})`;
       update.push(`let state = ${state}`, `if fresh || state != ${last} { t.state(${hole}, state); ${last} = state }`);
     }
