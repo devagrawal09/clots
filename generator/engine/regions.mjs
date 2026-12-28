@@ -155,5 +155,19 @@ export function regions(plan) {
   walk(root, 1, program.view, module(plan.entry), []);
   for (const r of templates) for (const p of r.ports) if (p.child)
     p.before = r.nodes.findIndex((n,i) => i >= p.after && n.parent === p.node) + 1;
+  // A lifetime wrapper is not an authored layout box. Pass through the
+  // fill requirement of its top-level children (including nested shows).
+  for (const r of templates.toReversed()) {
+    if (!r.parent || r.list) continue;
+    const heights = r.ports.filter(p => p.type === 'Presentation' && r.nodes[p.node-1].parent === 1)
+      .map(p => `${r.path}.last${p.local}.box.h is .Fill`);
+    for (const p of r.ports) if (p.type === 'Show' && p.node === 1 && p.child.wrapper)
+      heights.push(`${p.child.path}.last${p.child.wrapper}.box.h is .Fill`);
+    if (!heights.length) continue;
+    const local = r.ports.length + 1;
+    r.wrapper = local;
+    r.ports.push({type:'Presentation',node:1,local,heights});
+    r.fields.push(`last${local}: NativeStyle = NativeStyle {}`);
+  }
   return {templates,sites};
 }

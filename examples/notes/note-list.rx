@@ -31,7 +31,7 @@ export component NoteList(props: {
         <li class={props.selected == note.id ? "note selected" : "note"} style={{ direction: "row", gap: 4, pad: 3, radius: 6, borderWidth: 1,
           border: props.selected == note.id ? theme.accent : theme.border,
           bg: props.selected == note.id ? { ...theme.accent, a: 0.18 } : theme.bg }} data-note={note.id}>
-          <button class="note-link" style={{ w: "fill", gap: 3, pad: 4, radius: 5, hoverBg: theme.surface }} aria-pressed={props.selected == note.id ? "true" : "false"}
+          <button class="note-link" style={{ w: "fill", gap: 3, pad: 4, radius: 5 }} aria-pressed={props.selected == note.id ? "true" : "false"}
             onClick={() => { props.onSelect(note.id) }}>
             <strong style={{ font: { size: 14, face: "bold" }, color: theme.text }}>{note.title || "Untitled"}</strong>
             <span class="preview" style={{ font: 12, color: theme.muted }}>{note.body.slice(0, 56)}</span>

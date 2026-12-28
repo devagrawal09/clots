@@ -80,7 +80,11 @@ function emitRegion(r, emit) {
     if (p.type === 'Presentation') {
       const kind = r.nodes[p.node-1].kind, last = `${path}.last${p.local}`;
       const box = ['Col','Text','Pressable'].includes(kind) ? 'ui.Box { w: .Fill, h: .Hug }' : 'ui.Box.fixed(180.0, 32.0)';
-      const style = styleCode(p,emit,update,box);
+      const style = p.heights ? `wrapper_${p.local}` : styleCode(p,emit,update,box);
+      if (p.heights) update.push(`let ${style} = NativeStyle { box: ui.Box { w: .Fill, h: if ${p.heights.join(' || ')} { .Fill } else { .Hug } } }`);
+      if (kind === 'Pressable' || kind === 'Button') update.push(
+        `${style}.light = control_surface(${style}.light, ui.Theme.light().text)`,
+        `${style}.dark = control_surface(${style}.dark, ui.Theme.dark().text)`);
       if (p.typography) update.push(`${style} = typography(${style})`);
       update.push(`if fresh || !same_style(${style}, ${last}) ${block([
         `t.present(${hole}, clots.Presentation { box: ${style}.box, light: ${style}.light, dark: ${style}.dark, row: ${style}.row, scroll: ${style}.scroll })`,
