@@ -1,0 +1,49 @@
+namespace clots_app
+
+const ROOT: clots.Inst = clots.Inst { slot: 1, generation: 1 }
+
+struct FocusChain {
+    revision: u64 = 0
+    focus: u64 = 0
+    start_on_tab: bool = false
+    finite: bool = false
+}
+
+impl clots.WindowApp for FocusChain {
+    fn emit_window(mut app: FocusChain, mut tape: clots.Tape) -> bool {
+        if app.start_on_tab && app.revision > 0 && app.focus == 0 { return false }
+        if app.finite && app.focus == 65 { return false }
+        app.revision += 1
+        tape.begin(app.revision)
+        if app.revision == 1 { tape.mount(ROOT, 1, 1, ui.key("chain")) }
+        if !app.start_on_tab || app.focus > 0 {
+            tape.ref_action(clots.Hole { instance: ROOT, local: (app.focus % 2).to_u32()+1 }, .Focus)
+        }
+        tape.commit()
+        true
+    }
+
+    fn route_window(mut app: FocusChain, records: clots.Records, e: clots.Routed, bytes: Vec<u8>) -> bool {
+        if e.kind is .Focus { app.focus += 1 }
+        true
+    }
+}
+
+fn catalog() -> clots.Catalog {
+    clots.Catalog { templates: [clots.Template {
+        nodes: [clots.Spec { kind: .Col(.Start), box: ui.Box.fill() },
+            clots.Spec { parent_local: 1, name: clots.Span { len: 1 }, label: clots.Span { len: 1 },
+                role: .Some(.Button), kind: .Button, action: .Press, box: ui.Box.fixed(20.0, 20.0) },
+            clots.Spec { parent_local: 1, name: clots.Span { at: 1, len: 1 }, label: clots.Span { at: 1, len: 1 },
+                role: .Some(.Button), kind: .Button, action: .Press, box: ui.Box.fixed(20.0, 20.0) }],
+        holes: [clots.HoleSpec { node: 2, port: .Bind }, clots.HoleSpec { node: 3, port: .Bind }],
+        bytes: [97u8, 98u8]
+    }] }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, ui.WindowHost, clots.AppearanceHost } {
+        let mode = std.sys.Env.var("CLOTS_TEST_FOCUS_MODE") ?? ""
+        clots.run_window(FocusChain { finite: mode == "finite", start_on_tab: mode == "tab" }, catalog())?
+    }
+}

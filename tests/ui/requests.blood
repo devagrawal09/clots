@@ -24,6 +24,7 @@ struct Line {
     revision: u64 = 1
     all: bool = false
     on: bool = false
+    inner_off: bool = false
     // Labels: the key of the control they belong to, or 0.
     to: u64 = 0
 }
@@ -46,6 +47,9 @@ struct Form {
     heard: str = ""
     did: str = ""
     refused: u64 = 0
+    had: bool = false
+    took: bool = false
+    resets: u64 = 0
 }
 
 fn form_styles() -> Vec<ui.Style> { [ui.Style {}, ui.Style { opacity: 0.0 }] }
@@ -124,6 +128,7 @@ fn mount_line(mut t: clots.Tape, s: Line, id: clots.Inst) {
         t.state(row_hole(id, 3), s.off)
         t.state(row_hole(id, 4), s.on)
         t.bind(row_hole(id, 5), PUSH, s.key)
+        t.state(row_hole(id, 6), s.inner_off)
     } else {
         t.bind(row_hole(id, 1), s.kind, s.key)
         t.state(row_hole(id, 2), s.off)
@@ -167,6 +172,7 @@ fn Form.link(mut f: Form, mut t: clots.Tape, i: u64, key: u64) {
 fn Form.open(kinds: Vec<u32>) -> Form needs { ui.WindowHost, TestHost } {
     let f = Form { c: form_catalog() }
     let _ = TestHost.reset(0)
+    let _ = TestHost.ime(4)
     let t = f.tape()
     t.mount(ROOT, 1, 1, ui.key("root"))
     for kind in kinds { let _ = f.add(mut t, kind, SIDE_A) }
@@ -407,6 +413,14 @@ fn Form.built(f: Form) -> clots.Loop needs { ui.WindowHost, TestHost } {
 
 fn Form.wrong(mut f: Form) -> str needs { ui.WindowHost, TestHost } {
     if f.heard == "WRONG" { return "events" }
+    let marked = TestHost.ime(2) != 0
+    if marked != !f.half.is_empty() { return "the Mac's half-typed text is $marked" }
+    let blips = TestHost.ime(3)
+    let ended = f.had && f.half.is_empty() && !f.took
+    if blips > 1 || (blips != 0 && !ended) { return "the Mac was told $blips times without a reason" }
+    if ended { f.resets += 1 }
+    f.had = !f.half.is_empty()
+    f.took = false
     if f.focused() != f.focus { return "focus is on ${f.focused()}, wanted ${f.focus}" }
     for i in 0..f.lines.len() {
         if f.lines[i].kind == TITLE || f.lines[i].hidden { continue }
@@ -448,9 +462,28 @@ fn Form.wrong(mut f: Form) -> str needs { ui.WindowHost, TestHost } {
     ""
 }
 
+// 1 a label, 2 the button inside a label, 3 the control itself.
+fn Form.place(mut f: Form, i: u64) -> (ui.Id, u32) {
+    let kind = f.lines[i].kind
+    if kind == TITLE { return (f.caption(i), 1) }
+    if kind == AROUND {
+        match f.next(3) {
+            0 => return (f.caption(i), 1),
+            1 => return (line_key(f.lines[i]).child("label").child("press"), 2),
+            _ => return (control_key(f.lines[i]), 3)
+        }
+    }
+    (control_key(f.lines[i]), 3)
+}
+
 fn Form.is_control(f: Form, i: u64) -> bool { f.lines[i].kind != TITLE }
 
-fn form_run(seed: u64, turns: u64, mut seen: [u64; 13]) -> bool needs { std.sys.Stdio, ui.WindowHost, TestHost } fails { std.sys.IoError } {
+fn Form.wraps_disabled_own_control(f: Form, i: u64) -> bool {
+    let row = f.lines[i]
+    row.kind == AROUND && row.off && row.to == row.key
+}
+
+fn form_run(seed: u64, turns: u64, mut seen: [u64; 17]) -> bool needs { std.sys.Stdio, ui.WindowHost, TestHost } fails { std.sys.IoError } {
     let f = Form.open([BOX, TICK, PUSH, TITLE, AROUND, BOX, TITLE, BOX])
     f.random = seed.wrapping_mul(0x9e3779b97f4a7c15u64) | 1
     for turn in 0..turns {
@@ -510,7 +543,8 @@ fn form_run(seed: u64, turns: u64, mut seen: [u64; 13]) -> bool needs { std.sys.
                         t.state(row_hole(id, if plain { 2 } else { 3 }), f.lines[i].off)
                     } }
                     6 => { if plain { f.lines[i].hidden = !f.lines[i].hidden; t.style(row_hole(id, 3), if f.lines[i].hidden { 2 } else { 1 }) } }
-                    7 | 8 => { if plain {
+                    7 | 8 => { if f.lines[i].kind == AROUND { f.lines[i].inner_off = !f.lines[i].inner_off; t.state(row_hole(id, 6), f.lines[i].inner_off) }
+                        if plain {
                         let pick = f.next(4)
                         f.lines[i].name = match pick { 0 => .None, 1 => .Some(""), 2 => .Some("Name"), _ => .Some("Name $turn") }
                         t.access_name(row_hole(id, 4), f.lines[i].name.clone())
@@ -576,6 +610,70 @@ fn form_run(seed: u64, turns: u64, mut seen: [u64; 13]) -> bool needs { std.sys.
             let old = f.focus
             f.apply(mut t, wishes, how)
             if f.focus != old { seen[2] += 1 }
+        } else if op == 5 && f.next(2) == 0 {
+            // Press at one label, inner button or control and let go at another.
+            let j = f.next(n)
+            let (from, down) = f.place(i)
+            let (to, up) = f.place(j)
+            if down == 0 || up == 0 || f.spot(from) is .None || f.spot(to) is .None { continue }
+            // Pressing a control focuses it. The rest of this probe is about labels and the button inside.
+            let inert_wrap = f.wraps_disabled_own_control(i) && down != 2
+            if (down == 3 && !inert_wrap) || f.lines[i].hidden || f.lines[j].hidden { continue }
+            f.did.push(" press$down@${f.lines[i].key} release$up@${f.lines[j].key}")
+            let half = f.half.clone()
+            let before = f.focus
+            let want = ""
+            let inner = f.lines[i].key
+            if inert_wrap {
+                if before != 0 { want.push(" blur$before"); f.focus = 0 }
+            } else if down == 2 {
+                if !f.lines[i].inner_off {
+                    // Its events carry the row's key, like those of the checkbox.
+                    if before != 0 { want.push(" blur$before") }
+                    want.push(" focus$inner")
+                    if i == j && up == 2 { want.push(" press$inner") }
+                } else if f.lines[i].to == 0 && before != 0 { want.push(" blur$before"); f.focus = 0 }
+            } else if f.lines[i].to == 0 {
+                // Without a control, a label is background.
+                if before != 0 { want.push(" blur$before"); f.focus = 0 }
+            } else if i == j && up == down {
+                let k = f.lines[i].to
+                if f.at(k) is .Some(m) && !f.lines[m].off {
+                    if before != k { if before != 0 { want.push(" blur$before") }; want.push(" focus$k"); f.focus = k }
+                    if f.lines[m].kind == TICK || f.lines[m].kind == AROUND { want.push(" check$k") }
+                    if f.lines[m].kind == PUSH { want.push(" press$k") }
+                } else if before != 0 && k != inner { want.push(" blur$before"); f.focus = 0 }
+            }
+            f.heard = ""
+            f.drag(from, to)
+            if i == j && down == up { seen[13] += 1 } else { seen[14] += 1 }
+            if down == 2 && f.lines[i].inner_off { seen[15] += 1 }
+            if f.heard != want { f.did.push("\n   heard [${f.heard}] wanted [$want]"); f.heard = "WRONG" }
+            if down == 2 && !f.lines[i].inner_off {
+                // The model has no name for the button inside, so leave it again.
+                let out = clots.Events {}
+                let h = f.w.input.focus
+                assert h.slot != 0 && f.w.r.nodes[h.slot.to_u64()-1].key == line_key(f.lines[i]).child("label").child("press")
+                f.focus = 0
+                f.pointer(ui.engine.EV_DOWN, 295.0, 325.0)
+                f.pointer(ui.engine.EV_UP, 295.0, 325.0)
+            }
+            let bad = f.heard == "WRONG"
+            if f.focus != before && !half.is_empty() {
+                let .Some(k) = f.at(before) else { assert false; return false }
+                let told = f.put(k, half)
+                f.half = ""
+                f.heard = ""
+                let finished = clots.Events {}
+                f.w.finish_input(HOST, 1, mut finished)
+                f.hear(finished)
+                if f.heard != told { f.did.push("\n   finished [${f.heard}] wanted [$told]"); bad = true }
+            }
+            let t = f.tape()
+            f.echo(mut t)
+            let none: Vec<Wish> = []
+            f.apply(mut t, none)
+            if bad { f.heard = "WRONG" }
         } else if op < 7 {
             for _ in 0..4 { if f.lines[i].kind < TITLE || f.spot(f.caption(i)) is .None { i = f.next(n) } }
             // Click a label, or a button inside one.
@@ -590,7 +688,9 @@ fn form_run(seed: u64, turns: u64, mut seen: [u64; 13]) -> bool needs { std.sys.
             let before = f.focus
             let half = f.half.clone()
             let on = if f.at(to) is .Some(k) { !f.lines[k].off } else { false }
-            if drag_off { }
+            if f.wraps_disabled_own_control(i) {
+                if before != 0 { want.push(" blur$before"); f.focus = 0 }
+            } else if drag_off { }
             else if on {
                 let .Some(k) = f.at(to) else { assert false; return false }
                 if before != to {
@@ -602,7 +702,7 @@ fn form_run(seed: u64, turns: u64, mut seen: [u64; 13]) -> bool needs { std.sys.
                 if kind == TICK || kind == AROUND { want.push(" check$to") }
                 if kind == PUSH { want.push(" press$to") }
                 seen[3] += 1
-            } else if before != 0 {
+            } else if before != 0 && to != f.lines[i].key {
                 // Background or a click directed at a disabled control.
                 want.push(" blur$before")
                 f.focus = 0
@@ -644,6 +744,7 @@ fn form_run(seed: u64, turns: u64, mut seen: [u64; 13]) -> bool needs { std.sys.
                 let text = if f.half.is_empty() { "t" } else { "日本" }
                 f.did.push(" type")
                 let mods = if f.half.is_empty() { 0u32 } else { ui.engine.COMMIT_COMPOSED }
+                if !f.half.is_empty() { f.took = true; let _ = TestHost.ime(0) }
                 f.half = ""
                 let told = f.put(k, text)
                 f.ime(ui.engine.EV_COMMIT, text, mods)
@@ -651,6 +752,7 @@ fn form_run(seed: u64, turns: u64, mut seen: [u64; 13]) -> bool needs { std.sys.
             } else {
                 f.did.push(" compose")
                 f.half = "に"
+                let _ = TestHost.ime(1)
                 f.compose("に")
                 if f.heard.len != 0 { f.heard = "WRONG" }
                 seen[6] += 1
@@ -664,6 +766,7 @@ fn form_run(seed: u64, turns: u64, mut seen: [u64; 13]) -> bool needs { std.sys.
             return false
         }
     }
+    seen[16] += f.resets
     true
 }
 
@@ -811,6 +914,29 @@ fn form_probes() -> u64 needs { std.sys.Stdio, ui.WindowHost, TestHost } fails {
     bad
 }
 
+fn form_selection() -> bool needs { std.sys.Stdio, ui.WindowHost, TestHost } fails { std.sys.IoError } {
+    let good = true
+    for on in 0..2u64 {
+        // Select text in a field and let go over the label of a checkbox.
+        let f = Form.open([TITLE, BOX, TICK])
+        let t = f.tape(); t.field(row_hole(f.lines[1].id, 5), 1, "hello"); f.link(mut t, 0, 3); f.ask(mut t, 1, .Focus); f.send(mut t)
+        let .Some((x, y)) = f.spot(control_key(f.lines[1])) else { assert false; return false }
+        let .Some((u, v)) = f.spot(f.caption(0)) else { assert false; return false }
+        f.heard = ""
+        if on == 0 {
+            f.pointer(ui.engine.EV_DOWN, 86.0, y); f.pointer(ui.engine.EV_MOVE, u, v); f.pointer(ui.engine.EV_MOVE, 1.0, v); f.pointer(ui.engine.EV_UP, 1.0, v)
+            let s = f.w.editor.field.selection
+            if !form_say("text selected across a label", "${f.heard}${s.anchor}-${s.caret} focus${f.focused()}", "5-0 focus2")? { good = false }
+        } else {
+            // The other way round: a drag that starts at the label selects nothing.
+            f.pointer(ui.engine.EV_DOWN, u, v); f.pointer(ui.engine.EV_MOVE, x, y); f.pointer(ui.engine.EV_UP, x, y)
+            let s = f.w.editor.field.selection
+            if !form_say("a drag from a label into a text field", "${f.heard}${s.anchor}-${s.caret} focus${f.focused()}", "5-5 focus2")? { good = false }
+        }
+    }
+    good
+}
+
 fn form_hints() -> bool needs { std.sys.Stdio, ui.WindowHost, TestHost } fails { std.sys.IoError } {
     let inks: Vec<std.bytes.Bytes> = []
     let good = true
@@ -840,9 +966,9 @@ fn form_hints() -> bool needs { std.sys.Stdio, ui.WindowHost, TestHost } fails {
 
 fn form_requests(first: u64, seeds: u64, turns: u64) -> bool needs { std.sys.Stdio, ui.WindowHost, TestHost } fails { std.sys.IoError } {
     let bad = 0u64
-    let seen: [u64; 13] = [0; 13]
+    let seen: [u64; 17] = [0; 17]
     for seed in first..(first+seeds) { if !form_run(seed, turns, mut seen)? { bad += 1 } }
     std.sys.Stdio.write_out("names, labels and focus requests: $seeds runs of $turns turns, $bad wrong; requests during half-typed text ${seen[0]}, before a rebuild ${seen[1]}, focus moved by the app ${seen[2]}, label clicks ${seen[3]}, label scrolled away ${seen[4]}, words finished by a click ${seen[5]}, half-typed ${seen[6]}, refused ${seen[7]}\n")?
-    std.sys.Stdio.write_out("busy disable ${seen[8]}, busy app write ${seen[9]}, busy remount ${seen[10]}, hidden blur ${seen[11]}, label drag-off ${seen[12]}\n")?
+    std.sys.Stdio.write_out("busy disable ${seen[8]}, busy app write ${seen[9]}, busy remount ${seen[10]}, hidden blur ${seen[11]}, label drag-off ${seen[12]}, press and release same place ${seen[13]}, elsewhere ${seen[14]}, disabled inner button ${seen[15]}, words we ended ${seen[16]}\n")?
     bad == 0 && seen[8] > 0 && seen[9] > 0 && seen[10] > 0 && seen[11] > 0 && seen[12] > 0
 }

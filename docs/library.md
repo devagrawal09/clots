@@ -70,7 +70,8 @@ field's preedit.
 callers can drain them with `take_ref_events` after successful publication.
 Long chains of focus handlers yield to native input polling every 64 turns
 and continue without discarding requests. Offscreen check mode drains the
-chain before running the next command.
+chain before running the next command, but reports a possible focus loop if
+eight consecutive batches of 64 turns still leave work pending.
 
 Bind a root node to receive `.Shortcut` events for command/control/option chords, Escape,
 function keys and Blood hotkey events. The first enabled, bound root receives `event.key`

@@ -44,8 +44,6 @@ pub struct Editor {
     priv pick: Option<Pick> = .None
     priv scope: EditorScope = EditorScope {}
     priv model: FieldModel = FieldModel {}
-    priv prior_edit_selection: Option<ui.FieldSelection> = .None
-    priv unclamped_selection: Option<ui.FieldSelection> = .None
     priv outer: ui.Rect = ui.Rect.zero()
     priv text_font: ui.Font = ui.Font {}
     priv align: ui.TextAlign = .Left
@@ -151,16 +149,11 @@ priv fn editor_mark(mut e: Editor, x: f32, y: f32, w: f32, h: f32, fill: ui.Colo
 
 priv fn editor_pointer(mut e: Editor, host: u64, event: ui.engine.HostEvent) needs { ui.WindowHost } {
     let viewport = ui.Rect { x: e.viewport.x + e.align_x + e.slide, ..e.viewport }
-    if e.area.pointer(viewport, event, e.multiline) {
-        if event.kind != ui.engine.EV_UP { e.unclamped_selection = .None }
-        editor_chrome(mut e, host)
-    }
+    if e.area.pointer(viewport, event, e.multiline) { editor_chrome(mut e, host) }
 }
 
 priv fn editor_result(mut e: Editor, target: Pick, action: ui.FieldAction, mut out: Events) {
     if !(action is .Changed) { return }
-    if e.prior_edit_selection is .None { e.prior_edit_selection = .Some(e.unclamped_selection ?? e.field.selection) }
-    e.unclamped_selection = .None
     e.field.value = e.area.doc.to_str()
     e.field.rev += 1
     if e.active { e.reveal_edit = true }
@@ -177,7 +170,6 @@ priv fn field_route(revision: u64, target: Pick, field: FieldView, mut out: Even
 pub fn Editor.select(mut e: Editor, host: u64, anchor: u64, caret: u64) -> bool needs { ui.WindowHost } {
     if !e.active { return false }
     e.area.select(anchor, caret)
-    e.unclamped_selection = .None
     editor_chrome(mut e, host)
     e.ended_locally(host)
     true
@@ -282,7 +274,6 @@ fn Editor.finish_ref(mut e: Editor, r: Records, host: u64, selected: Vec<Handle>
         if !editor_live(r, id) { continue }
         if id == e.id {
             e.area.select(0, e.field.value.len)
-            e.unclamped_selection = .None
             editor_chrome(mut e, host)
         } else if e.parked_at(id) is .Some(i) {
             let end = e.parked[i].field.value.len
@@ -292,7 +283,7 @@ fn Editor.finish_ref(mut e: Editor, r: Records, host: u64, selected: Vec<Handle>
             let n = r.nodes[id.slot.to_u64()-1]
             let saved = ParkedField { pick: project_pick(n), field: FieldView {}, model: FieldModel {},
                 multiline: n.multiline, area: EditorArea {} }
-            let (status, _) = field_model(mut saved.model, mut saved.field, mut saved.area, r, n, false)
+            let status = field_model(mut saved.model, mut saved.field, mut saved.area, r, n, false)
             if !(status is .Ok) { return false }
             save_editor_scope(mut saved.scope, r, id)
             let end = saved.field.value.len
@@ -347,10 +338,8 @@ pub fn Editor.handle(mut e: Editor, host: u64, target: Option<Pick>, event: ui.e
         e.ended_locally(host)
         return true
     }
-    let before = e.area.selection
     let action = e.area.key(host, event, e.viewport, e.multiline)
     editor_result(mut e, current, action, mut out)
-    if e.area.selection.anchor != before.anchor || e.area.selection.caret != before.caret { e.unclamped_selection = .None }
     if !(action is .Pass) {
         editor_chrome(mut e, host)
         e.ended_locally(host)
@@ -396,7 +385,7 @@ fn Editor.wheel_field(mut e: Editor, r: Records, c: Catalog, l: Layout, p: Proje
         return e.parked[old].area.wheel(viewport.h, dy)
     }
     let saved = ParkedField { pick, field: FieldView {}, model: FieldModel {}, multiline: true, area: EditorArea {} }
-    let (status, _) = field_model(mut saved.model, mut saved.field, mut saved.area, r, n, false)
+    let status = field_model(mut saved.model, mut saved.field, mut saved.area, r, n, false)
     if !(status is .Ok) || saved.field.value.is_empty() { return false }
     save_editor_scope(mut saved.scope, r, pick.id)
     saved.area.rows = editor_lines(saved.field.value, viewport.w, font, l.limits.host)
@@ -408,13 +397,13 @@ fn Editor.wheel_field(mut e: Editor, r: Records, c: Catalog, l: Layout, p: Proje
 /// Model ordering is independent of Document's undo revision. A tape may
 /// acknowledge an edit but cannot replace text it hasn't observed yet.
 priv fn field_model(mut model: FieldModel, mut field: FieldView, mut area: EditorArea,
-    r: Records, node: Node, same: bool) -> (Status, bool) {
+    r: Records, node: Node, same: bool) -> Status {
     let sid = node.value
-    if same && sid == model.stamp && node.field_revision == model.revision { return (.Ok, false) }
-    if !output_string(r, sid) { return (.Rebuild, false) }
+    if same && sid == model.stamp && node.field_revision == model.revision { return .Ok }
+    if !output_string(r, sid) { return .Rebuild }
     model.stamp = sid
     model.revision = node.field_revision
-    if same && node.field_revision < field.rev { return (.Ok, false) }
+    if same && node.field_revision < field.rev { return .Ok }
     let value = if sid.slot == 0 { "" }
         else { editor_text(std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1].bytes.view_of()), node.multiline) }
     let replace = !same || (value != model.value && value != field.value)
@@ -424,7 +413,7 @@ priv fn field_model(mut model: FieldModel, mut field: FieldView, mut area: Edito
     }
     field.rev = std.num.max(field.rev, node.field_revision)
     model.value = move value
-    (.Ok, replace)
+    .Ok
 }
 
 priv fn Editor.sync_parked(mut e: Editor, r: Records) -> bool {
@@ -435,7 +424,7 @@ priv fn Editor.sync_parked(mut e: Editor, r: Records) -> bool {
             let _ = e.parked.swap_remove(i) catch { std.NotFound => return false }
             continue
         }
-        let (ok, _) = field_model(mut e.parked[i].model, mut e.parked[i].field,
+        let ok = field_model(mut e.parked[i].model, mut e.parked[i].field,
             mut e.parked[i].area, r, r.nodes[id.slot.to_u64()-1], true)
         if !(ok is .Ok) { return false }
         save_editor_scope(mut e.parked[i].scope, r, id)
@@ -465,7 +454,7 @@ fn Editor.rebind_records(mut e: Editor, r: Records, changes: Changes) -> Status 
     if changes.retired.is_empty() { return .Ok }
     if e.pick is .Some(before) && remounted_field(r, changes, before, e.scope, e.multiline) is .Some(after) {
         let node = r.nodes[after.id.slot.to_u64()-1]
-        let status = sync_field_model(mut e, r, node, true, true)
+        let status = field_model(mut e.model, mut e.field, mut e.area, r, node, true)
         if !(status is .Ok) { return status }
         e.area.dragging = false
         e.id = after.id
@@ -478,27 +467,6 @@ fn Editor.rebind_records(mut e: Editor, r: Records, changes: Changes) -> Status 
             e.parked[i].pick = after
             if e.composing is .Some(owner) && editor_target(owner, before) { e.composing = .Some(after) }
         }
-    }
-    .Ok
-}
-
-priv fn sync_field_model(mut e: Editor, r: Records, node: Node, same: bool, rebound: bool) -> Status {
-    let same_revision = node.field_revision == e.model.revision
-    let selection = e.prior_edit_selection ?? (e.unclamped_selection ?? e.field.selection)
-    let updated = !same || !same_revision || node.value != e.model.stamp
-    let (check, replaced) = field_model(mut e.model, mut e.field, mut e.area, r, node, same)
-    if !(check is .Ok) { return check }
-    if replaced {
-        e.unclamped_selection = .None
-        if rebound && same_revision && e.area.mark is .None && e.area.cleared is .None {
-            e.area.select(selection.anchor, selection.caret)
-            if e.area.selection.anchor != selection.anchor || e.area.selection.caret != selection.caret {
-                e.unclamped_selection = .Some(selection)
-            }
-        } else if rebound && e.area.mark is .None && e.area.cleared is .None { e.area.select(0, 0) }
-    }
-    if updated && node.field_revision >= e.field.rev {
-        e.prior_edit_selection = .None
     }
     .Ok
 }
@@ -538,8 +506,6 @@ pub fn Editor.sync(mut e: Editor, host: u64, r: Records, catalog: Catalog, p: Pr
         e.focused = false
         e.active = false
         e.pending_down = .None
-        e.prior_edit_selection = .None
-        e.unclamped_selection = .None
         e.cursor = ui.ImeCursor.inactive()
         e.display.clear()
         e.marks.clear()
@@ -555,13 +521,9 @@ pub fn Editor.sync(mut e: Editor, host: u64, r: Records, catalog: Catalog, p: Pr
     let pose = p.poses[i]
     let pick = Pick { id, key: node.key.bits, action: node.action.to_u32(), binding: node.binding }
     let same = e.multiline == node.multiline && e.pick is .Some(current) && editor_target(current, pick)
-    if !same {
-        e.prior_edit_selection = .None
-        e.unclamped_selection = .None
-        same = e.switch_field(r, pick, node.multiline)
-    }
+    if !same { same = e.switch_field(r, pick, node.multiline) }
     e.multiline = node.multiline
-    let check = sync_field_model(mut e, r, node, same, false)
+    let check = field_model(mut e.model, mut e.field, mut e.area, r, node, same)
     if !(check is .Ok) { return check }
     e.id = id
     e.pick = .Some(pick)

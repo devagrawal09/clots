@@ -2,6 +2,14 @@ namespace clots
 
 priv fn check_arg(at: u64) -> str needs { std.sys.Env } { std.sys.Env.arg(at) ?? "" }
 
+priv fn check_update_error(w: AppWindow, message: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    // Only exhaustion leaves ref work pending after a failed check update.
+    if w.ref_followup {
+        return window_error("${message}: focus/ref follow-ups did not settle after ${CHECK_REF_ROUNDS} rounds (possible focus loop)")?
+    }
+    window_error(message)?
+}
+
 fn check_dimension(at: u64) -> Option<u32> needs { std.sys.Env } {
     let n = std.num.parse_u32(check_arg(at)) catch { _ => return .None }
     if n < 10 || n > 4096 { .None } else { .Some(n) }
@@ -147,12 +155,12 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
     // Leave its native wake unset so update_window drains ref follow-ups.
     let w = AppWindow { catalog: move catalog, dark: false, limits }
     w.engine.paint.window_chrome = true
-    if !update_window(mut w, mut app, true) { return window_error("could not display initial frame")? }
+    if !update_window(mut w, mut app, true) { return check_update_error(w, "could not display initial frame")? }
     let at = 1u64
     let clipboard: str = ""
     loop {
         while AppearanceHost.wake_take(token, APP_PENDING) != 0 {
-            if !update_window(mut w, mut app, false) { return window_error("could not update window")? }
+            if !update_window(mut w, mut app, false) { return check_update_error(w, "could not update window")? }
         }
         let .Some(command) = std.sys.Env.arg(at) else { break }
         at += 1
@@ -160,7 +168,7 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
             "settle" => {
                 while app.wait_window() is .Some(ready) {
                     if !ready { return window_error("host reply timed out")? }
-                    if !update_window(mut w, mut app, false) { return window_error("could not update window")? }
+                    if !update_window(mut w, mut app, false) { return check_update_error(w, "could not update window")? }
                 }
             }
             "size" | "resize" => {
@@ -169,7 +177,7 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
                 at += 2
                 sh.set_logical_size(width, height)
                 if !window_event(mut w, mut app, check_event(ui.engine.EV_RESIZE, width.to_i32()*16, height.to_i32()*16)) {
-                    return window_error("resize failed")?
+                    return check_update_error(w, "resize failed")?
                 }
             }
             "theme" => {
@@ -178,7 +186,7 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
                 if theme != "light" && theme != "dark" { return window_error("theme must be light or dark")? }
                 w.dark = theme == "dark"
                 if !sh.set_theme(window_theme(w.dark)) || !update_window(mut w, mut app, true) {
-                    return window_error("theme failed")?
+                    return check_update_error(w, "theme failed")?
                 }
             }
             "press" | "focus" | "hover" => {
@@ -188,17 +196,17 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
                     return window_error("no visible control named ${label}")?
                 }
                 if !window_event(mut w, mut app, check_event(ui.engine.EV_MOVE, x, y)) {
-                    return window_error("pointer move failed")?
+                    return check_update_error(w, "pointer move failed")?
                 }
                 if command != "hover" &&
                     (!window_event(mut w, mut app, check_event(ui.engine.EV_DOWN, x, y)) ||
                      !window_event(mut w, mut app, check_event(ui.engine.EV_UP, x, y))) {
-                    return window_error("pointer press failed")?
+                    return check_update_error(w, "pointer press failed")?
                 }
             }
             "leave" => {
                 if !window_event(mut w, mut app, check_event(ui.engine.EV_MOVE, -16, -16)) {
-                    return window_error("pointer leave failed")?
+                    return check_update_error(w, "pointer leave failed")?
                 }
             }
             "key" => {
@@ -211,15 +219,15 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
                         return window_error("clipboard needs a focused editable field")?
                     }
                     window_route(mut w, mut app, out)
-                    if !update_window(mut w, mut app, false) { return window_error("clipboard failed")? }
-                } else if !window_event(mut w, mut app, ev) { return window_error("key failed")? }
+                    if !update_window(mut w, mut app, false) { return check_update_error(w, "clipboard failed")? }
+                } else if !window_event(mut w, mut app, ev) { return check_update_error(w, "key failed")? }
             }
             "select" => {
                 let anchor = std.num.parse_u64(check_arg(at)) catch { _ => return window_error("select needs two UTF-8 byte offsets")? }
                 let caret = std.num.parse_u64(check_arg(at+1)) catch { _ => return window_error("select needs two UTF-8 byte offsets")? }
                 at += 2
                 if !w.engine.editor.select(w.limits.host, anchor, caret) { return window_error("select needs a focused editable field")? }
-                if !update_window(mut w, mut app, false) { return window_error("select failed")? }
+                if !update_window(mut w, mut app, false) { return check_update_error(w, "select failed")? }
             }
             "drag" => {
                 let .Some(x) = check_coord(at) else { return window_error("drag needs x y x y")? }
@@ -231,7 +239,7 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
                     !window_event(mut w, mut app, check_event(ui.engine.EV_DOWN, x, y)) ||
                     !window_event(mut w, mut app, check_event(ui.engine.EV_MOVE, to_x, to_y)) ||
                     !window_event(mut w, mut app, check_event(ui.engine.EV_UP, to_x, to_y)) {
-                    return window_error("drag failed")?
+                    return check_update_error(w, "drag failed")?
                 }
             }
             "type" => {
@@ -242,7 +250,7 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
                 let _ = w.engine.editor.ime(w.limits.host, .None, check_event(ui.engine.EV_COMMIT),
                     value, w.engine.revision, mut out)
                 window_route(mut w, mut app, out)
-                if !update_window(mut w, mut app, false) { return window_error("type failed")? }
+                if !update_window(mut w, mut app, false) { return check_update_error(w, "type failed")? }
             }
             "preedit" | "commit" => {
                 let .Some(value) = std.sys.Env.arg(at) else { return window_error("composition needs text")? }
@@ -257,7 +265,7 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
                 let out = Events {}
                 let _ = w.engine.editor.ime(w.limits.host, .None, ev, value, w.engine.revision, mut out)
                 window_route(mut w, mut app, out)
-                if !update_window(mut w, mut app, false) { return window_error("composition failed")? }
+                if !update_window(mut w, mut app, false) { return check_update_error(w, "composition failed")? }
             }
             "scroll" => {
                 let .Some(x) = check_coord(at) else { return window_error("scroll needs x y delta")? }
@@ -266,7 +274,7 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
                 at += 3
                 if !window_event(mut w, mut app, check_event(ui.engine.EV_MOVE, x, y)) ||
                     !window_event(mut w, mut app, check_event(ui.engine.EV_SCROLL, 0, -dy)) {
-                    return window_error("scroll failed")?
+                    return check_update_error(w, "scroll failed")?
                 }
             }
             "png" => {

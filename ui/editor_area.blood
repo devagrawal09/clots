@@ -105,8 +105,10 @@ fn EditorArea.dismiss(mut a: EditorArea) {
 fn EditorArea.defer_mark(mut a: EditorArea) {
     if a.mark is .Some(_) {
         a.cleared = std.mem.replace(mut a.mark, Option<EditorMark>.None)
+        a.finish_pending = true
     }
-    if a.cleared is .Some(_) { a.finish_pending = true }
+    // A host-cleared mark keeps its replacement range for a queued choice,
+    // but was no longer shown and must not become a fallback on blur.
 }
 
 fn EditorArea.select(mut a: EditorArea, anchor: u64, caret: u64) {
@@ -429,9 +431,7 @@ fn editor_chrome(mut e: Editor, host: u64) needs { ui.WindowHost } {
     let marked = e.area.mark is .Some(_)
     let outline = !e.multiline && host == 0 && !marked
     let text = e.area.display_text()
-    let selection = e.area.display_selection()
-    let saved = e.unclamped_selection ?? e.field.selection
-    let displayed_selection = if outline { ui.doc.Selection { anchor: saved.anchor, caret: saved.caret } } else { selection }
+    let displayed_selection = e.area.display_selection()
     e.area.rows = editor_lines(text, tr.w, e.text_font, host, !e.multiline, marked)
     e.area.size = size
     let row = editor_row(e.area.rows, displayed_selection.caret,

@@ -1,0 +1,124 @@
+namespace clots
+
+priv const IME_ROOT: Inst = Inst { slot: 1, generation: 1 }
+priv const IME_A: Inst = Inst { slot: 2, generation: 1 }
+priv const IME_B: Inst = Inst { slot: 3, generation: 1 }
+priv const IME_NEW: Inst = Inst { slot: 2, generation: 2 }
+priv const IME_ROWS: Hole = Hole { instance: IME_ROOT, local: 1 }
+priv const IME_VIEW: Constraints = Constraints { width: 160.0, height: 120.0 }
+
+priv fn ime_hole(row: Inst, local: u32 = 1) -> Hole { Hole { instance: row, local } }
+
+priv fn ime_catalog() -> Catalog {
+    Catalog { templates: [
+        Template { nodes: [Spec { kind: .Scroll, box: ui.Box.fill() }], holes: [HoleSpec { node: 1, port: .Rows }] },
+        Template { nodes: [Spec { kind: .Button, action: .Field, box: ui.Box.fixed(140.0, 28.0) }],
+            holes: [HoleSpec { node: 1, port: .Bind }, HoleSpec { node: 1, port: .Disabled },
+                HoleSpec { node: 1, port: .Field }] }
+    ] }
+}
+
+priv fn ime_mount(mut t: Tape, row: Inst, key: ui.Id, owner: u64) {
+    t.mount(row, 2, owner, key)
+    t.bind(ime_hole(row), 1, owner)
+    t.insert(IME_ROWS, row, Inst {})
+}
+
+priv fn ime_text_event(kind: u32, a: i32 = 0, b: i32 = 0, mods: u32 = 0) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, a, b, mods, t_ns: 1 }
+}
+
+priv fn ime_open(c: Catalog) -> Loop needs { ui.WindowHost } {
+    let w = Loop.new()
+    let t = Tape.new()
+    t.begin(1)
+    t.mount(IME_ROOT, 1, 1, ui.key("root"))
+    ime_mount(mut t, IME_A, ui.key("a"), 2)
+    ime_mount(mut t, IME_B, ui.key("b"), 3)
+    t.ref_action(ime_hole(IME_A), .Focus)
+    t.commit()
+    assert w.turn(c, t, IME_VIEW, false) is .Ok
+    let _ = w.take_ref_events()
+    move w
+}
+
+priv fn ime_text(mut w: Loop, ev: ui.engine.HostEvent, text: str, mut out: Events) needs { ui.WindowHost } {
+    assert w.editor.ime(0, .None, ev, text, w.revision, mut out)
+}
+
+test "clots keeps a composing document when its replacement is disabled" {
+    provide { ui.WindowHost } {
+        let c = ime_catalog()
+        for phase in 0..3u64 {
+            let w = ime_open(c)
+            let out = Events {}
+            ime_text(mut w, ime_text_event(ui.engine.EV_PREEDIT, 0, 3, 3), "に", mut out)
+            let t = Tape.new()
+            t.begin(2)
+            t.remove(IME_ROWS, IME_A)
+            ime_mount(mut t, IME_NEW, ui.key("a"), 4)
+            if phase != 2 { t.state(ime_hole(IME_NEW, 2), true) }
+            t.commit()
+            if phase == 1 {
+                assert w.measure(c, t, IME_VIEW) is .Ok
+                assert w.recover(c, IME_VIEW) is .Ok
+            } else { assert w.turn(c, t, IME_VIEW, false) is .Ok }
+            if phase == 2 {
+                t.begin(3)
+                t.state(ime_hole(IME_NEW, 2), true)
+                t.commit()
+                assert w.turn(c, t, IME_VIEW, false) is .Ok
+            }
+            let .Some(id) = w.r.resolve(c, ime_hole(IME_NEW)) else { assert false; return }
+            assert w.input.focus.slot == 0 && !w.editor.active
+            w.finish_input(0, 10, mut out)
+            assert out.items.len() == 1 && out.items[0].kind is .Field
+            assert out.items[0].target.id == id && out.items[0].target.binding.occurrence == 4
+            assert std.bytes.eq(out.bytes.view_of(), "に")
+            assert w.refresh(c, IME_VIEW) is .Ok && w.editor.field.value == "に"
+        }
+    }
+}
+
+test "clots does not finish a cleared preedit on Tab without a host choice" {
+    provide { ui.WindowHost } {
+        let c = ime_catalog()
+        for choice in [false, true] {
+            let w = ime_open(c)
+            let out = Events {}
+            ime_text(mut w, ime_text_event(ui.engine.EV_PREEDIT, 0, 3, 3), "に", mut out)
+            ime_text(mut w, ime_text_event(ui.engine.EV_PREEDIT), "", mut out)
+            assert w.editor.display.is_empty()
+            assert w.event(c, 0, ime_text_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB), mut out) is .Ok
+            if choice { ime_text(mut w, ime_text_event(ui.engine.EV_COMMIT, 0, 0, ui.engine.COMMIT_COMPOSED), "日本", mut out) }
+            w.finish_input(0, 10, mut out)
+            let fields = 0u64
+            for item in out.items {
+                if item.kind is .Field {
+                    fields += 1
+                    assert item.target.binding.occurrence == 2
+                }
+            }
+            assert fields == (if choice { 1u64 } else { 0u64 })
+            assert std.bytes.eq(out.bytes.view_of(), if choice { "日本" } else { "" })
+        }
+    }
+}
+
+test "clots puts the caret at the end of a new value on a remounted row" {
+    provide { ui.WindowHost } {
+        let c = ime_catalog()
+        for seen in 0..2u64 {
+            let w = ime_open(c)
+            let t = Tape.new()
+            t.begin(2)
+            t.remove(IME_ROWS, IME_A)
+            ime_mount(mut t, IME_NEW, ui.key("a"), 4)
+            t.field(ime_hole(IME_NEW, 3), seen, "replacement")
+            t.commit()
+            assert w.turn(c, t, IME_VIEW, false) is .Ok
+            assert w.editor.field.value == "replacement"
+            assert w.editor.field.selection.anchor == 11 && w.editor.field.selection.caret == 11
+        }
+    }
+}

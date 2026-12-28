@@ -76,15 +76,20 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
         drain(sh, mut w, c, limits, mut said)
         assert Probe.marked(0) == 1 && said.is_empty()
     }
+    if how == 13 {
+        assert Probe.mark(0) == 1
+        drain(sh, mut w, c, limits, mut said)
+        assert Probe.marked(0) == 0 && w.editor.display.is_empty()
+    }
 
     if how == 3 {
         // Editor-handled Escape must clear in the event, not the next frame.
         let out = clots.Events {}
         assert w.event(c, limits.host, event(ui.engine.EV_KEY, ui.engine.HOST_KEY_ESCAPE), mut out) is .Ok
         hear(out, mut said)
-    } else if how >= 7 && how <= 10 {
+    } else if (how >= 7 && how <= 10) || how == 13 {
         let out = clots.Events {}
-        if how != 9 {
+        if how != 9 && how != 13 {
             let address = if how == 10 { hole(ROOT, 2) } else { hole(A) }
             let .Some(id) = w.r.resolve(c, address) else { assert false; return false }
             let .Some(pose) = w.p.resolve_pose(w.r, w.layout, id) else { assert false; return false }
@@ -109,6 +114,14 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
             4 => { t.state(hole(A, 2), true) }
             5 => { t.remove(ROWS, A); t.ref_action(hole(B), .Focus) }
             11 => { t.bind(hole(A), 2, 3); t.ref_action(hole(A), .Focus) }
+            12 => {
+                let next = clots.Inst { slot: A.slot, generation: 2 }
+                t.remove(ROWS, A)
+                t.mount(next, 2, 7, ui.key("row").index(A.slot.to_u64()))
+                t.bind(hole(next), 1, 1)
+                t.state(hole(next, 2), true)
+                t.insert(ROWS, next, clots.Inst {})
+            }
             _ => { t.field(hole(A, 3), 0, "remote") }
         }
         t.commit()
@@ -116,7 +129,7 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
         hear(w.take_ref_events(), mut said)
     }
     let remains = Probe.marked(0)
-    if how == 4 {
+    if how == 4 || how == 12 {
         let out = clots.Events {}
         w.finish_input(limits.host, 1, mut out)
         hear(out, mut said)
@@ -135,7 +148,7 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
         assert Probe.choose(0) == 1
         drain(sh, mut w, c, limits, mut said)
     }
-    let want = if how < 3 || how == 4 || how == 7 || how == 9 || how == 10 { " field1=に" }
+    let want = if how < 3 || how == 4 || how == 7 || how == 9 || how == 10 || how == 12 { " field1=に" }
         else if how == 6 { " field1=remote日本" } else if how == 8 { " field1=日本" } else { "" }
     let ok = remains == (if how == 6 { 1u32 } else { 0u32 }) && said == want
     let status = if ok { "ok" } else { "wrong" }
@@ -146,7 +159,7 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.SystemStdio, ui.WindowHost, Probe } {
         let ok = true
-        for how in 0..12u64 { if !probe(how)? { ok = false } }
+        for how in 0..14u64 { if !probe(how)? { ok = false } }
         if ok { 0 } else { 1 }
     }
 }
