@@ -1,7 +1,8 @@
 Package {
     name: "clots"
     caps: []
-    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.authority" }, Dep { name: "ui.tokens" }]
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.authority" }, Dep { name: "ui.tokens" },
+        Dep { name: "ui.doc" }]
     ffi: .Some { value: Ffi {
         symbols: ["clots_system_dark", "clots_live_resize"]
         macos: Link { c_sources: ["mac/appearance.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit"] }

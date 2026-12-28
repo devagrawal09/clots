@@ -39,7 +39,7 @@ fn layout_label(mut l: Layout, r: Records, i: u64) -> bool needs { ui.WindowHost
             }
             if clean {
                 let source = std.text.from_utf8_lossy(r.strings[j].bytes.view_of())
-                normalized.push_str(ui.field_single_line(source))
+                normalized.push_str(editor_text(source, r.nodes[i].multiline))
             } else if r.strings[j].bytes.len() != 0 { id = value }
         }
     }
@@ -52,7 +52,7 @@ fn layout_label(mut l: Layout, r: Records, i: u64) -> bool needs { ui.WindowHost
     }
     let raw = if normalized.len() != 0 {
         l.probes += 1
-        ink(l, font, normalized, .None)
+        ink(l, font, normalized, if r.nodes[i].multiline { .Some(1.0e9) } else { .None })
     } else if id.slot == 0 || skip { ink(l, font, empty, .None) } else {
         let k = li(id.slot)
         if r.strings[k].bytes.len() > 0 { l.probes += 1 }
@@ -176,7 +176,13 @@ fn layout_grow_w(mut l: Layout, r: Records, c: Catalog, i: u64, all: bool) needs
     let nat = l.boxes[i].natural.w
     let (_, hi) = effective_bounds_axis(r.nodes[i].box, true)
     let wide = !(l.cells[i].width is .Fixed(_)) && nat < ui.MAX_LAYOUT_F32 && !(hi > 0.0 && nat >= hi) && width >= nat
-    if kind is .Text {
+    if kind is .Button && r.nodes[i].multiline && !(l.cells[i].height is .Fixed(_)) {
+        let id = r.nodes[i].value
+        let value = if id.slot == 0 { "" } else { std.text.from_utf8_lossy(r.strings[li(id.slot)].bytes.view_of()) }
+        let text = editor_text(value, true)
+        let lines = editor_lines(text, room, l.cells[i].font, l.limits.host)
+        l.boxes[i].natural.h = bound(r.nodes[i].box, lines.rows.len().to_f32()*lines.height+pad_y(pad), false)
+    } else if kind is .Text {
         let h = l.cells[i].single_h
         if !(l.cells[i].height is .Fixed(_)) && !l.cells[i].trim && !wide && room < l.cells[i].line {
             let id = r.nodes[i].text

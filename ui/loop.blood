@@ -168,6 +168,8 @@ pub fn Loop.event(mut w: Loop, catalog: Catalog, host: u64, ev: ui.engine.HostEv
     if !w.ready() { return .Invalid }
     let target = if ev.kind == ui.engine.EV_DOWN {
         w.p.pick_layout(w.r, w.layout, .Control, ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+    } else if ev.kind == ui.engine.EV_SCROLL && w.editor.multiline {
+        w.p.pick_layout(w.r, w.layout, .Control, w.input.x, w.input.y)
     } else { Option<Pick>.None }
     if w.editor.handle(host, target, ev, w.revision, mut out) { return .Ok }
     let before = w.input.focus

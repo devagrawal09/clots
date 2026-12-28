@@ -82,3 +82,10 @@ pub fn app_catalog() -> clots.Catalog {
     t.holes.push(clots.HoleSpec { node: field, port: .Bind })
     clots.Catalog { templates: [move t], light: fixture_styles(ui.Theme.light()), dark: fixture_styles(ui.Theme.dark()) }
 }
+
+fn textarea_catalog() -> clots.Catalog {
+    let c = app_catalog()
+    c.templates[0].nodes[1].multiline = true
+    c.templates[0].nodes[1].box.h = .Fixed(72.0)
+    move c
+}

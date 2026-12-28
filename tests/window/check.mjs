@@ -20,7 +20,10 @@ const entry = '        clots.run_window(App.new(0), app_catalog())?';
 assert.ok(main.includes(entry));
 writeFileSync(join(app, 'main.blood'), main.replace(entry,
   `        if (std.sys.Env.arg(0) ?? "") == "parity" { parity()? }
-        else if (std.sys.Env.arg(0) ?? "") == "focus-tab" { focus_tab()? } else {\n${entry}\n        }`));
+        else if (std.sys.Env.arg(0) ?? "") == "focus-tab" { focus_tab()? }
+        else if (std.sys.Env.var("CLOTS_TEST_TEXTAREA") ?? "") == "yes" {
+            clots.run_window(App.new(0), textarea_catalog())?
+        } else {\n${entry}\n        }`));
 writeFileSync(join(app, 'package.blood'), packageFile('clots_app'));
 const binary = join(out, 'app');
 build(out, 'clots_app', binary);
@@ -42,3 +45,12 @@ for (const [w, h] of [[900, 600], [600, 400], [160, 120]]) {
   }
 }
 console.log('ready-made window: resize, theme, text entry, selection, nested scroll and PNG');
+for (const theme of ['light', 'dark']) {
+  const png = join(out, `textarea-${theme}.png`);
+  const tree = execFileSync(binary, ['check', 'size', '190', '200', 'theme', theme,
+    'focus', 'Type here', 'type', 'e\u0301👩‍💻', 'key', 'enter', 'type', 'soft wrapping across a narrow field with extra words',
+    'select', '0', '3', 'key', 'cut', 'key', 'paste', 'key', 'undo', 'key', 'redo', 'select', '0', '3', 'png', png],
+  {encoding: 'utf8', env: {...process.env, CLOTS_TEST_TEXTAREA: 'yes'}});
+  assert.match(tree, /\tType here\té👩‍💻\\nsoft wrapping across a narrow field with extra words\n/);
+}
+console.log('multiline: controlled text, grapheme editing, selection, clipboard, undo/redo and PNG');

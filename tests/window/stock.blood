@@ -112,8 +112,55 @@ fn controlled_field() needs { ui.WindowHost } {
     assert w.editor.field.value == "remote!"
 }
 
+fn textarea_trace() needs { ui.WindowHost } {
+    let c = textarea_catalog()
+    let app = App.new(0)
+    let tape = clots.Tape.new()
+    let w = clots.Loop.new()
+    let limits = clots.Constraints { width: 92.0, height: 240.0 }
+    assert app.emit(mut tape)
+    assert w.turn(c, tape, limits, false) is .Ok
+    let events = clots.Events {}
+    assert w.event(c, 0, fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB, 0), mut events) is .Ok
+    controlled_commit(mut w, "é👩‍💻 words wrap to width", mut events)
+    assert w.refresh(c, limits) is .Ok
+    let field_runs = 0u64
+    for run in w.fb.runs { if std.simd.f32x4.to_array(run.rect)[1] < 72.0 { field_runs += 1 } }
+    assert field_runs > 1
+    assert w.event(c, 0, fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_ENTER, 0), mut events) is .Ok
+    controlled_commit(mut w, "last\nlast\nlast\nlast", mut events)
+    assert w.editor.field.value == "é👩‍💻 words wrap to width\nlast\nlast\nlast\nlast"
+    assert w.editor.cursor.y > 30.0 && w.editor.cursor.y < 72.0
+    assert w.editor.select(0, 0, 0)
+    assert w.event(c, 0, fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_RIGHT, 0), mut events) is .Ok
+    assert w.editor.field.selection.caret == 3
+    assert w.event(c, 0, fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_RIGHT, 0), mut events) is .Ok
+    assert w.editor.field.selection.caret == "é👩‍💻".len
+    assert w.event(c, 0, fixture_event(ui.engine.EV_DOWN, 29*16, 8*16), mut events) is .Ok
+    assert w.event(c, 0, fixture_event(ui.engine.EV_UP, 29*16, 8*16), mut events) is .Ok
+    assert w.editor.field.selection.caret == "é👩‍💻".len
+    assert w.event(c, 0, fixture_event(ui.engine.EV_KEY, ui.engine.HOST_KEY_BACKSPACE, 0), mut events) is .Ok
+    assert w.editor.field.value.starts_with("é words")
+    assert w.editor.field.selection.caret == 3
+    // Hostless first-line geometry puts the stop after the combining cluster at x=8+7.
+    assert w.event(c, 0, fixture_event(ui.engine.EV_DOWN, 15*16, 8*16), mut events) is .Ok
+    assert w.event(c, 0, fixture_event(ui.engine.EV_UP, 15*16, 8*16), mut events) is .Ok
+    assert w.editor.field.selection.caret == 3
+    assert w.event(c, 0, fixture_event(ui.engine.EV_DOWN, 15*16, 8*16), mut events) is .Ok
+    assert w.event(c, 0, fixture_event(ui.engine.EV_MOVE, 53*16, 8*16), mut events) is .Ok
+    assert w.event(c, 0, fixture_event(ui.engine.EV_UP, 53*16, 8*16), mut events) is .Ok
+    assert w.editor.field.selection.anchor == 3 && w.editor.field.selection.caret > 3
+    controlled_value(mut w, c, limits, 12, "")
+    assert w.editor.field.value.starts_with("é words") && w.editor.field.selection.anchor == 3
+    controlled_value(mut w, c, limits, 13, "remote\nreplacement")
+    assert w.editor.field.value == "remote\nreplacement"
+    controlled_commit(mut w, "!", mut events)
+    assert w.editor.field.value == "remote\nreplacement!"
+}
+
 fn parity() -> u8 needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     controlled_field()
+    textarea_trace()
     let c = app_catalog()
     let app = App.new(0)
     let tape = clots.Tape.new()

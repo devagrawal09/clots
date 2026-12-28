@@ -75,9 +75,24 @@ app check focus 'Search titles' type task scroll 200 130 160 tree
 Use `press LABEL` for the first visible enabled button with that label, `focus LABEL` for a text
 field, `hover LABEL` to move over a control, and `leave` to move away. `scroll X Y DELTA` takes
 points; positive values move down. `key` accepts `tab`, `shift-tab`, `enter`, `space`, `up`, `down`,
-`page-up`, `page-down`, `home`, `end`, and the text-edit shortcuts `select-all`, `copy`, `cut`,
-and `paste`. Clipboard shortcuts use the system clipboard. `png PATH` reads the real renderer's
+`page-up`, `page-down`, `home`, `end`, arrows, and the text-edit shortcuts `select-all`, `copy`, `cut`,
+`paste`, `undo`, and `redo`. Use `select START END` for UTF-8 byte offsets (snapped to graphemes),
+or `drag X Y X Y` for pointer selection. Clipboard shortcuts in check mode use a private buffer,
+not the system clipboard. `png PATH` reads the real renderer's
 offscreen frame; it does not capture the desktop. The check can resize below the native minimum.
+
+## Text controls
+
+Use a `.Button` spec with `action: .Field`, a `.Bind` hole for its handler, and a `.Field` hole for
+its value. `multiline: true` on that same spec allows newlines, wraps text to the field's width,
+and scrolls the text to keep the caret visible. With a bounded box, the field scrolls internally;
+with a hugging height it can grow with the text. A multiline edit lays out the text again, even
+in a long note.
+
+`Tape.field(hole, revision, text)` publishes the model value. `.Field` events carry the new
+complete text in their `value` byte span and name its `field_revision`. Echo the text with that
+revision. A new app value replaces local text; an unchanged app value or an echo preserves
+the local selection and undo history. The same rules apply to single-line fields.
 
 ## Building only the visible rows
 
@@ -106,7 +121,6 @@ list. Screen readers then see only the rows that are built, so the policy has to
 ## Limits
 
 - Changes appear at once. There are no animations.
-- Text fields have one line.
 - `Semantics.receiver` has an optional setting, `.OrderedIdentity`, that sends less when rows only
   move. It gets the order wrong when rows move and hide in the same update. The default is `.Stock`.
 

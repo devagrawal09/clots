@@ -243,7 +243,7 @@ fn Paint.next_edge(a: Paint, r: Records, s: ProjectSpan, rank: u64, insert: bool
 // Project one proven row into scratch, then discard it. Ordinary entries
 // stay ordered relative to spans. No persistent pose array per logical row.
 fn Paint.stream_frame(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e: Editor,
-    d: Changes, pal: ui.Theme, mut fb: ui.engine.FrameBuffers) -> bool {
+    d: Changes, pal: ui.Theme, mut fb: ui.engine.FrameBuffers) -> bool needs { ui.WindowHost } {
     let interval: Option<PaintInterval> = if e.id.slot == 0 && fb.clips.is_empty() { a.interval(r, l, p, d) } else { .None }
     if interval is .None {
         a.stamp += 1
