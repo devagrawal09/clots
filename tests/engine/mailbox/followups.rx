@@ -1,0 +1,28 @@
+import { inventory } from "./api"
+
+export default component Followups() {
+  source count: number = await inventory("apples")
+  source left: HTMLInputElement | undefined := undefined
+  source right: HTMLInputElement | undefined := undefined
+  source odd := 0
+  source even := 0
+  source limit := 70
+  source forever := false
+  action bindLeft(field: HTMLInputElement) { left := field }
+  action bindRight(field: HTMLInputElement) { right := field }
+
+  // Start on a real worker reply. Focus alternates on each publication.
+  effect (count, even, left, forever, limit) {
+    if ($0 == 8 && ($1 < $4 || $3) && $2) { $2.focus(); odd := $1 + 1 }
+  }
+  effect (odd, right) {
+    if ($0 > 0 && $1) { $1.focus(); even := $0 + 1 }
+  }
+  <main>
+    <input aria-label="Left" ref={bindLeft} />
+    <input aria-label="Right" ref={bindRight} />
+    <button onClick={() => { limit := 140 }}>Again</button>
+    <button onClick={() => { forever := true }}>Continue</button>
+    <button>Turns {even}</button>
+  </main>
+}
