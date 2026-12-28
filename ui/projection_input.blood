@@ -284,6 +284,15 @@ fn project_pointer(p: Projection, r: Records, l: Layout, mut i: Interaction, x: 
     pick
 }
 
+/// The hit still belongs to the label, so a text editor does not interpret
+/// that pointer position as a caret click. Only dispatch follows the link.
+fn project_click_target(r: Records, hit: Option<Pick>) -> Option<Pick> {
+    if hit is .Some(label) && label.action == LABEL_ACTION && project_pick_live(r, label) {
+        return project_default_pick(r, r.nodes[label.id.slot.to_u64()-1].label_for)
+    }
+    hit
+}
+
 fn project_tab(p: Projection, r: Records, id: Handle, reverse: bool) -> Option<Pick> {
     let first: Option<Pick> = .None
     let seen = id.slot == 0
@@ -496,7 +505,10 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
         }
         .Down { x, y } => {
             if (event.mods & ui.engine.BUTTON_MASK) != 0 { return .Ok }
-            let pick = project_pointer(p, r, l, mut input, x, y)
+            let hit = project_pointer(p, r, l, mut input, x, y)
+            let pick = project_click_target(r, hit)
+            let label = hit is .Some(source) && source.action == LABEL_ACTION
+            if label && pick is .None { return .Ok }
             let id = if pick is .Some(h) { h.id } else { Handle {} }
             input.grip = pick
             project_owner_path(r, id, mut input.grip_path)
@@ -504,10 +516,11 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
             project_press(mut input, id)
             let visible = pick is .Some(h) && h.action == 2 && (r.nodes[h.id.slot.to_u64()-1].flags & ui.READ_ONLY) == 0
             project_focus(p, r, mut input, mut out, pick, visible)
+            if label { project_reveal_focus(p, r, l, mut input, mut out, id) }
         }
         .Up { x, y } => {
             if (event.mods & ui.engine.BUTTON_MASK) != 0 { return .Ok }
-            let pick = project_pointer(p, r, l, mut input, x, y)
+            let pick = project_click_target(r, project_pointer(p, r, l, mut input, x, y))
             if input.grip is .Some(down) && pick is .Some(up) && input.capture == down.id
                 && down.id == up.id && down.key == up.key && down.action == up.action
                 && project_bound(r, down.binding, up.binding) {
@@ -562,7 +575,7 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
         }
         .Focus { id } => {
             if id.is_none() { project_focus(p, r, mut input, mut out, .None, false) }
-            else if project_displayed_layout(p, r, l, id.bits) is .Some(shown) {
+            else if project_displayed_layout(p, r, l, id.bits) is .Some(shown) && shown.action != LABEL_ACTION {
                 project_focus(p, r, mut input, mut out, .Some(shown), true)
                 project_reveal_focus(p, r, l, mut input, mut out, shown.id)
             }

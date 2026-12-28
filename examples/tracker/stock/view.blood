@@ -71,7 +71,12 @@ fn draw(t: Tracker, mut v: ui.View<Msg>) {
     let w = width(t)
     let root = ui.Box.fixed(w, HEIGHT).with_style(v.style(p.root))
     let feed = ui.Box.fixed(w, ROW * PAGE.to_f32()).with_style(v.style(p.panel))
-    let field = v.style(p.field)
+    // The stock View field uses the configured text color for both runs.
+    // Match clots' deliberate muted-hint policy in the comparison fixture.
+    let theme = if t.dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let field = v.style(if t.field.value.is_empty() {
+        ui.Style { color: .Some(theme.muted), caret_ink: .Some(ui.Color { a: 0.95, ..theme.text }), ..p.field }
+    } else { p.field })
     v.col("root", root) { mut v =>
         v.row("controls", ui.Box.fixed(w, 32.0)) { mut v =>
             v.button_box("filter", if t.open { "Filter: open" } else { "Filter: all" }, .Fixed(110.0), .Fixed(32.0), s.button, .Filter)

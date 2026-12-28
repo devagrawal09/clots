@@ -757,7 +757,7 @@ fn project_build_hits(mut p: Projection, r: Records) {
         let .Some(frame) = project_saved_frame(p, entry.id) else { continue }
         p.visible.push(entry.id)
         if !(frame.pose.alpha > 0.0) { continue }
-        let control = project_control(n)
+        let control = project_clickable(n)
         let scroll = project_scroll_ix(p, n.id)
         if !control && scroll == 0 && !frame.blocker { continue }
         let at = project_visible_area(frame)

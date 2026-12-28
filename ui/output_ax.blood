@@ -97,6 +97,8 @@ fn ax_role(n: Node) -> Option<ui.engine.Role> {
     }
 }
 
+fn ax_label(n: Node) -> StringId { n.access_name ?? n.text }
+
 /// A scroll viewport clips pixels but not the reachable AX subtree.
 fn Semantics.compute_area(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection, id: Handle) -> ui.Rect {
     let i = id.slot.to_u64() - 1
@@ -181,7 +183,7 @@ fn Semantics.wire(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: 
         }
         parent = r.nodes[k].parent
     }
-    let label = r.nodes[i].text
+    let label = ax_label(r.nodes[i])
     if label.slot != 0 { ax.scratch.push_bytes(r.strings[label.slot.to_u64() - 1].bytes.view_of()) }
     let len = ax.scratch.len().to_u32()
     let value = r.nodes[i].value
@@ -204,7 +206,7 @@ fn Semantics.refresh(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, 
     if !output_live(r, id) { return false }
     let i = id.slot.to_u64() - 1
     if ax.slots[i].seen == ax.epoch { return true }
-    if !output_string(r, r.nodes[i].text) || !output_string(r, r.nodes[i].value) { return false }
+    if !output_string(r, ax_label(r.nodes[i])) || !output_string(r, r.nodes[i].value) { return false }
     ax.scratch.clear()
     let wire = ax.wire(r, c, layout, p, id, editor)
     let old = ax.slots[i].wire

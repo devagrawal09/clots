@@ -11,6 +11,12 @@ pub struct Hole { instance: Inst, local: u32 }
 pub struct Span { at: u64 = 0, len: u64 = 0 }
 
 @derive(Copy)
+pub enum RefAction { Focus, Blur, Select }
+
+@derive(Copy)
+struct RefRequest { hole: Hole, action: RefAction }
+
+@derive(Copy)
 pub enum Call {
     Begin { revision: u64 }
     Mount { instance: Inst, template: u32, owner: u64, key: ui.Id }
@@ -26,6 +32,9 @@ pub enum Call {
     Theme { dark: bool }
     Scroll { hole: Hole, y: f32 }
     Commit
+    AccessName { hole: Hole, bytes: Option<Span> }
+    LabelFor { hole: Hole, target: Option<Hole> }
+    RefAction { request: RefRequest }
 }
 
 pub struct Tape {
@@ -72,6 +81,19 @@ pub fn Tape.mount(mut t: Tape, instance: Inst, template: u32, owner: u64, key: u
 pub fn Tape.text(mut t: Tape, hole: Hole, value: str) {
     let bytes = save(mut t, value)
     record(mut t, .Text { hole, bytes })
+}
+/// Set the AX label override; None restores the visible text as the AX label.
+pub fn Tape.access_name(mut t: Tape, hole: Hole, name: Option<str>) {
+    let bytes: Option<Span> = if name is .Some(value) { .Some(save(mut t, value)) } else { .None }
+    record(mut t, .AccessName { hole, bytes })
+}
+/// Link a label to a control's Bind port. None removes the link.
+pub fn Tape.label_for(mut t: Tape, hole: Hole, target: Option<Hole>) {
+    record(mut t, .LabelFor { hole, target })
+}
+/// Request focus, blur or select-all on a live control's Bind port.
+pub fn Tape.ref_action(mut t: Tape, hole: Hole, action: RefAction) {
+    record(mut t, .RefAction { request: RefRequest { hole, action } })
 }
 pub fn Tape.style(mut t: Tape, hole: Hole, token: u32) {
     record(mut t, .Style { hole, token })
@@ -139,6 +161,19 @@ pub fn Tape.log(t: Tape) -> std.bytes.Bytes {
                 number(mut out, template.to_u64()); number(mut out, owner); number(mut out, key.bits)
             }
             .Text { hole, bytes } => { address(mut out, "text", hole); payload(mut out, t.bytes, bytes) }
+            .AccessName { hole, bytes } => {
+                address(mut out, "access_name", hole)
+                if bytes is .Some(span) { payload(mut out, t.bytes, span) } else { out.push_str(" none") }
+            }
+            .LabelFor { hole, target } => {
+                address(mut out, "label_for", hole)
+                if target is .Some(to) { inst_id(mut out, to.instance); number(mut out, to.local.to_u64()) }
+                else { out.push_str(" none") }
+            }
+            .RefAction { request } => {
+                address(mut out, "ref_action", request.hole)
+                out.push_str(match request.action { .Focus => " focus", .Blur => " blur", .Select => " select" })
+            }
             .Style { hole, token } => { address(mut out, "style", hole); number(mut out, token.to_u64()) }
             .Bind { hole, site, occurrence } => {
                 address(mut out, "bind", hole); number(mut out, site.to_u64()); number(mut out, occurrence)

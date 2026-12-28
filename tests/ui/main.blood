@@ -58,8 +58,13 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         displaced_accessibility()
         accessibility_set_size()
         visible_accessibility_focus()
+        independent_access_name()
+        access_name_validation_and_retirement()
         recover_loses_removals()
         refused_delivery_keeps_the_prepared_frame()
-        if fresh_screens(90, 60)? { 0 } else { 1 }
+        let probes = form_probes()?
+        let _ = form_hints()?
+        let forms = form_requests(1, 300, 60)?
+        if fresh_screens(90, 60)? && probes == 0 && forms { 0 } else { 1 }
     }
 }

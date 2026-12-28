@@ -9,7 +9,7 @@ pub struct Handle { slot: u32 = 0, generation: u32 = 0 }
 pub struct StringId { slot: u32 = 0, generation: u32 = 0 }
 
 @derive(Copy)
-pub enum Port { Text, Style, Bind, Field, Disabled, Checked, Selected, Show, Rows, Scroll }
+pub enum Port { Text, Style, Bind, Field, Disabled, Checked, Selected, Show, Rows, Scroll, AccessName, LabelFor }
 
 @derive(Copy)
 pub struct HoleSpec {
@@ -27,6 +27,8 @@ pub struct Spec {
     viewport_width_minus: Option<f32> = .None
     style_token: u32 = 0
     label: Span = Span {}
+    /// AX label override, independent of the visible label or placeholder.
+    access_name: Option<Span> = .None
     role: Option<ui.engine.Role> = .None
     action: ui.engine.Action = .Scope
     multiline: bool = false
@@ -89,6 +91,9 @@ pub struct Node {
     style_token: u32 = 0
     style_revision: u64 = 0
     text: StringId = StringId {}
+    access_name: Option<StringId> = .None
+    /// The linked control's slot and generation, so recycling never retargets a label.
+    label_for: Handle = Handle {}
     value: StringId = StringId {}
     field_revision: u64 = 0
     role: Option<ui.engine.Role> = .None
@@ -145,6 +150,7 @@ pub struct Changes {
     dirty: Vec<Dirty> = []
     retired: Vec<Handle> = []
     removed_keys: Vec<u64> = []
+    ref_actions: Vec<RefRequest> = []
 }
 
 @derive(Copy)
