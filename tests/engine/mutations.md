@@ -59,3 +59,16 @@ These temporary generator edits were each built and replayed separately. Frame 0
 
 The last edit also kept the error, so a surrounding error fallback alone did not distinguish it.
 The caught effect must receive the failure, not wait forever for a value that has already arrived.
+
+## Held actions, measurement caps and subscriptions
+
+- `actions/held/check.mjs --drop-wait` discards the second group's wait count.
+  The first reply then exposes the two writes at `joined-waits` frame 4.
+- Ignoring either `STYLE_MAX_W` or `STYLE_MAX_H` fails `maxima` at light
+  frame 0, style 0. The next four clicks change each limit independently.
+- Editing `examples/todo/generated.blood`, even by one byte, fails the `todo`
+  case before the native build. Regenerate with
+  `node --conditions=browser scripts/build-app.mjs examples/todo/todo.rx --print > examples/todo/generated.blood`.
+- Dropping the retained read edges in `notification` trips `verify_jobs` at
+  `ordering` frame 1. The full-walk comparison checks owner and site, not
+  just the number of pending jobs.

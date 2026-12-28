@@ -79,8 +79,9 @@ light/dark theme, name unknown fields in errors. No CSS, JSON sheet or invented 
 <div style={{ scroll: true, h: "fill" }}> ... </div>
 ```
 
-Fields keep native revisions, selection, IME and undo until a controlled update. Checkbox change supplies
-checked. Submit button or single-line Enter dispatches submit unless canceled; textarea Enter inserts a line.
+A button inside a form submits by default. Clicking it, or pressing Enter to activate the default button, publishes the click handler’s writes before the submit handler reads them. Canceling the click or removing or disabling the submitter prevents submission. Without a submit button, Enter in a single-line input submits only if it is the sole blocking field; Enter in a textarea inserts a line break.
+
+A checkbox toggles even with no handler, and a handler that leaves the model unchanged does not by itself undo the toggle. A text field without an input handler can keep a local edit until the app writes its value again.
 
 A field handler can copy `e.target.value` or `e.target.checked`, just like `currentTarget`.
 A container's target can be a different element. Clots refuses that read by name.
@@ -200,8 +201,11 @@ Generate typed request and reply variants from host signatures, e.g. `Save(Call,
 matching success or failure; the runner owns queues and wake notifications.
 An immediate data reply still follows the first loading frame. Ignore obsolete question versions;
 resume every live action at its own await, with captured locals, catch target and change ID.
-Ordinary writes wait with the launch and its actions. Writes to a held slot and overlapping guesses
-join; unrelated changes proceed. Only actual dependencies can hold a change. Keep committed state,
+An action reading held truth through `latest` or traversing it to write a nested path joins that change, so its ordinary writes stay hidden until every joined wait has ended.
+Overlapping writes to the same slot join too; unrelated changes proceed.
+`latest` reads a memo's held inputs without replacing the published memo.
+Repeated reads share the result, including record identity when the same inputs commit.
+Keep committed state,
 held truth and visible guesses separate. Functional guesses compose on displayed values. Remove guesses
 and reveal truth with catch writes at settlement. Rejection does not undo plain writes.
 `latest` reads held values and `pending?` tests for a dependency refresh of a standing question.
@@ -266,6 +270,9 @@ For effect, ref, lifetime and selection comparisons, run:
 trace=$(mktemp)
 node --conditions=browser tests/engine/admission/chromium.mjs
 node --conditions=browser tests/engine/admission/check.mjs
+node --conditions=browser tests/engine/form-rules/check.mjs
+node --conditions=browser tests/engine/actions/held/check.mjs
+node --conditions=browser tests/engine/actions/held/check.mjs --drop-wait
 node --conditions=browser tests/engine/effects/chromium.mjs > "$trace"
 node --conditions=browser tests/engine/effects/native.mjs "$trace"
 ```
