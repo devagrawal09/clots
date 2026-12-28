@@ -275,10 +275,7 @@ priv fn editor_live(r: Records, id: Handle) -> bool {
 
 priv fn editor_style(r: Records, catalog: Catalog, token: u32) -> ui.Style {
     if token == 0 { return ui.Style {} }
-    let i = token.to_u64() - 1u64
-    if r.dark && i < catalog.dark.len() { return catalog.dark[i] }
-    if !r.dark && i < catalog.light.len() { return catalog.light[i] }
-    ui.Style {}
+    record_style(r, catalog, r.dark, token)
 }
 
 priv fn editor_ink(r: Records, catalog: Catalog, id: Handle, style: ui.Style) -> ui.Color {

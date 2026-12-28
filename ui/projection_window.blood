@@ -877,6 +877,7 @@ fn project_restyle(mut p: Projection, r: Records, catalog: Catalog, full: bool) 
     p.styles = []
     if r.dark { for s in catalog.dark { p.styles.push(s) } }
     else { for s in catalog.light { p.styles.push(s) } }
+    for value in r.presentations { p.styles.push(if r.dark { value.dark } else { value.light }) }
     p.paint_reach = project_reach(ui.Style {})
     for s in p.styles { p.paint_reach = std.num.max<f32>(p.paint_reach, project_reach(s)) }
     if full {
@@ -980,7 +981,7 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
 
     let count = r.nodes.len()
     if full {
-        p.span_catalog = indexed && project_span_catalog(catalog)
+        p.span_catalog = indexed && r.presentations.is_empty() && project_span_catalog(catalog)
         p.span_rows.clear()
         p.span_proofs.clear()
         p.span_keys.clear()

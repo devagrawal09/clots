@@ -60,6 +60,9 @@ pub struct Records {
     revision: u64 = 0
     dark: bool = false
     nodes: Vec<Node> = []
+    // Dynamic tokens follow the fixed catalog. One pair per physical node
+    // slot, not per edit; slot reuse overwrites the old pair.
+    presentations: Vec<Presentation> = []
     instances: Vec<Instance> = []
     strings: Vec<StringSlot> = []
     orders: Vec<Order> = []
@@ -196,7 +199,11 @@ pub fn Records.resolve(r: Records, catalog: Catalog, hole: Hole) -> Option<Handl
     if record_node_live(r, id) { .Some(id) } else { .None }
 }
 
-priv fn record_style(catalog: Catalog, dark: bool, token: u32) -> ui.Style {
+fn record_style(r: Records, catalog: Catalog, dark: bool, token: u32) -> ui.Style {
+    if token.to_u64() > catalog.light.len() {
+        let item = r.presentations[token.to_u64() - catalog.light.len() - 1]
+        return if dark { item.dark } else { item.light }
+    }
     if token == 0 { return ui.Style.plain() }
     if dark { return catalog.dark[token.to_u64() - 1] }
     catalog.light[token.to_u64() - 1]
@@ -832,7 +839,7 @@ priv fn record_write_text(mut r: Records, catalog: Catalog, mut changes: Changes
     if old.slot != 0 { record_slots(mut r, 1, std.mem.size_of<StringSlot>() + value.len) }
     if !record_same_bytes(r, old, value) {
         if !record_fully_dirty(r, i) {
-            let style = record_style(catalog, r.dark, r.nodes[i].style_token)
+            let style = record_style(r, catalog, r.dark, r.nodes[i].style_token)
             let measured = record_text_measured(r.nodes[i], style)
             let line_break_changed = false
             // Fixed multiline labels still need their line geometry.
@@ -932,8 +939,8 @@ priv fn record_theme(mut r: Records, catalog: Catalog, mut changes: Changes, dar
         slot = r.dirty_slots[i].theme_next
         node_touch(mut r)
         let node = r.nodes[i]
-        let old = record_style(catalog, was, node.style_token)
-        let fresh = record_style(catalog, dark, node.style_token)
+        let old = record_style(r, catalog, was, node.style_token)
+        let fresh = record_style(r, catalog, dark, node.style_token)
         let mask = record_style_dirty(node, old, fresh) & ~PAINT
         if mask == 0 { continue }
         let id = node.id
@@ -1038,15 +1045,36 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
                 let (id, spec) = record_target(mut r, catalog, hole)
                 record_write_text(mut r, catalog, mut changes, spec.extra_dirty, id, tape.bytes.view_of()[bytes.at..(bytes.at + bytes.len)], false, 0)
             }
+            .Present { hole, index } => {
+                let (id, spec) = record_target(mut r, catalog, hole)
+                let i = ni(id)
+                let value = tape.styles[index]
+                let token = catalog.light.len() + i + 1
+                while r.presentations.len() <= i { r.presentations.push(value) }
+                r.presentations[i] = value
+                while r.theme_tokens.len() < token { r.theme_tokens.push(false) }
+                if !record_theme_token(r, r.nodes[i].style_token) { record_theme_link(mut r, id) }
+                r.theme_tokens[token - 1] = true
+                r.nodes[i].style_token = token.to_u32()
+                r.nodes[i].style_revision = revision
+                r.nodes[i].box = value.box
+                if r.nodes[i].kind is .Col(_) | .Row(_) | .Scroll {
+                    r.nodes[i].kind = if value.scroll { .Scroll } else if value.row { .Row(value.box.align) } else { .Col(value.box.align) }
+                }
+                let style = if r.dark { value.dark } else { value.light }
+                r.nodes[i].clip_children = record_clips(r.nodes[i].kind, style)
+                changes.full = true
+                record_mark(mut r, mut changes, id, spec.extra_dirty | SIZE | ORDER | PAINT | SEMANTICS | ROUTES)
+            }
             .Style { hole, token } => {
                 let (id, spec) = record_target(mut r, catalog, hole)
                 let i = ni(id)
                 let mask = spec.extra_dirty
                 let prior = r.nodes[i].style_token
                 if prior != token {
-                    let fresh = record_style(catalog, r.dark, token)
+                    let fresh = record_style(r, catalog, r.dark, token)
                     if !record_fully_dirty(r, i) {
-                        let old = record_style(catalog, r.dark, prior)
+                        let old = record_style(r, catalog, r.dark, prior)
                         mask = mask | record_style_dirty(r.nodes[i], old, fresh)
                     }
                     let clips = record_clips(r.nodes[i].kind, fresh)

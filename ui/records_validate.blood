@@ -313,6 +313,11 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
                 if !(h.port is .Text) || !record_span_valid(tape.bytes.view_of(), bytes) { return .None }
             }
+            .Present { hole, index } => {
+                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                if !(h.port is .Presentation) || index >= tape.styles.len() || catalog.light.len() != catalog.dark.len()
+                    || catalog.light.len() + r.nodes.len() + p.mounted_nodes >= 0xffff_ffffu64 { return .None }
+            }
             .Style { hole, token } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
                 if !(h.port is .Style) || !preview_token(catalog, token) { return .None }

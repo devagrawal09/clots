@@ -57,8 +57,7 @@ fn output_inset(at: ui.Rect, pad: ui.Insets) -> ui.Rect {
 fn output_style(r: Records, c: Catalog, i: u64) -> ui.Style {
     let t = r.nodes[i].style_token.to_u64()
     if t == 0 { return ui.Style {} }
-    if r.dark && t <= c.dark.len() { return c.dark[t - 1] }
-    if t <= c.light.len() { c.light[t - 1] } else { ui.Style {} }
+    record_style(r, c, r.dark, r.nodes[i].style_token)
 }
 
 /// Scene's Shown.style includes an explicit Box.pad. Production output

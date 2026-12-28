@@ -16,6 +16,7 @@ const NOTICE: u32 = 10
 const LIST_STYLE: u32 = 11
 const CAPTION_STYLE: u32 = 12
 const LEAD_STYLE: u32 = 13
+const PANEL_PRESENTATION: u32 = 14
 // Rows of this template have no parts that can change size, so the library can keep them as one run.
 const PLAIN_ROW: u32 = 5
 
@@ -38,6 +39,7 @@ struct FreshScreen {
     caption: str = "Caption"
     caption_style: u32 = 1
     panel_style: u32 = 1
+    custom: u64 = 0
     list_style: u32 = 1
     lead_style: u32 = 1
     plain: bool = false
@@ -125,6 +127,7 @@ fn fresh_catalog(shape: u64) -> clots.Catalog {
     port(mut t, area, .Style)
     port(mut t, caption, .Style)
     port(mut t, lead, .Style)
+    port(mut t, panel, .Presentation)
     let _ = press
     c.templates.push(move t)
     for nested in [false, true] {
@@ -200,11 +203,20 @@ fn mount_row(mut t: clots.Tape, row: FreshRow, id: clots.Inst, before: clots.Ins
     t.insert(screen_hole(LIST_ROWS), id, before)
 }
 
+fn present_panel(mut t: clots.Tape, mode: u64) {
+    t.present(screen_hole(PANEL_PRESENTATION), clots.Presentation {
+        box: ui.Box { w: .Fixed(120.0 + mode.to_f32()*12.0), h: .Fixed(64.0), gap: mode.to_f32() },
+        light: ui.Style { bg: .Some(ui.Theme.light().surface), radius: 4.0 },
+        dark: ui.Style { bg: .Some(ui.Theme.dark().surface), pad: ui.Insets.all(3.0) },
+        row: mode == 1, scroll: mode == 2
+    })
+}
+
 fn mount_screen(mut t: clots.Tape, s: FreshScreen, ids: Vec<clots.Inst>, notice: clots.Inst) {
     t.mount(ROOT, 1, 1, ui.key("root"))
     t.text(screen_hole(CAPTION_TEXT), s.caption)
     t.style(screen_hole(CAPTION_STYLE), s.caption_style)
-    t.style(screen_hole(PANEL_STYLE), s.panel_style)
+    if s.custom == 0 { t.style(screen_hole(PANEL_STYLE), s.panel_style) } else { present_panel(mut t, s.custom) }
     t.style(screen_hole(LIST_STYLE), s.list_style)
     t.style(screen_hole(LEAD_STYLE), s.lead_style)
     t.state(screen_hole(PANEL_OFF), s.panel_off)
@@ -248,7 +260,12 @@ fn FreshRun.edit(mut f: FreshRun, mut t: clots.Tape) {
     match kind {
         0 => { f.s.caption = f.words(); t.text(screen_hole(CAPTION_TEXT), f.s.caption) }
         1 => { f.s.caption_style = f.token(); t.style(screen_hole(CAPTION_STYLE), f.s.caption_style) }
-        2 => { f.s.panel_style = f.token(); t.style(screen_hole(PANEL_STYLE), f.s.panel_style) }
+        2 => {
+            if f.s.custom != 0 || f.next(2) == 0 {
+                f.s.custom = f.next(3) + 1
+                present_panel(mut t, f.s.custom)
+            } else { f.s.panel_style = f.token(); t.style(screen_hole(PANEL_STYLE), f.s.panel_style) }
+        }
         3 => { f.s.panel_off = !f.s.panel_off; t.state(screen_hole(PANEL_OFF), f.s.panel_off) }
         4 => { f.s.panel = f.words(); t.text(screen_hole(PANEL_TEXT), f.s.panel) }
         5 => { f.s.foot = f.words(); t.text(screen_hole(FOOT_TEXT), f.s.foot) }
@@ -353,7 +370,9 @@ fn FreshRun.built(f: FreshRun, c: clots.Catalog) -> clots.Loop needs { ui.Window
     let notice = clots.Inst { slot: 2, generation: 1 }
     if !f.s.notice { for i in 0..ids.len() { ids[i].slot -= 1 } }
     mount_screen(mut t, f.s, ids, notice)
-    for s in f.w.p.scrolls { t.scroll(screen_hole(LIST_SCROLL), s.offset) }
+    for s in f.w.p.scrolls {
+        if f.w.r.nodes[s.id.slot.to_u64()-1].local == 6 { t.scroll(screen_hole(LIST_SCROLL), s.offset) }
+    }
     t.commit()
     let w = clots.Loop.new()
     assert w.turn(c, t, f.limits, false) is .Ok

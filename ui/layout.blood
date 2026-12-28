@@ -219,12 +219,12 @@ fn layout_place(mut l: Layout, i: u64) {
 fn layout_style(r: Records, c: Catalog, i: u64) -> ui.Style {
     let token = r.nodes[i].style_token
     if token == 0 { return ui.Style {} }
-    if r.dark && token.to_u64() <= c.dark.len() { c.dark[li(token)] } else { c.light[li(token)] }
+    record_style(r, c, r.dark, token)
 }
 
 priv fn prepare_cell(mut l: Layout, r: Records, c: Catalog, i: u64) -> bool {
     let token = r.nodes[i].style_token.to_u64()
-    if token > c.light.len() && (!r.dark || token > c.dark.len()) { return false }
+    if token > c.light.len() + r.presentations.len() && (!r.dark || token > c.dark.len()) { return false }
     let st = layout_style(r, c, i)
     let b = r.nodes[i].box
     let w = if r.nodes[i].viewport_width_minus is .Some(m) { ui.Sizing.Fixed(ui.nonneg_f32(l.limits.width - m)) } else { b.w }

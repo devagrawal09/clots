@@ -11,10 +11,20 @@ pub struct Hole { instance: Inst, local: u32 }
 pub struct Span { at: u64 = 0, len: u64 = 0 }
 
 @derive(Copy)
+pub struct Presentation {
+    box: ui.Box
+    light: ui.Style
+    dark: ui.Style
+    row: bool = false
+    scroll: bool = false
+}
+
+@derive(Copy)
 pub enum Call {
     Begin { revision: u64 }
     Mount { instance: Inst, template: u32, owner: u64, key: ui.Id }
     Text { hole: Hole, bytes: Span }
+    Present { hole: Hole, index: u64 }
     Style { hole: Hole, token: u32 }
     Bind { hole: Hole, site: u32, occurrence: u64 }
     Field { hole: Hole, revision: u64, bytes: Span }
@@ -30,6 +40,7 @@ pub enum Call {
 
 pub struct Tape {
     window: WindowFrame = WindowFrame {}
+    styles: Vec<Presentation> = []
     calls: Vec<Call> = []
     bytes: Vec<u8> = []
     priv writing: bool = false
@@ -61,6 +72,7 @@ pub fn Tape.begin(mut t: Tape, revision: u64) {
     t.window.seats.clear()
     t.window.lists.clear()
     t.window.counts = WindowCounts {}
+    t.styles.clear()
     t.calls.clear()
     t.bytes.clear()
     t.writing = true
@@ -72,6 +84,13 @@ pub fn Tape.mount(mut t: Tape, instance: Inst, template: u32, owner: u64, key: u
 pub fn Tape.text(mut t: Tape, hole: Hole, value: str) {
     let bytes = save(mut t, value)
     record(mut t, .Text { hole, bytes })
+}
+/// Change geometry and both theme variants together. The payload lives on the
+/// tape so ordinary calls remain small, and the template remains immutable.
+pub fn Tape.present(mut t: Tape, hole: Hole, value: Presentation) {
+    let index = t.styles.len()
+    t.styles.push(value)
+    record(mut t, .Present { hole, index })
 }
 pub fn Tape.style(mut t: Tape, hole: Hole, token: u32) {
     record(mut t, .Style { hole, token })
@@ -127,7 +146,7 @@ priv fn payload(mut out: std.bytes.Bytes, bytes: Vec<u8>, span: Span) {
     for i in span.at..(span.at + span.len) { out.push_hex(bytes[i].to_u64(), 2, .Lower) }
 }
 
-/// A readable, lossless listing of the tape, for tests and debugging.
+/// A readable listing of the calls (presentation indices refer to Tape.styles), for tests and debugging.
 pub fn Tape.log(t: Tape) -> std.bytes.Bytes {
     assert !t.writing
     let out = std.bytes.Bytes.new()
@@ -139,6 +158,7 @@ pub fn Tape.log(t: Tape) -> std.bytes.Bytes {
                 number(mut out, template.to_u64()); number(mut out, owner); number(mut out, key.bits)
             }
             .Text { hole, bytes } => { address(mut out, "text", hole); payload(mut out, t.bytes, bytes) }
+            .Present { hole, index } => { address(mut out, "present", hole); number(mut out, index) }
             .Style { hole, token } => { address(mut out, "style", hole); number(mut out, token.to_u64()) }
             .Bind { hole, site, occurrence } => {
                 address(mut out, "bind", hole); number(mut out, site.to_u64()); number(mut out, occurrence)
