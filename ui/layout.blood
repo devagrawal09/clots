@@ -142,7 +142,6 @@ struct LayoutCell {
     origin_y: f32 = 0.0
     fold_y: f32 = 0.0
     ordered_below: bool = false
-    fixed_line: bool = false
     within: bool = false
     heap: u32 = 0
     position: u32 = 0
@@ -302,11 +301,6 @@ priv fn widths(mut l: Layout, r: Records, c: Catalog, i: u64, full: bool) -> i32
     // edit can make the next fit read it without visiting retained siblings.
     let max_index = order != 0 && (r.nodes[i].kind is .Scroll | .Col(_))
     let changed = all || (mask & ORDER) != 0
-    // With no flex/justify or cross-axis alignment, assigned leaf widths
-    // are already the clamped naturals. Fuse both distribution sweeps at
-    // publication; wrapped text still measures at its assigned width.
-    let fixed_line = all && r.nodes[i].kind is .Row(.Start) && b.justify is .Start && r.nodes[i].order == 0
-    let wraps = false
     if all { l.cells[i].ordered_below = r.nodes[i].order != 0 }
     else if r.nodes[i].order != 0 { l.cells[i].ordered_below = true }
     let s = layout_first(l, r, i, all)
@@ -325,12 +319,6 @@ priv fn widths(mut l: Layout, r: Records, c: Catalog, i: u64, full: bool) -> i32
         let result = widths(mut l, r, c, j, all)
         if result < 0 { return -1 }
         if max_index { layout_width_update(mut l, order, j) }
-        let empty_fixed = fixed_line && r.nodes[j].first.slot == 0 && r.nodes[j].kind is .Col(_)
-            && l.cells[j].height is .Fixed(_) && l.cells[j].width is .Fixed(_)
-        if empty_fixed { layout_fit_h(mut l, r, j) }
-        if fixed_line && ((!empty_fixed && !(r.nodes[j].kind is .Text | .Button)) || !(l.cells[j].width is .Fixed(_))
-            || l.cells[j].height is .Fill || r.nodes[j].order != 0) { fixed_line = false }
-        if fixed_line && !empty_fixed && l.cells[j].distribute { wraps = true }
         if l.cells[j].ordered_below { l.cells[i].ordered_below = true }
         if result > 0 { changed = true; l.cells[j].needs_x = true }
         if sparse {
@@ -341,27 +329,11 @@ priv fn widths(mut l: Layout, r: Records, c: Catalog, i: u64, full: bool) -> i32
         s = layout_next(l, r, j, all)
     }
     l.cells[i].sparse = sparse
-    l.cells[i].fixed_line = fixed_line
     l.cells[i].distribute = (changed || own) && !sparse
     l.cells[i].stack = own || changed
     if own || changed {
         layout_count(mut l, i)
         if !layout_fit_w(mut l, r, c, i) { return -1 }
-    }
-    if fixed_line {
-        if wraps {
-            let slot = r.nodes[i].first.slot
-            while slot != 0 {
-                let j = li(slot)
-                if l.cells[j].distribute {
-                    l.cells[j].target.w = l.boxes[j].natural.w
-                    layout_grow_w(mut l, r, c, j, true)
-                }
-                slot = r.nodes[j].next.slot
-            }
-        }
-        layout_fit_h(mut l, r, i)
-        return 1
     }
     // A baseline evaluated at an assigned height may change even when the
     // natural box and its reported first-line ascent happen to agree.
@@ -374,7 +346,6 @@ priv fn widths(mut l: Layout, r: Records, c: Catalog, i: u64, full: bool) -> i32
 
 // Width assignment and post-order height measurement share a descent.
 priv fn heights(mut l: Layout, r: Records, c: Catalog, i: u64) -> bool needs { ui.WindowHost } {
-    if l.cells[i].fixed_line { return true }
     let w_changed = l.cells[i].target.w != l.boxes[i].local.w
     let x_changed = l.cells[i].target.x != l.cells[i].origin_x && r.nodes[i].first.slot != 0
     if w_changed || x_changed { l.cells[i].sparse = false; l.cells[i].distribute = true }
@@ -410,40 +381,6 @@ priv fn heights(mut l: Layout, r: Records, c: Catalog, i: u64) -> bool needs { u
     let previous_h = l.boxes[i].local.h
     if base_at(l, r, i, previous_h, true) != l.cells[i].assigned_base { return true }
     l.cells[i].base_input && !(l.cells[i].height is .Fixed(_))
-}
-
-priv fn finish_line(mut l: Layout, r: Records, i: u64) {
-    let parent = l.cells[i].target
-    let pad = l.cells[i].pad
-    let x = parent.x + ui.nonneg_f32(pad.left)
-    let y = parent.y + ui.nonneg_f32(pad.top)
-    let inner = ui.nonneg_f32(parent.h - pad_y(pad))
-    let gap = ui.nonneg_f32(r.nodes[i].box.gap)
-    let within = ui.nonneg_f32(pad.top) == 0.0
-    let slot = r.nodes[i].first.slot
-    while slot != 0 {
-        let j = li(slot)
-        let w = l.boxes[j].natural.w
-        let h = if l.cells[j].height is .Fixed(_) { l.boxes[j].natural.h } else { cross_h(l, r, j, inner) }
-        l.cells[j].within = true
-        within = within && h <= parent.h
-        l.cells[j].target = ui.Rect.new(x, y, w, h)
-        l.cells[j].origin_x = x
-        l.cells[j].origin_y = y
-        l.cells[j].dynamic = l.cells[i].dynamic
-        let local = ui.Rect.new(x - parent.x, y - parent.y, w, h)
-        if l.cells[j].fresh || l.boxes[j].local != local {
-            let id = r.nodes[j].id
-            l.moved.push(id)
-            l.boxes[j].id = id
-            l.boxes[j].local = local
-        }
-        l.placed += 1
-        finish_cell(mut l, j)
-        x = x + w + gap
-        slot = r.nodes[j].next.slot
-    }
-    l.cells[i].within = within
 }
 
 priv fn finish_boxes(mut l: Layout, r: Records, i: u64) -> bool {
@@ -487,12 +424,6 @@ priv fn finish_boxes(mut l: Layout, r: Records, i: u64) -> bool {
     let arrange = y_changed || l.cells[i].stack || old.h != next.h || old.w != next.w
         || (l.cells[i].dynamic && l.cells[i].ordered_below)
     if arrange || fresh || old != next { layout_place(mut l, i) }
-    if l.cells[i].fixed_line {
-        finish_line(mut l, r, i)
-        l.cells[i].assigned_base = base_at(l, r, i, next.h, true)
-        finish_cell(mut l, i)
-        return true
-    }
     if arrange && !(r.nodes[i].kind is .Text | .Button) && !layout_grow_h(mut l, r, i) { return false }
     if (arrange || fresh) && !(r.nodes[i].kind is .Text | .Button) {
         l.cells[i].assigned_base = base_at(l, r, i, next.h, true)
@@ -517,7 +448,6 @@ priv fn finish_boxes(mut l: Layout, r: Records, i: u64) -> bool {
 
 @inline(always)
 priv fn finish_cell(mut l: Layout, i: u64) {
-    l.cells[i].fixed_line = false
     l.cells[i].queued = false
     l.cells[i].mask = 0
     l.cells[i].child = 0
