@@ -87,6 +87,8 @@ A container's target can be a different element. Clots refuses that read by name
 
 `effect (a, b)` runs after the first settled screen and when a listed value changes; `$0` and `$1` are its inputs.
 Its writes start a new change. Cleanup runs before the next apply or when the owning component or row leaves.
+A whole store reads every field. In computed lists the same row counts as equal; different rows compare by contents.
+[Store effects](../tests/engine/effects/stores/README.md) and whole-store `latest` use RX runtime `00d07749` for comparison because the pin misses Solid 2.0.6 store snapshots.
 
 `ref={bind}` passes a handle you can store or pass on. Buttons and fields have `focus()` and `blur()`; text fields also have `select()`.
 Commands on disabled, hidden or stale handles do nothing. Other DOM properties and methods are refused by name.

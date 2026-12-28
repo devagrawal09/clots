@@ -29,6 +29,7 @@ priv struct Object {
     added: u64 = 0
     signal: bool = false
     backed: bool = false
+    observed: u64 = 0
     influence: u64 = 0
     inputs: Vec<QuestionInput> = []
     waiting: bool = false
@@ -248,6 +249,8 @@ priv fn changed(h: Heap, reads: Vec<Read>) -> bool {
 priv fn mark(mut h: Heap, i: u64) {
     if i == 0 || h.objects[i].live { return }
     h.objects[i].live = true
+    let observed = h.objects[i].observed
+    if observed != 0 { mark(mut h, observed) }
     for j in 0..h.objects[i].inputs.len() {
         let input = h.objects[i].inputs[j]
         mark(mut h, input.at.owner)

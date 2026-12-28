@@ -1,0 +1,55 @@
+{
+  "minimal": [
+    {"kind":"mount"},
+    {"kind":"click","button":0}
+  ],
+  "matrix": [
+    {"kind":"mount"},
+    {"kind":"click","button":0},
+    {"kind":"click","button":1},
+    {"kind":"click","button":2},
+    {"kind":"click","button":3},
+    {"kind":"click","button":4},
+    {"kind":"click","button":5},
+    {"kind":"click","button":6},
+    {"kind":"click","button":7},
+    {"kind":"click","button":8},
+    {"kind":"click","button":9},
+    {"kind":"click","button":10},
+    {"kind":"click","button":11},
+    {"kind":"click","button":12},
+    {"kind":"click","button":13},
+    {"kind":"click","button":14},
+    {"kind":"click","button":15},
+    {"kind":"click","button":16},
+    {"kind":"click","button":17},
+    {"kind":"click","button":18},
+    {"kind":"click","button":19},
+    {"kind":"click","button":20},
+    {"kind":"click","button":21},
+    {"kind":"click","button":22},
+    {"kind":"click","button":23}
+  ],
+  "drafts": [
+    {"kind":"mount"},
+    {"kind":"click","button":0},
+    {"kind":"click","button":1},
+    {"kind":"click","button":2},
+    {"kind":"click","button":3},
+    {"kind":"click","button":4},
+    {"kind":"click","button":5}
+  ],
+  "computed": [
+    {"kind":"mount"},
+    {"kind":"click","button":0},
+    {"kind":"click","button":1},
+    {"kind":"click","button":2},
+    {"kind":"click","button":3},
+    {"kind":"click","button":4},
+    {"kind":"click","button":5},
+    {"kind":"click","button":6},
+    {"kind":"click","button":7},
+    {"kind":"click","button":8},
+    {"kind":"click","button":9}
+  ]
+}
