@@ -6,7 +6,8 @@ import {join, resolve} from 'node:path';
 import {build, checkSetup, packageFile, read, root, workspace} from '../../scripts/blood.mjs';
 
 checkSetup();
-if (!process.argv[2]) throw Error('usage: check.mjs OUT');
+if (!process.argv[2]) throw Error('usage: check.mjs OUT [--native-wake]');
+const nativeWake = process.argv.includes('--native-wake');
 const out = resolve(process.argv[2]);
 if (existsSync(out) && readdirSync(out).length) throw Error(`${out} is not empty`);
 workspace(out);
@@ -18,13 +19,30 @@ for (const file of ['fixture.blood', 'stock.blood', 'focus_tab.blood']) {
 const main = read(join(root, 'examples/window/main.blood'));
 const entry = '        clots.run_window(App.new(0), app_catalog())?';
 assert.ok(main.includes(entry));
+let pkg = packageFile('clots_app');
+let checkNative = '';
+if (nativeWake) {
+  for (const file of ['wake.blood', 'wake.m']) {
+    writeFileSync(join(app, file), read(join(import.meta.dirname, file)));
+  }
+  checkNative = `else if (std.sys.Env.var("CLOTS_TEST_NATIVE_WAKE") ?? "") == "1" {
+            provide { std.sys.Threads.Live, clots.WindowWakeHost, WakeProbe } { native_wake_check()? }
+        } `;
+  pkg = pkg.replace('caps: [.Env, .Stdio]', 'caps: [.Env, .Stdio, .Scheduler]').replace(/\n}\s*$/, `
+    ffi: .Some { value: Ffi {
+        symbols: ["wake_probe_gate", "wake_probe_next"]
+        macos: Link { c_sources: ["wake.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit"] }
+    } }
+}
+`);
+}
 writeFileSync(join(app, 'main.blood'), main.replace(entry,
   `        if (std.sys.Env.arg(0) ?? "") == "parity" { parity()? }
         else if (std.sys.Env.arg(0) ?? "") == "focus-tab" { focus_tab()? }
         else if (std.sys.Env.var("CLOTS_TEST_TEXTAREA") ?? "") == "yes" {
             clots.run_window(App.new(0), textarea_catalog())?
-        } else {\n${entry}\n        }`));
-writeFileSync(join(app, 'package.blood'), packageFile('clots_app'));
+        } ${checkNative}else {\n${entry}\n        }`));
+writeFileSync(join(app, 'package.blood'), pkg);
 const binary = join(out, 'app');
 build(out, 'clots_app', binary);
 const run = args => execFileSync(binary, args, {encoding: 'utf8'});
@@ -54,3 +72,7 @@ for (const theme of ['light', 'dark']) {
   assert.match(tree, /\tType here\té👩‍💻\\nsoft wrapping across a narrow field with extra words\n/);
 }
 console.log('multiline: controlled text, grapheme editing, selection, clipboard, undo/redo and PNG');
+if (nativeWake) {
+  execFileSync(binary, [], {env: {...process.env, CLOTS_TEST_NATIVE_WAKE: '1'}, timeout: 15000, stdio: 'inherit'});
+  console.log('native window: idle wake burst coalesced; reply while typing; idle appearance and wake after close');
+}

@@ -47,22 +47,31 @@ With `host: 0` in `Constraints` the library runs without a window. The checks us
 ## The ready-made Mac window
 
 `build-app.mjs` adds the same [small entry point](../examples/window/main.blood) to each app.
-The entry point creates the app and its `Catalog`, adapts its two methods to `clots.WindowApp`,
+The entry point creates the app and its `Catalog`, adapts its methods to `clots.WindowApp`,
 and calls `clots.run_window(app, catalog, options)`. An app can use the same window by hand.
 
 | App method | Contract |
 |---|---|
 | `emit_window(mut app, mut tape) -> bool` | Seal a full initial tape, then a new revision for each model update. Return false when there are no edits. |
 | `route_window(mut app, records, event, bytes) -> bool` | Handle a routed event against the displayed revision. `bytes` holds the event's text payload; the app may reject events it does not handle. |
+| `wake_ready(mut app, wake: clots.WindowWake)` | Optional, default no-op. The native runner hands over a wake handle before the first emit. `app check` does not call this hook. |
+
+For background replies, publish to a thread-safe mailbox first, then call `wake.wake() -> bool`
+from the worker. The wake call needs `clots.WindowWakeHost`; provide it at the app entry point
+that starts the worker. The handle is copyable and does not share the app or window state. The next
+`emit_window` runs on the window thread and should drain the mailbox. Pending wakes coalesce
+into one emit query, which normal input can also service; the window does not poll the mailbox.
+A retained wake returns false after the runner detaches it during close.
 
 `WindowOptions` sets the title, starting width and height, and minimum width and height (points).
 For a built app, `app --title "My window" --size 900 600` overrides the title and starting size.
 The window owns input, focus, hover and scrolling; it doesn't inspect app state or know which
 controls are present. Resizes and interaction changes can publish without an app revision.
 The native appearance follows macOS and chooses the catalog's light or dark styles; the same
-appearance also applies to the window chrome. If delivery fails, the window retries the same
-frame without routing the input again. If layout or projection needs to be rebuilt, it rebuilds
-from the current records. A failure it cannot repair closes the window and reports an error.
+appearance also applies to the window chrome and updates on native appearance changes.
+If delivery fails, the window retries the same frame without routing the input again. If layout
+or projection needs to be rebuilt, it rebuilds from the current records. A failure it cannot
+repair closes the window and reports an error.
 
 Run `app check` for the visible accessibility tree without showing a window. Commands run in
 order; a final tree is always printed:

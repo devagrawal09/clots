@@ -114,7 +114,7 @@ priv fn check_tree(w: AppWindow) needs { std.sys.Stdio } fails { std.sys.IoError
 }
 
 fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: WindowOptions)
-    -> u8 needs { std.sys.Env, std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    -> u8 needs { std.sys.Env, std.sys.Stdio, ui.WindowHost, AppearanceHost } fails { std.sys.IoError } {
     let sh = ui.Window.open(options.width.to_f32(), options.height.to_f32(), options.title, .Light, .Headless { scale: .Scale1x })
     if !sh.is_open() { return window_error("could not open offscreen surface")? }
     defer { sh.close() }

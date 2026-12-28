@@ -45,4 +45,5 @@ The tracker and list checks also run once with a deliberate mistake, to show tha
 
 The window check compares wheel offsets with stock UI for independent and nested scroll areas.
 It then uses the ready-made window offscreen to check resize, focus, text edits, themes, and PNG
-output.
+output. Add `--native-wake` after the build directory to open a real test window on macOS and
+check background replies while idle and typing, appearance changes, and wake handles after close.
