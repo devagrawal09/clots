@@ -13,12 +13,18 @@ priv struct Effect {
 
 // RX EF-2 snapshots a whole store. A later write to the same object must
 // not change the last delivered inputs (also used by cleanup).
+// A plain computed array is not itself a store. Its elements may still be
+// live proxies: equality sees the same row until it is replaced or removed.
 priv fn snapshot(mut h: Heap, value: Value) -> Value {
+    if !h.objects[value.ref_id].backed && !value.draft { return committed(value) }
+    copy_input(mut h, value)
+}
+priv fn copy_input(mut h: Heap, value: Value) -> Value {
     if !(value.tag is .Record | .List) { return committed(value) }
     let result = allocate(mut h, value.tag)
     for i in 0..size(h, value) {
         let cell = h.objects[value.ref_id].fields[i]
-        let child = snapshot(mut h, cell.value)
+        let child = copy_input(mut h, if value.draft { Value { draft: true, ..cell.next } } else { cell.value })
         put(mut h, result, cell.key, child)
     }
     result
