@@ -1,0 +1,18 @@
+import { settle } from "./api"
+export default component Rates() {
+  source local := true
+  source town := 3
+  source city := 7
+  charge = local ? town : city
+  action switchZone() {
+    local := !local
+    try { await settle(1) } catch (error) { local := true }
+  }
+  <main>
+    <button onClick={() => { switchZone() }}>Switch</button>
+    <button onClick={() => { city := n => n + 1 }}>City</button>
+    <button onClick={() => { town := n => n + 1 }}>Town</button>
+    <p>Charge {charge}; proposal {latest charge}</p>
+    <p>Town {town}; City {city}</p>
+  </main>
+}

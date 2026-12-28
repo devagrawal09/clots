@@ -70,20 +70,31 @@ priv fn watch(mut h: Heap, output: Value) {
 }
 // Only plain, changed truth creates a hold through a memo. A visible
 // optimistic preview by itself must not park unrelated user edits.
+priv fn influence(h: Heap, at: Place) -> u64 {
+    let owner = h.objects[at.owner]
+    if at.index < owner.fields.len() {
+        let c = owner.fields[at.index]
+        if c.written && !unchanged(h, c.value, c.next) { return c.change }
+    }
+    owner.influence
+}
 priv fn join_readers(mut h: Heap) {
     for i in 0..h.computations.len() {
         let group = 0u64
         for j in 0..h.computations[i].inputs.len() {
-            let at = h.computations[i].inputs[j]
-            let owner = h.objects[at.owner]
-            let input = owner.influence
-            if at.index < owner.fields.len() {
-                let c = owner.fields[at.index]
-                if c.written && !unchanged(h, c.value, c.next) { input = c.change }
-            }
+            let input = influence(h, h.computations[i].inputs[j])
             group = join_changes(mut h, group, input)
         }
+        // Solid keeps the held pass's dependencies as well as the
+        // committed tail until landing. A write to either reaches the
+        // held computation, including a branch selected only in its draft.
         let dest = h.computations[i].output
+        if h.objects[dest].forecast.active {
+            for j in 0..h.objects[dest].forecast.reads.len() {
+                let input = influence(h, h.objects[dest].forecast.reads[j].at)
+                group = join_changes(mut h, group, input)
+            }
+        }
         h.objects[dest].influence = group
     }
 }
