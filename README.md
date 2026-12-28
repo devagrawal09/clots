@@ -1,6 +1,6 @@
 # clots
 
-**Efficient, Reactive, Native UI, Written in Blood**
+**Native UI from ReactiveScript and Blood**
 
 clots turns a small UI component into a native desktop app. You describe the screen and what each
 button does. clots generates a program that builds the initial screen, then sends edits to the UI
@@ -79,7 +79,7 @@ todo.rx ──▶ checked plan ──▶ generated Blood ──▶ clots UI libr
    values they actually read last time, walks the screen from the root and compares each hole
    with the value it last sent. The result is a *tape* of edits such as “set text” or “move row”.
 4. **Apply them.** The library keeps a record of every element between updates. It applies the
-   tape and then brings four things up to date, each only where the edits reach: layout, drawing,
+   tape and then brings four things up to date, using incremental updates or a full rebuild: layout, drawing,
    hit-testing (which element is under the pointer), and the accessibility tree that screen readers
    use.
 5. **Show the frame.** The finished frame goes to Blood's window. clots reuses Blood's window, its
@@ -99,7 +99,7 @@ bet on how updates should work, and it is much narrower.
 | After a change | `draw` runs again, and the toolkit works out the new layout, drawing and accessibility for the scene, reusing what it can | the generated code sends a few edits for the rows that changed |
 | Who knows what changed | the toolkit finds out by running your `draw` again | the generated app decides what to check and sends edits to the library |
 | What is kept between updates | the toolkit's scene | every element, with its layout, drawing and accessibility records |
-| What you can build | anything the toolkit offers, on desktop, iOS and the web | lists of rows with text, buttons and inputs, on macOS, in the shapes listed below |
+| What you can build | anything the toolkit offers, on desktop, iOS and the web | RX components with native layout, text, buttons and lists on macOS |
 | If it can't do something | you write more Blood | it stops and names the problem |
 
 The RX checks compare headless text with Solid 2.0.6. The separate stock toolkit comparison
@@ -147,10 +147,13 @@ generated apps. It also has an offscreen mode for scripted input and PNGs.
 
 ## What works
 
-The [RX engine](docs/engine.md) handles one file, synchronous actions, props, callbacks, functions,
-conditionals, lists, records and text. Run the [frame checks](docs/layout.md#checks) for examples.
-The tracker comparison still uses the older generator and host interface during the migration.
-The earlier [gap survey](GAPS.md) describes that older build, not current CLI coverage.
+The [RX engine](docs/engine.md) checks `.rx` modules with RX and TypeScript. It supports
+component props, callbacks, actions, records, lists, keyed projections, conditionals and
+native style objects. The [Notes example](examples/notes) calls typed methods in the
+adjacent `host.blood`. The first frame shows loading, then the host can supply its reply.
+
+See [current limits](GAPS.md) and [frame checks](docs/layout.md#checks). The separate tracker
+comparison still uses the older generator and host interface during the migration.
 
 ## Known defects in the older generator and UI library
 

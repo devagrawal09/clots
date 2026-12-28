@@ -14,11 +14,10 @@ Nothing else is vendored. No ReactiveScript source is copied.
 
 | What | Where | Licence |
 |---|---|---|
-| The reactive graph and its scheduler: signals, memos, pending values and the order updates run in. Written in Blood by way of our own Rust port of [Solid](https://github.com/solidjs/solid)'s `@solidjs/signals` package, 2.0.0-rc.21 | `generator/core/scalar-graph.blood`, `generator/core/list-graph.blood` | MIT, © 2023-2025 Ryan Carniato. Full text below |
+| The reactive graph and its scheduler: signals, memos, pending values and the order updates run in. Written in Blood by way of our own Rust port of [Solid](https://github.com/solidjs/solid)'s `@solidjs/signals` package, 2.0.0-rc.21 | `generator/core/list-graph.blood` | MIT, © 2023-2025 Ryan Carniato. Full text below |
 
-No Solid file is copied as it is, but these two files follow Solid's code closely. The generator
-writes them into apps without a list and into apps shaped like the issue tracker, so those built
-apps contain this code too. Keep the notice below with them.
+This legacy tracker comparison file follows Solid’s code closely. Keep the notice below
+with binaries built by `scripts/check-tracker.mjs`. The RX CLI does not include that file.
 
 ```
 MIT License
@@ -50,6 +49,8 @@ SOFTWARE.
 |---|---|---|
 | [ReactiveScript](https://github.com/solidjs/reactivescript) | `fdbcad92` | MIT, © 2026 Ryan Carniato |
 | `@solidjs/compiler`, with its platform binary | 2.0.0-rc.21 | MIT, © Ryan Carniato |
+| TypeScript | 6.0.3 | Apache-2.0 |
+| Solid and its universal renderer (checks) | 2.0.6 | MIT |
 | `oxc-parser`, with its platform binary, and `@oxc-project/types` | 0.155.0 | MIT |
 | `entities` | 8.1.0 | BSD-2-Clause |
 | `@emnapi/core`, `@emnapi/runtime` | 1.11.3 | MIT |
@@ -68,5 +69,5 @@ The last four rows are optional WebAssembly fallbacks. `frontend/package-lock.js
 | Blood `std` and `pkg`, copied into each build | `427981f4` | MIT, © 2026 Anomaly |
 
 Built apps contain Blood code. If you share a built app, include Blood's licence and check its
-third-party notices. An app without a list, or one shaped like the issue tracker, also contains the
-code ported from Solid: include Solid's notice from above too. Node, npm, git and Xcode are tools you install yourself.
+third-party notices. The legacy tracker comparison also contains the code ported from Solid:
+include Solid's notice from above too. Node, npm, git and Xcode are tools you install yourself.

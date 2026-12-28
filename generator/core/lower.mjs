@@ -36,17 +36,14 @@ function numericBase(e) {
     : e?.op === 'add' && numericBase(e.left) && numericBase(e.right);
 }
 
-// Exactly one of the two targets is given:
-//   store   an app with a list in a store: {literalSlot, keyed, keyArgument, resumeArgument,
-//           pointMap, countOnly, seed, emit}. emit(ctx) returns the result.
-//   scalar  an app without a store: a function that takes ctx and returns the result.
-export function lower(plan, {store: storeTarget, scalar: scalarTarget}) {
-  const str = storeTarget ? s => storeTarget.literalSlot(quote(s)) : quote;
+// Legacy tracker-only comparison. The CLI uses generator/engine.
+export function lower(plan, {store: storeTarget}) {
+  const str = s => storeTarget.literalSlot(quote(s));
   need(plan?.version === 2, `expected plan version 2, got ${plan?.version}`);
   shape(plan, ['version','component','hosts','sources','memos','actions','markup'], 'plan');
   const hosts = new Map(), actions = new Map(), lanes = new Map(), bases = new Set();
-  const starts = [], resumes = [];
   const store = list(plan.sources,'sources').some(s => s?.kind === 'store');
+  need(store, 'expected a store');
   const fields = new Map();
   let rowName, claimSource = '';
   function intern(key) {
@@ -66,11 +63,10 @@ export function lower(plan, {store: storeTarget, scalar: scalarTarget}) {
   for (const h of list(plan.hosts, 'hosts')) {
     shape(h, ['name','params','returns'], 'host');
     need(!hosts.has(h.name) && typeof h.name === 'string', `duplicate or invalid host ${h.name}`);
-    if (store) need(h.params.length === 1 && h.params[0] === 'number' && ['string','boolean','number'].includes(h.returns), `unsupported store host signature ${h.name}`);
-    else need(!list(h.params, 'host params').length && h.returns === 'number', `unsupported host signature ${h.name}: expected () => number`);
+    need(h.params.length === 1 && h.params[0] === 'number' && ['string','boolean','number'].includes(h.returns), `unsupported store host signature ${h.name}`);
     hosts.set(h.name, hosts.size);
   }
-  const slots = new Map(), computes = [], handlers = [], init = [];
+  const slots = new Map(), computes = [], init = [];
   let serial = 0;
   const temp = () => `v${++serial}`;
   const bind = (out, code) => {
@@ -185,11 +181,6 @@ export function lower(plan, {store: storeTarget, scalar: scalarTarget}) {
       default: need(false, `unsupported expression ${e?.op}`);
     }
   }
-  function computation(e) {
-    const body = [];
-    const result = expr(e, body, 'id');
-    return computes.push(block([...body, result]));
-  }
   function register(name, code) {
     need(typeof name === 'string' && !slots.has(name), `invalid or duplicate name ${name}`);
     slots.set(name, slots.size + 1);
@@ -223,8 +214,7 @@ export function lower(plan, {store: storeTarget, scalar: scalarTarget}) {
   }
   for (const m of list(plan.memos, 'memos')) {
     shape(m, ['name','value'], 'memo');
-    if (storeTarget) register(m.name, 'alloc(mut g, 0, Node { kind: .Signal })');
-    else register(m.name, `create(mut g, 0, Node { kind: .Memo, code: ${computation(m.value)} })`);
+    register(m.name, 'alloc(mut g, 0, Node { kind: .Signal })');
   }
   function write(s, body, local, hold, replyPath=false) {
     need(s.op === 'write', `unsupported continuation ${s.op}`);
@@ -289,78 +279,14 @@ priv fn resume_action(mut g: Graph, f: Flight, reply: Option<Value>) {
   for (const a of list(plan.actions, 'actions')) {
     shape(a, ['name','params','steps'], 'actions');
     need(typeof a.name === 'string' && !actions.has(a.name) && !slots.has(a.name), `duplicate action ${a.name}`);
-    if (store) { claim(a); continue; }
-    need(!list(a.params, 'action params').length, `action parameters: ${a.name}`);
-    const [guess, attempt] = list(a.steps, 'action steps');
-    need(a.steps.length === 2 && guess?.op === 'optimistic' && attempt?.op === 'try',
-      `unsupported action ${a.name}: expected optimistic then try/await`);
-    const lane = lanes.get(guess.source);
-    need(lane, `unknown optimistic source ${guess.source}`);
-    const shown = slot(guess.source), body = [];
-    shape(guess, ['op','source', 'updater' in guess ? 'updater' : 'value'], 'optimistic');
-    let result;
-    if ('updater' in guess) {
-      shape(guess.updater, ['param','body'], 'optimistic updater');
-      body.push(`let previous = previous_guess(g, ${shown})`);
-      result = expr(guess.updater.body, body, '0', guess.updater.param);
-    } else result = expr(guess.value, body, '0');
-    shape(attempt, ['op','body','catch'], 'try');
-    need(!list(attempt.catch, 'catch').length, `non-empty catch in ${a.name}`);
-    const [wait, write] = list(attempt.body, 'try body');
-    need(attempt.body.length === 2 && wait?.op === 'await' && write?.op === 'write',
-      `unsupported await sequence in ${a.name}: expected one await and one write`);
-    shape(wait, ['op','host','args','bind'], 'await');
-    need(hosts.has(wait.host) && !list(wait.args, 'await args').length, `unknown host or host arguments: ${wait.host}`);
-    shape(write, ['op','source','value'], 'action write');
-    need(slot(write.source) === lane.base && write.value?.op === 'local' && write.value.name === wait.bind,
-      `action ${a.name} must write its awaited result to its optimistic base`);
-    shape(write.value, ['op','name'], 'await result');
-    const code = resumes.push(`land(mut g, f.tx, ${lane.base}, reply, ${str(a.name)})`);
-    body.push(`issue(mut g, ${lane.id}, ${shown}, move ${result}, ${code}, ${hosts.get(wait.host)}, ${str(wait.host)}, .None)`);
-    starts.push(block(body));
-    actions.set(a.name, code);
+    claim(a);
   }
-  const async = actions.size > 0;
-  if (async) {
-    for (const _ of hosts) init.push('g.actions.calls.push(0)');
-    if (!store) for (const [name,lane] of lanes) init.push(`g.actions.lanes.push(Lane { base: ${lane.base}, shown: ${slot(name)} })`);
-  }
-  function handler(events) {
-    if (!list(events, 'events').length) return 0;
-    need(events.length === 1 && events[0]?.name === 'onClick', 'only one onClick per element');
-    shape(events[0], ['name','steps'], 'event');
-    const body = [];
-    for (const s of list(events[0].steps, 'steps')) {
-      if (s?.op === 'call') {
-        need(actions.has(s.action), `unsupported handler step call: unknown action ${s.action}`);
-        shape(s, ['op','action','args'], 'call');
-        need(events[0].steps.length === 1 && !list(s.args, 'call args').length, 'mixed action handler or call arguments');
-        body.push(`start_action(mut g, ${actions.get(s.action)})`);
-        continue;
-      }
-      need(s?.op === 'write', `unsupported handler step ${s?.op}`);
-      shape(s, ['op','source','value'], 'write');
-      const id = slot(s.source);
-      need(id <= plan.sources.length, `write to memo ${s.source}`);
-      need(!bases.has(id) && !lanes.has(s.source), 'plain write to optimistic source or its base');
-      const value = expr(s.value, body, '0');
-      body.push(async ? `g.actions.writes.push(Write { cell: ${id}, value: move ${value} })`
-        : `stage(mut g, ${id}, move ${value})`);
-    }
-    return handlers.push(block(body));
-  }
-  if (store) {
-    const n = slots.size;
-    init.unshift(`for _ in 0..${n} { g.nodes.push(Node { kind: .Signal }) }`);
-  }
-  if (storeTarget) {
-    need(store && async, 'expected a store and an action for the UI target');
-    return storeTarget.emit({init, computes, claimSource, expr, write, slot, intern, block, str, need,
+  need(actions.size > 0, 'expected a store and an action for the UI target');
+  for (const _ of hosts) init.push('g.actions.calls.push(0)');
+  init.unshift(`for _ in 0..${slots.size} { g.nodes.push(Node { kind: .Signal }) }`);
+  return storeTarget.emit({init, computes, claimSource, expr, write, slot, intern, block, str, need,
       inRow(name, fn) {
         rowName = name;
         try { return fn(); } finally { rowName = undefined; }
       }});
-  }
-  need(!store, 'store in scalar target');
-  return scalarTarget({init, computes, handlers, starts, resumes, async, expr, handler, slot, block, str, need});
 }
