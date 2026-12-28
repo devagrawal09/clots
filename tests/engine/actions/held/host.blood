@@ -6,3 +6,5 @@ pub fn Host.settle(mut host: Host, ticket: f64) -> Result<f64, str> {
     if ticket < 0.0 { return .Err("Ticket refused") }
     .Ok(ticket)
 }
+
+pub fn Host.quote(mut host: Host, page: f64) -> Result<f64, str> { .Ok(page * 10.0) }

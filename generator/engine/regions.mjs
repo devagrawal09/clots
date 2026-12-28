@@ -110,7 +110,12 @@ export function regions(plan) {
         if (v.errName) inner.set(v.errName, {value:error});
         walk(child, 1, v.body, declare(child,env,v.decls), stack, gates, insideForm);
         walk(fallback, 1, v.fallback, inner, stack, gates, insideForm);
-        port('Show',parent,{child,boundary:v.k,error,after:r.nodes.length});
+        const rearm = v.on && cell(r,env,v.on,true);
+        if (rearm) {
+          child.fields.push('parked: bool = false');
+          child.suspendable = true;
+        }
+        port('Show',parent,{child,boundary:v.k,error,rearm,after:r.nodes.length});
         port('Show',parent,{child:fallback,fallback:child.id,after:r.nodes.length});
       } else if (v.k === 'mfor' || v.k === 'mif') {
         const list = v.k === 'mfor';

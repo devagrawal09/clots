@@ -1,0 +1,20 @@
+import { quote } from "./api"
+
+component Slip(props) {
+  source count := 0
+  <button onClick={() => { count := n => n + 1 }}>Mark</button>
+  <p>Quote {props.amount}; marked {count}</p>
+}
+
+export default component Shop() {
+  source page := 1
+  amount = await quote(page)
+  <main>
+    <button onClick={() => { page := n => n + 1 }}>Next</button>
+    {errored fallback(error) { <p>Unavailable</p> } {
+    {loading on(page) fallback { <p>Waiting</p> } {
+      <Slip amount={amount} />
+    }}
+    }}
+  </main>
+}

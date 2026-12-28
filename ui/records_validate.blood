@@ -352,9 +352,9 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
                 if !(h.port is .Disabled || h.port is .Checked || h.port is .Selected || h.port is .Submit) { return .None }
             }
-            .Show { hole, child, .. } => {
+            .Show { hole, child, parked, .. } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
-                if !(h.port is .Show)
+                if !(h.port is .Show) || (parked && child.slot == 0)
                     || (child.slot != 0 && record_zero_columns(preview_kind(p, r, catalog, hole.instance, h.node)))
                     || !preview_show(mut p, r, catalog, hole, child) { return .None }
             }

@@ -56,6 +56,9 @@ priv struct Heap {
     reads: Vec<Read> = []
     tracking: bool = false
     listening: bool = false
+    scope: u64 = 0
+    recording: bool = false
+    audience: Vec<Reader> = []
     sequence: u64 = 0
     pending_read: bool = false
     loading: bool = false
@@ -201,6 +204,7 @@ priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
     let o = h.objects[at.owner]
     if at.index == 0 && o.failure.ref_id != 0 && h.failure.ref_id == 0 { h.failure = o.failure }
     if at.index == 0 && (!h.tracking || h.listening) {
+        if h.recording && !draft { record_reader(mut h, at.owner) }
         if o.waiting { h.pending_read = true }
         if o.loading { h.loading = true }
     }

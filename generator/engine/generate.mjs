@@ -106,6 +106,7 @@ function questions(r,emit) {
 // Do not enqueue while drawing: a boundary may still dispose its body.
 function accessPlan(r,emit) {
   const lines = [`if ${r.path}.id.slot == 0 { return }`];
+  if (r.suspendable) lines.push(`if ${r.path}.parked { return }`);
   const hole = p=>`clots.Hole { instance: ${r.path}.id, local: ${p.local} }`;
   for (const {node,env,attrs,hidden,block:space,site,open,text,child:c} of r.access) {
     if (text) { lines.push(`name_text(mut names, ${r.path}.last${text})`); continue; }
@@ -134,6 +135,7 @@ function accessPlan(r,emit) {
 }
 function refPlan(r,emit) {
   const lines = [`if ${r.path}.id.slot == 0 { return }`];
+  if (r.suspendable) lines.push(`if ${r.path}.parked { return }`);
   for (const p of r.ports) {
     if (p.ref) lines.push(`if !${r.path}.bound${p.node} ${block([
       `${r.path}.bound${p.node} = true`, 'let handle = allocate(mut app.heap, .Handle)',
@@ -250,16 +252,20 @@ function emitRegion(r, emit) {
       if (p.boundary) {
         const loading = p.boundary === 'loading';
         const kind = loading ? 'loading' : 'failure';
+        if (p.rearm) update.push(`let scope_${c.id} = app.heap.scope`, `app.heap.scope = ${p.rearm.source}.ref_id`);
         update.push(`let previous_${c.id} = app.heap.${kind}`,
           `app.heap.${kind} = ${loading ? 'false' : 'Value {}'}`,
           `let entered_${c.id} = ${c.path}.id.slot == 0`, draw(c),
-          `if entered_${c.id} { t.show(${hole}, 1, ${c.path}.id) }`,
           `let fallback_${c.id} = app.heap.${kind}${loading ? '' : '.ref_id != 0'}`);
         if (p.error) update.push(`if fallback_${c.id} ${block([
           `${p.error} = allocate(mut app.heap, .Record)`, `let reason = app.heap.failure`,
           `put(mut app.heap, ${p.error}, ${emit.key('message')}, reason)`,
           `app.heap.roots.push(${p.error}.ref_id)`])}`);
-        update.push(`app.heap.${kind} = previous_${c.id}`,
+        update.push(`app.heap.${kind} = previous_${c.id}`);
+        if (p.rearm) update.push(`app.heap.scope = scope_${c.id}`,
+          `if entered_${c.id} || ${c.path}.parked != fallback_${c.id} ${block([
+            `${c.path}.parked = fallback_${c.id}`, `t.show(${hole}, 1, ${c.path}.id, fallback_${c.id})`])}`);
+        else update.push(`if entered_${c.id} { t.show(${hole}, 1, ${c.path}.id) }`,
           `if fallback_${c.id} { t.show(${hole}, 0, clots.Inst {}); ${drop(c)} }`);
         continue;
       }
@@ -423,7 +429,10 @@ priv fn render(mut app: App, mut t: clots.Tape) {
     app.heap.computations.clear()
     app.heap.loading = false
     app.heap.failure = Value {}
+    app.heap.audience.clear()
+    app.heap.recording = ${templates.some(r=>r.suspendable)}
     draw_1(mut app, mut t)
+    app.heap.recording = false
     let names = Names {}
     names_1(mut app, mut names)
     resolve_names(mut t, mut names, app.names)

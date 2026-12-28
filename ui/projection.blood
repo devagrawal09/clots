@@ -303,6 +303,7 @@ fn project_binding_live(r: Records, target: Pick) -> bool {
     while project_live(r, cur) {
         let path = r.nodes[cur.slot.to_u64()-1]
         if (path.flags & ui.DISABLED) != 0 { return false }
+        if path.parent.slot == 0 && path.instance != r.root { return false }
         cur = path.parent
     }
     true

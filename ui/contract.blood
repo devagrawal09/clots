@@ -35,7 +35,7 @@ pub enum Call {
     Bind { hole: Hole, site: u32, occurrence: u64 }
     Field { hole: Hole, revision: u64, bytes: Span }
     State { hole: Hole, value: bool }
-    Show { hole: Hole, arm: u32, child: Inst }
+    Show { hole: Hole, arm: u32, child: Inst, parked: bool }
     Insert { hole: Hole, child: Inst, before: Inst }
     MoveBefore { hole: Hole, child: Inst, before: Inst }
     Remove { hole: Hole, child: Inst }
@@ -127,8 +127,8 @@ pub fn Tape.field(mut t: Tape, hole: Hole, revision: u64, value: str) {
 pub fn Tape.state(mut t: Tape, hole: Hole, value: bool) {
     record(mut t, .State { hole, value })
 }
-pub fn Tape.show(mut t: Tape, hole: Hole, arm: u32, child: Inst) {
-    record(mut t, .Show { hole, arm, child })
+pub fn Tape.show(mut t: Tape, hole: Hole, arm: u32, child: Inst, parked: bool = false) {
+    record(mut t, .Show { hole, arm, child, parked })
 }
 pub fn Tape.insert(mut t: Tape, hole: Hole, child: Inst, before: Inst) {
     record(mut t, .Insert { hole, child, before })
@@ -202,8 +202,8 @@ pub fn Tape.log(t: Tape) -> std.bytes.Bytes {
                 address(mut out, "field", hole); number(mut out, revision); payload(mut out, t.bytes, bytes)
             }
             .State { hole, value } => { address(mut out, "state", hole); number(mut out, if value { 1 } else { 0 }) }
-            .Show { hole, arm, child } => {
-                address(mut out, "show", hole); number(mut out, arm.to_u64()); inst_id(mut out, child)
+            .Show { hole, arm, child, parked } => {
+                address(mut out, if parked { "park" } else { "show" }, hole); number(mut out, arm.to_u64()); inst_id(mut out, child)
             }
             .Insert { hole, child, before } => {
                 address(mut out, "insert", hole); inst_id(mut out, child); inst_id(mut out, before)

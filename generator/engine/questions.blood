@@ -13,6 +13,33 @@ priv struct Request {
 @derive(Copy)
 priv struct QuestionInput { at: Place, read: Value, extent: bool }
 
+// An ordinary question read outside a re-armed boundary still holds the
+// publication. Follow memo dependencies, not lexical question references.
+@derive(Copy)
+priv struct Reader { question: u64, key: u64 }
+priv fn record_reader(mut h: Heap, i: u64) {
+    if h.objects[i].ticket != 0 {
+        h.audience.push(Reader { question: i, key: h.scope })
+        return
+    }
+    for j in 0..h.objects[i].memo_reads.len() {
+        let read = h.objects[i].memo_reads[j]
+        if read.at.index == 0 && !read.latest && !read.draft { record_reader(mut h, read.at.owner) }
+    }
+}
+priv fn rearmed(mut app: App, target: Value) -> bool {
+    let found = false
+    for j in 0..app.heap.audience.len() {
+        let reader = app.heap.audience[j]
+        if reader.question != target.ref_id { continue }
+        if reader.key == 0 { return false }
+        let (key, failure) = latest_value(mut app, Value { ref_id: reader.key })
+        if failure.ref_id != 0 || unchanged(app.heap, key, app.heap.objects[reader.key].fields[0].value) { return false }
+        found = true
+    }
+    found
+}
+
 priv fn input_value(mut h: Heap, at: Place, extent: bool) -> Value {
     if extent { return number(h.objects[at.owner].fields.len().to_f64()) }
     if at.key != 0 {
@@ -57,12 +84,14 @@ priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>, gro
         change = join_changes(mut app.heap, change, old)
     }
     if fetch(mut app.heap, offset(target, 1), false).d != 0.0 { change = 0 }
+    let fallback = change != 0 && rearmed(mut app, target)
+    if fallback { change = 0 }
     if change != 0 { app.heap.changes[change].waiting += 1 }
     app.heap.objects[target.ref_id].waiting = change != 0
     app.serial += 1
     app.requests.push(Request { id: app.serial, method: method.clone(), args: move args, target, change })
     app.heap.objects[target.ref_id].ticket = app.serial
-    app.heap.objects[target.ref_id].loading = app.heap.objects[target.ref_id].fields[1].value.d > 0.0
+    app.heap.objects[target.ref_id].loading = fallback || app.heap.objects[target.ref_id].fields[1].value.d > 0.0
 }
 priv fn suspend_action(mut app: App, site: u64, method: str, move args: Vec<Value>, move saved: Vec<Value>) {
     app.serial += 1
