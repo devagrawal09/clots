@@ -37,7 +37,11 @@ The list check does the same for four small lists. It compares layout, projectio
 for changes in lists of 100 and 10,000 rows. It also checks exactly which accessibility records each
 update sends.
 
-Both also run once with a deliberate mistake, to show that they would notice one.
+The library check makes random edits and input on one kept screen. After every turn it compares the
+drawing, hit tests and accessibility tree with a screen built from nothing in the same state, and
+checks that the updates sent to the host add up to the same tree.
+
+The tracker and list checks also run once with a deliberate mistake, to show that they would notice one.
 
 The window check compares wheel offsets with stock UI for independent and nested scroll areas.
 It then uses the ready-made window offscreen to check resize, focus, text edits, themes, and PNG

@@ -51,11 +51,11 @@ fn idle_paint() needs { ui.WindowHost } {
     }
 }
 
-pub fn main() -> u8 {
-    provide { ui.WindowHost } {
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemStdio, ui.WindowHost } {
         idle_paint()
         displaced_accessibility()
         accessibility_set_size()
-        0
+        if fresh_screens(90, 60)? { 0 } else { 1 }
     }
 }
