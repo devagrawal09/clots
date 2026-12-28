@@ -237,8 +237,9 @@ function emitRegion(r, emit) {
         // An edit is live even when onInput leaves the authored value alone.
         // Keep it as the editor's last acknowledged text so a later DOM
         // binding run can replace it through the ordinary field write path.
+        const replace = p.childDefault ? `(!${path}.dirty${p.node} && value != ${last})` : `(${propUpdate} || value != ${last})`;
         update.push(`let edited = std.mem.replace(mut ${path}.edit${p.node}, .None)`,
-          `if fresh || ${propUpdate} || value != ${last} { t.field(${hole}, ${path}.seen${p.node}, value); ${last} = move value }
+          `if fresh || ${replace} { t.field(${hole}, ${path}.seen${p.node}, value); ${last} = move value }
           else if edited is .Some(draft) { t.field(${hole}, ${path}.seen${p.node}, draft) }`);
       } else update.push(`text(mut t, ${hole}, mut ${last}, move value, fresh)`);
     }
@@ -286,7 +287,7 @@ function emitRegion(r, emit) {
       `app.slots.retired.push(${path}.id.slot)`, `${path} = Region${id} {}`])}`].join('\n');
 }
 
-function handler({r, env, event, node, eventKind}, index, emit) {
+function handler({r, env, event, node, eventKind, childDefault}, index, emit) {
   const lines = [`if n.local != ${node} || !(event.kind is .${eventKind}) { return false }`];
   for (let a = r; a.parent; a = a.parent) {
     lines.push('let .Some(h) = records.instances[owner.slot.to_u64() - 1].range else { return false }');
@@ -298,6 +299,7 @@ function handler({r, env, event, node, eventKind}, index, emit) {
     lines.push(`if event.field_revision <= ${r.path}.seen${node} { return false }`,
       `${r.path}.seen${node} = event.field_revision`,
       `${r.path}.edit${node} = .Some(std.text.from_utf8_lossy(bytes.view_of()[event.value.at..event.value.at+event.value.len]))`);
+    if (childDefault) lines.push(`${r.path}.dirty${node} = true`);
   }
   if (eventKind === 'Checked') lines.push(`${r.path}.edit${node} = .Some(event.checked)`);
   if (eventKind === 'Submit') lines.push(`submit_site_${index+1}(mut app, event${args(r)})`);

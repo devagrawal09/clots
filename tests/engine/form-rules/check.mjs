@@ -27,6 +27,7 @@ const scenarios = {
   'reset-button': [input(0,'Edited note'), click(0)],
   'reset-constant': [input(0,'Edited note'), click(0)],
   'reset-dynamic': [input(0,'Edited note'), click(0), click(1), click(0)],
+  'textarea-children': [click(0), input(1,'Local letter'), input(0,'Local starter'), input(2,'Local controlled'), click(1)],
   templates: [
     input(0, 'Local draft'), input(5, 'Local first row'), input(7, 'Local second row'),
     input(9, 'Local static text'), change(3, true), click(0), click(1), click(2), click(3),
