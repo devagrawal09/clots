@@ -68,7 +68,7 @@ function visible(node, leaves, buttons) {
   for (const child of node.children) visible(child, leaves, buttons);
 }
 
-export async function trace(file, clicks) {
+export async function compileSolid(file) {
   const { loadModules, checkModules, compileModules, lowerViews, STRING_RENDERER, createApp, flush, resetErrorHalt } =
     await (oracle ??= loadOracle());
   const entry = resolve(file);
@@ -86,7 +86,6 @@ export async function trace(file, clicks) {
   const compiled = compileModules(modules);
   const views = lowerViews(compiled.files, "universal");
   const dir = await mkdtemp(join(tmpdir(), "clots-solid-"));
-  let dispose;
   try {
     // The compiler passes static props (including onClick) to createElement,
     // but the pinned upstream renderer's host only takes the tag. Bridge that
@@ -106,13 +105,39 @@ export async function trace(file, clicks) {
       join(dir, name), js.replaceAll(rendererImport, ' from "./renderer.mjs";'),
     )));
     const { default: main } = await import(pathToFileURL(join(dir, compiled.entry)).href);
-    resetErrorHalt();
-    const app = createApp();
-    dispose = app.mount(main(app));
+    return {
+      mount(options) {
+        resetErrorHalt();
+        const app = createApp(options);
+        const dispose = app.mount(main(app));
+        return {
+          root: app.root,
+          flush() {
+            flush();
+            if (app.asyncError) throw app.asyncError;
+          },
+          close() {
+            try {
+              dispose();
+            } finally {
+              resetErrorHalt();
+            }
+          },
+        };
+      },
+    };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+export async function trace(file, clicks) {
+  const compiled = await compileSolid(file);
+  const app = compiled.mount();
+  try {
     const frames = [];
     const snapshot = () => {
-      flush();
-      if (app.asyncError) throw app.asyncError;
+      app.flush();
       const leaves = [], buttons = [];
       visible(app.root, leaves, buttons);
       frames.push(leaves);
@@ -129,11 +154,6 @@ export async function trace(file, clicks) {
     }
     return frames;
   } finally {
-    try {
-      dispose?.();
-    } finally {
-      resetErrorHalt();
-      await rm(dir, { recursive: true, force: true });
-    }
+    app.close();
   }
 }
