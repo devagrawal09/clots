@@ -2,6 +2,8 @@
 // inline styling does not imply an HTML layout or a browser accessibility tree.
 type Kind = 'container' | 'text' | 'inline' | 'button' | 'field';
 export const elements = new Map<string,{kind:Kind, role:string}>();
+// Finite checked JSX keyword domains, before value lowering erases literal types.
+export const attributeKeywords = new WeakMap<object, readonly (string | undefined)[]>();
 function define(tags:string, kind:Kind, role:string) {
   for (const tag of tags.split(' ')) elements.set(tag,{kind,role});
 }

@@ -103,6 +103,10 @@ priv fn preview_check_template(mut p: RecordPreview, catalog: Catalog, template:
     }
     for h in t.holes {
         if h.node == 0 || h.node.to_u64() > t.nodes.len() { return false }
+        if h.port is .Submit {
+            let s = t.nodes[h.node.to_u64()-1]
+            if s.checkbox || s.form || !(s.action is .Press) { return false }
+        }
         if h.port is .Rows || h.port is .Show {
             if !preview_container(t.nodes[h.node.to_u64() - 1].kind) { return false }
             if h.before_local != 0 && (h.before_local.to_u64() > t.nodes.len()
@@ -346,7 +350,7 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
             }
             .State { hole, .. } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
-                if !(h.port is .Disabled || h.port is .Checked || h.port is .Selected) { return .None }
+                if !(h.port is .Disabled || h.port is .Checked || h.port is .Selected || h.port is .Submit) { return .None }
             }
             .Show { hole, child, .. } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }

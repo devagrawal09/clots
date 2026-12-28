@@ -1,6 +1,25 @@
-import {elements} from '../../frontend/reader/elements.ts';
+import {attributeKeywords, elements} from '../../frontend/reader/elements.ts';
 import {binding, need} from './expressions.mjs';
 import {domPropPlan} from './dom-props.mjs';
+
+function buttonTypes(e, env, seen = new Set()) {
+  if (e.k === 'lit') return [typeof e.v === 'string' ? e.v.toLowerCase() : undefined];
+  if (seen.has(e)) return attributeKeywords.get(e);
+  const next = new Set(seen).add(e);
+  const bound = binding(e, env);
+  if (bound?.expr) return buttonTypes(bound.expr, bound.env, next) ?? attributeKeywords.get(e);
+  if (bound?.memoExpr) {
+    const types = buttonTypes(bound.memoExpr, bound.memoEnv, next);
+    if (types) return types;
+  }
+  if (bound?.keywords) return bound.keywords;
+  if (e.k === 'if') {
+    if (e.c.k === 'lit') return buttonTypes(e.c.v ? e.t : e.f, env, next);
+    const yes = buttonTypes(e.t, env, next), no = buttonTypes(e.f, env, next);
+    if (yes && no) return [...new Set([...yes, ...no])];
+  }
+  return attributeKeywords.get(e);
+}
 
 // One region per lifetime. Components expand in the region that owns them.
 export function regions(plan) {
@@ -49,7 +68,9 @@ export function regions(plan) {
         need(!d.deferred, `deferred value ${d.name}`);
         // `source x = expr` is writable, but unlike `:=` its derivation
         // runs again when an observed input changes (including a reply).
-        env.set(d.name, cell(r, env, d.init ?? d.e, d.k === 'eq' || d.question, d.key));
+        env.set(d.name, {...cell(r, env, d.init ?? d.e, d.k === 'eq' || d.question, d.key),
+          keywords:attributeKeywords.get(d),
+          ...(d.k === 'eq' ? {memoExpr:d.e,memoEnv:env} : {})});
       } else if (d.k === 'effect') r.observers.push({d,env,site:r.effects.push(d)});
       else need(d.k === 'typedecl', `declaration ${d.k}`);
     }
@@ -61,7 +82,7 @@ export function regions(plan) {
       r.ports.push({type, node, local, env, ...data});
       if (data.child) { r.access.push({child:data.child}); r.observers.push({child:data.child}); }
       if (type === 'Text' && r.nodes[node-1].kind !== 'Pressable') r.access.push({text:local});
-      if (['Disabled','Selected','Checked'].includes(type)) r.fields.push(`last${local}: bool = false`);
+      if (['Disabled','Selected','Checked','Submit'].includes(type)) r.fields.push(`last${local}: bool = false`);
       if (type === 'Presentation') r.fields.push(`last${local}: NativeStyle = NativeStyle {}`);
       if (type === 'Field') r.fields.push(`seen${node}: u64 = 0`, `edit${node}: Option<str> = .None`);
       if (type === 'Checked') r.fields.push(`edit${node}: Option<bool> = .None`);
@@ -155,7 +176,17 @@ export function regions(plan) {
           return group.id;
         }
         const type = v.attrs.find(a=>a.name === 'type');
-        const submit = button && (type?.e.v === 'submit' || !type && insideForm);
+        let submit = false, dynamicSubmit = false;
+        if (button) {
+          const types = type ? buttonTypes(type.e,env) : [undefined];
+          need(types?.length, 'dynamic button type');
+          need(!(types.length === 1 && types[0] === 'reset'), 'button type: reset');
+          need(!types.includes('reset'), 'dynamic button type (can be reset)');
+          // HTML defaults a missing/removed or unsupported keyword to submit.
+          const canSubmit = types.some(t => t !== 'button');
+          dynamicSubmit = insideForm && canSubmit && types.includes('button');
+          submit = insideForm && canSubmit && !dynamicSubmit;
+        }
         const multiline = v.tag === 'textarea';
         const hint = v.attrs.find(a=>a.name === 'placeholder')?.e;
         if (hint) need(hint.k === 'lit' && typeof hint.v === 'string','dynamic placeholder');
@@ -163,13 +194,14 @@ export function regions(plan) {
         const kind = v.tag === 'hr' ? 'Rule' : v.tag === 'br' ? 'Break' : composite ? 'Pressable' : button ? 'Button' : checkbox ? 'Check' : field ? 'Field' : 'Col';
         const style = v.attrs.find(a => a.name === 'style')?.e;
         const textual = ['inline','text'].includes(element.kind);
-        const node = r.nodes.push({parent,kind,style,styleEnv:env,form,checkbox,multiline,submit,hint:hint?.v,role:textual ? 'Group' : element.role,
+        const node = r.nodes.push({parent,kind,style,styleEnv:env,form,checkbox,multiline,submit,dynamicSubmit,hint:hint?.v,role:textual ? 'Group' : element.role,
           textRole:textual ? element.role : 'Label'});
         const attrs = Object.fromEntries(v.attrs.map(a=>[a.name,a.e]));
         const hidden = attrs['aria-hidden'];
         const block = element.kind !== 'inline' || !!style || !!r.nodes[parent-1].style;
         const site = button || field || v.tag === 'label';
         if (site) port(v.tag === 'label' ? 'LabelFor' : 'AccessName',node,{});
+        if (dynamicSubmit) port('Submit',node,{e:type.e});
         r.access.push({node,attrs,env,hidden,block,site,open:true});
         if (kind === 'Rule' && !style) port('Presentation',node,{rule:true});
         // A disabled fieldset gates its controls, not its first legend.

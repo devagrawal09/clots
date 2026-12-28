@@ -149,12 +149,23 @@ fn project_surviving_pick(r: Records, changes: Changes, before: Pick) -> Option<
 }
 
 priv fn project_surviving_route(r: Records, changes: Changes, before: Pick) -> Option<Pick> {
+    // A button can change its default action without losing focus or a grab.
+    // Refresh the live route, but keep old already-issued events invalid.
+    if project_live(r, before.id) && (before.action == 1 || before.action == SUBMIT_ACTION) {
+        let n = r.nodes[before.id.slot.to_u64()-1]
+        let after = project_pick(n)
+        if n.action is .Press && before.action != after.action && (after.action == 1 || after.action == SUBMIT_ACTION)
+            && before.key == after.key && project_bound(r, before.binding, after.binding) && project_pick_live(r, after) {
+            return .Some(after)
+        }
+    }
     let .Some(after) = project_surviving_pick(r, changes, before) else { return .None }
     if project_pick_live(r, after) { .Some(after) } else { .None }
 }
 
 fn project_owner(n: Node) -> ProjectOwner {
-    ProjectOwner { key: n.key.bits, role: if project_scroll(n) || project_control(n) { project_action(n) } else { 0u32 } }
+    let role = if project_scroll(n) || project_control(n) { project_action(n) } else { 0u32 }
+    ProjectOwner { key: n.key.bits, role: if role == SUBMIT_ACTION { 1u32 } else { role } }
 }
 
 fn project_owner_path(r: Records, id: Handle, mut path: Vec<ProjectOwner>) {

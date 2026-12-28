@@ -1137,6 +1137,15 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
             .State { hole, value } => {
                 let (id, spec) = record_target(mut r, catalog, hole)
                 let i = ni(id)
+                if spec.port is .Submit {
+                    let mask = spec.extra_dirty
+                    if r.nodes[i].submit != value {
+                        r.nodes[i].submit = value
+                        mask = mask | ROUTES
+                    }
+                    record_mark(mut r, mut changes, id, mask)
+                    continue
+                }
                 let bit = if spec.port is .Disabled { ui.DISABLED }
                     else if spec.port is .Checked { ui.CHECKED } else { ui.SELECTED }
                 let flags = r.nodes[i].flags

@@ -1,0 +1,10 @@
+export default component NoteReset() {
+  source mode: "button" | "reset" := "button"
+  <main>
+    <form>
+      <input aria-label="Note" value="Initial note" />
+      <button type={mode}>Maybe restore note</button>
+    </form>
+    <button type="button" onClick={() => { mode := "reset" }}>Allow reset</button>
+  </main>
+}

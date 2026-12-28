@@ -113,11 +113,13 @@ function accessPlan(r,emit) {
     if (space) lines.push('name_text(mut names, " ")');
     if (open && site) {
       const port = type=>r.ports.find(p=>p.node===node && p.type===type);
-      const control = port('Bind'), disabled = port('Disabled');
+      const control = port('Bind'), disabled = port('Disabled'), mode = port('Submit');
+      const canSubmit = mode ? `${r.path}.last${mode.local}` : r.nodes[node-1].submit;
       const attr = name=>attrs[name] ? `name_attr(app.heap, ${emit.expr(attrs[name],env,lines)})` : '""';
       lines.push(`name_open(mut names, NameSite { port: ${hole(port('AccessName') ?? port('LabelFor'))}, ` +
         `key: ${attr(control?'id':'for')}, explicit: ${attr('aria-label')}, hint: ${attr('placeholder')}, ` +
-        `control: ${control?`.Some(${hole(control)})`:'.None'}${disabled ? `, disabled: ${r.path}.last${disabled.local}` : ''} })`);
+        `control: ${control?`.Some(${hole(control)})`:'.None'}${disabled ? `, disabled: ${r.path}.last${disabled.local}` : ''}` +
+        `${canSubmit ? `, submitter: ${canSubmit}` : ''} })`);
     }
     if (!open && site) lines.push('let _ = names.stack.try_pop()');
     if (!open && hidden) lines.push(`if hidden${node} { names.hidden -= 1 }`);
@@ -203,11 +205,12 @@ function emitRegion(r, emit) {
         `${last} = ${style}`])}`);
     }
     if (p.type === 'Bind' && p.site) update.push(`if fresh { t.bind(${hole}, ${p.site}, 0) }`);
-    if (['Checked','Disabled','Selected'].includes(p.type)) {
+    if (['Checked','Disabled','Selected','Submit'].includes(p.type)) {
       const value = p.gates ? `flag(${p.gates.map(g => `truth(app.heap, ${emit.expr(g.e,g.env,update)})`).join(' || ')})`
         : emit.expr(p.e,p.env,update);
       const last = `${path}.last${p.local}`;
-      const state = p.type === 'Selected' ? `display(app.heap, ${value}) == "true"` : `truth(app.heap, ${value})`;
+      const state = p.type === 'Selected' ? `display(app.heap, ${value}) == "true"` :
+        p.type === 'Submit' ? `display(app.heap, ${value}) != "button"` : `truth(app.heap, ${value})`;
       update.push(`let state = ${state}`);
       if (p.type === 'Checked') {
         update.push(`let edited = std.mem.replace(mut ${path}.edit${p.node}, .None)`,
@@ -386,7 +389,7 @@ ${templates.map(r => refPlan(r,emit)).join('\n')}
 ${templates.map(r => effectPlan(r,emit)).join('\n')}
 ${submitPlans(templates,sites,emit)}
 priv fn finish_submission(mut app: App, next: Submission) {
-    if !enabled_control(app.names, next.button) || !submit_1(mut app, next.event) { return }
+    if !enabled_submitter(app.names, next.button) || !submit_1(mut app, next.event) { return }
     reconsider_1(mut app)
     publish(mut app.heap)
 }
@@ -455,9 +458,10 @@ priv fn App.dispatch(mut app: App, records: clots.Records, event: clots.Routed, 
     let owner = n.instance
     app.prevented = false
     match n.binding.site ${block([...sites.map((s,i) => handler(s,i,emit)), '_ => return false'])}
-    if n.submit && event.kind is .Activate && !app.prevented {
+    let button_hole = submit_button_hole(n.binding.site)
+    if button_hole != 0 && event.kind is .Activate && !app.prevented {
         if projection.submit_target(records, n.id) is .Some(submit) {
-            app.submission = .Some(Submission { button: clots.Hole { instance: n.instance, local: submit_button_hole(n.binding.site) }, event: submit })
+            app.submission = .Some(Submission { button: clots.Hole { instance: n.instance, local: button_hole }, event: submit })
         }
     }
     reconsider_1(mut app)
@@ -466,7 +470,8 @@ priv fn App.dispatch(mut app: App, records: clots.Records, event: clots.Routed, 
     true
 }
 priv fn submit_button_hole(site: u32) -> u32 {
-    match site ${block([...templates.flatMap(r => r.ports.filter(p => p.type === 'Bind' && p.site && r.nodes[p.node-1].submit)
+    match site ${block([...templates.flatMap(r => r.ports.filter(p => p.type === 'Bind' && p.site &&
+      (r.nodes[p.node-1].submit || r.nodes[p.node-1].dynamicSubmit))
       .map(p => `${p.site} => ${p.local}`)), '_ => 0'])}
 }
 priv fn resume_action(mut app: App, request: Request, ok: bool, answer: Value) {

@@ -1,4 +1,4 @@
-import { elements } from "./elements.ts";
+import { attributeKeywords, elements } from "./elements.ts";
 import { checkOperations, DOM_REFS, domKind, isCopiedEvent, isDOMCommand, isRefElement, projectOperationPrelude } from "./operations.ts";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
@@ -540,6 +540,17 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
     // These are observations copied into a native event at dispatch, not
     // values the program can store or pass as DOM objects.
     const expr = map.expressions.get(e);
+    if (t.isUnion() || t.isStringLiteral()) {
+      const choices = t.isUnion() ? t.types : [t];
+      const keywords: (string | undefined)[] = [];
+      for (const choice of choices) {
+        if (choice.isStringLiteral()) keywords.push(choice.value);
+        else if (choice.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)
+          || choice.flags & ts.TypeFlags.BooleanLiteral && c.typeToString(choice) === "false") keywords.push(undefined);
+        else break;
+      }
+      if (keywords.length === choices.length) attributeKeywords.set(key, keywords);
+    }
     const event = expr && !isView(t) && isCopiedEvent(c, expr);
     if (event) {
       types.set(key, unknown);

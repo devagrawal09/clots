@@ -22,6 +22,11 @@ const scenarios = {
     input(0,'Rejected title'), input(1,'Rejected notes'), click(0), click(1),
     click(2), input(0,'Accepted title'), input(1,'Accepted notes'), click(0),
   ],
+  'button-types': [enter(0), click(5), enter(0), click(0), click(2), click(5), click(0),
+    enter(2), click(1), click(2), click(3), click(4), click(6), click(0), enter(0), click(0)],
+  'reset-button': [input(0,'Edited note'), click(0)],
+  'reset-constant': [input(0,'Edited note'), click(0)],
+  'reset-dynamic': [input(0,'Edited note'), click(0), click(1), click(0)],
   templates: [
     input(0, 'Local draft'), input(5, 'Local first row'), input(7, 'Local second row'),
     input(9, 'Local static text'), change(3, true), click(0), click(1), click(2), click(3),
@@ -35,6 +40,11 @@ const scenarios = {
     change(3, true), click(3), click(3),
     input(4, 'Unbound draft'), input(5, 'Static draft'), click(0),
   ],
+};
+const refusals = {
+  'reset-button': /clots: button type: reset$/,
+  'reset-constant': /clots: button type: reset$/,
+  'reset-dynamic': /clots: dynamic button type \(can be reset\)$/,
 };
 
 async function record(browser, entry, events) {
@@ -73,14 +83,19 @@ async function record(browser, entry, events) {
           if (window.notesTest.error()) throw Error(window.notesTest.error());
           const text = el => el.textContent.replace(/\s+/g, ' ').trim();
           const active = document.activeElement;
+          const buttons = [...document.querySelectorAll('main button')];
+          const inputs = [...document.querySelectorAll('main input, main textarea')];
+          const focus = buttons.includes(active) ? {kind:'button',index:buttons.indexOf(active)}
+            : inputs.includes(active) ? {kind:'input',index:inputs.indexOf(active)} : null;
           return {
             nativeLeaves: [...document.querySelectorAll('main p, main button')].map(text),
-            buttons: [...document.querySelectorAll('main button')].map(el => ({text:text(el), disabled:el.matches(':disabled')})),
-            inputs: [...document.querySelectorAll('main input, main textarea')].map(el => ({
+            buttons: buttons.map(el => ({text:text(el), disabled:el.matches(':disabled')})),
+            inputs: inputs.map(el => ({
               type:el.type, disabled:el.matches(':disabled'),
               ...(el.type === 'checkbox' ? {checked:el.checked} : {value:el.value}),
             })),
             ...(active.selectionStart != null ? {selection:[active.selectionStart,active.selectionEnd]} : {}),
+            focus,
             pending: [],
           };
         }));
@@ -116,7 +131,14 @@ if (mode !== 'browser') {
   for (const suite of suites) {
     const entry = join(import.meta.dirname, suite.milestone, 'app.rx');
     try {
-      const actual = compareNative(await generate(entry), suite, entry);
+      if (Object.hasOwn(refusals,suite.milestone)) {
+        await assert.rejects(() => generate(entry), refusals[suite.milestone]);
+        console.log(`${suite.milestone}: refused by name`);
+        continue;
+      }
+      const comparison = suite.milestone === 'button-types' ? suite
+        : {...suite, frames:suite.frames.map(({focus, ...fields}) => fields)};
+      const actual = compareNative(await generate(entry), comparison, entry);
       // These ASCII insertions use the same byte/character offsets on both
       // targets. Echoing an accepted edit must not disturb the editor caret.
       if (suite.milestone === 'controlled-drafts') {

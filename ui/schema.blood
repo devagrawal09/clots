@@ -9,7 +9,7 @@ pub struct Handle { slot: u32 = 0, generation: u32 = 0 }
 pub struct StringId { slot: u32 = 0, generation: u32 = 0 }
 
 @derive(Copy)
-pub enum Port { Text, Style, Presentation, Bind, Field, Disabled, Checked, Selected, Show, Rows, Scroll, AccessName, LabelFor }
+pub enum Port { Text, Style, Presentation, Bind, Field, Disabled, Checked, Selected, Show, Rows, Scroll, AccessName, LabelFor, Submit }
 
 @derive(Copy)
 pub struct HoleSpec {
