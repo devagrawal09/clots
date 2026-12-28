@@ -1,3 +1,4 @@
+import { theme } from "clots"
 import { Draft, Note } from "./types.rx"
 
 export component Editor(props: {
@@ -15,36 +16,36 @@ export component Editor(props: {
   body = props.draft ? props.draft.body : props.note ? props.note.body : ""
   dirty = props.note ? title != props.note.title || body != props.note.body : false
 
-  <section class="editor">
-    <h2>Editor</h2>
+  <section class="editor" style={{ w: "fill", gap: 8, pad: 9, borderWidth: 1, border: theme.border, radius: 8, h: "fill" }}>
+    <h2 style={{ font: 16, color: theme.text }}>Editor</h2>
     {if props.note {
-      <form class="edit-form" onSubmit={e => {
+      <form class="edit-form" style={{ gap: 6, h: "fill" }} onSubmit={e => {
         e.preventDefault()
         if (props.note && dirty && !props.saving) props.onSave(props.note.id, title, body)
       }}>
-        <label for="note-title">Title</label>
-        <input id="note-title" value={title} onInput={e => {
+        <label style={{ color: theme.text }} for="note-title">Title</label>
+        <input style={{ w: "fill", h: 30, border: theme.border, borderWidth: 1, radius: 6, pad: 6, bg: theme.bg, color: theme.text }} id="note-title" value={title} onInput={e => {
           if (props.note) props.onDraft(props.note.id, e.currentTarget.value, body)
         }} />
-        <label for="note-body">Body</label>
-        <textarea id="note-body" value={body} onInput={e => {
+        <label style={{ color: theme.text }} for="note-body">Body</label>
+        <textarea style={{ w: "fill", h: "fill", minH: 76, border: theme.border, borderWidth: 1, radius: 6, pad: 6, bg: theme.bg, color: theme.text }} id="note-body" value={body} onInput={e => {
           if (props.note) props.onDraft(props.note.id, title, e.currentTarget.value)
         }} />
-        <div class="edit-buttons">
-          <button type="submit" disabled={!dirty || props.saving}>Save</button>
-          <button type="button" onClick={() => { props.onConfirm(true) }}>Delete</button>
+        <div class="edit-buttons" style={{ direction: "row", gap: 5 }}>
+          <button type="submit" style={{ w: 60, h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }} disabled={!dirty || props.saving}>Save</button>
+          <button type="button" style={{ w: "hug", h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }} onClick={() => { props.onConfirm(true) }}>Delete</button>
         </div>
-        <p class="message" role="status">{props.saving ? "Saving" : props.message}</p>
+        <p class="message" style={{ minH: 18, color: theme.muted }} role="status">{props.saving ? "Saving" : props.message}</p>
         {if props.confirming {
-          <div class="confirmation">
+          <div class="confirmation" style={{ gap: 4, pad: 6, borderWidth: 1, border: theme.border, radius: 6 }}>
             <p>Delete this note?</p>
-            <button type="button" onClick={() => { if (props.note) props.onDelete(props.note.id) }}>Confirm delete</button>
-            <button type="button" onClick={() => { props.onConfirm(false) }}>Cancel</button>
+            <button type="button" style={{ w: "hug", h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }} onClick={() => { if (props.note) props.onDelete(props.note.id) }}>Confirm delete</button>
+            <button type="button" style={{ w: "hug", h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }} onClick={() => { props.onConfirm(false) }}>Cancel</button>
           </div>
         }}
       </form>
     } else {
-      <p class="muted">Select a note to start editing.</p>
+      <p class="muted" style={{ color: theme.muted }}>Select a note to start editing.</p>
     }}
   </section>
 }

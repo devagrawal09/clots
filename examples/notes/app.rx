@@ -1,3 +1,4 @@
+import { theme } from "clots"
 import { loadNotes, saveNote } from "./api"
 import { Draft, Folder, Note, SaveState } from "./types.rx"
 import { Editor } from "./editor.rx"
@@ -71,16 +72,16 @@ export default component Notes() {
     guesses := rows => rows.filter(g => g.id != id)
   }
 
-  <main class="app">
-    <h1>Notebook</h1>
+  <main class="app" style={{ h: "fill", gap: 10, pad: 12, bg: theme.bg }}>
+    <h1 style={{ font: 24, color: theme.text }}>Notebook</h1>
     {errored fallback(error) {
-      <div class="load-state" role="alert">
+      <div class="load-state" style={{ gap: 8, pad: 9, borderWidth: 1, border: theme.border, radius: 8, h: "fill" }} role="alert">
         <p>Could not load notes.</p>
-        <button onClick={() => { retry() }}>Retry</button>
+        <button style={{ w: 65, h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }} onClick={() => { retry() }}>Retry</button>
       </div>
     } {
-      {loading fallback { <p class="load-state" role="status">Loading notes…</p> } {
-        <div class="panes">
+      {loading fallback { <p class="load-state" style={{ color: theme.muted }} role="status">Loading notes…</p> } {
+        <div class="panes" style={{ direction: "row", gap: 8, h: "fill" }}>
           <Sidebar folders={folders} notes={notes} selected={folder} onSelect={pickFolder} onAdd={addFolder} />
           <NoteList notes={notes} guesses={guesses} folder={folder} selected={selected} onSelect={pickNote} onPin={pin} />
           <Editor note={note} draft={draft} saving={saving}

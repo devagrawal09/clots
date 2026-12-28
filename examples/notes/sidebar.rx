@@ -1,3 +1,4 @@
+import { theme } from "clots"
 import { Folder, Note } from "./types.rx"
 
 export component Sidebar(props: {
@@ -9,28 +10,30 @@ export component Sidebar(props: {
 }) {
   source name := ""
 
-  <aside class="sidebar">
-    <h2>Folders</h2>
-    <nav class="folder-list scroller" aria-label="Folders">
+  <aside class="sidebar" style={{ w: 146, bg: theme.surface, gap: 8, pad: 9, borderWidth: 1, border: theme.border, radius: 8, h: "fill" }}>
+    <h2 style={{ font: 16, color: theme.text }}>Folders</h2>
+    <nav class="folder-list scroller" style={{ scroll: true, h: "fill", gap: 6 }} aria-label="Folders">
       {for folder in props.folders {
-        <button class={props.selected == folder.id ? "folder selected" : "folder"}
+        <button class={props.selected == folder.id ? "folder selected" : "folder"} style={{ direction: "row", gap: 6, pad: 6, radius: 6, borderWidth: 1,
+            border: props.selected == folder.id ? theme.accent : theme.border,
+            bg: props.selected == folder.id ? { ...theme.accent, a: 0.18 } : theme.bg, hoverBg: theme.subtle }}
           data-folder={folder.id} aria-pressed={props.selected == folder.id ? "true" : "false"}
           onClick={() => { props.onSelect(folder.id) }}>
-          <span>{folder.name}</span>
-          <span class="count">{props.notes.filter(note => note.folderId == folder.id).length}</span>
+          <span style={{ w: "fill", color: theme.text }}>{folder.name}</span>
+          <span class="count" style={{ w: 20, font: 12, color: theme.muted }}>{props.notes.filter(note => note.folderId == folder.id).length}</span>
         </button>
       }}
     </nav>
-    <form class="folder-form" onSubmit={e => {
+    <form class="folder-form" style={{ direction: "row", gap: 5 }} onSubmit={e => {
       e.preventDefault()
       let next = name.trim()
       if (next == "") return
       props.onAdd(next)
       name := ""
     }}>
-      <input aria-label="Folder name" placeholder="Folder" value={name}
+      <input style={{ w: "fill", h: 30, border: theme.border, borderWidth: 1, radius: 6, pad: 6, bg: theme.bg, color: theme.text }} aria-label="Folder name" placeholder="Folder" value={name}
         onInput={e => { name := e.currentTarget.value }} />
-      <button type="submit">Add</button>
+      <button type="submit" style={{ w: 44, h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }}>Add</button>
     </form>
   </aside>
 }
