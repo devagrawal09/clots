@@ -208,7 +208,8 @@ Generate typed request and reply variants from host signatures, e.g. `Save(Call,
 matching success or failure; the runner owns queues and wake notifications.
 An immediate data reply still follows the first loading frame. Ignore obsolete question versions;
 resume every live action at its own await, with captured locals, catch target and change ID.
-An action reading held truth through `latest` or traversing it to write a nested path joins that change, so its ordinary writes stay hidden until every joined wait has ended.
+An untracked `latest` read joins held truth only inside an already open transaction (for example, after launching an action); a plain click or submit that copies it to an unrelated source publishes immediately.
+Traversing a held path for a nested write joins the change; ordinary writes in the joined group stay hidden until its last wait ends.
 Overlapping writes to the same slot join too; unrelated changes proceed.
 `latest` reads a memo's held inputs without replacing the published memo.
 Repeated reads share the result, including record identity when the same inputs commit.
