@@ -14,7 +14,7 @@ export component Sidebar(props: {
     <nav class="folder-list scroller" aria-label="Folders">
       {for folder in props.folders {
         <button class={props.selected == folder.id ? "folder selected" : "folder"}
-          data-folder={folder.id} aria-pressed={props.selected == folder.id}
+          data-folder={folder.id} aria-pressed={props.selected == folder.id ? "true" : "false"}
           onClick={() => { props.onSelect(folder.id) }}>
           <span>{folder.name}</span>
           <span class="count">{props.notes.filter(note => note.folderId == folder.id).length}</span>

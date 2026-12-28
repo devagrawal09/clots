@@ -56,3 +56,8 @@ assuming each host reply is an immediate commit. The small Solid-only
 A retry after initial load failure sends a new load request immediately.
 The pinned browser error boundary keeps its existing Retry fallback until that
 request lands (frames 2–4).
+
+With the compiler used here, `<button aria-pressed={selected}>` with a boolean
+emits an empty attribute for true and omits it for false. The app uses the
+strings `"true"` and `"false"` for ARIA, and real booleans for DOM `checked`
+and `disabled`.

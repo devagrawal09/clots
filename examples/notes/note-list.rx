@@ -28,7 +28,7 @@ export component NoteList(props: {
     <ul class="notes scroller">
       {for note in rows {
         <li class={props.selected == note.id ? "note selected" : "note"} data-note={note.id}>
-          <button class="note-link" aria-pressed={props.selected == note.id}
+          <button class="note-link" aria-pressed={props.selected == note.id ? "true" : "false"}
             onClick={() => { props.onSelect(note.id) }}>
             <strong>{note.title || "Untitled"}</strong>
             <span class="preview">{note.body.slice(0, 56)}</span>

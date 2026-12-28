@@ -47,6 +47,9 @@ try {
   // These also catch a replay that could still finish after silently losing an edit.
   assert.match(frames[0], /Loading notes…/);
   assert.match(frames[1], /Could not load notes/);
+  assert.match(frames[3], /data-folder=1 node=\d+ selected=true/);
+  assert.match(frames[3], /data-folder=2 node=\d+ selected=false/);
+  assert.match(frames[4], /data-note=11 node=\d+ selected=true/);
   assert.match(frames[7], /"Saving"/);
   assert.match(frames[12], /\[3,"save",11.*\[4,"save",21/);
   assert.match(frames[13], /pending \[\[3,"save",11/);

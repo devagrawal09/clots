@@ -38,12 +38,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -57,22 +57,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=12 node=3
-          button disabled=false
+        li data-note=12 node=3 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
               text "Visit the market. Bring a basket."
           input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
-        li data-note=11 node=4
-          button disabled=false
+        li data-note=11 node=4 selected=false
+          button selected=false disabled=false
             strong
               text "Packing list"
             span
               text "Notebook, charger, and a warm layer."
           input type="checkbox" aria-label="Pin Packing list" checked=false disabled=false
-        li data-note=13 node=5
-          button disabled=false
+        li data-note=13 node=5 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
@@ -94,12 +94,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -113,22 +113,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=12 node=3
-          button disabled=false
+        li data-note=12 node=3 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
               text "Visit the market. Bring a basket."
           input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
-        li data-note=11 node=4 selected=
-          button selected= disabled=false focus
+        li data-note=11 node=4 selected=true
+          button selected=true disabled=false focus
             strong
               text "Packing list"
             span
               text "Notebook, charger, and a warm layer."
           input type="checkbox" aria-label="Pin Packing list" checked=false disabled=false
-        li data-note=13 node=5
-          button disabled=false
+        li data-note=13 node=5 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
@@ -161,12 +161,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -180,22 +180,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=12 node=3
-          button disabled=false
+        li data-note=12 node=3 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
               text "Visit the market. Bring a basket."
           input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
-        li data-note=11 node=4 selected=
-          button selected= disabled=false
+        li data-note=11 node=4 selected=true
+          button selected=true disabled=false
             strong
               text "Packing list"
             span
               text "Notebook, charger, and a warm layer."
           input type="checkbox" aria-label="Pin Packing list" checked=false disabled=false
-        li data-note=13 node=5
-          button disabled=false
+        li data-note=13 node=5 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
@@ -228,12 +228,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -247,22 +247,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=12 node=3
-          button disabled=false
+        li data-note=12 node=3 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
               text "Visit the market. Bring a basket."
           input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
-        li data-note=11 node=4 selected=
-          button selected= disabled=false
+        li data-note=11 node=4 selected=true
+          button selected=true disabled=false
             strong
               text "Packing list"
             span
               text "Notebook, charger, and a warm layer."
           input type="checkbox" aria-label="Pin Packing list" checked=false disabled=false
-        li data-note=13 node=5
-          button disabled=false
+        li data-note=13 node=5 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
@@ -295,12 +295,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -314,22 +314,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=12 node=3
-          button disabled=false
+        li data-note=12 node=3 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
               text "Visit the market. Bring a basket."
           input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
-        li data-note=11 node=4 selected=
-          button selected= disabled=false
+        li data-note=11 node=4 selected=true
+          button selected=true disabled=false
             strong
               text "Packing for the coast"
             span
               text "Notebook and charger. Add a raincoat."
           input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
-        li data-note=13 node=5
-          button disabled=false
+        li data-note=13 node=5 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
@@ -363,12 +363,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -382,22 +382,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=12 node=3
-          button disabled=false
+        li data-note=12 node=3 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
               text "Visit the market. Bring a basket."
           input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
-        li data-note=11 node=4 selected=
-          button selected= disabled=false
+        li data-note=11 node=4 selected=true
+          button selected=true disabled=false
             strong
               text "Packing for the coast"
             span
               text "Notebook and charger. Add a raincoat."
           input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
-        li data-note=13 node=5
-          button disabled=false
+        li data-note=13 node=5 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
@@ -431,12 +431,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 selected= disabled=false focus
+        button data-folder=2 node=2 selected=true disabled=false focus
           span
             text "Ideas"
           span
@@ -450,15 +450,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=22 node=6
-          button disabled=false
+        li data-note=22 node=6 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
               text "Find a small lamp with a warm bulb."
           input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
-        li data-note=21 node=7
-          button disabled=false
+        li data-note=21 node=7 selected=false
+          button selected=false disabled=false
             strong
               text "Garden ideas"
             span
@@ -480,12 +480,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
@@ -499,15 +499,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=22 node=6
-          button disabled=false
+        li data-note=22 node=6 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
               text "Find a small lamp with a warm bulb."
           input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
-        li data-note=21 node=7 selected=
-          button selected= disabled=false focus
+        li data-note=21 node=7 selected=true
+          button selected=true disabled=false focus
             strong
               text "Garden ideas"
             span
@@ -540,12 +540,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
@@ -559,15 +559,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=22 node=6
-          button disabled=false
+        li data-note=22 node=6 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
               text "Find a small lamp with a warm bulb."
           input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
-        li data-note=21 node=7 selected=
-          button selected= disabled=false
+        li data-note=21 node=7 selected=true
+          button selected=true disabled=false
             strong
               text "Garden ideas"
             span
@@ -600,12 +600,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
@@ -619,15 +619,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=22 node=6
-          button disabled=false
+        li data-note=22 node=6 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
               text "Find a small lamp with a warm bulb."
           input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
-        li data-note=21 node=7 selected=
-          button selected= disabled=false
+        li data-note=21 node=7 selected=true
+          button selected=true disabled=false
             strong
               text "Kitchen garden"
             span
@@ -661,12 +661,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
@@ -680,15 +680,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=22 node=6
-          button disabled=false
+        li data-note=22 node=6 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
               text "Find a small lamp with a warm bulb."
           input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
-        li data-note=21 node=7 selected=
-          button selected= disabled=false
+        li data-note=21 node=7 selected=true
+          button selected=true disabled=false
             strong
               text "Kitchen garden"
             span
@@ -722,12 +722,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false focus
+        button data-folder=1 node=1 selected=false disabled=false focus
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
@@ -741,15 +741,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=22 node=6
-          button disabled=false
+        li data-note=22 node=6 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
               text "Find a small lamp with a warm bulb."
           input type="checkbox" aria-label="Pin Reading corner" checked=false disabled=false
-        li data-note=21 node=7 selected=
-          button selected= disabled=false
+        li data-note=21 node=7 selected=true
+          button selected=true disabled=false
             strong
               text "Kitchen garden"
             span
@@ -783,12 +783,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false focus
+        button data-folder=1 node=1 selected=true disabled=false focus
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -802,22 +802,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=12 node=8
-          button disabled=false
+        li data-note=12 node=8 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
               text "Visit the market. Bring a basket."
           input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
-        li data-note=11 node=9
-          button disabled=false
+        li data-note=11 node=9 selected=false
+          button selected=false disabled=false
             strong
               text "Packing list"
             span
               text "Notebook, charger, and a warm layer."
           input type="checkbox" aria-label="Pin Packing list" checked=false disabled=false
-        li data-note=13 node=10
-          button disabled=false
+        li data-note=13 node=10 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
@@ -839,12 +839,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -858,22 +858,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=12 node=8
-          button disabled=false
+        li data-note=12 node=8 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
               text "Visit the market. Bring a basket."
           input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
-        li data-note=11 node=9 selected=
-          button selected= disabled=false focus
+        li data-note=11 node=9 selected=true
+          button selected=true disabled=false focus
             strong
               text "Packing list"
             span
               text "Notebook, charger, and a warm layer."
           input type="checkbox" aria-label="Pin Packing list" checked=false disabled=false
-        li data-note=13 node=10
-          button disabled=false
+        li data-note=13 node=10 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
@@ -907,12 +907,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -926,22 +926,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=12 node=8
-          button disabled=false
+        li data-note=12 node=8 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
               text "Visit the market. Bring a basket."
           input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
-        li data-note=11 node=9 selected=
-          button selected= disabled=false
+        li data-note=11 node=9 selected=true
+          button selected=true disabled=false
             strong
               text "Packing for the coast"
             span
               text "Notebook and charger. Add a raincoat and boots."
           input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
-        li data-note=13 node=10
-          button disabled=false
+        li data-note=13 node=10 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
@@ -975,12 +975,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -994,22 +994,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=12 node=8
-          button disabled=false
+        li data-note=12 node=8 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
               text "Visit the market. Bring a basket."
           input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
-        li data-note=11 node=9 selected=
-          button selected= disabled=false
+        li data-note=11 node=9 selected=true
+          button selected=true disabled=false
             strong
               text "Packing for the coast"
             span
               text "Notebook and charger. Add a raincoat and boots."
           input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
-        li data-note=13 node=10
-          button disabled=false
+        li data-note=13 node=10 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
@@ -1043,12 +1043,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1062,22 +1062,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=13 node=10
-          button disabled=false
+        li data-note=13 node=10 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=true disabled=false focus
-        li data-note=12 node=8
-          button disabled=false
+        li data-note=12 node=8 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
               text "Visit the market. Bring a basket."
           input type="checkbox" aria-label="Pin Weekend plans" checked=true disabled=false
-        li data-note=11 node=9 selected=
-          button selected= disabled=false
+        li data-note=11 node=9 selected=true
+          button selected=true disabled=false
             strong
               text "Packing for the coast"
             span
@@ -1111,12 +1111,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1130,22 +1130,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=13 node=10
-          button disabled=false
+        li data-note=13 node=10 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=true disabled=false
-        li data-note=11 node=9 selected=
-          button selected= disabled=false
+        li data-note=11 node=9 selected=true
+          button selected=true disabled=false
             strong
               text "Packing for the coast"
             span
               text "Notebook and charger. Add a raincoat and boots."
           input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
-        li data-note=12 node=8
-          button disabled=false
+        li data-note=12 node=8 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
@@ -1179,12 +1179,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1198,22 +1198,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=11 node=9 selected=
-          button selected= disabled=false
+        li data-note=11 node=9 selected=true
+          button selected=true disabled=false
             strong
               text "Packing for the coast"
             span
               text "Notebook and charger. Add a raincoat and boots."
           input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
-        li data-note=13 node=10
-          button disabled=false
+        li data-note=13 node=10 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=false disabled=false focus
-        li data-note=12 node=8
-          button disabled=false
+        li data-note=12 node=8 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
@@ -1247,12 +1247,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1266,8 +1266,8 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="  RAINCOAT " disabled=false focus
       ul
-        li data-note=11 node=9 selected=
-          button selected= disabled=false
+        li data-note=11 node=9 selected=true
+          button selected=true disabled=false
             strong
               text "Packing for the coast"
             span
@@ -1301,12 +1301,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1350,12 +1350,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1369,22 +1369,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false focus
       ul
-        li data-note=11 node=11 selected=
-          button selected= disabled=false
+        li data-note=11 node=11 selected=true
+          button selected=true disabled=false
             strong
               text "Packing for the coast"
             span
               text "Notebook and charger. Add a raincoat and boots."
           input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
-        li data-note=13 node=12
-          button disabled=false
+        li data-note=13 node=12 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
-        li data-note=12 node=13
-          button disabled=false
+        li data-note=12 node=13 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
@@ -1418,12 +1418,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1437,22 +1437,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=11 node=11 selected=
-          button selected= disabled=false focus
+        li data-note=11 node=11 selected=true
+          button selected=true disabled=false focus
             strong
               text "Packing for the coast"
             span
               text "Notebook and charger. Add a raincoat and boots."
           input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
-        li data-note=13 node=12
-          button disabled=false
+        li data-note=13 node=12 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
-        li data-note=12 node=13
-          button disabled=false
+        li data-note=12 node=13 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
@@ -1486,12 +1486,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1505,22 +1505,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=11 node=11 selected=
-          button selected= disabled=false
+        li data-note=11 node=11 selected=true
+          button selected=true disabled=false
             strong
               text "Packing for the coast"
             span
               text "Notebook and charger. Add a raincoat and boots."
           input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
-        li data-note=13 node=12
-          button disabled=false
+        li data-note=13 node=12 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
-        li data-note=12 node=13
-          button disabled=false
+        li data-note=12 node=13 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
@@ -1561,12 +1561,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1580,22 +1580,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=11 node=11 selected=
-          button selected= disabled=false
+        li data-note=11 node=11 selected=true
+          button selected=true disabled=false
             strong
               text "Packing for the coast"
             span
               text "Notebook and charger. Add a raincoat and boots."
           input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
-        li data-note=13 node=12
-          button disabled=false
+        li data-note=13 node=12 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
-        li data-note=12 node=13
-          button disabled=false
+        li data-note=12 node=13 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
@@ -1629,12 +1629,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1648,22 +1648,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=11 node=11 selected=
-          button selected= disabled=false
+        li data-note=11 node=11 selected=true
+          button selected=true disabled=false
             strong
               text "Packing for the coast"
             span
               text "Notebook and charger. Add a raincoat and boots."
           input type="checkbox" aria-label="Pin Packing for the coast" checked=false disabled=false
-        li data-note=13 node=12
-          button disabled=false
+        li data-note=13 node=12 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
-        li data-note=12 node=13
-          button disabled=false
+        li data-note=12 node=13 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
@@ -1697,12 +1697,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1716,22 +1716,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=11 node=11 selected=
-          button selected= disabled=false
+        li data-note=11 node=11 selected=true
+          button selected=true disabled=false
             strong
               text "Coast trip"
             span
               text "Notebook and charger. Add a raincoat and boots."
           input type="checkbox" aria-label="Pin Coast trip" checked=false disabled=false
-        li data-note=13 node=12
-          button disabled=false
+        li data-note=13 node=12 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
-        li data-note=12 node=13
-          button disabled=false
+        li data-note=12 node=13 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
@@ -1765,12 +1765,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "3"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1784,22 +1784,22 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=11 node=11 selected=
-          button selected= disabled=false
+        li data-note=11 node=11 selected=true
+          button selected=true disabled=false
             strong
               text "Coast trip"
             span
               text "Notebook and charger. Add a raincoat and boots."
           input type="checkbox" aria-label="Pin Coast trip" checked=false disabled=false
-        li data-note=13 node=12
-          button disabled=false
+        li data-note=13 node=12 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
-        li data-note=12 node=13
-          button disabled=false
+        li data-note=12 node=13 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
@@ -1840,12 +1840,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1859,15 +1859,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=13 node=12
-          button disabled=false
+        li data-note=13 node=12 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
-        li data-note=12 node=13
-          button disabled=false
+        li data-note=12 node=13 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
@@ -1889,12 +1889,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1908,15 +1908,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=13 node=12
-          button disabled=false
+        li data-note=13 node=12 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
-        li data-note=12 node=13
-          button disabled=false
+        li data-note=12 node=13 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
@@ -1938,12 +1938,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -1957,15 +1957,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=13 node=12
-          button disabled=false
+        li data-note=13 node=12 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
-        li data-note=12 node=13
-          button disabled=false
+        li data-note=12 node=13 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
@@ -1987,12 +1987,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -2006,15 +2006,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=13 node=12
-          button disabled=false
+        li data-note=13 node=12 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
-        li data-note=12 node=13
-          button disabled=false
+        li data-note=12 node=13 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
@@ -2036,12 +2036,12 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false
+        button data-folder=1 node=1 selected=true disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
@@ -2055,15 +2055,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=13 node=12
-          button disabled=false
+        li data-note=13 node=12 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
-        li data-note=12 node=13
-          button disabled=false
+        li data-note=12 node=13 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
@@ -2085,17 +2085,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
             text "2"
-        button data-folder=3 node=14 selected= disabled=false
+        button data-folder=3 node=14 selected=true disabled=false
           span
             text "Archive"
           span
@@ -2127,17 +2127,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
             text "2"
-        button data-folder=3 node=14 selected= disabled=false
+        button data-folder=3 node=14 selected=true disabled=false
           span
             text "Archive"
           span
@@ -2169,17 +2169,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
             text "2"
-        button data-folder=3 node=14 selected= disabled=false
+        button data-folder=3 node=14 selected=true disabled=false
           span
             text "Archive"
           span
@@ -2211,17 +2211,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 selected= disabled=false focus
+        button data-folder=2 node=2 selected=true disabled=false focus
           span
             text "Ideas"
           span
             text "2"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
@@ -2235,15 +2235,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=21 node=15
-          button disabled=false
+        li data-note=21 node=15 selected=false
+          button selected=false disabled=false
             strong
               text "Kitchen garden"
             span
               text "Try herbs in the kitchen window."
           input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
-        li data-note=22 node=16
-          button disabled=false
+        li data-note=22 node=16 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
@@ -2265,17 +2265,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
             text "2"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
@@ -2289,15 +2289,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=21 node=15 selected=
-          button selected= disabled=false focus
+        li data-note=21 node=15 selected=true
+          button selected=true disabled=false focus
             strong
               text "Kitchen garden"
             span
               text "Try herbs in the kitchen window."
           input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
-        li data-note=22 node=16
-          button disabled=false
+        li data-note=22 node=16 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
@@ -2331,17 +2331,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
             text "2"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
@@ -2355,15 +2355,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=21 node=15 selected=
-          button selected= disabled=false
+        li data-note=21 node=15 selected=true
+          button selected=true disabled=false
             strong
               text "Kitchen garden"
             span
               text "Try herbs in the kitchen window."
           input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
-        li data-note=22 node=16
-          button disabled=false
+        li data-note=22 node=16 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
@@ -2397,17 +2397,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
             text "2"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
@@ -2421,15 +2421,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=21 node=15 selected=
-          button selected= disabled=false
+        li data-note=21 node=15 selected=true
+          button selected=true disabled=false
             strong
               text "Kitchen garden"
             span
               text "Try herbs in the kitchen window."
           input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
-        li data-note=22 node=16
-          button disabled=false
+        li data-note=22 node=16 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
@@ -2463,17 +2463,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
             text "2"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
@@ -2487,15 +2487,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=21 node=15 selected=
-          button selected= disabled=false
+        li data-note=21 node=15 selected=true
+          button selected=true disabled=false
             strong
               text "Kitchen garden"
             span
               text "Basil on the sill. Mint in a separate pot."
           input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
-        li data-note=22 node=16
-          button disabled=false
+        li data-note=22 node=16 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
@@ -2529,17 +2529,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
             text "2"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
@@ -2553,15 +2553,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=21 node=15 selected=
-          button selected= disabled=false
+        li data-note=21 node=15 selected=true
+          button selected=true disabled=false
             strong
               text "Kitchen garden"
             span
               text "Try herbs in the kitchen window."
           input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
-        li data-note=22 node=16
-          button disabled=false
+        li data-note=22 node=16 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
@@ -2595,17 +2595,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
             text "2"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
@@ -2619,15 +2619,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=21 node=15 selected=
-          button selected= disabled=false
+        li data-note=21 node=15 selected=true
+          button selected=true disabled=false
             strong
               text "Kitchen garden"
             span
               text "Basil on the sill. Mint in a separate pot."
           input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
-        li data-note=22 node=16
-          button disabled=false
+        li data-note=22 node=16 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
@@ -2661,17 +2661,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
             text "2"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
@@ -2685,15 +2685,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=21 node=15 selected=
-          button selected= disabled=false
+        li data-note=21 node=15 selected=true
+          button selected=true disabled=false
             strong
               text "Kitchen garden"
             span
               text "Basil on the sill. Mint in a separate pot."
           input type="checkbox" aria-label="Pin Kitchen garden" checked=false disabled=false
-        li data-note=22 node=16
-          button disabled=false
+        li data-note=22 node=16 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
@@ -2727,17 +2727,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
             text "2"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
@@ -2751,15 +2751,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=22 node=16
-          button disabled=false
+        li data-note=22 node=16 selected=false
+          button selected=false disabled=false
             strong
               text "Reading corner"
             span
               text "Find a small lamp with a warm bulb."
           input type="checkbox" aria-label="Pin Reading corner" checked=true disabled=false focus
-        li data-note=21 node=15 selected=
-          button selected= disabled=false
+        li data-note=21 node=15 selected=true
+          button selected=true disabled=false
             strong
               text "Kitchen garden"
             span
@@ -2793,17 +2793,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
             text "2"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
@@ -2817,15 +2817,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=22 node=16 selected=
-          button selected= disabled=false focus
+        li data-note=22 node=16 selected=true
+          button selected=true disabled=false focus
             strong
               text "Reading corner"
             span
               text "Find a small lamp with a warm bulb."
           input type="checkbox" aria-label="Pin Reading corner" checked=true disabled=false
-        li data-note=21 node=15
-          button disabled=false
+        li data-note=21 node=15 selected=false
+          button selected=false disabled=false
             strong
               text "Kitchen garden"
             span
@@ -2858,17 +2858,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
             text "2"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
@@ -2882,15 +2882,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=22 node=16 selected=
-          button selected= disabled=false
+        li data-note=22 node=16 selected=true
+          button selected=true disabled=false
             strong
               text "Reading corner"
             span
               text "Find a small lamp with a warm bulb."
           input type="checkbox" aria-label="Pin Reading corner" checked=true disabled=false
-        li data-note=21 node=15
-          button disabled=false
+        li data-note=21 node=15 selected=false
+          button selected=false disabled=false
             strong
               text "Kitchen garden"
             span
@@ -2930,17 +2930,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
             text "1"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
@@ -2954,8 +2954,8 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=21 node=15
-          button disabled=false
+        li data-note=21 node=15 selected=false
+          button selected=false disabled=false
             strong
               text "Kitchen garden"
             span
@@ -2977,17 +2977,17 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 selected= disabled=false
+        button data-folder=2 node=2 selected=true disabled=false
           span
             text "Ideas"
           span
             text "1"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
@@ -3001,8 +3001,8 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=21 node=15
-          button disabled=false
+        li data-note=21 node=15 selected=false
+          button selected=false disabled=false
             strong
               text "Kitchen garden"
             span
@@ -3024,22 +3024,22 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 disabled=false
+        button data-folder=1 node=1 selected=false disabled=false
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
             text "1"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
             text "0"
-        button data-folder=4 node=17 selected= disabled=false
+        button data-folder=4 node=17 selected=true disabled=false
           span
             text "Later"
           span
@@ -3071,22 +3071,22 @@ main
       h2
         text "Folders"
       nav aria-label="Folders"
-        button data-folder=1 node=1 selected= disabled=false focus
+        button data-folder=1 node=1 selected=true disabled=false focus
           span
             text "Inbox"
           span
             text "2"
-        button data-folder=2 node=2 disabled=false
+        button data-folder=2 node=2 selected=false disabled=false
           span
             text "Ideas"
           span
             text "1"
-        button data-folder=3 node=14 disabled=false
+        button data-folder=3 node=14 selected=false disabled=false
           span
             text "Archive"
           span
             text "0"
-        button data-folder=4 node=17 disabled=false
+        button data-folder=4 node=17 selected=false disabled=false
           span
             text "Later"
           span
@@ -3100,15 +3100,15 @@ main
         text "Notes"
       input aria-label="Search notes" placeholder="Search notes" value="" disabled=false
       ul
-        li data-note=13 node=18
-          button disabled=false
+        li data-note=13 node=18 selected=false
+          button selected=false disabled=false
             strong
               text "House plants"
             span
               text "Water the fern on Friday."
           input type="checkbox" aria-label="Pin House plants" checked=false disabled=false
-        li data-note=12 node=19
-          button disabled=false
+        li data-note=12 node=19 selected=false
+          button selected=false disabled=false
             strong
               text "Weekend plans"
             span
