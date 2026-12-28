@@ -735,6 +735,16 @@ fn project_covered(p: Projection, r: Records, frame: ProjectFrame, at: ui.Rect, 
     false
 }
 
+fn project_under_label(r: Records, n: Node) -> bool {
+    let h = n.parent
+    while project_live(r, h) {
+        let parent = r.nodes[h.slot.to_u64()-1]
+        if project_action(parent) == LABEL_ACTION { return true }
+        h = parent.parent
+    }
+    false
+}
+
 fn project_build_hits(mut p: Projection, r: Records) {
     p.visible.clear()
     p.tabs.clear()
@@ -766,7 +776,10 @@ fn project_build_hits(mut p: Projection, r: Records) {
             p.backdrop.push(p.hits.len().to_u32())
             p.hits.push(ProjectHit { at, clip: frame.clip, lane: .Control, pick: .None, sequence: i, blocker: n.id })
         }
-        if !frame.disabled && (control || scroll > 0) {
+        // A disabled descendant control is not pickable, but its own box
+        // still prevents the enclosing label from taking the click.
+        if (!frame.disabled && (control || scroll > 0))
+            || (frame.disabled && project_control(n) && project_under_label(r, n)) {
             p.hits.push(ProjectHit {
                 pick: .Some(project_pick(n)), at, clip: frame.clip, scroll,
                 lane: if scroll > 0 { .Scroll } else { .Control }, sequence: i

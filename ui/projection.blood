@@ -106,6 +106,8 @@ pub struct Interaction {
     pending_scroll: Vec<Handle> = []
     grip: Option<Pick> = .None
     grip_path: Vec<ProjectOwner> = []
+    // A label owns the gesture, not the control it might forward to.
+    label_down: Option<Pick> = .None
     hovered: Option<Pick> = .None
     hover_path: Vec<ProjectOwner> = []
     focused: Option<Pick> = .None

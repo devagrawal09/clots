@@ -50,8 +50,10 @@ descendants and removes them from focus and input routing while preserving their
 A label can forward a click without becoming a tab stop. Give the label a `Port.LabelFor`
 hole and call `Tape.label_for(label, .Some(control_bind))` after both instances are mounted.
 The target is the control's `Port.Bind` hole, even if the app has not bound a handler.
-`.None` unlinks it. A label focuses a text field or activates a button or checkbox;
-clicking an enclosed control still acts once. A disabled target ignores the label click.
+`.None` unlinks it. Pressing and releasing the same label focuses and reveals its control,
+and activates a button or checkbox. Dragging off leaves focus alone. Clicking an enclosed
+control acts directly, without forwarding. Disabled controls never activate; clicking a
+label for a disabled external control clears focus.
 
 App refs use `Tape.ref_action(bind_hole, .Focus | .Blur | .Select)`. The Bind
 hole names the live control even without a handler. Requests resolve after layout,
