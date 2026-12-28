@@ -823,7 +823,6 @@ fn project_build_hits(mut p: Projection, r: Records) {
 fn project_collect(mut p: Projection, r: Records, l: Layout) {
     p.walk_pass = p.walk_pass.wrapping_add(1)
     p.entries.clear()
-    p.has_spans = false
     if project_instance(r, r.root) {
         let root = r.instances[r.root.slot.to_u64()-1]
         for id in root.roots {

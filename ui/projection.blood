@@ -40,8 +40,6 @@ pub struct Projection {
     clips: Vec<Clip> = []
     scrolls: Vec<Scroll> = []
     visible: Vec<Handle> = []
-    // The input API still checks this field. Projection no longer creates spans.
-    has_spans: bool = false
     changed: Vec<Handle> = []
     tabs: Vec<Handle> = []
     nodes_projected: u64 = 0

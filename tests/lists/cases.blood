@@ -160,7 +160,7 @@ fn assert_row_run(e: clots.Loop, range: clots.Hole, rows: u64) {
 }
 
 fn counts(mut app: board_clots.App, mut e: clots.Loop, c: clots.Catalog, range: clots.Hole, n: u64,
-    step: str, expected: [u64; 5]) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    step: str, expected: [u64; 4]) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     let t = clots.Tape.new()
     assert app.emit(mut t)
     let previous = clots.AxPacket {}
@@ -168,11 +168,10 @@ fn counts(mut app: board_clots.App, mut e: clots.Loop, c: clots.Catalog, range: 
     assert e.turn(c, t, clots.Constraints { width: WIDTH, height: HEIGHT }, false) is .Ok
     let geometry = check_ax_delta(e, previous)
     assert_row_run(e, range, app.source_length())
-    let records = [e.changes.dirty.len(), e.changes.retired.len(), e.changes.removed_keys.len(), e.changes.splices.len()]
-    let got: [u64; 5] = [t.calls.len(), records[0], records[1], records[2], records[3]]
-    std.sys.Stdio.write_out("counts $n $step ${got[0]} ${got[1]} ${got[2]} ${got[3]} ${got[4]}\n")?
+    let got: [u64; 4] = [t.calls.len(), e.changes.dirty.len(), e.changes.retired.len(), e.changes.removed_keys.len()]
+    std.sys.Stdio.write_out("counts $n $step ${got[0]} ${got[1]} ${got[2]} ${got[3]}\n")?
     report_work(e, "", n, step, geometry)?
-    for i in 0..5u64 { if got[i] != expected[i] { return false } }
+    for i in 0..4u64 { if got[i] != expected[i] { return false } }
     true
 }
 
@@ -196,12 +195,12 @@ fn counts_case(n: u64) -> bool needs { std.sys.Stdio, ui.WindowHost } fails { st
     assert app.source_length() == n
     let mid = n / 2
     assert app.input(.Patch(board_clots.SourceRow { code: "card-$mid", title: "Changed", checked: false }))
-    if !counts(mut app, mut engine, c, range, n, "patch", [3, 1, 0, 0, 0])? { return false }
+    if !counts(mut app, mut engine, c, range, n, "patch", [3, 1, 0, 0])? { return false }
     assert app.input(.Insert(mid, board_clots.SourceRow { code: "new", title: "Inserted", checked: false }))
-    if !counts(mut app, mut engine, c, range, n, "insert", [7, 4, 0, 0, 1])? { return false }
+    if !counts(mut app, mut engine, c, range, n, "insert", [7, 4, 0, 0])? { return false }
     assert app.source_length() == n + 1
     assert app.input(.Remove("new"))
-    if !counts(mut app, mut engine, c, range, n, "remove", [3, 1, 3, 3, 1])? { return false }
+    if !counts(mut app, mut engine, c, range, n, "remove", [3, 1, 3, 3])? { return false }
     assert app.source_length() == n
     true
 }

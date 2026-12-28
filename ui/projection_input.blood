@@ -426,7 +426,6 @@ fn project_keyboard_scroll(p: Projection, r: Records, mut i: Interaction, mut ou
 
 pub fn Projection.route(p: Projection, r: Records, mut input: Interaction,
     event: ui.engine.HostEvent, mut out: Events) -> Status {
-    if p.has_spans { return .Invalid }
     project_route(p, r, Layout.new(), mut input, event, mut out)
 }
 

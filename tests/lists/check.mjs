@@ -92,9 +92,9 @@ function run(args, status) {
 const passing = run([], 0);
 const lines = passing.trim().split('\n');
 const records = [100, 10000].flatMap(n => [
-  `counts ${n} patch 3 1 0 0 0`,
-  `counts ${n} insert 7 4 0 0 1`,
-  `counts ${n} remove 3 1 3 3 1`,
+  `counts ${n} patch 3 1 0 0`,
+  `counts ${n} insert 7 4 0 0`,
+  `counts ${n} remove 3 1 3 3`,
 ]);
 const boardTurns = ['mount', 'toggle', 'patch', 'insert-middle', 'remove', 'replace-order', 'reinsert',
   'toggle-reinserted', 'insert-end', 'rejected', 'empty'];

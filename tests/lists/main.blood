@@ -70,14 +70,12 @@ struct Engine {
     ax: clots.Semantics = clots.Semantics.new()
     paint: clots.Paint = clots.Paint.new()
     fb: ui.engine.FrameBuffers = ui.engine.FrameBuffers.new()
-    records_work: [u64; 4] = [0, 0, 0, 0]
 }
 
 fn Engine.turn(mut e: Engine, c: clots.Catalog, t: clots.Tape) needs { ui.WindowHost } {
     let changes = clots.Changes {}
     let limits = clots.Constraints { width: WIDTH, height: HEIGHT }
     assert e.records.apply(c, t, mut changes) is .Ok
-    e.records_work = [changes.dirty.len(), changes.retired.len(), changes.removed_keys.len(), changes.splices.len()]
     assert e.layout.solve(e.records, c, limits, changes) is .Ok
     for row in e.layout.heights {
         assert e.records.set_height(row.range, row.child, row.height) is .Ok

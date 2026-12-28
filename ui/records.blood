@@ -544,16 +544,6 @@ priv fn record_dirty_parent(mut r: Records, mut changes: Changes, range: Hole, r
     record_mark(mut r, mut changes, parent, ORDER | PAINT | SEMANTICS | ROUTES | (if resize { SIZE } else { 0u32 }))
 }
 
-priv fn record_splice_hint(mut r: Records, mut changes: Changes, child: Inst, kind: SpliceKind) {
-    if r.revision == 0 { return }
-    let root = record_first(r, child)
-    let parent = r.nodes[ni(root)].parent
-    let before = r.nodes[ni(record_last(r, child))].next
-    node_touch(mut r)
-    node_touch(mut r)
-    changes.splices.push(Splice { kind, parent, root, before })
-}
-
 priv fn record_order_measures(kind: ui.engine.Kind, first_changed: bool) -> bool {
     // Stock fits a Grid by child-index modulo track count, and takes the
     // tallest child per packed row. Row grow_w assigns capped Hug widths in
@@ -573,7 +563,6 @@ priv fn record_insert(mut r: Records, mut changes: Changes, range: Hole, child: 
     let order = record_order(r, range)
     row_insert(mut r, order, child, before, height)
     record_attach(mut r, range, child, before)
-    record_splice_hint(mut r, mut changes, child, .Insert)
     record_dirty_parent(mut r, mut changes, range, true)
     record_dirty_roots(mut r, mut changes, child)
 }
@@ -633,9 +622,6 @@ priv fn record_flush_insert(mut r: Records, catalog: Catalog, mut changes: Chang
             record_own(mut r, hole, id)
             record_dirty_roots(mut r, mut changes, id)
         }
-        if r.revision != 0 {
-            changes.splices.push(Splice { kind: .Insert, parent: port.parent, root: first, before: next, rows: count })
-        }
         record_dirty_parent(mut r, mut changes, hole, true)
     }
     record_extra(mut r, catalog, mut changes, hole)
@@ -656,7 +642,6 @@ priv fn record_move(mut r: Records, mut changes: Changes, range: Hole, child: In
     record_detach(mut r, range, child)
     row_insert(mut r, order, child, before, height)
     record_attach(mut r, range, child, before)
-    record_splice_hint(mut r, mut changes, child, .Move)
     let resize = record_order_measures(r.nodes[ni(parent)].kind, first != r.nodes[ni(parent)].first)
     record_dirty_parent(mut r, mut changes, range, resize)
 }
@@ -724,7 +709,6 @@ priv fn record_retire(mut r: Records, mut changes: Changes, child: Inst) {
 }
 
 priv fn record_remove(mut r: Records, mut changes: Changes, range: Hole, child: Inst) {
-    record_splice_hint(mut r, mut changes, child, .Remove)
     let order = record_order(r, range)
     row_remove(mut r, order, child)
     record_detach(mut r, range, child)
@@ -750,9 +734,6 @@ priv fn record_remove_run(mut r: Records, mut changes: Changes, range: Hole, cal
     }
     if last_child == port.last {
         r.links[pi].ports[at].last = if first_child == port.first { Inst {} } else { r.nodes[ni(prev)].instance }
-    }
-    if r.revision != 0 {
-        changes.splices.push(Splice { kind: .Remove, parent: port.parent, root: first, before: next, rows: stop - start })
     }
     record_unsplice(mut r, port.parent, first, last)
     for i in start..stop {
@@ -1015,7 +996,6 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
     changes.dirty.clear()
     changes.retired.clear()
     changes.removed_keys.clear()
-    changes.splices.clear()
     let call_at = 0u64
     let pending = PendingInsert {}
     while call_at < tape.calls.len() {
