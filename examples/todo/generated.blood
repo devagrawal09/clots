@@ -159,7 +159,7 @@ priv fn creation(parent: Vec<u64>, creator: Observer, depth: u64) -> Vec<u64> {
 priv fn show_observer(mut h: Heap, old: Observer, floor: u64) -> Observer {
     let reads = heard(mut h)
     let result = subscribe(mut h, old, reads, floor)
-    for link in result.links { h.roots.push(link.read.at.owner) }
+    for link in result.links { root_read(mut h, link.read) }
     move result
 }
 priv fn precedes(a: Vec<u64>, b: Vec<u64>) -> bool {
@@ -169,33 +169,45 @@ priv fn precedes(a: Vec<u64>, b: Vec<u64>) -> bool {
     }
     a.len() < b.len()
 }
-priv fn notification(h: Heap, observer: Observer) -> Vec<u64> {
+priv fn notification(h: Heap, observer: Observer, future: bool) -> Vec<u64> {
     let first: Vec<u64> = []
     for link in observer.links {
         let read = link.read
         let o = h.objects[read.at.owner]
         let i = read.at.index
-        let end = o.fields.len() - o.added
+        let draft = future || read.draft
+        let end = o.fields.len() - if draft { 0u64 } else { o.added }
+        let forecast = draft && i == 0 && o.forecast.active && !o.fields[i].written && !o.fields[i].guessed
         let different = if read.extent { end != read.version }
             else if read.absent { i < end }
-            else { i >= end || o.fields[i].version != read.version }
+            else if i >= end { true }
+            else if draft {
+                let value = if forecast { o.forecast.value } else if read.latest && o.fields[i].guessed { o.fields[i].guess } else { o.fields[i].next }
+                if o.signal { !unchanged(h, value, read.seen) } else { !same_store_value(h, value, read.seen) }
+            } else { o.fields[i].version != read.version }
         if !different && o.failure.ref_id == read.failure { continue }
         let rank: Vec<u64> = []
-        if o.observer.computed && !o.observer.rank.is_empty() {
+        if forecast && !o.forecast.observer.rank.is_empty() {
+            rank.push(o.forecast.observer.height + 1)
+            for n in o.forecast.observer.rank { rank.push(n) }
+        } else if o.observer.computed && !o.observer.rank.is_empty() {
             rank.push(o.observer.height + 1)
             for n in o.observer.rank { rank.push(n) }
         } else {
             rank.push(0)
             let index = if read.extent { read.version } else { i }
-            rank.push(if index < end { o.fields[index].notified } else { 0 })
+            if index < end {
+                let cell = o.fields[index]
+                rank.push(if draft && cell.staged != 0 { cell.staged } else { cell.notified })
+            } else { rank.push(0) }
         }
         rank.push(link.position)
         if first.is_empty() || precedes(rank, first) { first = move rank }
     }
     move first
 }
-priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64) -> Observer {
-    let next = Observer { height: height(h, reads, floor), rank: notification(h, old) }
+priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64, future: bool = false) -> Observer {
+    let next = Observer { height: height(h, reads, floor), rank: notification(h, old, future) }
     for read in reads {
         let position = 0u64
         for link in old.links {
@@ -210,9 +222,16 @@ priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64) -> O
     }
     move next
 }
-priv fn observe_memo(mut h: Heap, source: Value, reads: Vec<Read>, floor: u64) {
+priv fn root_read(mut h: Heap, read: Read) {
+    h.roots.push(read.at.owner)
+    h.roots.push(read.seen.ref_id)
+    h.roots.push(read.failure)
+}
+priv fn observe_memo(mut h: Heap, source: Value, floor: u64) {
+    let reads = std.mem.replace(mut h.objects[source.ref_id].memo_reads, [])
     let old = std.mem.replace(mut h.objects[source.ref_id].observer, Observer {})
     let next = subscribe(mut h, old, reads, floor)
+    h.objects[source.ref_id].memo_reads = move reads
     next.computed = true
     h.objects[source.ref_id].observer = move next
 }
@@ -332,7 +351,7 @@ priv fn keep_jobs(mut app: App) {
     }
     for e in app.live {
         app.heap.roots.push(e.inputs.ref_id)
-        for link in e.observer.links { app.heap.roots.push(link.read.at.owner) }
+        for link in e.observer.links { root_read(mut app.heap, link.read) }
         for value in e.apply.saved { app.heap.roots.push(value.ref_id) }
         for value in e.cleanup.saved { app.heap.roots.push(value.ref_id) }
     }
@@ -740,18 +759,31 @@ priv fn join_changes(mut h: Heap, left: u64, right: u64) -> u64 {
     h.changes[a].waiting += count
     a
 }
-priv fn watch(mut h: Heap, output: Value, reads: Vec<Read>) {
+// A turn using unpublished truth adopts its hold. Ordinary reads do not
+// follow the draft, and an optimistic guess is not a plain write.
+priv fn adopt_place(mut h: Heap, at: Place) {
+    if h.current == 0 || at.owner == 0 || at.index >= h.objects[at.owner].fields.len() { return }
+    let o = h.objects[at.owner]
+    let c = o.fields[at.index]
+    if !c.written { return }
+    let same = if o.signal { unchanged(h, c.value, c.next) } else { same_store_value(h, c.value, c.next) }
+    if !same { h.current = join_changes(mut h, h.current, c.change) }
+}
+priv fn watch(mut h: Heap, output: Value) {
     let c = Computation { output: output.ref_id }
     let loading = false
     let failure = Value {}
     let waiting = false
-    for r in reads {
-        c.inputs.push(r.at)
+    for i in 0..h.objects[output.ref_id].memo_reads.len() {
+        let r = h.objects[output.ref_id].memo_reads[i]
+        if !r.latest && !r.draft { c.inputs.push(r.at) }
         if r.at.index != 0 { continue }
         let o = h.objects[r.at.owner]
         loading = loading || o.loading
-        waiting = waiting || o.waiting
-        if !r.caught && failure.ref_id == 0 { failure = o.failure }
+        waiting = waiting || (!r.latest && o.waiting)
+        if !r.caught && failure.ref_id == 0 {
+            failure = if r.latest { Value { tag: .String, ref_id: r.failure } } else { o.failure }
+        }
     }
     h.objects[output.ref_id].loading = loading
     h.objects[output.ref_id].failure = failure
@@ -829,6 +861,152 @@ priv fn publish(mut h: Heap) {
 }
 
 
+// A memo has one published value and, on demand, one speculative value.
+// Speculation uses the draft of its actual inputs and never edits the
+// published memo or a published keyed projection.
+priv struct Forecast {
+    observer: Observer = Observer {}
+    valid: bool = false
+    active: bool = false
+    value: Value = Value {}
+    failure: Value = Value {}
+    reads: Vec<Read> = []
+}
+
+priv fn latest_input_changed(mut app: App, r: Read, speculative: bool) -> bool {
+    let o = app.heap.objects[r.at.owner]
+    let draft = speculative || r.draft
+    let count = o.fields.len() - if draft { 0u64 } else { o.added }
+    if r.extent { return count != r.version }
+    if r.latest || (speculative && r.at.index == 0 && o.memo.site != 0) {
+        let (value, failure) = latest_value(mut app, Value { ref_id: r.at.owner })
+        return !unchanged(app.heap, value, r.seen) || (r.failure != failure.ref_id && (speculative || r.caught))
+    }
+    let at = r.at
+    if r.absent && at.key != 0 {
+        for i in 0..count { if o.fields[i].key == at.key { return true } }
+        return false
+    }
+    if r.absent || at.index >= count { return (at.index >= count) != r.absent }
+    if (speculative || r.caught) && at.index == 0 && r.failure != o.failure.ref_id { return true }
+    let c = o.fields[at.index]
+    if !draft { return c.version != r.version }
+    if o.signal { return !unchanged(app.heap, r.seen, c.next) }
+    !same_store_value(app.heap, r.seen, c.next)
+}
+
+priv fn memo_changed(mut app: App, source: Value) -> bool {
+    for i in 0..app.heap.objects[source.ref_id].memo_reads.len() {
+        let read = app.heap.objects[source.ref_id].memo_reads[i]
+        if latest_input_changed(mut app, read, false) { return true }
+    }
+    false
+}
+
+priv fn forecast_changed(mut app: App, i: u64, preview: bool) -> bool {
+    let count = if preview { app.heap.objects[i].forecast.reads.len() } else { app.heap.objects[i].memo_reads.len() }
+    for j in 0..count {
+        let read = if preview { app.heap.objects[i].forecast.reads[j] } else { app.heap.objects[i].memo_reads[j] }
+        if latest_input_changed(mut app, read, true) { return true }
+    }
+    false
+}
+
+priv fn latest_value(mut app: App, source: Value) -> (Value, Value) {
+    let i = source.ref_id
+    if i == 0 { return (Value {}, Value {}) }
+    let cell = app.heap.objects[i].fields[0]
+    if app.heap.objects[i].memo.site == 0 || cell.written || cell.guessed {
+        let o = app.heap.objects[i]
+        let value = if cell.guessed { cell.guess } else { cell.next }
+        return (Value { draft: true, ..value }, o.failure)
+    }
+    if !forecast_changed(mut app, i, false) {
+        app.heap.objects[i].forecast.active = false
+        let o = app.heap.objects[i]
+        return (Value { draft: true, ..o.fields[0].value }, o.failure)
+    }
+    if !app.heap.objects[i].forecast.valid || forecast_changed(mut app, i, true) {
+        let callback = std.mem.replace(mut app.heap.objects[i].memo, Callback {})
+        let outside_reads = std.mem.replace(mut app.heap.reads, [])
+        let outside_tracking = app.heap.tracking
+        let outside_failure = app.heap.failure
+        app.heap.tracking = true
+        app.heap.failure = Value {}
+        let value = evaluate_latest(mut app, callback)
+        let failure = app.heap.failure
+        let reads = std.mem.replace(mut app.heap.reads, move outside_reads)
+        app.heap.tracking = outside_tracking
+        app.heap.failure = outside_failure
+        app.heap.objects[i].memo = move callback
+        // Publishes and previews have separate observations but share the
+        // original edge positions until their actual reads diverge.
+        let first = !app.heap.objects[i].forecast.valid
+        let old = if first { std.mem.replace(mut app.heap.objects[i].observer, Observer {}) }
+            else { std.mem.replace(mut app.heap.objects[i].forecast.observer, Observer {}) }
+        let observer = subscribe(mut app.heap, old, reads, old.height, true)
+        if first { app.heap.objects[i].observer = move old }
+        app.heap.objects[i].forecast = Forecast { valid: true, value, failure, reads: move reads, observer: move observer }
+    }
+    app.heap.objects[i].forecast.active = true
+    let f = app.heap.objects[i].forecast
+    (f.value, f.failure)
+}
+
+priv fn adopt_latest(mut h: Heap, source: Value) {
+    if h.current == 0 || source.ref_id == 0 { return }
+    let i = source.ref_id
+    let cell = h.objects[i].fields[0]
+    if cell.guessed { return }
+    if h.objects[i].memo.site == 0 || cell.written {
+        adopt_place(mut h, offset(source, 0))
+        return
+    }
+    if !h.objects[i].forecast.active || unchanged(h, h.objects[i].forecast.value, h.objects[i].fields[0].value) { return }
+    for j in 0..h.objects[i].forecast.reads.len() {
+        let r = h.objects[i].forecast.reads[j]
+        if r.latest { adopt_latest(mut h, Value { ref_id: r.at.owner }) }
+        else { adopt_place(mut h, r.at) }
+    }
+}
+
+priv fn latest_source(mut app: App, source: Value) -> Value {
+    let (value, failure) = latest_value(mut app, source)
+    let o = app.heap.objects[source.ref_id]
+    let backed = o.backed
+    if failure.ref_id != 0 && app.heap.failure.ref_id == 0 { app.heap.failure = failure }
+    if app.heap.tracking && source.ref_id != 0 {
+        app.heap.reads.push(Read { at: offset(source, 0), version: o.fields[0].version,
+            draft: true, latest: true, seen: value, failure: failure.ref_id })
+    } else {
+        app.heap.pending_read = app.heap.pending_read || o.waiting
+        app.heap.loading = app.heap.loading || o.loading
+        adopt_latest(mut app.heap, source)
+    }
+    if backed && (value.tag is .List | .Record) { app.heap.objects[value.ref_id].backed = true }
+    value
+}
+
+// If ordinary evaluation now observes the same inputs, keep the already
+// exposed record/list identity rather than publishing an equal fresh object.
+priv fn promote_forecast(mut h: Heap, source: Value, value: Value) -> Value {
+    if !(value.tag is .Record | .List) { return value }
+    let f = h.objects[source.ref_id].forecast
+    if !f.valid || f.failure.ref_id != 0 || f.reads.len() != h.reads.len() { return value }
+    for i in 0..h.reads.len() {
+        let a = f.reads[i]
+        let b = h.reads[i]
+        if a.at.owner != b.at.owner || a.at.index != b.at.index || a.at.key != b.at.key ||
+            a.extent != b.extent || a.absent != b.absent || a.failure != b.failure { return value }
+        if a.extent && a.version != b.version { return value }
+        if !same_store_value(h, a.seen, b.seen) { return value }
+    }
+    let latest = committed(f.value)
+    h.objects[source.ref_id].forecast = Forecast {}
+    latest
+}
+
+
 // Scalars travel by value, arrays and records by identity. A source or memo
 // owns a single slot. Its fields have independent versions for memo reads.
 @derive(Copy, Eq)
@@ -838,7 +1016,10 @@ priv struct Value { tag: Tag = .Missing, n: i64 = 0, d: f64 = 0.0, ref_id: u64 =
 @derive(Copy)
 priv struct Place { owner: u64, index: u64, key: u64 = 0, draft: bool = false }
 @derive(Copy)
-priv struct Read { at: Place, version: u64, caught: bool = false, failure: u64 = 0, extent: bool = false, absent: bool = false }
+priv struct Read {
+    at: Place, version: u64, caught: bool = false, failure: u64 = 0, extent: bool = false, absent: bool = false,
+    draft: bool = false, latest: bool = false, seen: Value = Value {}
+}
 @derive(Copy)
 priv struct Cell {
     value: Value
@@ -868,6 +1049,9 @@ priv struct Object {
     ticket: u64 = 0
     loading: bool = false
     failure: Value = Value {}
+    memo: Callback = Callback {}
+    memo_reads: Vec<Read> = []
+    forecast: Forecast = Forecast {}
     live: bool = false
     vacant: bool = false
 }
@@ -1006,7 +1190,9 @@ priv fn size(h: Heap, v: Value) -> u64 {
 }
 priv fn read_size(mut h: Heap, v: Value) -> u64 {
     let n = size(h, v)
-    if h.tracking && v.ref_id != 0 { h.reads.push(Read { at: offset(v, 0), version: n, extent: true }) }
+    if h.tracking && v.ref_id != 0 {
+        h.reads.push(Read { at: offset(v, 0), version: n, extent: true, draft: v.draft })
+    }
     n
 }
 priv fn offset(v: Value, i: u64) -> Place { Place { owner: v.ref_id, index: i, draft: v.draft } }
@@ -1025,12 +1211,14 @@ priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
         if o.loading { h.loading = true }
     }
     if at.index >= o.fields.len() || (!pending && at.index >= o.fields.len() - o.added) {
-        if h.tracking && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true }) }
+        if h.tracking && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true, draft: pending }) }
         return Value {}
     }
     let c = o.fields[at.index]
-    if h.tracking { h.reads.push(Read { at, version: c.version, failure: o.failure.ref_id }) }
     let value = if pending { Value { draft: true, ..c.next } } else { c.value }
+    if h.tracking {
+        h.reads.push(Read { at, version: c.version, failure: o.failure.ref_id, draft: pending, seen: value })
+    }
     // A field read through a store returns its nested proxy, not a fresh
     // object for the projection to reconcile. Identity follows the record.
     if o.backed && (value.tag is .List | .Record) { h.objects[value.ref_id].backed = true }
@@ -1068,24 +1256,29 @@ priv fn store(mut h: Heap, at: Place, value: Value) {
         h.objects[at.owner].fields[at.index] = Cell { key: c.key, value: c.value, next: c.value, version: c.version, notified: c.notified }
     }
 }
-priv fn changed(h: Heap, reads: Vec<Read>) -> bool {
-    for r in reads {
-        let o = h.objects[r.at.owner]
-        if r.caught && r.at.index == 0 && r.failure != o.failure.ref_id { return true }
-        if r.extent {
-            if o.fields.len() != r.version { return true }
-        } else if r.absent {
-            if r.at.key == 0 { if r.at.index < o.fields.len() { return true } }
-            else { for c in o.fields { if c.key == r.at.key { return true } } }
-        } else if o.fields[r.at.index].version != r.version { return true }
-    }
-    false
-}
 priv fn mark(mut h: Heap, i: u64) {
     if i == 0 || h.objects[i].live { return }
     h.objects[i].live = true
     let observed = h.objects[i].observed
     if observed != 0 { mark(mut h, observed) }
+    for j in 0..h.objects[i].memo.saved.len() {
+        let value = h.objects[i].memo.saved[j]
+        mark(mut h, value.ref_id)
+    }
+    for j in 0..h.objects[i].memo_reads.len() {
+        let read = h.objects[i].memo_reads[j]
+        mark_read(mut h, read)
+    }
+    if h.objects[i].forecast.valid {
+        let value = h.objects[i].forecast.value
+        let failure = h.objects[i].forecast.failure
+        mark(mut h, value.ref_id)
+        mark(mut h, failure.ref_id)
+        for j in 0..h.objects[i].forecast.reads.len() {
+            let read = h.objects[i].forecast.reads[j]
+            mark_read(mut h, read)
+        }
+    }
     for j in 0..h.objects[i].inputs.len() {
         let input = h.objects[i].inputs[j]
         mark(mut h, input.at.owner)
@@ -1097,6 +1290,11 @@ priv fn mark(mut h: Heap, i: u64) {
         mark(mut h, c.next.ref_id)
         mark(mut h, c.guess.ref_id)
     }
+}
+priv fn mark_read(mut h: Heap, r: Read) {
+    mark(mut h, r.at.owner)
+    mark(mut h, r.seen.ref_id)
+    mark(mut h, r.failure)
 }
 priv fn collect(mut h: Heap) {
     for i in 0..h.roots.len() {
@@ -1783,7 +1981,6 @@ priv struct Region1 {
     s1: Value = Value {}
     last1: str = ""
     s2: Value = Value {}
-    reads2: Vec<Read> = []
     child2: Vec<Region2> = []
 }
 priv fn draw_1(mut app: App, mut t: clots.Tape) {
@@ -1826,29 +2023,30 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
         } else { store(mut app.heap, offset(app.root.s1, 0), v1) }
     }
     app.heap.roots.push(app.root.s1.ref_id)
-    if fresh || changed(app.heap, app.root.reads2) {
+    if fresh || memo_changed(mut app, app.root.s2) {
         let outside_failure = app.heap.failure
         app.heap.failure = Value {}
         app.heap.tracking = true
         let v15 = fetch(mut app.heap, offset(app.root.s1, 0), false)
         let v16 = member(app.heap, v15, 37)
         let v17 = fetch(mut app.heap, v16, false)
+        let promoted = if fresh { v17 } else { promote_forecast(mut app.heap, app.root.s2, v17) }
         app.heap.tracking = false
         app.heap.failure = outside_failure
-        app.root.reads2 = std.mem.replace(mut app.heap.reads, [])
         if fresh {
             app.root.s2 = allocate(mut app.heap, .Record)
             app.heap.objects[app.root.s2.ref_id].signal = true
-            put(mut app.heap, app.root.s2, 0, v17)
-        } else { store(mut app.heap, offset(app.root.s2, 0), v17) }
+            app.heap.objects[app.root.s2.ref_id].memo = Callback { site: 1, saved: [app.root.s1] }
+            put(mut app.heap, app.root.s2, 0, promoted)
+        } else { store(mut app.heap, offset(app.root.s2, 0), promoted) }
+        app.heap.objects[app.root.s2.ref_id].memo_reads = std.mem.replace(mut app.heap.reads, [])
     }
     app.heap.roots.push(app.root.s2.ref_id)
-    watch(mut app.heap, app.root.s2, app.root.reads2)
-    observe_memo(mut app.heap, app.root.s2, app.root.reads2, app.root.floor)
-    for dep in app.root.reads2 { app.heap.roots.push(dep.at.owner) }
+    watch(mut app.heap, app.root.s2)
+    observe_memo(mut app.heap, app.root.s2, app.root.floor)
     let value = {
-        let v18 = string_value(mut app.heap, "Todo")
-        label(app.heap, [v18])
+        let v21 = string_value(mut app.heap, "Todo")
+        label(app.heap, [v21])
     }
     text(mut t, clots.Hole { instance: id, local: 1 }, mut app.root.last1, move value, fresh)
     let input = fetch(mut app.heap, offset(app.root.s2, 0), false)
@@ -1895,28 +2093,28 @@ priv fn draw_2(mut app: App, mut t: clots.Tape, i2: u64) {
     if fresh { app.root.child2[i2].id = mount(mut app.slots, mut t, 2) }
     let id = app.root.child2[i2].id
     let value = {
-        let v19 = member(app.heap, app.root.child2[i2].item, 39)
-        let v20 = fetch(mut app.heap, v19, false)
-        label(app.heap, [v20])
+        let v22 = member(app.heap, app.root.child2[i2].item, 39)
+        let v23 = fetch(mut app.heap, v22, false)
+        label(app.heap, [v23])
     }
     text(mut t, clots.Hole { instance: id, local: 1 }, mut app.root.child2[i2].last1, move value, fresh)
     let value = {
-        let v21 = member(app.heap, app.root.child2[i2].item, 40)
-        let v22 = fetch(mut app.heap, v21, false)
-        let v25 = if truth(app.heap, v22) {
-            let v23 = string_value(mut app.heap, "Undo")
-            v23
+        let v24 = member(app.heap, app.root.child2[i2].item, 40)
+        let v25 = fetch(mut app.heap, v24, false)
+        let v28 = if truth(app.heap, v25) {
+            let v26 = string_value(mut app.heap, "Undo")
+            v26
         } else {
-            let v24 = string_value(mut app.heap, "Done")
-            v24
+            let v27 = string_value(mut app.heap, "Done")
+            v27
         }
-        label(app.heap, [v25])
+        label(app.heap, [v28])
     }
     text(mut t, clots.Hole { instance: id, local: 3 }, mut app.root.child2[i2].last3, move value, fresh)
     if fresh { t.bind(clots.Hole { instance: id, local: 4 }, 1, 0) }
     let value = {
-        let v26 = string_value(mut app.heap, "Remove")
-        label(app.heap, [v26])
+        let v29 = string_value(mut app.heap, "Remove")
+        label(app.heap, [v29])
     }
     text(mut t, clots.Hole { instance: id, local: 6 }, mut app.root.child2[i2].last6, move value, fresh)
     if fresh { t.bind(clots.Hole { instance: id, local: 7 }, 2, 0) }
@@ -1971,6 +2169,17 @@ priv fn finish_submission(mut app: App, next: Submission) {
     reconsider_1(mut app)
     publish(mut app.heap)
 }
+priv fn evaluate_latest(mut app: App, request: Callback) -> Value {
+    match request.site {
+    1 => {
+        let v18 = latest_source(mut app, request.saved[0])
+        let v19 = member(app.heap, v18, 37)
+        let v20 = fetch(mut app.heap, v19, true)
+        v20
+    }
+    _ => Value {}
+}
+}
 priv fn apply_job(mut app: App, request: Callback) -> Callback {
     let cleanup = Callback {}
     while true {
@@ -2006,7 +2215,7 @@ priv fn render(mut app: App, mut t: clots.Tape) {
         for job in app.bindings { for value in job.saved { app.heap.roots.push(value.ref_id) } }
         for e in app.effects {
             app.heap.roots.push(e.inputs.ref_id)
-            for link in e.observer.links { app.heap.roots.push(link.read.at.owner) }
+            for link in e.observer.links { root_read(mut app.heap, link.read) }
             for value in e.cleanup.saved { app.heap.roots.push(value.ref_id) }
         }
     }
@@ -2044,32 +2253,35 @@ priv fn App.dispatch(mut app: App, records: clots.Records, event: clots.Routed, 
         owner = h.instance
         if app.root.child2[i2].id != n.instance { return false }
         begin_change(mut app.heap)
-        let v27 = Value {}
+        let v30 = Value {}
         while true {
-            let v28 = fetch(mut app.heap, offset(app.root.s1, 0), true)
-            let v29 = member(app.heap, v28, 37)
-            let v30 = fetch(mut app.heap, v29, true)
-            let v31 = fetch(mut app.heap, offset(app.root.s1, 0), false)
+            adopt_place(mut app.heap, offset(app.root.s1, 0))
+            let v31 = fetch(mut app.heap, offset(app.root.s1, 0), true)
             let v32 = member(app.heap, v31, 37)
-            let v33 = fetch(mut app.heap, v32, false)
-            let v34 = read_size(mut app.heap, v33)
-            let v35 = number(-1.0)
-            for v36 in 0..v34 {
-                let v37 = fetch(mut app.heap, offset(v33, v36), false)
-                let v38 = member(app.heap, v37, 38)
-                let v39 = fetch(mut app.heap, v38, false)
-                let v40 = member(app.heap, app.root.child2[i2].item, 38)
-                let v41 = fetch(mut app.heap, v40, false)
-                let v42 = flag(same(app.heap, v39, v41))
-                if truth(app.heap, v42) { v35 = number(v36.to_f64()); break }
+            adopt_place(mut app.heap, v32)
+            let v33 = fetch(mut app.heap, v32, true)
+            let v34 = fetch(mut app.heap, offset(app.root.s1, 0), false)
+            let v35 = member(app.heap, v34, 37)
+            let v36 = fetch(mut app.heap, v35, false)
+            let v37 = read_size(mut app.heap, v36)
+            let v38 = number(-1.0)
+            for v39 in 0..v37 {
+                let v40 = fetch(mut app.heap, offset(v36, v39), false)
+                let v41 = member(app.heap, v40, 38)
+                let v42 = fetch(mut app.heap, v41, false)
+                let v43 = member(app.heap, app.root.child2[i2].item, 38)
+                let v44 = fetch(mut app.heap, v43, false)
+                let v45 = flag(same(app.heap, v42, v44))
+                if truth(app.heap, v45) { v38 = number(v39.to_f64()); break }
             }
-            let v43 = index_place(v30, v35)
-            let v44 = fetch(mut app.heap, v43, true)
-            let v45 = member(app.heap, v44, 40)
-            let v46 = member(app.heap, app.root.child2[i2].item, 40)
-            let v47 = fetch(mut app.heap, v46, false)
-            let v48 = flag(!truth(app.heap, v47))
-            stage(mut app.heap, v45, v48, false)
+            let v46 = index_place(v33, v38)
+            adopt_place(mut app.heap, v46)
+            let v47 = fetch(mut app.heap, v46, true)
+            let v48 = member(app.heap, v47, 40)
+            let v49 = member(app.heap, app.root.child2[i2].item, 40)
+            let v50 = fetch(mut app.heap, v49, false)
+            let v51 = flag(!truth(app.heap, v50))
+            stage(mut app.heap, v48, v51, false)
             break
         }
     }
@@ -2081,25 +2293,26 @@ priv fn App.dispatch(mut app: App, records: clots.Records, event: clots.Routed, 
         owner = h.instance
         if app.root.child2[i2].id != n.instance { return false }
         begin_change(mut app.heap)
-        let v49 = Value {}
+        let v52 = Value {}
         while true {
-            let v50 = fetch(mut app.heap, offset(app.root.s1, 0), true)
-            let v51 = member(app.heap, v50, 37)
-            let v52 = fetch(mut app.heap, offset(app.root.s1, 0), false)
-            let v53 = member(app.heap, v52, 37)
-            let v54 = fetch(mut app.heap, v53, false)
-            let v55 = read_size(mut app.heap, v54)
-            let v56 = allocate(mut app.heap, .List)
-            for v57 in 0..v55 {
-                let v58 = fetch(mut app.heap, offset(v54, v57), false)
-                let v59 = member(app.heap, v58, 38)
-                let v60 = fetch(mut app.heap, v59, false)
-                let v61 = member(app.heap, app.root.child2[i2].item, 38)
-                let v62 = fetch(mut app.heap, v61, false)
-                let v63 = flag(!same(app.heap, v60, v62))
-                if truth(app.heap, v63) { put(mut app.heap, v56, 0, v58) }
+            adopt_place(mut app.heap, offset(app.root.s1, 0))
+            let v53 = fetch(mut app.heap, offset(app.root.s1, 0), true)
+            let v54 = member(app.heap, v53, 37)
+            let v55 = fetch(mut app.heap, offset(app.root.s1, 0), false)
+            let v56 = member(app.heap, v55, 37)
+            let v57 = fetch(mut app.heap, v56, false)
+            let v58 = read_size(mut app.heap, v57)
+            let v59 = allocate(mut app.heap, .List)
+            for v60 in 0..v58 {
+                let v61 = fetch(mut app.heap, offset(v57, v60), false)
+                let v62 = member(app.heap, v61, 38)
+                let v63 = fetch(mut app.heap, v62, false)
+                let v64 = member(app.heap, app.root.child2[i2].item, 38)
+                let v65 = fetch(mut app.heap, v64, false)
+                let v66 = flag(!same(app.heap, v63, v65))
+                if truth(app.heap, v66) { put(mut app.heap, v59, 0, v61) }
             }
-            stage(mut app.heap, v51, v56, false)
+            stage(mut app.heap, v54, v59, false)
             break
         }
     }
