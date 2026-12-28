@@ -1,0 +1,18 @@
+// Run the library fixtures directly, without generated code or a window.
+import {execFileSync} from 'node:child_process';
+import {mkdirSync, writeFileSync, copyFileSync} from 'node:fs';
+import {join, resolve} from 'node:path';
+import {build, packageFile, workspace} from '../../scripts/blood.mjs';
+
+if (!process.argv[2] || !process.env.BLOOD_SRC || !process.env.BLOOD_BIN) {
+  throw Error('set BLOOD_SRC and BLOOD_BIN, then run: node tests/ui/check.mjs OUT');
+}
+const out = resolve(process.argv[2]);
+workspace(out);
+const app = join(out, 'apps/ui_checks');
+mkdirSync(app, {recursive: true});
+writeFileSync(join(app, 'package.blood'), packageFile('ui_checks'));
+copyFileSync(join(import.meta.dirname, 'main.blood'), join(app, 'main.blood'));
+const binary = join(out, 'ui-checks');
+build(out, 'ui_checks', binary);
+execFileSync(binary, [], {stdio: 'inherit'});

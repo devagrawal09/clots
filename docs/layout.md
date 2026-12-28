@@ -9,6 +9,7 @@
 | `examples/window/` | The small window program that `build-app.mjs` puts around a generated app |
 | `examples/tracker/` | An issue tracker, twice: generated from RX, and written by hand with Blood's own toolkit in `stock/` |
 | `tests/lists/` | Four small lists, checked against hand-written versions |
+| `tests/ui/` | Small checks that call the UI library directly |
 | `scripts/` | Setup, build, and the tracker check |
 
 ## Checks
@@ -19,6 +20,7 @@ argument is a new directory for the build. No window opens and nothing is timed.
 ```sh
 node --conditions=browser scripts/check-tracker.mjs build/tracker
 node --conditions=browser tests/lists/check.mjs build/lists
+node tests/ui/check.mjs build/ui
 ```
 
 The tracker check runs the same steps through the generated tracker and the hand-written one, and

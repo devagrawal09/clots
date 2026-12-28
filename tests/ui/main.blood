@@ -1,0 +1,59 @@
+namespace ui_checks
+
+const ROOT: clots.Inst = clots.Inst { slot: 1, generation: 1 }
+const LABEL: clots.Hole = clots.Hole { instance: ROOT, local: 1 }
+
+fn catalog() -> clots.Catalog {
+    let t = clots.Template {}
+    t.nodes.push(clots.Spec { kind: .Col { align: .Start }, box: ui.Box {} })
+    t.bytes.push_str("label")
+    t.nodes.push(clots.Spec { parent_local: 1, name: clots.Span { at: 0, len: 5 }, kind: .Text,
+        box: ui.Box { w: .Hug, h: .Fixed(24.0) } })
+    t.holes.push(clots.HoleSpec { node: 2, port: .Text })
+    let c = clots.Catalog {}
+    c.templates.push(move t)
+    move c
+}
+
+fn idle_paint() needs { ui.WindowHost } {
+    let c = catalog()
+    let r = clots.Records.new()
+    let l = clots.Layout.new()
+    let p = clots.Projection {}
+    let input = clots.Interaction {}
+    let editor = clots.Editor.new()
+    let d = clots.Changes {}
+    let a = clots.Paint.new()
+    let fb = ui.engine.FrameBuffers.new()
+    let limits = clots.Constraints { width: 160.0, height: 100.0 }
+
+    for turn in 1..7u64 {
+        let t = clots.Tape.new()
+        t.begin(turn)
+        if turn == 1 {
+            t.mount(ROOT, 1, 1, ui.key("root"))
+            t.text(LABEL, "First")
+        }
+        if turn == 3 { t.text(LABEL, "Other") }
+        if turn == 5 { limits.font_revision += 1 }
+        t.commit()
+        assert r.apply(c, t, mut d) is .Ok
+        assert l.solve(r, c, limits, d) is .Ok
+        assert p.project_indexed(r, c, l, d, mut input) is .Ok
+        if turn == 3 { continue } // The last text change was never drawn.
+        assert a.assemble(r, c, l, p, editor, d, mut fb) is .Ok
+        let want = if turn < 3 { "First" } else { "Other" }
+        assert fb.runs.len() == 1 && fb.runs[0].byte_len == 5
+        assert std.bytes.eq(fb.text.view_of()[0..5], want)
+        if turn == 2 || turn == 6 {
+            assert a.poses_visited == 0 && a.rewritten == 0 && a.repacked == 0 && !a.changed
+        } else { assert a.poses_visited > 0 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        idle_paint()
+        0
+    }
+}
