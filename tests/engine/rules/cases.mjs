@@ -3,4 +3,5 @@ export default [
   ['indices', [6, 0, 1, 2, 3, 4, 5]],
   ['style-scope', [0]],
   ['values', [0]],
+  ['row-values', [2, 3, 4, 5, 6, 0, 1]],
 ];

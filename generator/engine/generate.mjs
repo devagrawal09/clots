@@ -47,7 +47,9 @@ function emitCell(r, cell, emit) {
     result = 'projected';
   }
   if (memo) body.push('app.heap.tracking = false', `${reads} = std.mem.replace(mut app.heap.reads, [])`);
-  body.push(`if fresh ${block([`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`, `put(mut app.heap, ${source}, 0, ${result})`])} else { store(mut app.heap, offset(${source}, 0), ${result}) }`);
+  body.push(`if fresh ${block([`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`,
+    ...(!memo ? [`app.heap.objects[${source}.ref_id].backed = ${result}.tag is .List | .Record`] : []),
+    `put(mut app.heap, ${source}, 0, ${result})`])} else { store(mut app.heap, offset(${source}, 0), ${result}) }`);
   return [`if fresh${memo ? ` || changed(app.heap, ${reads})` : ''} ${block(body)}`,
     `app.heap.roots.push(${source}.ref_id)`, ...(memo ? [`watch(mut app.heap, ${source}, ${reads})`, `for dep in ${reads} { app.heap.roots.push(dep.at.owner) }`] : [])];
 }

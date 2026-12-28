@@ -31,7 +31,7 @@ priv fn question_inputs(mut h: Heap, target: Value) -> Option<u64> {
     for i in 0..h.objects[target.ref_id].inputs.len() {
         let input = h.objects[target.ref_id].inputs[i]
         let now = input_value(mut h, input.at, input.extent)
-        if same(h, now, input.read) { continue }
+        if unchanged(h, now, input.read) { continue }
         changed = true
         if input.at.index < h.objects[input.at.owner].fields.len() {
             let id = h.objects[input.at.owner].fields[input.at.index].change

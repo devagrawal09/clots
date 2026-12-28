@@ -27,6 +27,7 @@ priv struct Object {
     fields: Vec<Cell> = []
     added: u64 = 0
     signal: bool = false
+    backed: bool = false
     influence: u64 = 0
     inputs: Vec<QuestionInput> = []
     waiting: bool = false
@@ -102,7 +103,12 @@ priv fn same(h: Heap, a: Value, b: Value) -> bool {
     if a.tag is .Number && b.tag is .Number { return a.d == b.d }
     committed(a) == committed(b) || (a.tag is .String && b.tag is .String && compare_values(h, a, b) == 0)
 }
-// Solid's store fields use Object.is, unlike its default signals and RX ==.
+// Row keys and change detection use SameValueZero. A comparison written
+// in RX still uses JS equality: NaN is unequal to itself there.
+priv fn unchanged(h: Heap, a: Value, b: Value) -> bool {
+    same(h, a, b) || (a.tag is .Number && b.tag is .Number && a.d.is_nan() && b.d.is_nan())
+}
+// Store fields additionally distinguish signed zero.
 priv fn same_store_value(h: Heap, a: Value, b: Value) -> bool {
     if a.tag is .Number && b.tag is .Number {
         return a.d.to_bits() == b.d.to_bits() || (a.d.is_nan() && b.d.is_nan())
@@ -188,7 +194,11 @@ priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
     }
     let c = o.fields[at.index]
     if h.tracking { h.reads.push(Read { at, version: c.version }) }
-    if pending { Value { draft: true, ..c.next } } else { c.value }
+    let value = if pending { Value { draft: true, ..c.next } } else { c.value }
+    // A field read through a store returns its nested proxy, not a fresh
+    // object for the projection to reconcile. Identity follows the record.
+    if o.backed && (value.tag is .List | .Record) { h.objects[value.ref_id].backed = true }
+    value
 }
 priv fn put(mut h: Heap, v: Value, key: u64, value: Value) {
     let c = Cell { key, value: committed(value), next: committed(value) }
@@ -214,7 +224,7 @@ priv fn spread(mut h: Heap, to: Value, from: Value, draft: bool) {
 priv fn store(mut h: Heap, at: Place, value: Value) {
     let c = h.objects[at.owner].fields[at.index]
     let signal = h.objects[at.owner].signal
-    let equal = if signal { same(h, c.value, value) } else { same_store_value(h, c.value, value) }
+    let equal = if signal { unchanged(h, c.value, value) } else { same_store_value(h, c.value, value) }
     if !equal {
         h.objects[at.owner].fields[at.index] = Cell { key: c.key, value, next: value, version: c.version + 1 }
     } else {
@@ -278,14 +288,19 @@ priv fn project(mut h: Heap, old: Value, next: Value, key: u64) -> Value {
     let n = read_size(mut h, next)
     for i in 0..n {
         let row = fetch(mut h, offset(next, i), false)
+        if h.objects[row.ref_id].backed {
+            put(mut h, result, 0, row)
+            continue
+        }
         let id = member(h, row, key)
         let k = fetch(mut h, id, false)
         let copy = Value {}
         for j in 0..size(h, old) {
             if used[j] { continue }
             let prev = h.objects[old.ref_id].fields[j].value
+            if h.objects[prev.ref_id].backed { continue }
             let pk = member(h, prev, key)
-            if !same(h, k, h.objects[pk.owner].fields[pk.index].value) { continue }
+            if !unchanged(h, k, h.objects[pk.owner].fields[pk.index].value) { continue }
             copy = prev
             used[j] = true
             break
@@ -318,18 +333,18 @@ priv fn matches(h: Heap, old: Vec<Value>, next: Value) -> Vec<u64> {
     let a = 0u64
     let b = old.len()
     let c = count
-    while a < b && a < c && same(h, old[a], h.objects[next.ref_id].fields[a].value) {
+    while a < b && a < c && unchanged(h, old[a], h.objects[next.ref_id].fields[a].value) {
         result[a] = a
         a += 1
     }
-    while b > a && c > a && same(h, old[b - 1], h.objects[next.ref_id].fields[c - 1].value) {
+    while b > a && c > a && unchanged(h, old[b - 1], h.objects[next.ref_id].fields[c - 1].value) {
         b -= 1
         c -= 1
         result[c] = b
     }
     for i in a..c {
         for j in a..b {
-            if !used[j] && same(h, old[j], h.objects[next.ref_id].fields[i].value) {
+            if !used[j] && unchanged(h, old[j], h.objects[next.ref_id].fields[i].value) {
                 used[j] = true
                 result[i] = j
                 break
