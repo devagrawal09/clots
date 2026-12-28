@@ -53,7 +53,7 @@ export function regions(plan) {
     }
     return env;
   }
-  function walk(r, parent, views, env, stack) {
+  function walk(r, parent, views, env, stack, gates = []) {
     const port = (type, node, data) => {
       const local = r.ports.length + 1;
       r.ports.push({type, node, local, env, ...data});
@@ -81,8 +81,8 @@ export function regions(plan) {
         if (error) fallback.fields.push('error: Value = Value {}');
         const inner = new Map(env);
         if (v.errName) inner.set(v.errName, {value:error});
-        walk(child, 1, v.body, declare(child,env,v.decls), stack);
-        walk(fallback, 1, v.fallback, inner, stack);
+        walk(child, 1, v.body, declare(child,env,v.decls), stack, gates);
+        walk(fallback, 1, v.fallback, inner, stack, gates);
         port('Show',parent,{child,boundary:v.k,error,after:r.nodes.length});
         port('Show',parent,{child:fallback,fallback:child.id,after:r.nodes.length});
       } else if (v.k === 'mfor' || v.k === 'mif') {
@@ -93,12 +93,12 @@ export function regions(plan) {
           if (!body.length && !decls.length) continue;
           const child = region(r, list), inner = new Map(env);
           if (list) inner.set(v.name, {value:`${child.path}.item`});
-          walk(child, 1, body, declare(child, inner, decls), stack);
+          walk(child, 1, body, declare(child, inner, decls), stack, gates);
           port(list ? 'Rows' : 'Show', parent, {child, each, test:v.c, invert, after:r.nodes.length});
         }
       } else if (v.k === 'text' || v.k === 'read') {
         const children = binding(v.e ?? {}, env)?.children;
-        if (children) walk(r, parent, children.views, children.env, children.stack);
+        if (children) walk(r, parent, children.views, children.env, children.stack, gates);
         else {
           const parts = [v];
           while (at+1 < content.length && plain(content[at+1])) parts.push(content[++at]);
@@ -109,7 +109,7 @@ export function regions(plan) {
         }
       } else {
         need(v.k === 'el', `view ${v.k}`);
-        if (!v.tag) { walk(r, parent, v.children, env, stack); continue; }
+        if (!v.tag) { walk(r, parent, v.children, env, stack, gates); continue; }
         const component = env.get(v.tag);
         if (component?.def?.k === 'component') {
           const {def} = component;
@@ -118,7 +118,7 @@ export function regions(plan) {
           for (const {name,e} of v.attrs) props.set(name, binding(e,env) ?? {expr:e,env});
           props.set('children', {children:{views:v.children,env,stack}});
           const inner = new Map(component.env).set(def.props, {props});
-          walk(r, parent, def.view, declare(r,inner,def.decls), [...stack,def]);
+          walk(r, parent, def.view, declare(r,inner,def.decls), [...stack,def], gates);
           continue;
         }
         const element = elements.get(v.tag);
@@ -137,6 +137,11 @@ export function regions(plan) {
         const node = r.nodes.push({parent,kind,style,styleEnv:env,form,checkbox,multiline,submit,hint:hint?.v,role:textual ? 'Group' : element.role,
           textRole:textual ? element.role : 'Label'});
         if (kind === 'Rule' && !style) port('Presentation',node,{rule:true});
+        // A disabled fieldset gates its controls, not its first legend.
+        // Keep the declaring scope even when a component supplies children.
+        const disabled = v.attrs.find(a => a.name === 'disabled');
+        const own = disabled ? [...gates, {e:disabled.e,env}] : gates;
+        if ((button || field) && own.length) port('Disabled',node,{gates:own});
         if (button) {
           function label(children) {
             return children.flatMap(x => {
@@ -147,14 +152,23 @@ export function regions(plan) {
           }
           port('Text', node, {parts:label(v.children)});
           if (composite) walk(r,node,v.children,env,stack);
-        } else if (!field) walk(r, node, v.children, env, stack);
+        } else if (v.tag === 'fieldset' && disabled) {
+          const first = v.children.findIndex(x => x.k === 'el' && x.tag === 'legend');
+          if (first < 0) walk(r,node,v.children,env,stack,own);
+          else {
+            walk(r,node,v.children.slice(0,first),env,stack,own);
+            walk(r,node,[v.children[first]],env,stack,gates);
+            walk(r,node,v.children.slice(first+1),env,stack,own);
+          }
+        } else if (!field) walk(r, node, v.children, env, stack, gates);
         const value = v.attrs.find(a=>a.name === 'value')?.e;
         if (field && !checkbox && value) port('Field',node,{parts:[{e:value}]});
         const eventName = form ? 'onSubmit' : checkbox ? 'onChange' : field ? 'onInput' : button ? 'onClick' : null;
         const eventKind = form ? 'Submit' : checkbox ? 'Checked' : field ? 'Field' : 'Activate';
         for (const {name,e} of v.attrs) {
           if (name === 'style') port('Presentation',node,{e});
-          else if (name === 'disabled' || name === 'checked') port(name === 'checked' ? 'Checked' : 'Disabled',node,{e});
+          else if (name === 'disabled') continue;
+          else if (name === 'checked') port('Checked',node,{e});
           else if (name === 'aria-pressed') port('Selected',node,{e});
           else if (name === eventName) port('Bind',node,{site:sites.push({r,env,event:e,node,eventKind,controlled:!!value})});
           else need(['class','type','for','id','role','placeholder','value'].includes(name)

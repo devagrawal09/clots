@@ -7,6 +7,7 @@ export default [
   ['sort', [0]],
   ['tags', [0]],
   ['observed', [0, 1, 2]],
+  ['legend', [1, 2, 0, 1, 0, 2]],
   ['style-words', [0, 0]],
   ['style-numbers', [0, 0, 0, 0, 0]],
 ];
