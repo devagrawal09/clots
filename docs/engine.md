@@ -13,7 +13,7 @@ Keep the RX commit in `frontend/pins.json`. Use its `loadModules` and `checkModu
 resolved identities, reads and writes. Run TypeScript on `projectModules` with the RX prelude and
 Solid JSX types; take declaration types and call signatures from the checker. Projection lines are
 not expression IDs: follow lexical bindings, type arguments and narrow guards during lowering.
-These are internal RX APIs; run type and frame checks before changing the pin. The generator and its Blood runtime are about 3.2k lines.
+These are internal RX APIs; run type and frame checks before changing the pin. The generator and its Blood runtime are about 3.4k lines.
 Only `.rx` is an input. Retire TSX and eval with the old plan. Refuse runtime eval, DOM handles
 and browser drag payloads by name: no native executable body or equivalent host object.
 
@@ -82,6 +82,13 @@ light/dark theme, name unknown fields in errors. No CSS, JSON sheet or invented 
 A button inside a form submits by default. Clicking it, or pressing Enter to activate the default button, publishes the click handler’s writes before the submit handler reads them. Canceling the click or removing or disabling the submitter prevents submission. Without a submit button, Enter in a single-line input submits only if it is the sole blocking field; Enter in a textarea inserts a line break.
 
 A checkbox toggles even with no handler, and a handler that leaves the model unchanged does not by itself undo the toggle. A text field without an input handler can keep a local edit until the app writes its value again.
+
+When any dynamic non-event prop in a JSX template reruns, every dynamic `value` and `checked` in that template is put back to the app's value.
+The pinned Solid compiler determines the groups. The generator reads its DOM
+binding effects and source maps, not the rendered screen; unplaceable field
+props are refused by name. This grouping can change with the compiler. The
+`form-rules/templates` check compares adjacent fields, separately expanded
+components, conditional boundaries and row lifetimes against Chromium.
 
 A field handler can copy `e.target.value` or `e.target.checked`, just like `currentTarget`.
 A container's target can be a different element. Clots refuses that read by name.
@@ -271,6 +278,7 @@ trace=$(mktemp)
 node --conditions=browser tests/engine/admission/chromium.mjs
 node --conditions=browser tests/engine/admission/check.mjs
 node --conditions=browser tests/engine/form-rules/check.mjs
+node --conditions=browser tests/engine/preedit/chromium.mjs
 node --conditions=browser tests/engine/actions/held/check.mjs
 node --conditions=browser tests/engine/actions/held/check.mjs --drop-wait
 node --conditions=browser tests/engine/effects/chromium.mjs > "$trace"
