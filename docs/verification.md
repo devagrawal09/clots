@@ -95,6 +95,15 @@ versus rebuilt comparison can share a common bug in the layout engine.
   witness, and the independent event trace also disagreed. This is scoped
   to the bounded nested component/slot/callback fixture, not all lowering.
 
+- Compiler operation inventory (tests/compiler-operations): 99 declared
+  rows inspected by independent authored RX fixtures, all classified as
+  expected (66 checked/generated, 21 named Clots refusals, 12 earlier RX
+  unbound refusals). 30 additional controls exposed two bracket-index
+  type differences and one annotated dynamic record read admission. Strict
+  mode exits 1; the report is deliberately not a green native gate. The
+  inherited type policy and actual native downstream consequences are
+  unresolved. Do not treat the source census as execution of value laws.
+
 The companion [verification-obligations.tsv](verification-obligations.tsv) lists 77 initial independently reviewable obligations. It is a working inventory, not an exhaustive claim about the required semantics; amend it when new contracts or gaps are discovered. Existing examples and proof scopes are separated, and mutation evidence is attributed to the exact target.
 
 This is an obligation ledger, not a file/tick coverage percentage. Each domain
