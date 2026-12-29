@@ -65,35 +65,6 @@ priv fn height(h: Heap, reads: Vec<Read>, floor: u64) -> u64 {
     }
     level
 }
-// Creating children is itself a computation. A fresh owner inherits its
-// creator's queue position, including when mounts and updates interleave.
-priv fn creation(parent: Vec<u64>, creator: Observer, depth: u64) -> Vec<u64> {
-    let rank: Vec<u64> = []
-    if creator.rank.is_empty() {
-        for n in parent { rank.push(n) }
-    } else {
-        rank.push(creator.rank[0])
-        for i in 0..depth { rank.push(creator.height + depth - i) }
-        for i in 1..creator.rank.len() { rank.push(creator.rank[i]) }
-    }
-    move rank
-}
-// Solid parks each removed child at the head of its creator's pending
-// owner chain, and walks children before invoking the owner's cleanup.
-priv fn unwind(parent: Vec<u64>, position: u64) -> Vec<u64> {
-    let rank: Vec<u64> = []
-    for n in parent { rank.push(n) }
-    rank.push(0xffff_ffff_ffff_ffffu64 - position)
-    move rank
-}
-priv fn retire_effect(mut app: App, owner: clots.Inst, site: u64, removal: Vec<u64>, position: u64) {
-    for i in 0..app.effects.len() {
-        if app.effects[i].owner == owner && app.effects[i].site == site {
-            app.effects[i].observer.rank = unwind(removal, position)
-            return
-        }
-    }
-}
 priv fn show_observer(mut h: Heap, old: Observer, floor: u64) -> Observer {
     let reads = heard(mut h)
     let result = subscribe(mut h, old, reads, floor)
@@ -181,7 +152,7 @@ priv fn notification(h: Heap, observer: Observer, future: bool) -> Vec<u64> {
     }
     move first
 }
-priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64, future: bool = false, registered: u64 = 0) -> Observer {
+priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64, future: bool = false) -> Observer {
     let next = Observer { height: height(h, reads, floor), rank: notification(h, old, future) }
     for read in reads {
         let position = 0u64
@@ -192,7 +163,7 @@ priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64, futu
                 break
             }
         }
-        if position == 0 { position = if registered != 0 { registered } else { sequence(mut h) } }
+        if position == 0 { position = sequence(mut h) }
         next.links.push(Link { read, position })
     }
     move next
@@ -214,9 +185,6 @@ priv fn observe_memo(mut h: Heap, source: Value, floor: u64) {
 // Jobs capture values and source cells, never the index of a retained row.
 priv struct Callback { site: u64 = 0, saved: Vec<Value> = [] }
 priv struct Effect {
-    registered: u64 = 0
-    birth: Vec<u64> = []
-    observer: Observer = Observer {}
     owner: clots.Inst
     site: u64
     inputs: Value = Value {}
@@ -259,62 +227,22 @@ priv fn same_input(h: Heap, a: Value, b: Value) -> bool {
     }
     true
 }
-@derive(Copy)
-priv struct Expected { owner: clots.Inst, site: u64 }
-// Use only last delivered inputs and the complete walk, never subscription
-// state, to predict which owner/site pairs should apply in this publication.
-priv fn expect_effect(mut app: App, owner: clots.Inst, site: u64, inputs: Value) {
-    if inputs.ref_id == 0 { return }
-    for old in app.effects {
-        if old.owner == owner && old.site == site && same_input(app.heap, old.inputs, inputs) { return }
-    }
-    app.expected.push(Expected { owner, site })
-}
-priv fn verify_jobs(mut app: App) {
-    for job in app.live {
-        if job.apply.site == 0 { continue }
-        let found = false
-        for i in 0..app.expected.len() {
-            if app.expected[i].owner == job.owner && app.expected[i].site == job.site {
-                let _ = app.expected.remove(i) catch { std.NotFound => { assert false; return } }
-                found = true
-                break
-            }
-        }
-        assert found
-    }
-    assert app.expected.is_empty()
-}
-priv fn queue_effect(mut app: App, move next: Effect, floor: u64) {
-    let reads = heard(mut app.heap)
-    let mounted = false
+// The settled owner walk samples all explicit effect inputs. A surviving
+// owner keeps its cleanup until its own sample changes or it leaves.
+priv fn queue_effect(mut app: App, move next: Effect) {
     for i in 0..app.effects.len() {
         if app.effects[i].owner != next.owner || app.effects[i].site != next.site { continue }
         let old = app.effects.remove(i) catch { std.NotFound => { assert false; return } }
-        mounted = true
         if next.inputs.ref_id == 0 { app.live.push(move old); return }
-        old.observer = subscribe(mut app.heap, old.observer, reads, floor)
-        if old.observer.rank.is_empty() || same_input(app.heap, old.inputs, next.inputs) {
-            // Keep the latest comparison sample even when no apply is due.
-            // Cleanup still captures the arguments of its actual apply.
+        if same_input(app.heap, old.inputs, next.inputs) {
             old.inputs = next.inputs
             app.live.push(move old)
             return
         }
-        next.observer = std.mem.replace(mut old.observer, Observer {})
         next.cleanup = std.mem.replace(mut old.cleanup, Callback {})
         break
     }
     if next.inputs.ref_id == 0 { return }
-    if !mounted {
-        next.observer = subscribe(mut app.heap, next.observer, reads, floor, false, next.registered)
-        if next.birth.is_empty() { next.observer.rank.push(0); next.observer.rank.push(0) }
-        for n in next.birth { next.observer.rank.push(n) }
-        next.observer.rank.push(sequence(mut app.heap))
-    } else {
-        let rank = creation([], next.observer, 1)
-        next.observer.rank = move rank
-    }
     app.due = true
     app.live.push(move next)
 }
@@ -325,7 +253,6 @@ priv fn keep_jobs(mut app: App) {
     }
     for e in app.live {
         app.heap.roots.push(e.inputs.ref_id)
-        for link in e.observer.links { root_read(mut app.heap, link.read) }
         for value in e.apply.saved { app.heap.roots.push(value.ref_id) }
         for value in e.cleanup.saved { app.heap.roots.push(value.ref_id) }
     }
@@ -334,25 +261,16 @@ priv fn keep_jobs(mut app: App) {
 priv fn run_effects(mut app: App, mut t: clots.Tape) {
     app.due = false
     begin_change(mut app.heap)
-    // Disposed owners are absent from the just-published tree. Run their
-    // cleanups inside out before delivering changed inputs to live owners.
+    // Removed owners are left in their previous traversal order. Dispose
+    // in reverse, then deliver changed samples in the current live walk.
     let dead = std.mem.replace(mut app.effects, [])
     while !dead.is_empty() {
-        let i = 0u64
-        for j in 1..dead.len() {
-            if precedes(dead[j].observer.rank, dead[i].observer.rank) { i = j }
-        }
-        let old = dead.remove(i) catch { std.NotFound => { assert false; return } }
+        let .Some(old) = dead.try_pop() else { assert false; return }
         if old.cleanup.site != 0 { let _ = apply_job(mut app, old.cleanup) }
     }
     let live = std.mem.replace(mut app.live, [])
-    while true {
-        let i = live.len()
-        for j in 0..live.len() {
-            if live[j].apply.site == 0 { continue }
-            if i == live.len() || precedes(live[j].observer.rank, live[i].observer.rank) { i = j }
-        }
-        if i == live.len() { break }
+    for i in 0..live.len() {
+        if live[i].apply.site == 0 { continue }
         if live[i].cleanup.site != 0 { let _ = apply_job(mut app, live[i].cleanup) }
         let job = std.mem.replace(mut live[i].apply, Callback {})
         live[i].cleanup = apply_job(mut app, job)
@@ -1999,7 +1917,6 @@ pub struct App {
     priv cutoff: Vec<u64> = []
     priv root: Region1 = Region1 {}
     priv effects: Vec<Effect> = []
-    priv expected: Vec<Expected> = []
     priv live: Vec<Effect> = []
     priv due: bool = false
     priv requests: Vec<Request> = []
@@ -2079,8 +1996,6 @@ priv fn reconsider_2(mut app: App, i2: u64) {
 priv struct Region1 {
     id: clots.Inst = clots.Inst {}
     floor: u64 = 0
-    registration: u64 = 0
-    birth: Vec<u64> = []
     s1: Value = Value {}
     last1: NativeStyle = NativeStyle {}
     last2: str = ""
@@ -2089,7 +2004,7 @@ priv struct Region1 {
 }
 priv fn draw_1(mut app: App, mut t: clots.Tape) {
     let fresh = app.root.id.slot == 0
-    if fresh { app.root.id = mount(mut app.slots, mut t, 1); app.root.registration = sequence(mut app.heap) }
+    if fresh { app.root.id = mount(mut app.slots, mut t, 1) }
     let id = app.root.id
     if fresh && app.root.s1.ref_id == 0 {
         let v1 = allocate(mut app.heap, .Record)
@@ -2177,25 +2092,19 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
         if j == old.len() { rows.push(Region2 {}) }
         else { rows.push(std.mem.replace(mut app.root.child2[j], Region2 {})) }
     }
-    for i2 in 0..app.root.child2.len() { if app.root.child2[i2].id.slot != 0 { let cause = creation(app.root.birth, app.heap.objects[app.root.s2.ref_id].observer, 1)
-    let order = sequence(mut app.heap)
-    let removal = unwind(cause, order)
-    release_2(mut app, removal, i2) } }
+    for i2 in 0..app.root.child2.len() { if app.root.child2[i2].id.slot != 0 { release_2(mut app, i2) } }
     app.root.child2 = move rows
     let next: Vec<clots.Inst> = []
     for i2 in 0..app.root.child2.len() {
         app.root.child2[i2].item = fetch(mut app.heap, offset(xs, i2), false)
         app.root.child2[i2].floor = app.heap.objects[app.root.s2.ref_id].observer.height + 1
-        if app.root.child2[i2].id.slot == 0 { app.root.child2[i2].birth = creation(app.root.birth, app.heap.objects[app.root.s2.ref_id].observer, 1) }
         draw_2(mut app, mut t, i2)
         next.push(app.root.child2[i2].id)
     }
     reconcile(mut t, clots.Hole { instance: id, local: 3 }, old, next)
 }
-priv fn release_1(mut app: App, removal: Vec<u64>) {
-    for i2 in 0..app.root.child2.len() { let branch = unwind(removal, 1)
-    let child_rank = unwind(branch, app.root.child2[i2].registration)
-    release_2(mut app, child_rank, i2) }
+priv fn release_1(mut app: App) {
+    for i2 in 0..app.root.child2.len() { release_2(mut app, i2) }
     app.slots.retired.push(app.root.id.slot)
     app.root = Region1 {}
 }
@@ -2203,8 +2112,6 @@ priv fn release_1(mut app: App, removal: Vec<u64>) {
 priv struct Region2 {
     id: clots.Inst = clots.Inst {}
     floor: u64 = 0
-    registration: u64 = 0
-    birth: Vec<u64> = []
     item: Value = Value {}
     last1: NativeStyle = NativeStyle {}
     last2: str = ""
@@ -2214,7 +2121,7 @@ priv struct Region2 {
 }
 priv fn draw_2(mut app: App, mut t: clots.Tape, i2: u64) {
     let fresh = app.root.child2[i2].id.slot == 0
-    if fresh { app.root.child2[i2].id = mount(mut app.slots, mut t, 2); app.root.child2[i2].registration = sequence(mut app.heap) }
+    if fresh { app.root.child2[i2].id = mount(mut app.slots, mut t, 2) }
     let id = app.root.child2[i2].id
     let v26 = allocate(mut app.heap, .Record)
     let v27 = string_value(mut app.heap, "row")
@@ -2255,7 +2162,7 @@ priv fn draw_2(mut app: App, mut t: clots.Tape, i2: u64) {
     text(mut t, clots.Hole { instance: id, local: 6 }, mut app.root.child2[i2].last6, move value, fresh)
     if fresh { t.bind(clots.Hole { instance: id, local: 7 }, 2, 0) }
 }
-priv fn release_2(mut app: App, removal: Vec<u64>, i2: u64) {
+priv fn release_2(mut app: App, i2: u64) {
     app.slots.retired.push(app.root.child2[i2].id.slot)
     app.root.child2[i2] = Region2 {}
 }
@@ -2299,7 +2206,6 @@ priv fn render(mut app: App, mut t: clots.Tape) {
     app.heap.recording = false
     t.commit()
     effects_1(mut app)
-    verify_jobs(mut app)
     keep_jobs(mut app)
     for request in app.requests {
         app.heap.roots.push(request.target.ref_id)

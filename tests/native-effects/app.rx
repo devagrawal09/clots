@@ -1,0 +1,20 @@
+import { read } from "./api"
+
+export default component App() {
+  source selection := 1
+  source phase := 0
+  source answer: number = await read(selection)
+  source normal := ""
+  source preview := ""
+  effect (answer, phase) { normal := str($0) + ":" + str($1) }
+  effect (latest answer, phase) { preview := str($0) + ":" + str($1) }
+  <box>
+    <text value={"Normal:" + normal} />
+    <text value={"Latest:" + preview} />
+    <button label="Next" onActivate={() => { selection := 2 }} />
+    <button label="Phase" onActivate={() => { phase := phase + 1 }} />
+    {errored fallback { <text value="Unavailable" /> } {
+      {loading fallback { <text value="Loading" /> } { <text value={"Answer:" + str(answer)} /> }}
+    }}
+  </box>
+}

@@ -1,0 +1,5 @@
+namespace clots_app
+
+pub struct Host {}
+
+pub fn Host.read(mut host: Host, selection: f64) -> Result<f64, str> { .Ok(selection * 10.0) }

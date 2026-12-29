@@ -1,0 +1,1 @@
+export pure fn read(selection: number): Promise<number>

@@ -28,20 +28,7 @@ function template(r) {
 const params = r => r.indices.map(i => `, ${i}: u64`).join('');
 const args = r => r.indices.map(i => `, ${i}`).join('');
 const draw = r => `draw_${r.id}(mut app, mut t${args(r)})`;
-// mapArray parks removed owners on the creator's pending child stack. A
-// whole subtree instead unwinds its existing registration links, even after
-// a row move. Both begin at the same creator rank used by mounting effects.
-const releaseAt = (r,rank) => `release_${r.id}(mut app, ${rank}${args(r)})`;
-const detach = (r,creator) => `let cause = ${creator}
-let order = sequence(mut app.heap)
-let removal = unwind(cause, order)
-${releaseAt(r,'removal')}`;
-const childRelease = (r,c) => {
-  const site = r.observers.findIndex(o=>o.child===c)+1;
-  return `let branch = unwind(removal, ${site})
-let child_rank = unwind(branch, ${c.path}.registration)
-${releaseAt(c,'child_rank')}`;
-};
+const detach = r => `release_${r.id}(mut app${args(r)})`;
 
 function emitCell(r, cell, emit) {
   const {id, source, env, e, memo, key} = cell;
@@ -85,10 +72,10 @@ function emitRows(p, hole) {
     `for j in positions ${block([`if j == old.len() { rows.push(${item}) }`,
       `else { rows.push(std.mem.replace(mut ${base}[j], ${item})) }`])}`,
     ...(c.initialize ? takeOwners(c) : []),
-    `for ${i} in 0..${base}.len() { if ${c.path}.id.slot != 0 { ${detach(c, `creation(${c.parent.path}.birth, app.heap.objects[${p.each.source}.ref_id].observer, 1)`)} } }`,
+    `for ${i} in 0..${base}.len() { if ${c.path}.id.slot != 0 { ${detach(c)} } }`,
     `${base} = move rows`, 'let next: Vec<clots.Inst> = []',
     `for ${i} in 0..${base}.len() ${block([`${c.path}.item = fetch(mut app.heap, offset(xs, ${i}), false)`,`${c.path}.floor = app.heap.objects[${p.each.source}.ref_id].observer.height + 1`,
-      `if ${c.path}.id.slot == 0 { ${c.path}.birth = creation(${c.parent.path}.birth, app.heap.objects[${p.each.source}.ref_id].observer, 1) }`,draw(c),`next.push(${c.path}.id)`])}`,
+      draw(c),`next.push(${c.path}.id)`])}`,
     `reconcile(mut t, ${hole}, old, next)`];
 }
 
@@ -130,9 +117,9 @@ function effectPlan(r, emit) {
     }
     body.push('if app.heap.pending_read || app.heap.loading { inputs = Value {} }',
       `let job = ${emit.callback(d,inner)}`,
-      `let birth: Vec<u64> = []`, `for n in ${r.path}.birth { birth.push(n) }`,
-      `expect_effect(mut app, ${r.path}.id, ${site}, inputs)`,
-      `queue_effect(mut app, Effect { registered: ${r.path}.registered${site}, birth: move birth, owner: ${r.path}.id, site: ${site}, inputs, apply: move job }, ${r.path}.floor)`);
+      // Sample mode preserves explicit latest reads; no effect subscription survives.
+      `let _ = heard(mut app.heap)`,
+      `queue_effect(mut app, Effect { owner: ${r.path}.id, site: ${site}, inputs, apply: move job })`);
     lines.push(`if true ${block(body)}`);
   }
   return `priv fn effects_${r.id}(mut app: App${params(r)}) ${block(lines)}`;
@@ -141,16 +128,9 @@ function effectPlan(r, emit) {
 function emitRegion(r, emit) {
   const {path, id} = r;
   const update = [`let fresh = ${path}.id.slot == 0`,
-    `if fresh { ${path}.id = mount(mut app.slots, mut t, ${id}); ${path}.registration = sequence(mut app.heap) }`, `let id = ${path}.id`];
-  // RX creates an effect's observer at its declaration, before reading the
-  // following view. Evaluate its delivered inputs after drawing.
-  for (let i = 0; i <= r.cells.length; i++) {
-    for (const {site, before} of r.observers) if (before === i)
-      update.push(`if fresh { ${path}.registered${site} = sequence(mut app.heap) }`);
-    if (i < r.cells.length) update.push(...emitCell(r,r.cells[i],emit));
-  }
-  const release = r.observers.flatMap(({site},i)=>site ?
-    [`retire_effect(mut app, ${path}.id, ${site}, removal, ${i+1})`] : []);
+    `if fresh { ${path}.id = mount(mut app.slots, mut t, ${id}) }`, `let id = ${path}.id`];
+  for (const cell of r.cells) update.push(...emitCell(r,cell,emit));
+  const release = [];
   for (const p of r.ports) {
     const hole = `clots.Hole { instance: id, local: ${p.local} }`, c = p.child;
     if (p.type === 'Presentation') {
@@ -188,7 +168,7 @@ function emitRegion(r, emit) {
       } else update.push(`text(mut t, ${hole}, mut ${last}, move value, fresh)`);
     }
     if (p.type === 'Show') {
-      release.push(`if ${c.path}.id.slot != 0 { ${childRelease(r,c)} }`);
+      release.push(`if ${c.path}.id.slot != 0 { ${detach(c)} }`);
       if (p.boundary) {
         const loading = p.boundary === 'loading';
         const kind = loading ? 'loading' : 'failure';
@@ -206,12 +186,10 @@ function emitRegion(r, emit) {
           `if entered_${c.id} || ${c.path}.parked != fallback_${c.id} ${block([
             `${c.path}.parked = fallback_${c.id}`, `t.show(${hole}, 1, ${c.path}.id, fallback_${c.id})`])}`);
         else update.push(`if entered_${c.id} { t.show(${hole}, 1, ${c.path}.id) }`,
-          `if fallback_${c.id} { t.show(${hole}, 0, clots.Inst {}); ${detach(c, `creation(${path}.birth, Observer {}, 0)`)} }`);
+          `if fallback_${c.id} { t.show(${hole}, 0, clots.Inst {}); ${detach(c)} }`);
         continue;
       }
-      // Solid Show owns three computations: condition value, truth memo,
-      // and the memo creating the chosen branch. Track the condition reads
-      // to account for memo chains feeding that first computation.
+      // Track condition reads and preserve computation height for held-owner forecasts.
       if (!p.fallback) update.push('listen(mut app.heap)');
       const x = p.fallback ? `flag(fallback_${p.fallback})` : emit.expr(p.test,p.env,update);
       const observer = `${path}.show${c.id}`;
@@ -220,19 +198,18 @@ function emitRegion(r, emit) {
         update.push(`${observer} = show_observer(mut app.heap, ${observer}, ${path}.floor)`);
       }
       update.push(`if ${p.invert ? '!' : ''}truth(app.heap, ${x}) ${block([`let entering = ${c.path}.id.slot == 0`, `${c.path}.floor = ${p.fallback ? `${path}.floor` : `${observer}.height + 3`}`,
-        ...(!p.fallback ? [`if entering { ${c.path}.birth = creation(${path}.birth, ${observer}, 3) }`] : []), draw(c),
+        draw(c),
         `if entering { t.show(${hole}, 1, ${c.path}.id) }`])} else if ${c.path}.id.slot != 0 ` +
-        block([`t.show(${hole}, 0, clots.Inst {})`, detach(c,
-          `creation(${path}.birth, ${p.fallback ? 'Observer {}' : observer}, 3)`)]));
+        block([`t.show(${hole}, 0, clots.Inst {})`, detach(c)]));
     }
     if (p.type === 'Rows') {
-      release.push(`for ${c.indices.at(-1)} in 0..${c.base}.len() { ${childRelease(r,c)} }`);
+      release.push(`for ${c.indices.at(-1)} in 0..${c.base}.len() { ${detach(c)} }`);
       update.push(...emitRows(p, hole));
     }
   }
-  return [`priv struct Region${id} ${block(['id: clots.Inst = clots.Inst {}', 'floor: u64 = 0', 'registration: u64 = 0', 'birth: Vec<u64> = []', ...r.fields])}`,
+  return [`priv struct Region${id} ${block(['id: clots.Inst = clots.Inst {}', 'floor: u64 = 0', ...r.fields])}`,
     `priv fn draw_${id}(mut app: App, mut t: clots.Tape${params(r)}) ${block(update)}`,
-    `priv fn release_${id}(mut app: App, removal: Vec<u64>${params(r)}) ${block([...release,
+    `priv fn release_${id}(mut app: App${params(r)}) ${block([...release,
       `app.slots.retired.push(${path}.id.slot)`, `${path} = Region${id} {}`])}`].join('\n');
 }
 
@@ -266,7 +243,6 @@ pub struct App {
     priv cutoff: Vec<u64> = []
     priv root: Region1 = Region1 {}
     priv effects: Vec<Effect> = []
-    priv expected: Vec<Expected> = []
     priv live: Vec<Effect> = []
     priv due: bool = false
     priv requests: Vec<Request> = []
@@ -324,7 +300,6 @@ priv fn render(mut app: App, mut t: clots.Tape) {
     app.heap.recording = false
     t.commit()
     effects_1(mut app)
-    verify_jobs(mut app)
     keep_jobs(mut app)
     for request in app.requests {
         app.heap.roots.push(request.target.ref_id)

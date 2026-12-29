@@ -13,9 +13,42 @@ export default component App() {
   source families := [{id:"A", kids:[{id:"x"}]}, {id:"B", kids:[{id:"x"}]}]
   parents key id = families.map(parent => ({...parent}))
   description = title + " " + str(count)
+  source effectInput := 0
+  source effectShown := true
+  source effectJournal := ""
+  source irrelevant := 0
+  source effectRows := [{id:"A"}, {id:"B"}]
+  stableRows key id = effectRows.map(row => ({...row}))
+  source mounts := 0
+  source disposals := 0
   <box label="Editor" style={{ gap: 4 }}>
     <text value={description} />
     <text value={observed} />
+    <text value={"Journal:" + effectJournal} />
+    <text value={"Mounts:" + str(mounts) + " Disposals:" + str(disposals)} />
+    <button label="Effect same" onActivate={() => { effectInput := effectInput }} />
+    <button label="Effect increment" onActivate={() => { effectInput := effectInput + 1 }} />
+    <button label="Effect unrelated" onActivate={() => { irrelevant := irrelevant + 1 }} />
+    <text value={"Unrelated:" + str(irrelevant)} />
+    <button label="Hide and write" onActivate={() => { effectShown := false; effectInput := effectInput + 1 }} />
+    <button label="Show effect" onActivate={() => { effectShown := true }} />
+    {if effectShown {
+      effect (effectInput) {
+        effectJournal := s => s + "a" + str($0)
+        return () => { effectJournal := s => s + "c" }
+      }
+      <text value="Effect owner" />
+    }}
+    <button label="Reverse effect rows" onActivate={() => { effectRows := effectRows.toReversed() }} />
+    <button label="Remove effect A" onActivate={() => { effectRows := effectRows.filter(row => row.id != "A") }} />
+    <button label="Restore effect A" onActivate={() => { effectRows := [...effectRows,{id:"A"}] }} />
+    {for row in stableRows {
+      effect () {
+        mounts := n => n + 1
+        return () => { disposals := n => n + 1 }
+      }
+      <text value={"Effect row " + row.id} />
+    }}
     <button label="Add" onActivate={() => { count := count + 1 }} />
     <Entry label="Name" value={title} onEdit={value => { if (value != "blocked") { title := value } }} />
     <toggle label="Enabled" checked={enabled} onToggle={checked => { enabled := checked }} />

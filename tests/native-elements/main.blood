@@ -53,7 +53,7 @@ fn before(r: clots.Records, first: str, second: str) -> bool {
 }
 
 fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) needs { ui.WindowHost } {
-    let limit = clots.Constraints { width: 1000.0, height: 1000.0, host: 0 }
+    let limit = clots.Constraints { width: 1000.0, height: 2000.0, host: 0 }
     for _ in 0..32u64 {
         if t.sealed_revision() != 0 { assert w.turn(c,t,limit,false) is .Ok }
         if !app.more() { assert w.ready(); return }
@@ -127,6 +127,40 @@ pub fn main() -> u8 {
         settle(mut app,mut w,c,mut t)
         let _ = node(w.r,"Seed 0")
         let _ = node(w.r,"Effect 0")
+        let _ = node(w.r,"Journal:a0")
+        let _ = node(w.r,"Mounts:2 Disposals:0")
+        let old_owner = node(w.r,"Effect owner")
+        let row_a = node(w.r,"Effect row A")
+        let row_b = node(w.r,"Effect row B")
+        press(mut app,mut w,c,"Effect unrelated")
+        let _ = node(w.r,"Unrelated:1")
+        let _ = node(w.r,"Journal:a0")
+        press(mut app,mut w,c,"Effect same")
+        let _ = node(w.r,"Journal:a0")
+        press(mut app,mut w,c,"Effect increment")
+        let _ = node(w.r,"Journal:a0ca1")
+        assert node(w.r,"Effect owner") == old_owner
+        press(mut app,mut w,c,"Hide and write")
+        let _ = node(w.r,"Journal:a0ca1c")
+        assert find(w.r,"Effect owner") is .None
+        press(mut app,mut w,c,"Show effect")
+        let _ = node(w.r,"Journal:a0ca1ca2")
+        assert node(w.r,"Effect owner") != old_owner
+        assert node(w.r,"Effect row A") == row_a
+        assert node(w.r,"Effect row B") == row_b
+        press(mut app,mut w,c,"Reverse effect rows")
+        assert before(w.r,"Effect row B","Effect row A")
+        assert node(w.r,"Effect row A") == row_a
+        assert node(w.r,"Effect row B") == row_b
+        let _ = node(w.r,"Mounts:2 Disposals:0")
+        press(mut app,mut w,c,"Remove effect A")
+        assert find(w.r,"Effect row A") is .None
+        let _ = node(w.r,"Mounts:2 Disposals:1")
+        press(mut app,mut w,c,"Restore effect A")
+        assert before(w.r,"Effect row B","Effect row A")
+        assert node(w.r,"Effect row A") != row_a
+        assert node(w.r,"Effect row B") == row_b
+        let _ = node(w.r,"Mounts:3 Disposals:1")
         let field = node(w.r,"Name")
         let toggle = node(w.r,"Enabled")
         assert ax_named(w,"Name",field)

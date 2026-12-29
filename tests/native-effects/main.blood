@@ -1,0 +1,76 @@
+namespace clots_app
+
+fn find_named(r: clots.Records, at: clots.Handle, title: str) -> Option<clots.Handle> {
+    let n = r.nodes[at.slot.to_u64()-1]
+    let sid = n.access_name ?? n.text
+    if sid.slot != 0 {
+        let text = std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1].bytes.view_of())
+        if text == title { return .Some(at) }
+    }
+    let child = n.first
+    while child.slot != 0 {
+        if find_named(r, child, title) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+fn node(r: clots.Records, title: str) -> clots.Handle {
+    for at in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_named(r, at, title) is .Some(found) { return found }
+    }
+    assert false
+    clots.Handle {}
+}
+fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) needs { ui.WindowHost } {
+    let limits = clots.Constraints { width: 600.0, height: 600.0, host: 0 }
+    for _ in 0..32u64 {
+        if t.sealed_revision() != 0 { assert w.turn(c,t,limits,false) is .Ok }
+        if !app.more() { assert w.ready(); return }
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+}
+fn press(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str) needs { ui.WindowHost } {
+    let t = clots.Tape.new()
+    assert app.click(w.r,node(w.r,title),mut t)
+    settle(mut app,mut w,c,mut t)
+}
+fn reply(mut app: App, mut host: Host, mut w: clots.Loop, c: clots.Catalog, selection: f64)
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock } {
+    assert app.requests.len() == 1
+    let req = app.requests[0]
+    let id = req.id
+    let call = to_call(mut app.heap,req)
+    if call is .Read(arg) { assert arg == selection } else { assert false }
+    let answer = run_host(mut host,move call)
+    let t = clots.Tape.new()
+    assert app.accept(id,move answer,mut t)
+    settle(mut app,mut w,c,mut t)
+}
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.SystemFs, std.sys.Clock.Live } {
+        let app = App.new()
+        let host = Host {}
+        let c = app_catalog()
+        let w = clots.Loop.new()
+        let t = clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let _ = node(w.r,"Loading")
+        reply(mut app,mut host,mut w,c,1.0)
+        let _ = node(w.r,"Normal:10:0")
+        let _ = node(w.r,"Latest:10:0")
+        press(mut app,mut w,c,"Next")
+        assert app.requests.len() == 1
+        press(mut app,mut w,c,"Phase")
+        // A plain effect waits for the question; an explicit latest sample
+        // can use its last available answer with a new independent input.
+        let _ = node(w.r,"Normal:10:0")
+        let _ = node(w.r,"Latest:10:1")
+        reply(mut app,mut host,mut w,c,2.0)
+        let _ = node(w.r,"Normal:20:1")
+        let _ = node(w.r,"Latest:20:1")
+    }
+    0
+}

@@ -123,15 +123,11 @@ light/dark theme, name unknown fields in errors. No CSS, JSON sheet or invented 
 
 `effect (a, b)` runs after the first settled screen and when a listed value changes; `$0` and `$1` are its inputs.
 Its writes start a new change. Cleanup runs before the next apply or when the owning component or row leaves.
-Disposals commit in the same creator queue order as mounts, unwinding the creator’s parked children and each owner’s registrations in stack order before live effects run.
-Each flush queues subscribers in registration order within increasing dependency and creator heights; a hold appends these queues in adoption order, and the landing flush runs its own notifications before those saved queues, delivering a changed effect only once at its first position.
-A store replacement removes missing keys before writing the replacement’s own keys in enumeration order (indices before array length). Those writes feed the same queue as individual field writes.
-A source contributes no height. A memo contributes its own height plus one,
-as does the computation that creates an owner. Solid 2.0.6 creates rows in a
-map computation; its Show computes the condition, then truth, then the active
-branch. Moving an owner does not re-register its reads. A separate full walk
-checks the entire set of changed owner/site pairs against the jobs before
-publication settles; missing a subscription is an assertion failure.
+After publication, sample listed inputs for each live owner. A new or changed settled sample
+schedules one apply. Pending samples retain the last delivered effect. Cleanup is called once before
+that effect reapplies or on removal of its owner. Moving a retained row is not disposal. Removed
+owners are cleaned up before new applies; no order among independent effects is a public contract.
+Their writes start another change and can lead to another settled pass.
 
 A whole store reads every field. In computed lists the same row counts as equal; different rows compare by contents.
 

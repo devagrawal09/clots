@@ -51,8 +51,7 @@ export function regions(plan) {
           ...(d.k === 'eq' ? {memoExpr:d.e,memoEnv:env} : {})});
       } else if (d.k === 'effect') {
         const site = r.effects.push(d);
-        r.observers.push({d,env,site,before:r.cells.length});
-        r.fields.push(`registered${site}: u64 = 0`);
+        r.observers.push({d,env,site});
       } else need(d.k === 'typedecl', `unsupported ${syntax(d)} declaration (line ${d.line})`);
     }
     return env;

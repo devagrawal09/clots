@@ -9,6 +9,7 @@ trap 'rm -rf "$out"' EXIT HUP INT TERM
 node tests/native-elements/admission.mjs
 node tests/native-elements/check.mjs
 node tests/native-elements/check.mjs todo
+node tests/native-elements/check.mjs pending-effects
 node examples/tracker/check.mjs "$out/tracker"
 node tests/ui/check.mjs "$out/ui"
 node tests/controls/check.mjs "$out/controls" --hostless
