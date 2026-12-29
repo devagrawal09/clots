@@ -56,7 +56,7 @@ priv struct DirtySlot {
 }
 
 pub struct Records {
-    window: WindowFrame = WindowFrame {}
+    lists: Vec<ListSemantics> = []
     root: Inst = Inst {}
     revision: u64 = 0
     dark: bool = false
@@ -1241,7 +1241,7 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
         if order != 0 { row_reconcile_dense(mut r, order) }
         let _ = r.dense_ranges.remove(preview_address(range))
     }
-    record_copy_window(mut r, mut changes, tape.window)
+    record_copy_lists(mut r, mut changes, tape.lists)
     // A particular generation can have been dirtied and retired in one tape.
     let at = 0u64
     for j in 0..changes.dirty.len() {

@@ -40,7 +40,7 @@ export function validateSheet(sheet,plan,need) {
   if(composed) need(sheet.profile==='composed-list',`unsupported presentation profile ${sheet.profile}`);
   shape(sheet,'sheet',composed?
     ['version','profile','font','classes','row','theme','elements','bindings','rowRules','profiles','tokens','groups','scope']:
-    ['version','font','roles'],composed?['legacyGroups','narrowWidth','window']:['list','window']);
+    ['version','font','roles'],composed?['legacyGroups','narrowWidth']:['list']);
   shape(sheet.font,'font',['size']);
   positive(sheet.font.size,'font.size');
   const store=plan.sources.find(s=>s.kind==='store');
@@ -53,28 +53,6 @@ export function validateSheet(sheet,plan,need) {
       if(has(sheet.list,'leafWidth')) need(['fill','hug'].includes(sheet.list.leafWidth),
         'presentation list.leafWidth must be fill or hug');
     } else need(!store,'scalar presentation sheet cannot be used with a list source; declare list.key for an ordinary For');
-    if(has(sheet,'window')) {
-      const w=sheet.window;
-      shape(w,'window',['site','profile','realization','extent','accessibility','edges','h','overscan']);
-      need(has(sheet,'list') && w.site===sheet.list.key,'ordinary window.site must match list.key');
-      let count=0;
-      function visit(nodes) {
-        for(const node of nodes??[]) {
-          if(node.kind==='for') {
-            need(node.key==='identity','ordinary window requires an identity For');
-            count++;
-          }
-          visit(node.children);
-          visit(node.fallback);
-        }
-      }
-      visit(plan.markup);
-      need(count===1,'ordinary window requires exactly one For (no multiple or nested lists)');
-      need(w.profile==='fixed' && w.realization==='window' && w.extent==='exact' &&
-        w.accessibility==='visible' && w.edges==='ListAt','ordinary window requires fixed window/exact/visible ListAt');
-      positive(w.h,'window.h');
-      need(points(w.overscan,0) && w.overscan>=0,'window.overscan must be finite nonnegative points');
-    }
     shape(sheet.roles,'roles',[],['Button','Label','Group','Heading']);
     for(const [role,rule] of Object.entries(sheet.roles)) {
       const path=`roles.${role}`;
@@ -286,26 +264,6 @@ export function validateSheet(sheet,plan,need) {
     else need(labels.includes(el.tag) && label(spec),`incompatible source node for presentation ${path}: ${key}`);
   }
   need(loop,'missing source range in presentation groups');
-  if(has(sheet,'window')) {
-    const w=sheet.window;
-    shape(w,'window',['site','profile','realization','extent','accessibility','edges','overscan','estimate']);
-    need(byKey.get(w.site)?.includes(listShow),'window.site must identify the active Rows port');
-    need(w.profile==='wrapping' && w.realization==='window' && w.extent==='estimated' &&
-      w.accessibility==='visible' && w.edges==='VList','window requires wrapping window/estimated/visible VList');
-    need(points(w.overscan,0) && w.overscan>=0,'window.overscan must be finite nonnegative points');
-    const e=w.estimate;
-    if(e?.kind==='constant') {
-      shape(e,'window.estimate',['kind','points']);
-      positive(e.points,'window.estimate.points');
-    } else {
-      shape(e,'window.estimate',['kind','element','advance','lineHeight','minimum']);
-      need(e.kind==='monospace' && e.element===textHug && name(e.element),'window.estimate requires a declared monospace wrapping text port');
-      const token=profiles.wrapping[e.element].token??elements[e.element].token;
-      need([tokens.light,tokens.dark].every(p=>p[token-1]?.face==='mono' && p[token-1]?.measure!==false),
-        'window.estimate requires a measured monospace face in both palettes');
-      for(const key of ['advance','lineHeight','minimum']) positive(e[key],`window.estimate.${key}`);
-    }
-  }
   const remainder=section.children.slice(active.length);
   const notice=listShow.fallback?.length || (remainder.length===1 && remainder[0].kind==='show');
   need(remainder.length===(notice && !listShow.fallback?.length?1:0),'unmapped source nodes in presentation groups');

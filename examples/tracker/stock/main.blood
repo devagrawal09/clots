@@ -17,36 +17,26 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, ui.WindowHost } fails { std.s
     let t = build(n, wrapping)
     // A deliberate mistake, so that the comparison can be seen to fail.
     if wrong { t.issues[1].title = "wrong 1" }
-    let list_cap = n + 1008
-    let w = ui.Scene.open<Msg>(if VIEWPORT { 108u64 } else { 6 * (n + 1000) + 16 }, WIDTH, HEIGHT)
+    let w = ui.Scene.open<Msg>(6 * (n + 1000) + 16, WIDTH, HEIGHT)
     w.prefer(.Instant)
     let before: f32 = 0.0
     let before_next: f32 = 0.0
     for i in 0..step_count(wrapping) {
         let step = step_at(wrapping, i)
         if i > 0 { apply(mut t, step) }
-        if VIEWPORT && wrapping { prepare_virtual(mut t, step, list_cap) }
         render(mut w, mut t, mut sh, i, step)
-        if VIEWPORT && wrapping {
-            let passes: u64 = 0
-            while learn_heights(mut t, w, feed_node(w), step) {
-                passes += 1
-                assert passes <= 8
-                redraw(mut w, t, mut sh)
-            }
-        }
         check_state(t, step, n)
         if wrapping {
             if step == "first" && !wrong { check_wrapping_seed(w) }
-            if step == "title-grow" && !VIEWPORT {
+            if step == "title-grow" {
                 assert first_row_height(w) > before
                 assert second_row_top(w) > before_next
             }
             if step == "resize-narrow" {
                 assert w.vp().w == NARROW
-                if !VIEWPORT { assert first_row_height(w) > before }
+                assert first_row_height(w) > before
             }
-            if step == "append-bottom" && !VIEWPORT {
+            if step == "append-bottom" {
                 let feed = ui.key("root").child("feed")
                 for s in w.routing.displayed.scrolls {
                     if s.key == feed.bits { assert std.f32.abs(s.most - w.scroll_of(feed)) <= 1.0 }
@@ -98,13 +88,11 @@ fn render(mut w: ui.Scene<Msg>, mut t: Tracker, mut sh: ui.Window, i: u64, step:
     if step == "resize-narrow" {
         w.input_with(mut t, .Resize { width: NARROW, height: HEIGHT }, draw, on)
     }
-    if !VIEWPORT {
-        let feed = ui.key("root").child("feed")
-        if t.wrapping { wrapping_scroll(mut w, t, step, feed) }
-        else {
-            let y = t.offset.to_f32() * ROW
-            let _ = w.eph.scroll_by(feed, y - w.scroll_of(feed), maximum(t).to_f32() * ROW, w.now_ns)
-        }
+    let feed = ui.key("root").child("feed")
+    if t.wrapping { wrapping_scroll(mut w, t, step, feed) }
+    else {
+        let y = t.offset.to_f32() * ROW
+        let _ = w.eph.scroll_by(feed, y - w.scroll_of(feed), maximum(t).to_f32() * ROW, w.now_ns)
     }
     redraw(mut w, t, mut sh)
 }

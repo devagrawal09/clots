@@ -1,4 +1,4 @@
-/// Retained visibility window, route index, and projection turn.
+/// Retained projection, hit-test index and scroll routing.
 namespace clots
 
 const PROJECT_EDGE: f32 = 2.0
@@ -58,11 +58,10 @@ fn project_put_memo(mut p: Projection, ix: u64, memo: ProjectMemo) {
     p.frames[at.to_u64()-1] = memo
 }
 
-// A declared eager List uses the same app-owned scroll protocol as its
-// resident counterpart. Ordinary Scroll remains native and repicks.
-fn project_host_list(p: Projection, r: Records, c: Catalog, id: Handle) -> bool {
-    if p.window_scrolls.get_cloned(id.slot) is .Some(list) && list == id { return true }
-    for list in r.window.lists {
+// Explicit list metadata retains the host-owned scroll protocol.
+// Ordinary native Scroll repicks a stationary pointer.
+fn project_host_list(r: Records, c: Catalog, id: Handle) -> bool {
+    for list in r.lists {
         if r.resolve(c, list.hole) is .Some(parent) && parent == id { return true }
     }
     false
@@ -77,55 +76,34 @@ fn project_prepare_scroll(mut p: Projection, r: Records, l: Layout, c: Catalog, 
     let old = project_scroll_ix(p, id)
     let lmt = ui.nonneg_f32(l.boxes[ix].max_scroll)
     let x = if old > 0 { p.scrolls[old.to_u64()-1].offset } else { n.scroll_request }
-    let prior = if old > 0 { p.scrolls[old.to_u64()-1].offset_units } else { -1i64 }
     // The mirror is dense by scroll ordinal, normally an exact match. Accept
     // a caller-created sparse pending list too (fresh projection / testing).
     if old > 0 && old.to_u64() <= input.scrolls.len() && input.scrolls[old.to_u64()-1].id == id {
         x = input.scrolls[old.to_u64()-1].offset
-        prior = input.scrolls[old.to_u64()-1].offset_units
     } else {
-        for pending in input.scrolls { if pending.id == id { x = pending.offset; prior = pending.offset_units; break } }
+        for pending in input.scrolls { if pending.id == id { x = pending.offset; break } }
     }
-    if explicit { x = n.scroll_request; prior = -1 }
+    if explicit { x = n.scroll_request }
     let offset = project_clamp(x, lmt)
-    let units = -1i64
-    let limit_units = -1i64
-    if p.window_active {
-        for range in r.window.ranges {
-            if range.edges is .VList && r.resolve(c, range.hole) is .Some(parent) && parent == id {
-                limit_units = layout_list_limit(l, r, ix, range)
-                if limit_units >= 0 { lmt = ui.engine.points(limit_units) }
-                else { limit_units = ui.engine.height_units(lmt) }
-                let requested = if prior >= 0 && ui.engine.points(prior) == x { prior } else { ui.engine.height_units(x) }
-                units = if range.offset_units >= 0 { range.offset_units } else { std.num.min(requested, limit_units) }
-                offset = ui.engine.points(units)
-                if range.offset_units >= 0 { break }
-            }
-        }
-    }
-    let unit_change = old > 0 && p.scrolls[old.to_u64()-1].offset_units != units
-    if offset != project_offset(p, id) || unit_change {
+    if offset != project_offset(p, id) {
         // Restoring a resolved mirror into fresh projection storage is not
         // wheel motion. Keep the retained stationary-hover decision on a
         // rebuild unless this turn carries an explicit SCROLL command.
-        if (old > 0 || explicit) && !project_host_list(p, r, c, id) {
+        if (old > 0 || explicit) && !project_host_list(r, c, id) {
             p.scroll_moved = true
         }
         p.cache[ix].mark |= 1u8
     }
     if old == 0 {
-        p.scrolls.push(Scroll { id, offset, limit: lmt, offset_units: units, limit_units, viewport: ui.Rect.zero() })
+        p.scrolls.push(Scroll { id, offset, limit: lmt, viewport: ui.Rect.zero() })
         p.scroll_index[ix] = p.scrolls.len().to_u32()
         p.scroll_shape_changed = true
     } else {
-        if explicit || unit_change || p.scrolls[old.to_u64()-1].limit_units != limit_units
-            || p.scrolls[old.to_u64()-1].offset != offset || p.scrolls[old.to_u64()-1].limit != lmt {
+        if explicit || p.scrolls[old.to_u64()-1].offset != offset || p.scrolls[old.to_u64()-1].limit != lmt {
             p.scroll_updates.push(old)
         }
         p.scrolls[old.to_u64()-1].offset = offset
         p.scrolls[old.to_u64()-1].limit = lmt
-        p.scrolls[old.to_u64()-1].offset_units = units
-        p.scrolls[old.to_u64()-1].limit_units = limit_units
     }
 }
 
@@ -366,16 +344,6 @@ fn project_envelope(mut p: Projection, r: Records, l: Layout, id: Handle, cold: 
     out
 }
 
-// Stock stacks the realized slice in viewport space. Replay descendants
-// from that origin, retaining only transforms above the owning scroll.
-fn project_fold_target(p: Projection, id: Handle, mut parent: ProjectContext, mut target: ui.Rect) {
-    if p.window_active && id.slot.to_u64() <= p.window_y.len()
-        && p.window_y[id.slot.to_u64()-1] is .Some(y) {
-        target.y = y
-        parent.transform.dy = parent.before_scroll
-    }
-}
-
 fn project_realize(mut p: Projection, r: Records, l: Layout, n: Node, inherited: ProjectContext, prefix: f32) -> ProjectFrame {
     let parent = inherited
     let ix = n.id.slot.to_u64()-1
@@ -383,7 +351,6 @@ fn project_realize(mut p: Projection, r: Records, l: Layout, n: Node, inherited:
     let state = project_state(r, n, st, p.eph)
     let focus = p.eph.focus == n.id && p.eph.focus_visible
     let at = project_target(r, l, n, parent, prefix)
-    project_fold_target(p, n.id, mut parent, mut at)
     let prev = project_memo(p, n.id)
     if prev is .Some(c) && c.frame.pose.id == n.id && c.parent == parent && c.target == at
         && c.state == state && c.focus == focus && (p.cache[ix].mark & 1u8) == 0 { return c.frame }
@@ -443,16 +410,6 @@ fn project_walk(mut p: Projection, r: Records, l: Layout, id: Handle, parent: Pr
     let child = n.first
     while project_live(r, child) {
         let c = r.nodes[child.slot.to_u64()-1]
-        if p.window_active && project_instance(r, c.instance) && c.instance != n.instance
-            && r.instances[c.instance.slot.to_u64()-1].range is .Some(range) && project_window_run(p, range) {
-            // The physical list contains residents only. Its ranks are not
-            // logical coordinates; Layout already placed the exact targets.
-            if !project_window_pin_only(p, c.instance) {
-                project_walk(mut p, r, l, child, frame.child, 0.0)
-            }
-            child = c.next
-            continue
-        }
         if project_order_root(r, c) && r.instances[c.instance.slot.to_u64()-1].range is .Some(range) {
             if r.row_run(range) is .Some((order, first, last)) && first == child && project_live(r, last) {
                 let after = r.nodes[last.slot.to_u64()-1].next
@@ -952,25 +909,21 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
     p.hover_lag = Handle {}
     let full = !p.ready || changes.full
     let restyle = full || changes.theme_changed
-    let window = r.window.ranges.len() != 0
-    let window_update = window || p.window_active
-    if window_update { project_window_prepare(mut p, r, catalog) }
     // Stock's List scroll is host-owned: a changed slice is not a new
     // pointer sample. Only true Scroll routes repick a stationary pointer.
     for id in input.pending_scroll {
-        if !project_host_list(p, r, catalog, id) {
+        if !project_host_list(r, catalog, id) {
             p.scroll_moved = true
             break
         }
     }
-    p.window_active = window
-    if !full && !window_update && project_content_only(p, r, layout, changes, input) {
+    if !full && project_content_only(p, r, layout, changes, input) {
         p.content_only = true
         for d in changes.dirty { if d.mask != PAINT { project_changed(mut p, d.node) } }
         p.revision = changes.revision
         return .Ok
     }
-    if !restyle && !window_update && changes.dirty.len() == 0 && layout.moved.len() == 0 && layout.heights.len() == 0
+    if !restyle && changes.dirty.len() == 0 && layout.moved.len() == 0 && layout.heights.len() == 0
         && changes.retired.len() == 0 && input.pending_scroll.len() == 0
         && input.dirty.len() == 0 && p.eph == project_input_state(input) && p.revision == changes.revision { return .Ok }
     // Changes show at once, without animation. Nonzero track/ghost slots would require a
@@ -1105,28 +1058,10 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
         let id = p.pending_bounds[k]
         let _ = project_envelope(mut p, r, layout, id, false)
     }
-    for range in r.window.ranges {
-        if range.edges is .VList && (range.offset_units >= 0 || range.extent_units >= 0)
-            && r.resolve(catalog, range.hole) is .Some(parent) {
-            project_queue_scroll(mut p, r, parent, false)
-        }
-    }
     for k in 0..p.pending_scrolls.len() {
         let id = p.pending_scrolls[k]
         let explicit = (p.owners[id.slot.to_u64()-1].queued & 2u8) != 0
         project_prepare_scroll(mut p, r, layout, catalog, input, id, explicit)
-    }
-    if window_update {
-        p.window_y.clear()
-        for range in r.window.ranges {
-            while p.window_y.len() < r.nodes.len() { p.window_y.push(.None) }
-            let .Some(parent) = r.resolve(catalog, range.hole) else { return .Invalid }
-            let offset = project_offset(p, parent)
-            let slot = project_scroll_ix(p, parent)
-            let exact = if slot == 0 { -1i64 } else { p.scrolls[li(slot)].offset_units }
-            let resolved = WindowRange { offset_units: exact, ..range }
-            if !layout.window_fold(r, resolved, offset, mut p.window_y) { return .Invalid }
-        }
     }
     for id in input.dirty {
         if project_live(r, id) { project_changed(mut p, id) }

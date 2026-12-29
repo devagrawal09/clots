@@ -48,8 +48,17 @@ pub enum Call {
     FieldReplace { hole: Hole, revision: u64, bytes: Span }
 }
 
+/// Native list set metadata; every child remains in the retained tree.
+@derive(Copy)
+pub struct ListSemantics {
+    hole: Hole
+    first: u64 = 0
+    count: u64 = 0
+    sticky: bool = false
+}
+
 pub struct Tape {
-    window: WindowFrame = WindowFrame {}
+    lists: Vec<ListSemantics> = []
     styles: Vec<Presentation> = []
     calls: Vec<Call> = []
     bytes: Vec<u8> = []
@@ -78,10 +87,7 @@ priv fn save(mut t: Tape, value: str) -> Span {
 
 pub fn Tape.begin(mut t: Tape, revision: u64) {
     assert !t.writing
-    t.window.ranges.clear()
-    t.window.seats.clear()
-    t.window.lists.clear()
-    t.window.counts = WindowCounts {}
+    t.lists.clear()
     t.styles.clear()
     t.calls.clear()
     t.bytes.clear()

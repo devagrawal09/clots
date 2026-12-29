@@ -185,16 +185,13 @@ recording](../tests/engine/preedit/README.md).
 Cmd+A, paste or undo during preedit can discard the half-typed word. Commit
 that word first if you want to keep it.
 
-## Building only the visible rows
+## Lists
 
-Normally every row is built. A list can instead build only the rows on screen and keep the others as
-data. This is chosen per list with a `WindowPolicy`, never guessed. Row heights are exact, or
-estimated and corrected once a row has been laid out.
-
-`WindowSite.resolve` refuses, with a reason, a list that has no keys, is not in a bounded scroll
-area, is inside another such list, or has rows that depend on each other, stick, or draw outside the
-list. Screen readers then see only the rows that are built, so the policy has to say so
-(`accessibility: .Visible`).
+Lists retain every logical row, whether visible or clipped by a scroll view.
+Row identity and editor state do not depend on the viewport. Tab navigation
+can reveal controls outside it, and accessibility retains reachable rows.
+Use ordinary list mount, insert, moveBefore and remove edits; there is no
+separate virtual list policy or resident-row engine.
 
 ## Files
 
@@ -207,7 +204,6 @@ list. Screen readers then see only the rows that are built, so the policy has to
 | `output_paint*`, `output_bands` | drawing commands |
 | `output_ax`, `output_splice` | the accessibility tree |
 | `output_editor` | the text field |
-| `window_*` | building only the visible rows |
 
 ## Limits
 

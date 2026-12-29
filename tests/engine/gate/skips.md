@@ -50,4 +50,4 @@ Solid match. This is a code audit, not a claim of parity for all browser behavio
   Surface don't lay out descendants. Editor text has its own sizing, wrapping,
   placeholder, clipping and scroll rules. Checkboxes draw an indicator rather
   than a text label. Containers aren't leaf glyphs; empty/offscreen lines aren't
-  painted. Optional windowed-library lists don't prune RX row traversal.
+  painted. Logical rows and accessibility remain retained.

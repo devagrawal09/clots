@@ -130,27 +130,3 @@ export function deltas(code,need) {
         merge = false
     }`]],need);
 }
-
-// This lowering is separate from the full renderer, including in a window
-// build used by a full-mode host. Only publication opts the model in.
-export function windowFilter(template,ir,keyed,items,ctx) {
-  const {refilter,invariants}=routines(ir,keyed,items,ctx,'s.graph');
-  const fallback='test_0(mut s.graph, .Ref(record))';
-  const estimate=ir.host.window?.estimate;
-  let logical='s.projected += 1\n    project_item(mut s.graph, .Ref(item.record))';
-  if(estimate?.kind==='constant') logical='Row { key, deferred: true }';
-  else if(estimate) {
-    const port=ir.rowPorts.find(p=>p.port==='Text' && ir.row[p.node-1].rule===estimate.element);
-    const e=port?.values.length===1 && port.values[0];
-    if(e?.op==='get' && e.object.op==='local' && e.object.name===ir.loop.item) {
-      const offset=items[0].fields.findIndex(f=>f.key===e.key && typeof f.value.value==='string');
-      if(offset>=0) logical=`if first != 0 && s.graph.nodes[first + ${offset}].value is .Text(value) && value.len <= 4294967295u64 {
-        return Row { key, deferred: true, estimated_bytes: value.len.to_u32() }
-    }
-    ${logical}`;
-    }
-  }
-  const values={INVARIANTS:invariants??'',LOGICAL:logical,
-    PREDICATE:refilter?`if first != 0 { ${refilter} } else { ${fallback} }`:fallback};
-  return template.replace(/@(\w+)@/g,(_,key)=>values[key]);
-}

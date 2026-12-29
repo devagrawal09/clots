@@ -41,7 +41,7 @@ fn caption_tape(revision: u64, mount: bool, style: u32, count: u64 = 0) -> clots
         }
     }
     if style != 0 { t.style(CAPTION, style) }
-    if count != 0 { t.window.lists.push(clots.ListSemantics { hole: BUTTONS, count }) }
+    if count != 0 { t.lists.push(clots.ListSemantics { hole: BUTTONS, count }) }
     t.commit()
     move t
 }
@@ -89,4 +89,69 @@ fn displaced_accessibility() needs { ui.WindowHost } {
     assert w.turn(c, caption_tape(3, false, 2), VIEW, false) is .Ok
     assert w.p.content_only && w.ax.rebuilt == after.nodes.len()
     assert w.ax.delta.nodes.is_empty()
+}
+
+
+/// A scroll clips drawing, not the row's identity, its reachable keyboard
+/// order, or the logical accessibility set. This is the ordinary list path.
+fn full_list_retains_rows() needs { ui.WindowHost } {
+    let page = clots.Template {}
+    page.nodes.push(clots.Spec { kind: .Scroll, box: ui.Box.fixed(100.0, 64.0) })
+    page.holes.push(clots.HoleSpec { node: 1, port: .Rows })
+    let row = clots.Template {}
+    row.bytes.push_str("Open")
+    row.nodes.push(clots.Spec { kind: .Button, action: .Press, tab_stop: .Some(true),
+        label: clots.Span { len: 4 }, box: ui.Box.fixed(80.0, 32.0) })
+    row.holes.push(clots.HoleSpec { node: 1, port: .Bind })
+    let c = clots.Catalog { templates: [move page, move row] }
+    let run = clots.Hole { instance: ROOT, local: 1 }
+    let limits = clots.Constraints { width: 100.0, height: 64.0 }
+    let t = clots.Tape.new()
+    t.begin(1)
+    t.mount(ROOT, 1, 1, ui.key("root"))
+    for i in 2..6u64 {
+        let id = clots.Inst { slot: i.to_u32(), generation: 1 }
+        t.mount(id, 2, i, button_key(i))
+        t.bind(clots.Hole { instance: id, local: 1 }, 1, i)
+        t.insert(run, id, clots.Inst {})
+    }
+    t.lists.push(clots.ListSemantics { hole: run, count: 4 })
+    t.commit()
+    let w = clots.Loop.new()
+    assert w.turn(c, t, limits, false) is .Ok
+    let handles: Vec<clots.Handle> = []
+    let ax = clots.AxPacket {}
+    w.ax.pack_full(mut ax)
+    for i in 2..6u64 {
+        let id = clots.Inst { slot: i.to_u32(), generation: 1 }
+        let .Some(handle) = w.r.resolve(c, clots.Hole { instance: id, local: 1 }) else { assert false; return }
+        handles.push(handle)
+        let position = for n in ax.nodes { if n.id == button_key(i).bits {
+            assert n.set_size == 4
+            break n.pos_in_set
+        } } else { 0u32 }
+        assert position == (i-1).to_u32()
+    }
+    assert w.p.scrolls[0].offset == 0.0
+    let tab = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: ui.engine.HOST_KEY_TAB, b: 0, mods: 0, t_ns: 0 }
+    let events = clots.Events {}
+    for i in 0..4u64 {
+        events.items.clear()
+        assert w.event(c, 0, tab, mut events) is .Ok
+        assert w.refresh(c, limits) is .Ok
+        assert w.input.focus == handles[i]
+    }
+    assert w.p.scrolls[0].offset > 0.0
+    // A reorder must reuse the instance, rather than recreating a window lease.
+    let last = clots.Inst { slot: 5, generation: 1 }
+    let first = clots.Inst { slot: 2, generation: 1 }
+    t.begin(2)
+    t.moveBefore(run, last, first)
+    t.lists.push(clots.ListSemantics { hole: run, count: 4 })
+    t.commit()
+    assert w.turn(c, t, limits, false) is .Ok
+    assert w.r.resolve(c, clots.Hole { instance: last, local: 1 }) == .Some(handles[3])
+    w.ax.pack_full(mut ax)
+    let position = for n in ax.nodes { if n.id == button_key(5).bits { break n.pos_in_set } } else { 0u32 }
+    assert position == 1
 }

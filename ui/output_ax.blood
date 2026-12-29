@@ -35,7 +35,7 @@ pub struct Semantics {
     priv projected: u64 = 0
     priv solved: u64 = 0
     priv applied: u64 = 0
-    priv window: Vec<WindowMark> = []
+    priv list_marks_by_node: Vec<ListMark> = []
     priv epoch: u64 = 0
     priv slots: Vec<AxSlot> = []
     priv order: Vec<u64> = []
@@ -181,9 +181,9 @@ fn ax_decorative(r: Records, c: Catalog, i: u64) -> bool {
 fn Semantics.wire(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection, id: Handle,
     editor: Editor) -> Option<ui.engine.A11yNode> {
     let i = id.slot.to_u64() - 1
-    let .Some(role) = ax.window_role(r, i) else { return .None }
-    let seat = if ax.window.is_empty() { WindowMark {} } else { ax.window[i] }
-    if seat.hidden || ax.aria_hidden(r, id) || ax_decorative(r, c, i) { return .None }
+    let .Some(role) = ax.list_role(r, i) else { return .None }
+    let seat = if ax.list_marks_by_node.is_empty() { ListMark {} } else { ax.list_marks_by_node[i] }
+    if ax.aria_hidden(r, id) || ax_decorative(r, c, i) { return .None }
     let a = ax.area(r, c, layout, p, id)
     if !(a.w > 0.0 && a.h > 0.0) { return .None }
     let origin = ui.Rect.zero()
@@ -198,8 +198,7 @@ fn Semantics.wire(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: 
             if ax.slots[k].viewport_closed { return .None }
         }
         flags |= r.nodes[k].flags & ui.DISABLED
-        if !ax.window.is_empty() && ax.window[k].hidden { return .None }
-        if key == 0 && ax.window_role(r, k) is .Some(_) {
+        if key == 0 && ax.list_role(r, k) is .Some(_) {
             let up = ax.area(r, c, layout, p, parent)
             if up.w > 0.0 && up.h > 0.0 { origin = up; key = r.nodes[k].key.bits }
             else if r.nodes[k].clip_children || r.nodes[k].kind is .Scroll { return .None }
@@ -368,11 +367,11 @@ pub fn Semantics.sync_with_catalog(mut ax: Semantics, r: Records, c: Catalog, la
         ax.previous.reserve(r.nodes.len())
     }
     while ax.slots.len() < r.nodes.len() { ax.slots.push(AxSlot {}) }
-    let window = !r.window.ranges.is_empty() || !r.window.lists.is_empty()
-    let local_content = !window && ax.window.is_empty()
-    if window {
-        if !ax.window_marks(r, c) { return .Rebuild }
-    } else { ax.window.clear() }
+    let lists = !r.lists.is_empty()
+    let local_content = !lists && ax.list_marks_by_node.is_empty()
+    if lists {
+        if !ax.list_marks(r, c) { return .Rebuild }
+    } else { ax.list_marks_by_node.clear() }
     // Keep identity across a same-key remount. Other retirees leave the
     // published tree in their previous order.
     if changes.retired.len() > changes.removed_keys.len() {

@@ -1,0 +1,62 @@
+namespace clots
+
+/// Full retained lists supply accessibility roles and set positions.
+@derive(Copy)
+struct ListMark {
+    list: bool = false
+    heading: bool = false
+    position: u32 = 0
+    count: u32 = 0
+}
+
+fn list_u32(n: u64) -> u32 {
+    if n > 4294967295u64 { 4294967295u32 } else { n.to_u32() }
+}
+
+/// Saturate before adding: wire positions are only 32 bits, but either
+/// the declared base or the row rank can already be near u64::MAX.
+fn list_position(first: u64, rank: u64) -> u32 {
+    if first >= 4294967295u64 || rank >= 4294967295u64 { return 4294967295u32 }
+    list_u32(first + rank + 1)
+}
+
+fn Semantics.list_marks(mut ax: Semantics, r: Records, c: Catalog) -> bool {
+    ax.list_marks_by_node.clear()
+    while ax.list_marks_by_node.len() < r.nodes.len() { ax.list_marks_by_node.push(ListMark {}) }
+    // A native list walks the direct children of a declared List,
+    // including static children. A sticky final child is not a row.
+    for list in r.lists {
+        let .Some(parent) = r.resolve(c, list.hole) else { return false }
+        ax.list_marks_by_node[parent.slot.to_u64()-1].list = true
+        let child = r.nodes[parent.slot.to_u64()-1].first
+        let rank = 0u64
+        while child.slot != 0 {
+            if !output_live(r, child) || rank >= r.nodes.len() { return false }
+            let i = child.slot.to_u64()-1
+            child = r.nodes[i].next
+            if child.slot == 0 && list.sticky { ax.list_marks_by_node[i].heading = true }
+            else {
+                ax.list_marks_by_node[i].position = list_position(list.first, rank)
+                ax.list_marks_by_node[i].count = list_u32(list.count)
+            }
+            rank += 1
+        }
+    }
+    true
+}
+
+fn Semantics.list_role(ax: Semantics, r: Records, i: u64) -> Option<ui.engine.Role> {
+    if r.nodes[i].ax_presentation { return .None }
+    if r.nodes[i].ax_role is .Some(role) { return .Some(role) }
+    if !ax.list_marks_by_node.is_empty() {
+        // Stock applies field/switch/dialog marks *after* role_of(kind,
+        // seat, clickable). A template's ordinary Group/Button fallback
+        // isn't a mark. List metadata supplies position and set size.
+        if r.nodes[i].action is .Field { return .Some(.TextField) }
+        if r.nodes[i].role is .Some(role) && role is .TextField | .Switch | .Dialog { return .Some(role) }
+        if ax.list_marks_by_node[i].heading { return .Some(.Heading) }
+        if ax.list_marks_by_node[i].position != 0 { return .Some(.ListItem) }
+        if ax.list_marks_by_node[i].list { return .Some(.List) }
+    }
+    ax_role(r.nodes[i])
+}

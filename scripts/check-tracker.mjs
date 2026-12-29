@@ -5,7 +5,7 @@
 //
 // Both programs run the same steps (examples/tracker/steps.blood) without a window. After every
 // step the drawing commands, the accessibility tree and the hit-test results must be the same,
-// byte for byte. It does this with every row built and with only the visible rows built, for rows
+// byte for byte. It builds every row, for rows
 // of one height and for rows whose titles wrap. ISSUES is the length of the list: 120 if not given.
 // Before that it runs examples/tracker/pending.blood: actions while a save is pending.
 // Needs scripts/setup.sh, BLOOD_SRC and BLOOD_BIN. OUT is a new directory for the builds.
@@ -15,7 +15,7 @@ import {join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {build, checkSetup, packageFile, read, root, workspace} from './blood.mjs';
 
-// The stock tracker comparison still needs the legacy window and host ABI.
+// The stock tracker comparison still needs the legacy host ABI.
 import {loadTsxModules} from '../frontend/tsx/modules.ts';
 import {resolvePlanV2} from '../frontend/plan/resolve-v2.ts';
 import {generate as legacy} from '../generator/generate.mjs';
@@ -47,7 +47,6 @@ function app(name, binary, files) {
 }
 
 const stock = Object.fromEntries(readdirSync(join(here, 'stock')).map(file => [file, read(join(here, 'stock', file))]));
-const profile = viewport => `namespace tracker_stock\n// Build only the visible rows, with the toolkit's own list.\nconst VIEWPORT: bool = ${viewport}\n`;
 
 /** The records a program prints, in order. Everything must be well formed. */
 async function* records(binary, args, label) {
@@ -117,15 +116,9 @@ try {
   const sheet = JSON.parse(read(join(here, 'tracker.json')));
   const host = read(join(here, 'host.blood'));
   workspace(out);
-  app('tracker_stock', 'stock-full', {...stock, 'profile.blood': profile(false)});
-  app('tracker_stock', 'stock-virtual', {...stock, 'profile.blood': profile(true)});
+  app('tracker_stock', 'stock-full', stock);
   const full = await generate(join(here, 'tracker.rx'), {sheet});
   app('clots_app', 'clots-full', {'generated.blood': full.code, 'host.blood': host, 'main.blood': read(join(here, 'full.blood'))});
-  const virtual = await generate(join(here, 'tracker.rx'),
-    {sheet: {...sheet, window: JSON.parse(read(join(here, 'virtual.json')))}, window: true});
-  app('clots_app', 'clots-virtual', {'generated.blood': virtual.code, 'window.blood': virtual.window,
-    'host.blood': host, 'main.blood': read(join(here, 'virtual.blood'))});
-
   app('clots_app', 'clots-pending', {'generated.blood': full.code, 'host.blood': host, 'main.blood': read(join(here, 'pending.blood'))});
 
   const pending = spawnSync(join(out, 'clots-pending'), {encoding: 'utf8'});
@@ -138,10 +131,10 @@ try {
   if (control.different !== 'first/draw') throw Error(`a wrong title was not noticed (${JSON.stringify(control)})`);
   console.log('a deliberate mistake is noticed: first/draw');
 
-  for (const rows of ['full', 'virtual']) for (const kind of ['fixed', 'wrapping']) for (const n of sizes) {
-    const label = `${rows === 'full' ? 'every row built' : 'visible rows only'}, ${kind} rows, ${n} issues`;
+  for (const kind of ['fixed', 'wrapping']) for (const n of sizes) {
+    const label = `every row built, ${kind} rows, ${n} issues`;
     const args = [kind, String(n)];
-    const result = await compare([`stock-${rows}`, args, 'stock'], [`clots-${rows}`, args, 'clots'], steps[kind]);
+    const result = await compare(['stock-full', args, 'stock'], ['clots-full', args, 'clots'], steps[kind]);
     if (result.different) throw Error(`${label}: different at ${result.different}\n  stock: ${result.left}\n  clots: ${result.right}`);
     console.log(`same: ${label} (${steps[kind].length} steps, ${result.count} records)`);
   }

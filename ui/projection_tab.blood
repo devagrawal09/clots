@@ -85,7 +85,6 @@ fn project_tab_plan(p: Projection, r: Records, l: Layout, id: Handle, mut plan: 
     let h = id
     while project_live(r, h) {
         let n = r.nodes[h.slot.to_u64()-1]
-        if project_window_pin_only(p, n.instance) { return .None }
         if h != id {
             let style = project_style(p, n.style_token)
             if project_clips(n, style) {
@@ -93,9 +92,7 @@ fn project_tab_plan(p: Projection, r: Records, l: Layout, id: Handle, mut plan: 
                 let (port, _) = ui.engine.inner_clip_box(style, owner.pose.presented)
                 if !project_clip_has_area(port) { return .None }
                 let at = project_scroll_ix(p, h)
-                // Virtual list navigation is app-owned; this lane cannot
-                // move its displayed range without realizing new rows.
-                if at != 0 && p.window_scrolls.get_cloned(h.slot) != .Some(h) {
+                if at != 0 {
                     let k = at.to_u64()-1
                     let s = p.scrolls[k]
                     if s.limit > 0.0 {

@@ -91,19 +91,8 @@ fn draw(t: Tracker, mut v: ui.View<Msg>) {
         }
         let status = if t.status != "" { t.status } else if t.visible.is_empty() { "Nothing to triage" } else { "" }
         v.text_box("status", status, .Fixed(w), .Fixed(24.0), s.plain)
-        if VIEWPORT {
-            let at = if t.wrapping { t.list.shown() } else {
-                let first = t.offset
-                let end = std.num.min(first + PAGE, t.visible.len())
-                ui.ListAt { first, end, anchor: first, top: 0.0, sticky: .None, count: t.visible.len() }
-            }
-            v.list("feed", feed, at) { mut v =>
-                draw_plain(t, mut v, s, at.first, at.end)
-            }
-        } else {
-            v.scroll("feed", feed) { mut v =>
-                draw_plain(t, mut v, s, 0, t.visible.len())
-            }
+        v.scroll("feed", feed) { mut v =>
+            draw_plain(t, mut v, s, 0, t.visible.len())
         }
     }
 }

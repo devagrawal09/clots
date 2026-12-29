@@ -50,6 +50,5 @@ While a save is pending, the list on screen can differ from the one the host is 
 
 The issue tracker uses a sheet with `"profile": "composed-list"`. It names every element and
 gives it a kind, an accessibility role, a size and a style, and it has separate light and dark
-styles. [`tracker.json`](../examples/tracker/tracker.json) is the example, and
-[`virtual.json`](../examples/tracker/virtual.json) adds what is needed to build only the visible rows.
+styles. [`tracker.json`](../examples/tracker/tracker.json) is the example.
 `generator/sheet.mjs` checks this sheet.

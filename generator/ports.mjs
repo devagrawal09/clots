@@ -17,7 +17,7 @@ export function enumerate(ir) {
   }
 }
 const types={Text:'str',Style:'bool',Disabled:'bool',Field:'str',Show:'bool'};
-export function outputs(ir,ctx,need,windowed=false) {
+export function outputs(ir,ctx,need) {
   const {expr,block,inRow,intern}=ctx;
   const header=[],rows=[],other=[],mount=[],patch=[];
   const body=(fields,owner)=>fields.map(p=>`${p.field}: ${types[p.port]} = ${types[p.port]==='str'?'""':'false'}`).join(', ');
@@ -27,9 +27,7 @@ export function outputs(ir,ctx,need,windowed=false) {
     const fields=ports.filter(p=>types[p.port] && !p.branch);
     const values=isRow?rows:header;
     const type=isRow?'Row':'Head';
-    // Blood packs small metadata next to flags. Out-of-range byte counts
-    // take the ordinary projection path, never a truncated estimate.
-    code.push(`@derive(Eq) struct ${type} { ${isRow?'key: i64 = 0':'dark: bool = false'}${isRow && windowed?', estimated_bytes: u32 = 0, deferred: bool = false':''}${fields.length?', ':''}${body(fields,type)} }`);
+    code.push(`@derive(Eq) struct ${type} { ${isRow?'key: i64 = 0':'dark: bool = false'}${fields.length?', ':''}${body(fields,type)} }`);
     const write=[],update=[],snapshot=[];
     const project=()=>{
       if(isRow) values.push(`let projected = Row { key: record_key(g, ref_id(item)) }`);
@@ -64,11 +62,6 @@ export function outputs(ir,ctx,need,windowed=false) {
     const label=isRow?'row':'head';
     const args=`mut t: clots.Tape, instance: clots.Inst, value: ${type}`;
     mount.push(`fn mount_${label}(${args}, field_rev: u64) ${block(write)}`);
-    if(isRow && windowed) {
-      // A second accepted host mutation can supersede the previous journal
-      // before publication. Refresh values, never bindings or lease identity.
-      patch.push(`fn refresh_row(${args}) ${block(write.filter(line=>!line.startsWith('t.bind(')))}`);
-    }
     patch.push(`fn patch_${label}(${args}, old: ${type}, field_rev: u64, field_changed: bool) ${block(update)}`);
     if(!isRow) patch.push(`fn save_${label}(mut old: ${type}, value: ${type}) ${block(snapshot)}`);
   }

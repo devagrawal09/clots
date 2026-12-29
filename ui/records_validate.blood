@@ -300,7 +300,7 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
             p.keys.reserve(node_hint)
         }
     }
-    let count_work = end > MIN_DENSE_EDITS || !tape.window.ranges.is_empty()
+    let count_work = end > MIN_DENSE_EDITS
     for i in 1..end {
         match tape.calls[i] {
             .Begin { .. } => { return .None }
@@ -386,7 +386,7 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
             }
         }
     }
-    if !window_validate_frame(r, p, catalog, tape) { return .None }
+    if !record_validate_lists(r, p, catalog, tape.lists) { return .None }
     let dense: Vec<Hole> = []
     for work in p.row_work {
         let edits = work.inserted + work.removed

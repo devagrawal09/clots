@@ -367,7 +367,7 @@ fn FreshRun.tape(mut f: FreshRun) -> clots.Tape {
     f.revision += 1
     let t = clots.Tape.new()
     t.begin(f.revision)
-    if f.s.count != 0 { t.window.lists.push(clots.ListSemantics { hole: screen_hole(LIST_ROWS), count: f.s.count }) }
+    if f.s.count != 0 { t.lists.push(clots.ListSemantics { hole: screen_hole(LIST_ROWS), count: f.s.count }) }
     move t
 }
 
@@ -490,7 +490,7 @@ fn same_key(from: clots.Loop, id: clots.Handle, to: clots.Loop) -> clots.Handle 
 fn FreshRun.built(f: FreshRun, c: clots.Catalog) -> clots.Loop needs { ui.WindowHost, TestHost } {
     let t = clots.Tape.new()
     t.begin(f.w.revision)
-    if f.s.count != 0 { t.window.lists.push(clots.ListSemantics { hole: screen_hole(LIST_ROWS), count: f.s.count }) }
+    if f.s.count != 0 { t.lists.push(clots.ListSemantics { hole: screen_hole(LIST_ROWS), count: f.s.count }) }
     let ids: Vec<clots.Inst> = []
     for i in 0..f.s.rows.len() { ids.push(clots.Inst { slot: i.to_u32()+3, generation: 1 }) }
     // Slots are dense, so the notice's is always taken.

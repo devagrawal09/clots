@@ -19,7 +19,6 @@ struct ParkedField {
 
 struct EditorScope {
     path: Vec<ProjectOwner> = []
-    leased: bool = false
 }
 
 struct FieldModel {
@@ -438,13 +437,9 @@ priv fn Editor.sync_parked(mut e: Editor, r: Records) -> bool {
 
 priv fn save_editor_scope(mut scope: EditorScope, r: Records, id: Handle) {
     project_owner_path(r, id, mut scope.path)
-    scope.leased = project_window_owned(r, id)
 }
 
 priv fn remounted_field(r: Records, changes: Changes, before: Pick, scope: EditorScope, multiline: bool) -> Option<Pick> {
-    // Check the retired occurrence as well as the replacement: a lease
-    // may have left the window altogether in this update.
-    if scope.leased { return .None }
     let .Some(after) = project_surviving_pick(r, changes, before) else { return .None }
     if !editor_live(r, after.id) || r.nodes[after.id.slot.to_u64()-1].multiline != multiline
         || !project_owner_matches(r, after.id, scope.path) { return .None }

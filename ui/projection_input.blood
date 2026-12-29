@@ -53,23 +53,6 @@ fn project_hit_at(p: Projection, lane: ui.authority.Lane,
 
 pub fn Projection.pick_counted(p: Projection, r: Records, lane: ui.authority.Lane,
     x: f32, y: f32) -> (Option<Pick>, u64) {
-    if p.window_active && lane == .Scroll {
-        // A windowed list presents itself as a List, not a stock Scroll
-        // pick. Keep the underlying Scroll's private hit for wheel routing.
-        let before = p.hits.len()
-        let tested: u64 = 0
-        loop {
-            let (hit, count) = project_hit_at(p, lane, x, y, 1, 0, p.hit_base, before)
-            tested += count
-            let .Some(i) = hit else { return (.None, tested) }
-            let .Some(target) = p.hits[i].pick else { return (.None, tested) }
-            if !project_pick_live(r, target) { return (.None, tested) }
-            if !(p.window_scrolls.get_cloned(target.id.slot) is .Some(parent) && parent == target.id) {
-                return (.Some(target), tested)
-            }
-            before = i
-        }
-    }
     let (at, tested) = project_hit_at(p, lane, x, y, 1, 0, p.hit_base, p.hits.len())
     if at is .Some(i) && p.hits[i].pick is .Some(target) && project_pick_live(r, target) {
         (.Some(target), tested)
@@ -115,22 +98,8 @@ fn project_default_pick(r: Records, id: Handle) -> Option<Pick> {
     if project_pick_live(r, pick) { .Some(pick) } else { .None }
 }
 
-fn project_window_owned(r: Records, id: Handle) -> bool {
-    if r.window.ranges.is_empty() { return false }
-    let h = id
-    while project_live(r, h) {
-        let n = r.nodes[h.slot.to_u64()-1]
-        if project_instance(r, n.instance)
-            && r.instances[n.instance.slot.to_u64()-1].range is .Some(range) {
-            for window in r.window.ranges { if window.hole == range { return true } }
-        }
-        h = n.parent
-    }
-    false
-}
-
 /// Match a compatible display control surviving this atomic turn, never
-/// a window lease or a recycled address with a different display key.
+/// a recycled address with a different display key.
 fn project_surviving_pick(r: Records, changes: Changes, before: Pick) -> Option<Pick> {
     if project_live(r, before.id) { return .None }
     let retired = false
@@ -140,7 +109,7 @@ fn project_surviving_pick(r: Records, changes: Changes, before: Pick) -> Option<
         if !project_live(r, d.node) { continue }
         let n = r.nodes[d.node.slot.to_u64()-1]
         if n.key.bits != before.key { continue }
-        if !project_control(n) || project_action(n) != before.action || project_window_owned(r, d.node) { return .None }
+        if !project_control(n) || project_action(n) != before.action { return .None }
         // This matches identity, not eligibility. The field's document and
         // preedit can survive even if the replacement cannot take input.
         return .Some(project_pick(n))
@@ -245,9 +214,8 @@ fn project_repair(mut i: Interaction, p: Projection, r: Records, l: Layout) {
     }
 }
 
-fn project_event(mut out: Events, p: Projection, target: Pick, kind: EventKind, offset: f32 = 0.0,
-    offset_units: i64 = -1) {
-    out.items.push(Routed { revision: p.revision, target, kind, offset, offset_units })
+fn project_event(mut out: Events, p: Projection, target: Pick, kind: EventKind, offset: f32 = 0.0) {
+    out.items.push(Routed { revision: p.revision, target, kind, offset })
 }
 
 fn project_dirty(mut input: Interaction, id: Handle) {
@@ -453,27 +421,16 @@ fn project_scroll_delta(p: Projection, mut i: Interaction, mut out: Events,
     let pending = if at < i.scrolls.len() && i.scrolls[at].id == scroll.id { i.scrolls[at] } else { scroll }
     let old = pending.offset
     let offset = project_clamp(old+dy, scroll.limit)
-    let units = -1i64
-    if scroll.limit_units >= 0 {
-        let start = if pending.offset_units >= 0 && ui.engine.points(pending.offset_units) == old {
-            pending.offset_units
-        } else { ui.engine.height_units(old) }
-        let delta = ui.engine.units(dy)
-        units = if delta >= 0 { std.num.min(scroll.limit_units, window_unit_add(start, delta)) }
-            else { std.num.max(0i64, start + delta) }
-        offset = ui.engine.points(units)
-    }
-    if old == offset && (units < 0 || pending.offset_units == units) { return 0.0 }
+    if old == offset { return 0.0 }
     if i.scrolls.len() != p.scrolls.len() {
         i.scrolls.clear()
         for s in p.scrolls { i.scrolls.push(s) }
     }
     i.scrolls[at].offset = offset
-    i.scrolls[at].offset_units = units
     let queued = false
     for id in i.pending_scroll { if id == scroll.id { queued = true; break } }
     if !queued { i.pending_scroll.push(scroll.id) }
-    project_event(mut out, p, target, .Scroll, offset, units)
+    project_event(mut out, p, target, .Scroll, offset)
     offset - old
 }
 

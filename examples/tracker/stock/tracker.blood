@@ -35,8 +35,6 @@ struct Tracker {
     offset: u64 = 0
     wrapping: bool = false
     narrow: bool = false
-    heights: Vec<i64> = []
-    list: ui.VList = empty_list()
 }
 
 fn width(t: Tracker) -> f32 { if t.narrow { NARROW } else { WIDTH } }
@@ -50,7 +48,6 @@ fn append(mut t: Tracker, count: u64) {
         }
         t.issues.push(Issue { title, owner: if id % 2 == 0 { "alex" } else { "" }, stamp: t.revision })
         t.order.push(id)
-        if VIEWPORT && t.wrapping { t.heights.push(0) }
     }
 }
 
@@ -58,7 +55,6 @@ fn build(n: u64, wrapping: bool = false) -> Tracker {
     let t = Tracker { wrapping }
     // Index zero is reserved; IDs are never reused, even after deletion.
     t.issues.push(Issue { title: "" })
-    if VIEWPORT && wrapping { t.heights.push(0) }
     append(mut t, n)
     refresh(mut t)
     t

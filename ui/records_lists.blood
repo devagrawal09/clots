@@ -1,0 +1,45 @@
+namespace clots
+
+priv fn record_validate_lists(r: Records, p: RecordPreview, c: Catalog, lists: Vec<ListSemantics>) -> bool {
+    if lists.is_empty() { return true }
+    let seen = Map.new<u64, bool>()
+    for item in lists {
+        let .Some(spec) = preview_lookup(p, r, c, item.hole) else { return false }
+        if !(spec.port is .Rows) { return false }
+        let addr = preview_address(item.hole)
+        if seen.get_cloned(addr) is .Some(_) { return false }
+        seen.insert(addr, true)
+    }
+    true
+}
+
+priv fn record_copy_lists(mut r: Records, mut changes: Changes, lists: Vec<ListSemantics>) {
+    if lists.is_empty() && r.lists.is_empty() { return }
+    // This metadata changes semantics, not layout. Compare by hole since
+    // removing an earlier list can shift all the supplied columns.
+    for i in 0..lists.len() {
+        let item = lists[i]
+        let same = false
+        for old in r.lists {
+            if old.hole == item.hole {
+                same = old.first == item.first && old.count == item.count && old.sticky == item.sticky
+                break
+            }
+        }
+        if !same { record_list_dirty(mut r, mut changes, item.hole) }
+    }
+    for i in 0..r.lists.len() {
+        let h = r.lists[i].hole
+        let kept = false
+        for item in lists { if item.hole == h { kept = true; break } }
+        if !kept { record_list_dirty(mut r, mut changes, h) }
+    }
+    r.lists.clear()
+    for item in lists { r.lists.push(item) }
+}
+
+priv fn record_list_dirty(mut r: Records, mut changes: Changes, h: Hole) {
+    if record_order(r, h) == 0 { return }
+    let parent = r.links[ii(h.instance)].ports[hi(h)].parent
+    record_mark(mut r, mut changes, parent, SEMANTICS)
+}

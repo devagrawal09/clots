@@ -43,7 +43,6 @@ pub struct Layout {
     priv limits: Constraints = Constraints { width: 0.0, height: 0.0 }
     priv ready: bool = false
     priv viewport_only: bool = false
-    priv windows: Vec<LayoutWindow> = []
 }
 
 pub fn Layout.new() -> Layout { Layout {} }
@@ -511,15 +510,6 @@ pub fn Layout.solve(mut layout: Layout, r: Records, catalog: Catalog, constraint
     let root = r.instances[owner].roots[0]
     if !layout_live(r, root) { return .Invalid }
     let i = li(root.slot)
-    layout.windows.clear()
-    for range in r.window.ranges {
-        let .Some(site) = layout_window_site(r, catalog, range) else { return .Invalid }
-        layout.windows.push(site)
-        // Logical prefixes can change without any physical tape edits.
-        let p = li(site.parent.slot)
-        layout.cells[p].independent = false
-        if !full && !enqueue(mut layout, r, root, site.parent, ORDER) { return .Invalid }
-    }
     if !full {
         for d in changes.dirty {
             if (d.mask & (SIZE | ORDER)) != 0 && !enqueue(mut layout, r, root, d.node, d.mask) { return .Invalid }

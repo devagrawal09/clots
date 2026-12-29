@@ -59,6 +59,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         composing()?
         displaced_accessibility()
         accessibility_set_size()
+        full_list_retains_rows()
         visible_accessibility_focus()
         independent_access_name()
         access_name_validation_and_retirement()

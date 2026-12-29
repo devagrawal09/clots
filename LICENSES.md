@@ -6,7 +6,7 @@ clots itself is MIT licensed, see [LICENSE](LICENSE). This page lists the work o
 
 | What | Where | Licence |
 |---|---|---|
-| Blood v0.0.19, flex layout math, adapted | `ui/layout_flex.blood`, `ui/window_layout_probe_flex.blood` | MIT, © 2026 Anomaly. Full text in both files |
+| Blood v0.0.19, flex layout math, adapted | `ui/layout_flex.blood` | MIT, © 2026 Anomaly. Full text in this file |
 
 Nothing else is vendored. No ReactiveScript source is copied.
 

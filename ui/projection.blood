@@ -13,8 +13,6 @@ pub struct Scroll {
     ancestor: Handle = Handle {}
     offset: f32 = 0.0
     limit: f32 = 0.0
-    priv offset_units: i64 = -1
-    priv limit_units: i64 = -1
     viewport: ui.Rect
 }
 
@@ -65,11 +63,6 @@ pub struct Projection {
     row_flags: Vec<ProjectRowFlag> = []
     run_proofs: Map<u64, ProjectRunProof> = Map.new<u64, ProjectRunProof>()
     run_bounds: Map<ProjectBoundKey, ProjectBound> = Map.new<ProjectBoundKey, ProjectBound>()
-    window_runs: Map<u64, u32> = Map.new<u64, u32>()
-    window_pins: Map<u32, Inst> = Map.new<u32, Inst>()
-    window_scrolls: Map<u32, Handle> = Map.new<u32, Handle>()
-    window_y: Vec<Option<f32>> = []
-    window_active: bool = false
     owners: Vec<ProjectOwners> = []
     pending_bounds: Vec<Handle> = []
     pending_scrolls: Vec<Handle> = []
@@ -131,7 +124,6 @@ pub struct Routed {
     value: Span = Span {}
     field_revision: u64 = 0
     offset: f32 = 0.0
-    offset_units: i64 = -1
     /// Proposed next value for Checked. The Records value changes only on a tape.
     checked: bool = false
     key: Option<ui.KeyIn> = .None
@@ -150,7 +142,6 @@ struct ProjectState {
 
 @derive(Copy, Eq)
 struct ProjectContext {
-    before_scroll: f32 = 0.0
     target: ui.Rect = ui.Rect.zero()
     transform: Transform = Transform {}
     clip: Clip = Clip { parent: 0, rect: ui.Rect.zero(), radii: ui.CornerRadii.zero() }
@@ -464,7 +455,6 @@ fn project_frame(p: Projection, n: Node, st: ui.Style, base: ProjectContext,
         clip: base.clip, clip_id: base.clip_id, scroll: base.scroll, tier, z, alpha, disabled
     }
     if project_scroll(n) {
-        child.before_scroll = child.transform.dy
         child.transform.dy -= project_offset(p, n.id)
         child.scroll = n.id
     }
@@ -497,12 +487,7 @@ fn project_exact(p: Projection, r: Records, l: Layout, id: Handle) -> Option<Pro
         ctx = parent.child
     }
     let st = project_style(p, n.style_token)
-    let prefix = if p.window_active && project_instance(r, n.instance)
-        && r.instances[n.instance.slot.to_u64()-1].range is .Some(range) && project_window_run(p, range) {
-        0.0
-    } else { project_row_prefix(r, n) }
-    let target = project_target(r, l, n, ctx, prefix)
-    project_fold_target(p, n.id, mut ctx, mut target)
+    let target = project_target(r, l, n, ctx, project_row_prefix(r, n))
     let state = project_state(r, n, st, p.eph)
     let frame = project_frame(p, n, st, ctx, target, state, p.eph.focus == id && p.eph.focus_visible)
     if project_clips(n, st) {

@@ -124,11 +124,6 @@ priv fn baseline_extents(l: Layout, r: Records, i: u64, assigned: Option<f32>) -
 priv fn child_height(l: Layout, r: Records, i: u64) -> f32 {
     if l.cells[i].sparse { return l.runs[li(r.nodes[i].order)].content }
     let kind = r.nodes[i].kind
-    if kind is .Scroll {
-        for site in l.windows {
-            if site.parent == r.nodes[i].id { return site.range.content }
-        }
-    }
     if kind is .Row(a) && a == ui.Align.Baseline {
         let (up, down) = baseline_extents(l, r, i, .None)
         return up + down
@@ -255,11 +250,6 @@ fn layout_grow_h(mut l: Layout, r: Records, i: u64) -> bool {
         let (_, vw) = ui.engine.inset_span(0.0, at.w, l.cells[i].border)
         l.boxes[i].viewport = ui.Size { w: vw, h: if vw > 0.0 { vh } else { 0.0 } }
         l.boxes[i].content.w = vw
-        for site in l.windows {
-            if site.parent == r.nodes[i].id {
-                return layout_window_column(mut l, r, i, top + ui.nonneg_f32(pad.top), site.range.content)
-            }
-        }
         return layout_column(mut l, r, i, top + ui.nonneg_f32(pad.top), ui.nonneg_f32(vh - pad_y(pad)))
     }
     if kind is .Col(_) { return layout_column(mut l, r, i, pt, inner) }

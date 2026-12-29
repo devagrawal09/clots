@@ -1,7 +1,5 @@
 import {keyPlan,keyRuntime} from './keys.mjs';
-import {geometryPorts,windowTarget} from './window.mjs';
-import {proveWindowFacts,windowFacts} from './window-facts.mjs';
-import {windowFilter,firstPage,deltas,denseProjectors} from './first.mjs';
+import {firstPage,deltas,denseProjectors} from './first.mjs';
 import {external} from './external.mjs';
 import {lower,Unsupported} from './core/lower.mjs';
 import {keyedSource} from './core/keyed.mjs';
@@ -35,19 +33,17 @@ function showCode(p,output,value) {
         ${output}.displayed = ${value}.${p.field}
     }`;
 }
-// Takes a checked plan and a style sheet. Returns the app's Blood source in `code`, and for a
-// virtualized list the extra file in `window`. Throws Unsupported for anything it cannot do.
+// Takes a checked plan and style sheet. Returns one full-list Blood source.
+// Throws Unsupported for anything it cannot do.
 export function generate(plan,options={}) {
   const need=(test,msg)=>{if(!test) throw new Unsupported(`clots: ${msg}`);};
   for(const f of options.features??[]) need(false,`unsupported requested feature ${f}`);
   checkPlanOps(plan);
   const wrapping=options.wrapping??false;
   need(typeof wrapping==='boolean','wrapping must be a boolean');
-  need(options.window===undefined || typeof options.window==='boolean','window target must be selected explicitly');
-  if(options.window) need(plan.sources.some(s=>s.kind==='store'),'window site requires a keyed store');
+  need(options.window===undefined,'window list target removed; use the ordinary retained list');
   let {sheet}=options;
   if(sheet!==undefined) validateSheet(sheet,plan,need);
-  if(sheet?.window) need(options.window===true,'window sheet requires the window target');
   const normalized=keyPlan(plan,sheet,need);
   ({plan,sheet}=normalized);
   const keySpec=normalized.key;
@@ -104,7 +100,7 @@ export function generate(plan,options={}) {
     const box=heldField(plan,ir,ctx), text=heldText(plan,ir,ctx);
     const runtime=text.runtime(`${read('core/list-graph.blood')}
 ${claimSource}`);
-    const cat=catalog(ir,str,need), ports=outputs(ir,ctx,need,options.window);
+    const cat=catalog(ir,str,need), ports=outputs(ir,ctx,need);
     const pre=[`g.nodes[${slot('__nonempty')}].value = .Flag(n != 0)`,`g.nodes[${slot('__visibleCount')}].value = .Num(n.to_i64())`];
     for(const m of extra) {
       visit(m.value,e=>{if(e.op==='read') need(e.source!==keyed.list.name,'extra memo reads materialized visible list');});
@@ -171,23 +167,15 @@ ${routing.fns}
 ${typed(read('dispatch.blood')).replace('@BOX_ROUTE@',box.route).replace('@SWITCH@',routing.arms).replace('    match b.site {','    let previous = latest_call(s)\n    match b.site {').replace('    let _ = refresh(mut s)','    serve(mut s, previous)')}
 ${typed(read('app.blood'))}
 ${read('order.blood').replace('namespace clots_app','')}`;
-    const facts=options.window?proveWindowFacts(keyed,items,ctx):null;
     code=external(code,read('external.blood').replace('@REPLY@',assignment.returns==='number'?'i64':'str')
-      .replace('@PENDING_HOST@',()=>read('pending-host.blood')),items,ir,ctx,mask,keyed,need,
-      options.window?geometryPorts(ir,need):undefined,facts&&new Set(facts.facts.map(f=>f.key)));
+      .replace('@PENDING_HOST@',()=>read('pending-host.blood')),items,ir,ctx,mask,keyed,need);
     code=code.replaceAll('Node { kind: .Signal, ', 'Node { ').replaceAll('Node { kind: .Signal }','Node {}');
     code=ordered(code,need)+'\n'+read('host-order.blood');
     code=keyRuntime(code,keySpec,ctx,need);
     code=applyRuntime(code,need);
     code=text.refresh(denseProjectors(code,ir,keyed,items,ctx,need));
-    const window=options.window?windowTarget(code,ir,text.fresh(read('window_emit.blood'))
-      .replace('@BOX_OPEN@',box.open('g')).replace('@BOX_CLOSE@',box.close('g')).replace('@BOX_COPY@',box.copy),need):null;
-    if(window) {
-      code=window.code+'\n'+windowFilter(read('window_filter.blood'),ir,keyed,items,ctx);
-      code=windowFacts(code,ir,facts,need);
-    }
     const a=code.indexOf('priv fn first_page('), b=code.indexOf(ports.update), c=code.indexOf('// Debug rebuild:',b);
-    return {code:finish(code),window:window?.emitter,tier,proofs:cat.proofs,ir,catalog:finish(cat.code),
+    return {code:finish(code),tier,proofs:cat.proofs,ir,catalog:finish(cat.code),
       mount:finish(code.slice(a,b)).trimEnd(),update:finish(code.slice(b,c)).trimEnd()};
   }}});
 }
