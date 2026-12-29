@@ -29,3 +29,4 @@ node tests/native-host-abi/check.mjs --mutant
 node tests/compiler-admission/check.mjs
 node tests/native-disk/check.mjs --mutant-save-clock
 node tests/controls/check.mjs "$out/controls-direction-mutant" --hostless --mutant-undo-direction
+node tests/compiler-styles/check.mjs

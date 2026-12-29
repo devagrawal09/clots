@@ -1,0 +1,156 @@
+namespace clots_app
+
+fn style_contract_text(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot==0 { return "" }
+    let s=r.strings[id.slot.to_u64()-1]
+    assert s.id==id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+fn style_contract_find(r: clots.Records, id: clots.Handle, name: str, mut found: Vec<clots.Handle>) {
+    let n=r.nodes[id.slot.to_u64()-1]
+    assert n.id==id
+    if style_contract_text(r,n.access_name ?? n.text)==name { found.push(id) }
+    let child=n.first
+    while child.slot!=0 {
+        style_contract_find(r,child,name,mut found)
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+}
+fn style_contract_node(r: clots.Records, name: str) -> clots.Handle {
+    let found: Vec<clots.Handle> = []
+    for root in r.instances[r.root.slot.to_u64()-1].roots { style_contract_find(r,root,name,mut found) }
+    assert found.len()==1
+    found[0]
+}
+fn style_contract_presentation(r: clots.Records, c: clots.Catalog, id: clots.Handle) -> clots.Presentation {
+    let n=r.nodes[id.slot.to_u64()-1]
+    assert n.id==id && n.style_token.to_u64()>c.light.len()
+    let p=r.presentations[n.style_token.to_u64()-c.light.len()-1]
+    assert n.box.w==p.box.w && n.box.h==p.box.h
+    p
+}
+fn style_contract_expect(ok: bool, name: str, mut errors: Vec<str>) {
+    if !ok { errors.push(name.clone()) }
+}
+fn style_contract_settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) -> u64 needs { ui.WindowHost } {
+    let count=0u64
+    let lim=clots.Constraints {width:800.0,height:1000.0,host:0}
+    for _ in 0..32u64 {
+        for command in t.calls {
+            if command is .Present { index,.. } {
+                assert index<t.styles.len()
+                count+=1
+            }
+        }
+        if t.sealed_revision()!=0 { assert w.turn(c,t,lim,false) is .Ok }
+        if !app.more() { assert w.ready(); return count }
+        t=clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+    count
+}
+
+// Use explicit Blood native defaults and specified input points, rather than
+// re-running generated native_style or layout as the expected-value oracle.
+fn style_contract_checks(w: clots.Loop, c: clots.Catalog, phase: u64, mut errors: Vec<str>) {
+    let specified=phase>=6 && phase<=8
+    let px=if phase==7 {0.5f32} else if phase==8 {2.0f32} else {0.0f32}
+    let opacity=if phase==6 {0.0f32} else if phase==7 {0.5f32} else {1.0f32}
+    let w_axis: ui.Sizing=if specified { .Fixed {pt:px} } else { .Fill }
+    let h_axis: ui.Sizing=if specified { .Fixed {pt:px} } else { .Hug }
+    let pad=if specified { ui.Insets {left:px,top:px,right:px,bottom:px,specified:true} }
+        else { ui.Insets {left:0.0,top:0.0,right:0.0,bottom:0.0,specified:false} }
+    let measure=style_contract_presentation(w.r,c,style_contract_node(w.r,"Measurement"))
+    style_contract_expect(measure.box.w==w_axis && measure.box.h==h_axis,"measurement axes",mut errors)
+    style_contract_expect(measure.box.gap==px,"measurement gap",mut errors)
+    style_contract_expect(measure.box.min_w==px && measure.box.min_h==px && measure.box.max_w==px && measure.box.max_h==px,
+        "measurement min/max",mut errors)
+    style_contract_expect(measure.box.pad==pad,"measurement padding presence and points",mut errors)
+    style_contract_expect(measure.light.radius==px && measure.dark.radius==px,"measurement radius",mut errors)
+    style_contract_expect(measure.light.border_w==px && measure.dark.border_w==px,"measurement border width",mut errors)
+    style_contract_expect(measure.light.font.size_pt==px && measure.dark.font.size_pt==px,"measurement font points",mut errors)
+    style_contract_expect(measure.light.opacity==opacity && measure.dark.opacity==opacity,"measurement opacity",mut errors)
+    let button=style_contract_presentation(w.r,c,style_contract_node(w.r,"Default dimensions"))
+    let buttonW: ui.Sizing=if specified { .Fixed {pt:px} } else { .Fixed {pt:180.0} }
+    let buttonH: ui.Sizing=if specified { .Fixed {pt:px} } else { .Fixed {pt:32.0} }
+    style_contract_expect(button.box.w==buttonW && button.box.h==buttonH,"control default or specified dimensions",mut errors)
+
+    let optional=style_contract_presentation(w.r,c,style_contract_node(w.r,"Optional style"))
+    let optionalOpacity=if phase==7 {0.0f32} else {1.0f32}
+    style_contract_expect(optional.light.opacity==optionalOpacity && optional.dark.opacity==optionalOpacity,
+        "optional whole style resets",mut errors)
+    let missing=style_contract_presentation(w.r,c,style_contract_node(w.r,"Missing index style"))
+    style_contract_expect(missing.box.w is .Fill && missing.light.opacity==1.0 && missing.dark.opacity==1.0,
+        "documented out of range style read leaves defaults",mut errors)
+
+    let fixed=style_contract_presentation(w.r,c,style_contract_node(w.r,"Static style"))
+    style_contract_expect(fixed.box.w is .Hug && fixed.box.h==ui.Sizing.Fixed {pt:40.0} && fixed.box.gap==3.0,
+        "static axis vocabulary",mut errors)
+    style_contract_expect(fixed.box.align is .End && fixed.box.justify is .SpaceEvenly,"static alignment vocabulary",mut errors)
+    style_contract_expect(fixed.box.pad==ui.Insets {left:2.0,top:3.0,right:4.0,bottom:5.0,specified:true},
+        "static edge padding",mut errors)
+    style_contract_expect(fixed.light.radius==6.0 && fixed.dark.radius==6.0 && fixed.light.border_w==1.0 && fixed.dark.border_w==1.0,
+        "static radius and border",mut errors)
+    style_contract_expect(fixed.light.font.size_pt==16.0 && fixed.dark.font.size_pt==16.0 &&
+        fixed.light.font.face==ui.FACE_BOLD && fixed.dark.font.face==ui.FACE_BOLD,
+        "static bold face and point size",mut errors)
+    let light=ui.Theme.light()
+    let dark=ui.Theme.dark()
+    // Pin public palette values supplied by Blood, not Clots' conversion code.
+    style_contract_expect(fixed.light.bg==.Some(light.surface) && fixed.dark.bg==.Some(dark.surface) &&
+        fixed.light.hover_bg==.Some(light.accent) && fixed.dark.hover_bg==.Some(dark.accent) &&
+        fixed.light.border==.Some(light.border) && fixed.dark.border==.Some(dark.border),
+        "both theme palettes",mut errors)
+    style_contract_expect(fixed.light.pressed_bg==.Some(ui.Color {a:0.5,..light.accent}) &&
+        fixed.dark.pressed_bg==.Some(ui.Color {a:0.5,..dark.accent}),"theme spread keeps RGB overrides alpha",mut errors)
+    let ink=ui.Color {r:0.25,g:0.5,b:0.75,a:1.0}
+    style_contract_expect(fixed.light.color==.Some(ink) && fixed.dark.color==.Some(ink),"explicit linear RGBA",mut errors)
+
+    let geoId=style_contract_node(w.r,"Geometry")
+    let geo=style_contract_presentation(w.r,c,geoId)
+    let row=phase%2==0
+    style_contract_expect(geo.row==row && !geo.scroll,"dynamic direction flag",mut errors)
+    let node=w.r.nodes[geoId.slot.to_u64()-1]
+    style_contract_expect(if row {node.kind is .Row(_)} else {node.kind is .Col(_)},"actual dynamic container kind",mut errors)
+    let a=w.layout.rect(w.r,style_contract_node(w.r,"First"))
+    let b=w.layout.rect(w.r,style_contract_node(w.r,"Second"))
+    style_contract_expect(a.x==4.0 && a.y==4.0 && a.w==20.0 && a.h==10.0,"first child fixed geometry",mut errors)
+    let bx=if row {30.0f32} else {4.0f32}
+    let by=if row {4.0f32} else {20.0f32}
+    style_contract_expect(b.x==bx && b.y==by && b.w==20.0 && b.h==10.0,"row/column gap geometry",mut errors)
+    let scrolling=style_contract_node(w.r,"Scrolling")
+    style_contract_expect(w.r.nodes[scrolling.slot.to_u64()-1].kind is .Scroll &&
+        style_contract_presentation(w.r,c,scrolling).scroll,"actual scrolling container",mut errors)
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide {std.sys.SystemEnv,std.sys.SystemStdio,ui.WindowHost} {
+        let mutant=std.sys.Env.arg(0)==.Some("mutant")
+        let app=App.new()
+        let w=clots.Loop.new()
+        let c=app_catalog()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        let presents=style_contract_settle(mut app,mut w,c,mut t)
+        let correct=true
+        for phase in 0..10u64 {
+            let errors: Vec<str>=[]
+            style_contract_checks(w,c,phase,mut errors)
+            std.sys.Stdio.write_out("style vector $phase: Present calls $presents, failures ${errors.len()}\n")?
+            for error in errors { std.sys.Stdio.write_out("  $error\n")? }
+            if mutant && phase==8 {
+                if errors.len()!=1 || errors[0]!="measurement opacity" { correct=false }
+                let actual=style_contract_presentation(w.r,c,style_contract_node(w.r,"Measurement"))
+                if actual.light.opacity!=0.5 || actual.dark.opacity!=0.5 { correct=false }
+            } else if !errors.is_empty() { correct=false }
+            if phase<9 {
+                let next=style_contract_node(w.r,"Next style vector")
+                t=clots.Tape.new()
+                assert app.click(w.r,next,mut t)
+                presents=style_contract_settle(mut app,mut w,c,mut t)
+            }
+        }
+        if correct {0} else {1}
+    }
+}
