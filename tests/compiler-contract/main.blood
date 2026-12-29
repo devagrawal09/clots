@@ -1,0 +1,216 @@
+// Independent bounded semantic model for the actual generated native app.
+// No reads of generated private state; observe only retained screen records.
+namespace clots_app
+
+@derive(Copy, Eq, Hash)
+struct Screen {
+    root: u64 = 0
+    peer: u64 = 0
+    a: u64 = 0
+    b: u64 = 0
+    shown: bool = true
+    valid: bool = true
+}
+
+@derive(Copy, Eq)
+enum Act { ALocal, BLocal, ACaller, BCaller, SlotA, SlotB, LocalNext, Draft, ToggleA }
+@derive(Copy)
+struct Model {}
+
+fn action_name(a: Act) -> str {
+    match a {
+        .ALocal => "A local", .BLocal => "B local", .ACaller => "A caller", .BCaller => "B caller",
+        .SlotA => "Slot A", .SlotB => "Slot B", .LocalNext => "Local next", .Draft => "Draft", .ToggleA => "Toggle A"
+    }
+}
+
+impl verify.Named<Act> for Model {
+    fn action_name(_m: Self, a: Act) -> str { action_name(a) }
+}
+
+impl verify.Model<Screen, Act> for Model {
+    fn init(_m: Self, mut out: Vec<Screen>) { out.push(Screen {}) }
+    fn actions(_m: Self, _s: Screen, mut out: Vec<Act>) {
+        // Hidden A actions are offered too: the SUT must refuse them.
+        for a in [Act.ALocal,Act.BLocal,Act.ACaller,Act.BCaller,Act.SlotA,Act.SlotB,Act.LocalNext,Act.Draft,Act.ToggleA] { out.push(a) }
+    }
+    fn step(_m: Self, state: Screen, a: Act) -> Option<Screen> {
+        if !state.shown && (a is .ALocal | .ACaller | .SlotA) { return .None }
+        let s = state
+        match a {
+            .ALocal => s.a = (s.a+1)%3,
+            .BLocal => s.b = (s.b+1)%3,
+            .ACaller | .BCaller => s.root = (s.root+1)%3,
+            .SlotA => s.peer = (s.peer+1)%3,
+            .SlotB => s.peer = (s.peer+2)%3,
+            .LocalNext | .Draft => s.root = (s.root+2)%3,
+            .ToggleA => { s.shown = !s.shown; s.a = 0 }
+        }
+        .Some(s)
+    }
+    fn check(_m: Self, s: Screen, mut broken: Vec<verify.FailureId>) {
+        if s.root>=3 || s.peer>=3 || s.a>=3 || s.b>=3 || (!s.shown && s.a!=0) || !s.valid {
+            broken.push(verify.FailureId.invariant("finite-screen", .Custom("invalid model state")))
+        }
+    }
+}
+
+fn string_at(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot == 0 { return "" }
+    let s = r.strings[id.slot.to_u64()-1]
+    if s.id != id { return "" }
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+fn labels(r: clots.Records, id: clots.Handle, title: str, mut matches: Vec<clots.Handle>) {
+    let n = r.nodes[id.slot.to_u64()-1]
+    if n.id != id { return }
+    if string_at(r,n.access_name ?? n.text)==title { matches.push(id) }
+    let child=n.first
+    while child.slot!=0 {
+        labels(r,child,title,mut matches)
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+}
+fn nodes(r: clots.Records, title: str) -> Vec<clots.Handle> {
+    let out: Vec<clots.Handle> = []
+    if r.root.slot!=0 {
+        for root in r.instances[r.root.slot.to_u64()-1].roots { labels(r,root,title,mut out) }
+    }
+    move out
+}
+fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) -> bool needs { ui.WindowHost } {
+    let lim=clots.Constraints {width:1000.0,height:1000.0,host:0}
+    for _ in 0..32u64 {
+        if t.sealed_revision()!=0 && !(w.turn(c,t,lim,false) is .Ok) { return false }
+        if !app.more() { return w.ready() }
+        t=clots.Tape.new()
+        if !app.emit(mut t) { return false }
+    }
+    false
+}
+// Pure SUT seam: actual generated App.click/dispatch and the real retained
+// Records publication. WindowHost is not provided inside a pure verify trait.
+fn settle_records(mut app: App, mut r: clots.Records, c: clots.Catalog, mut t: clots.Tape) -> bool {
+    for _ in 0..32u64 {
+        let changes=clots.Changes {}
+        if t.sealed_revision()!=0 && !(r.apply(c,t,mut changes) is .Ok) { return false }
+        if !app.more() { return true }
+        t=clots.Tape.new()
+        if !app.emit(mut t) { return false }
+    }
+    false
+}
+struct Actual {
+    app: App
+    r: clots.Records
+    c: clots.Catalog
+    ready: bool = false
+}
+
+fn observe_screen(r: clots.Records, ready: bool) -> Screen {
+    if !ready { return Screen {valid:false} }
+    let s=Screen {shown:false}
+    let root_hits=0u64
+    let a_hits=0u64
+    let b_hits=0u64
+    for i in 0..3u64 {
+        for j in 0..3u64 {
+            let n=nodes(r,"Root:$i:$j").len()
+            if n>0 { s.root=i; s.peer=j; root_hits+=n }
+        }
+        let an=nodes(r,"A:$i").len()
+        if an>0 { s.a=i; s.shown=true; a_hits+=an }
+        let bn=nodes(r,"B:$i").len()
+        if bn>0 { s.b=i; b_hits+=bn }
+    }
+    s.valid=root_hits==1 && a_hits<=1 && b_hits==1
+    // Verify actual action presence as well as visible values.
+    for a in [Act.ALocal,Act.BLocal,Act.ACaller,Act.BCaller,Act.SlotA,Act.SlotB,Act.LocalNext,Act.Draft,Act.ToggleA] {
+        let want=if !s.shown && (a is .ALocal | .ACaller | .SlotA) {0u64} else {1u64}
+        if nodes(r,action_name(a)).len()!=want { s.valid=false }
+    }
+    s
+}
+impl verify.Sut<Screen, Act> for Actual {
+    fn reset(mut sut: Self) {
+        sut.app=App.new()
+        sut.r=clots.Records.new()
+        let t=clots.Tape.new()
+        sut.app.start(mut t)
+        sut.ready=settle_records(mut sut.app,mut sut.r,sut.c,mut t)
+    }
+    fn apply(mut sut: Self, a: Act) fails { verify.Refused } {
+        if !sut.ready { fail verify.Refused {} }
+        let found=nodes(sut.r,action_name(a))
+        if found.len()!=1 { fail verify.Refused {} }
+        let t=clots.Tape.new()
+        if !sut.app.click(sut.r,found[0],mut t) { fail verify.Refused {} }
+        sut.ready=settle_records(mut sut.app,mut sut.r,sut.c,mut t)
+        if !sut.ready { fail verify.Refused {} }
+    }
+    fn observe(sut: Self) -> Screen { observe_screen(sut.r,sut.ready) }
+}
+
+// Independently exercise real headless window routing on selected traces.
+// This is a positive application-level seam check, not the graph proof.
+fn headless_trace() -> bool needs { ui.WindowHost } {
+    let app=App.new()
+    let c=app_catalog()
+    let w=clots.Loop.new()
+    let t=clots.Tape.new()
+    app.start(mut t)
+    if !settle(mut app,mut w,c,mut t) { return false }
+    let expected=Screen {}
+    if observe_screen(w.r,w.ready())!=expected { return false }
+    for a in [Act.ACaller,Act.ALocal,Act.BLocal,Act.SlotA,Act.LocalNext,Act.Draft,Act.ToggleA,Act.SlotB,Act.ToggleA,Act.ALocal] {
+        let .Some(next)=verify.Model.step(Model {},expected,a) else { return false }
+        let found=nodes(w.r,action_name(a))
+        if found.len()!=1 { return false }
+        let key=w.r.nodes[found[0].slot.to_u64()-1].key.bits
+        let events=clots.Events {}
+        let ev=ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_PRESS,a:key.to_u32().to_i32(),b:(key>>32).to_u32().to_i32(),t_ns:w.revision}
+        if !(w.event(c,0,ev,mut events) is .Ok) { return false }
+        let accepted=false
+        for e in events.items { if app.route(w.r,e,events.bytes) { accepted=true } }
+        if !accepted { return false }
+        t=clots.Tape.new()
+        if !app.emit(mut t) || !settle(mut app,mut w,c,mut t) { return false }
+        expected=next
+        if observe_screen(w.r,w.ready())!=expected { return false }
+    }
+    true
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, ui.WindowHost } {
+        let mutant=std.sys.Env.arg(0)==.Some("mutant")
+        let model=verify.spec<Model,Screen,Act>(Model {})
+        let explored=model.try_explore(.{name:"compiler-lexical",max_states:.Some(200),deadlock:true})
+        if !(explored.verdict is .Proved {stats:.Graph {states:108,edges:891,..}}) {
+            std.sys.Stdio.write_out("model not proved over 108 states and 891 legal edges\n")?
+            return 1
+        }
+        let actual=Actual {app:App.new(),r:clots.Records.new(),c:app_catalog()}
+        let verdict=model.try_conform(explored.space,mut actual,.{name:"compiler-lexical"})
+        let actual_window=headless_trace()
+        std.sys.Stdio.write_out("selected native Loop.event trace held $actual_window\n")?
+        if actual_window==mutant { return 1 }
+        match verdict {
+            .Proved {stats:.Graph {states,edges,depth,..}} => {
+                std.sys.Stdio.write_out("native conformance Proved $states states $edges edges depth $depth\n")?
+                if mutant { return 1 }
+                assert states==108 && edges>=891
+                0
+            }
+            .Violated {id,detail,witness:.Edge {steps,..},..} => {
+                std.sys.Stdio.write_out("native conformance Violated ${id.text()} $detail\n")?
+                for step in steps { std.sys.Stdio.write_out("  ${action_name(step)}\n")? }
+                if mutant && id.op=="A caller" && id.kind==verify.FailureKind.ConformDrift && steps.len()==1 {0} else {1}
+            }
+            _ => {
+                std.sys.Stdio.write_out("native conformance did not reach a proved or expected violated verdict\n")?
+                1
+            }
+        }
+    }
+}
