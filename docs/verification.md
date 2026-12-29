@@ -187,6 +187,15 @@ unmeasured obligations are not covered by this green checkpoint.
   parallel-worker proof; broader type and boundary combination coverage
   remains open.
 
+- Feature admission (tests/compiler-admission): 45 actual pinned RX
+  checker and Clots source-generation cases; 12 supported cases generated,
+  29 upstream-accepted cases refused by Clots with the stated diagnostic,
+  four already refused upstream, zero unexpected. Source admission only;
+  a generated positive is not yet native behavioral proof. Some related
+  context operations cannot be independently isolated after earlier
+  unsupported declarations. The separate strict type-surface diagnostics
+  are not reclassified by this suite.
+
 The companion [verification-obligations.tsv](verification-obligations.tsv) lists 77 initial independently reviewable obligations. It is a working inventory, not an exhaustive claim about the required semantics; amend it when new contracts or gaps are discovered. Existing examples and proof scopes are separated, and mutation evidence is attributed to the exact target.
 
 This is an obligation ledger, not a file/tick coverage percentage. Each domain
