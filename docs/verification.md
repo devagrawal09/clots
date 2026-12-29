@@ -112,6 +112,15 @@ versus rebuilt comparison can share a common bug in the layout engine.
   ConformDrift on the two-step start A / successful reply A trace. Same-cell
   joins, combined guesses, multi-await and removed owners remain unverified.
 
+- Retained records/input authorization/row index (tests/ui/record_contract):
+  native baseline 13 malformed valid-prefix transactions, nine forged
+  event identities, and all 24 permutations of four integer heights with
+  independent rank and seek arithmetic passed. Removing the real target key
+  guard accepted a forged event; changing the half-open end to inclusive
+  gave rank 1 where rank 2 is required. Both mutants compiled and were
+  caught with exact witnesses. Existing randomized UI trials also passed;
+  structural fault mutation and broader graph/layout domains remain gaps.
+
 The companion [verification-obligations.tsv](verification-obligations.tsv) lists 77 initial independently reviewable obligations. It is a working inventory, not an exhaustive claim about the required semantics; amend it when new contracts or gaps are discovered. Existing examples and proof scopes are separated, and mutation evidence is attributed to the exact target.
 
 This is an obligation ledger, not a file/tick coverage percentage. Each domain

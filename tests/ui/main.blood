@@ -63,6 +63,10 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         visible_accessibility_focus()
         independent_access_name()
         access_name_validation_and_retirement()
+        record_contract()?
+        std.sys.Stdio.write_out("record and routed-event contracts passed\n")?
+        row_interval_contract()?
+        std.sys.Stdio.write_out("24 finite row permutations passed\n")?
         recover_loses_removals()
         refused_delivery_keeps_the_prepared_frame()
         let probes = form_probes()?

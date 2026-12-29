@@ -19,3 +19,4 @@ node tests/native-verify/check.mjs
 node tests/native-value-laws/check.mjs
 node tests/compiler-contract/check.mjs
 node tests/native-verify-actions/check.mjs
+node tests/ui/verify-mutants.mjs

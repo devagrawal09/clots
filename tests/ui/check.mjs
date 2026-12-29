@@ -1,5 +1,6 @@
 // Run the library fixtures directly, without generated code or a window.
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
+import assert from 'node:assert/strict';
 import {mkdirSync, writeFileSync, copyFileSync, readdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {build, packageFile, read, workspace} from '../../scripts/blood.mjs';
@@ -30,5 +31,45 @@ for (const file of readdirSync(import.meta.dirname)) {
   if (file.endsWith('.blood')) copyFileSync(join(import.meta.dirname, file), join(app, file));
 }
 const binary = join(out, 'ui-checks');
-build(out, 'ui_checks', binary);
-execFileSync(binary, [], {stdio: 'inherit'});
+const mode = process.argv[3];
+if (mode) {
+  const variants = {
+    'event-key': {
+      file: 'projection.blood', from: 'if n.key.bits != target.key || project_action(n) != target.action',
+      to: 'if project_action(n) != target.action',
+      call: 'record_contract()?', marker: /EVENT_VIOLATION accepted forged key/,
+    },
+    'row-edge': {
+      file: 'records_order.blood', from: 'if offset < row_sum_round(end) {',
+      to: 'if offset <= row_sum_round(end) {',
+      call: 'row_interval_contract()?', marker: /INTERVAL_VIOLATION point \d+ rank \d+ expected \d+/,
+    },
+  };
+  const v = variants[mode];
+  assert.ok(v, 'unknown mutant');
+  const target=join(out,'pkg/clots',v.file), source=read(target);
+  assert.equal(source.split(v.from).length,2,'exactly one real fault target');
+  writeFileSync(target,source.replace(v.from,v.to));
+  // Run only the same existing contract test, not an alternative oracle.
+  // Other test functions are compiled unchanged but do not mask the witness.
+  const main=join(app,'main.blood'), harness=read(main);
+  const at=harness.indexOf('pub fn main() -> u8 fails { std.sys.IoError }');
+  assert.ok(at>=0&&harness.indexOf('pub fn main() -> u8 fails { std.sys.IoError }',at+1)<0);
+  writeFileSync(main,harness.slice(0,at)+`pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemStdio, ui.WindowHost, TestHost } {
+        ${v.call}
+        0u8
+    }
+}
+`);
+  build(out,'ui_checks',binary);
+  const r=spawnSync(binary,[],{encoding:'utf8',timeout:60000});
+  process.stdout.write(r.stdout??''); process.stderr.write(r.stderr??'');
+  assert.ifError(r.error);
+  assert.ok(r.status!==null&&r.status!==0 || r.signal==='SIGABRT','expected semantic assertion failure');
+  assert.match(r.stdout??'',v.marker,'require actual independent oracle violation');
+  console.log(`Caught actual native ${mode} fault`);
+} else {
+  build(out, 'ui_checks', binary);
+  execFileSync(binary, [], {stdio: 'inherit'});
+}

@@ -1,0 +1,257 @@
+namespace ui_checks
+
+const RC_OTHER: clots.Hole = clots.Hole { instance: ROOT, local: 3 }
+const RC_TEXT: clots.Hole = clots.Hole { instance: ROOT, local: 4 }
+const RC_DISABLED: clots.Hole = clots.Hole { instance: ROOT, local: 5 }
+const RC_A: clots.Inst = clots.Inst { slot: 2, generation: 1 }
+const RC_B: clots.Inst = clots.Inst { slot: 3, generation: 1 }
+const RC_C: clots.Inst = clots.Inst { slot: 4, generation: 1 }
+const RC_D: clots.Inst = clots.Inst { slot: 5, generation: 1 }
+const RC_E: clots.Inst = clots.Inst { slot: 6, generation: 1 }
+const RC_F: clots.Inst = clots.Inst { slot: 7, generation: 1 }
+
+fn rc_hole(id: clots.Inst) -> clots.Hole { clots.Hole { instance: id, local: 1 } }
+
+fn rc_handle(r: clots.Records, c: clots.Catalog, h: clots.Hole) -> clots.Handle {
+    let .Some(found) = r.resolve(c,h) else { assert false; return clots.Handle {} }
+    found
+}
+
+fn rc_mount_button(mut t: clots.Tape, id: clots.Inst, key: ui.Id, occurrence: u64) {
+    t.mount(id,2,occurrence,key)
+    t.bind(rc_hole(id),1,occurrence)
+}
+
+fn rc_assert_rank(r: clots.Records, range: clots.Hole, id: clots.Inst, expected: u64) {
+    let .Some(row) = r.rank(range,id) else { assert false; return }
+    assert row.instance == id && row.rank == expected
+}
+
+fn rc_event(rev: u64, target: clots.Pick, kind: clots.EventKind = .Activate) -> clots.Routed {
+    clots.Routed { revision:rev, target, kind }
+}
+
+fn record_contract() needs { ui.WindowHost, std.sys.Stdio } fails { std.sys.IoError } {
+    // Two independently owned row ranges, a nested row range and a
+    // scalar edit target. A and B are real enabled bound buttons.
+    let c = caption_page()
+    c.templates[0].holes.push(clots.HoleSpec { node:1, port:.Rows })
+    c.templates[0].holes.push(clots.HoleSpec { node:2, port:.Text })
+    c.templates[0].holes.push(clots.HoleSpec { node:1, port:.Disabled })
+    let group = clots.Template {}
+    group.nodes.push(clots.Spec {kind:.Col(.Start), box:ui.Box {w:.Fill,h:.Hug}})
+    group.holes.push(clots.HoleSpec {node:1,port:.Rows})
+    c.templates.push(move group)
+    let multi = clots.Template {}
+    multi.bytes.push_str("ab")
+    multi.nodes.push(clots.Spec {kind:.Col(.Start),name:clots.Span {at:0,len:1}})
+    multi.nodes.push(clots.Spec {kind:.Col(.Start),name:clots.Span {at:1,len:1}})
+    c.templates.push(move multi)
+    let w = clots.Loop.new()
+    let t = clots.Tape.new()
+    t.begin(1)
+    t.mount(ROOT,1,1,ui.key("root"))
+    rc_mount_button(mut t,RC_A,button_key(2),2)
+    rc_mount_button(mut t,RC_B,button_key(3),3)
+    t.insert(BUTTONS,RC_A,clots.Inst {})
+    t.insert(BUTTONS,RC_B,clots.Inst {})
+    t.mount(RC_C,3,4,button_key(4))
+    t.mount(RC_D,3,5,button_key(5))
+    t.insert(RC_OTHER,RC_C,clots.Inst {})
+    t.insert(rc_hole(RC_C),RC_D,clots.Inst {})
+    t.text(RC_TEXT,"stable caption")
+    t.commit()
+    assert w.turn(c,t,VIEW,false) is .Ok
+    let a = rc_handle(w.r,c,rc_hole(RC_A))
+    let b = rc_handle(w.r,c,rc_hole(RC_B))
+    let caption = rc_handle(w.r,c,RC_TEXT)
+    let caption_text = w.r.nodes[caption.slot.to_u64()-1].text
+    let .Some(event) = w.p.activate(w.r,a) else { assert false; return }
+    assert w.p.admits(w.r,event)
+    let pick = event.target
+    let slots = w.r.instances.len()
+    let nodes = w.r.nodes.len()
+    let strings = w.r.strings.len()
+
+    // Every tape starts with real observable good writes. Reject the
+    // whole tape including those writes; the same revision remains reusable.
+    for bad in 0..13u64 {
+        t.begin(2)
+        t.theme(true)
+        t.text(RC_TEXT,"must not apply")
+        match bad {
+            0 => t.mount(RC_A,2,2,button_key(2)) // occupied slot
+            1 => t.mount(RC_E,2,6,button_key(2)) // live instance key
+            2 => t.insert(RC_OTHER,RC_A,clots.Inst {}) // double attach
+            3 => t.moveBefore(RC_OTHER,RC_A,clots.Inst {}) // wrong range
+            4 => t.remove(RC_OTHER,RC_A) // wrong range
+            5 => t.moveBefore(BUTTONS,RC_A,RC_C) // before from other range
+            6 => {
+                t.mount(RC_E,2,6,button_key(6))
+                t.insert(BUTTONS,RC_E,RC_C) // invalid anchor after valid mount
+            }
+            7 => {
+                t.remove(BUTTONS,RC_A)
+                t.mount(clots.Inst {slot:2,generation:3},2,2,button_key(2)) // skipped generation
+            }
+            8 => {
+                t.remove(RC_OTHER,RC_C)
+                t.insert(rc_hole(RC_D),RC_E,clots.Inst {}) // retired nested owner
+            }
+            9 => {
+                // A cycle between not-yet-attached owners cannot be created.
+                t.mount(RC_E,3,6,button_key(6))
+                t.mount(RC_F,3,7,button_key(7))
+                t.insert(rc_hole(RC_E),RC_F,clots.Inst {})
+                t.insert(rc_hole(RC_F),RC_E,clots.Inst {})
+            }
+            10 => {
+                t.lists.push(clots.ListSemantics {hole:BUTTONS,count:2})
+                t.lists.push(clots.ListSemantics {hole:BUTTONS,count:2}) // duplicate
+            }
+            11 => {
+                t.mount(RC_E,4,6,button_key(6))
+                t.insert(BUTTONS,RC_E,clots.Inst {}) // not a single-root layout row
+            }
+            _ => {
+                t.remove(BUTTONS,RC_A)
+                t.bind(rc_hole(RC_A),1,99) // stale hole
+            }
+        }
+        t.commit()
+        let failed = w.turn(c,t,VIEW,false)
+        if !(failed is .Invalid) { std.sys.Stdio.write_out("STRUCTURAL_VIOLATION case ${bad}\n")? }
+        assert failed is .Invalid
+        if bad == 11 { assert w.layout_refusal is .MultipleRowRoots }
+        assert w.ready() && !w.needs_delivery()
+        assert w.revision == 1 && w.r.revision == 1 && !w.r.dark
+        assert w.r.instances.len() == slots && w.r.nodes.len() == nodes && w.r.strings.len() == strings
+        assert w.r.nodes[caption.slot.to_u64()-1].text == caption_text
+        assert std.bytes.eq(w.r.strings[caption_text.slot.to_u64()-1].bytes.view_of(),"stable caption")
+        assert w.r.resolve(c,rc_hole(RC_A)) == .Some(a)
+        assert w.r.resolve(c,rc_hole(RC_B)) == .Some(b)
+        rc_assert_rank(w.r,BUTTONS,RC_A,0)
+        rc_assert_rank(w.r,BUTTONS,RC_B,1)
+        rc_assert_rank(w.r,RC_OTHER,RC_C,0)
+        rc_assert_rank(w.r,rc_hole(RC_C),RC_D,0)
+        assert w.p.admits(w.r,event)
+    }
+
+    // Public authorization checks with one altered identity coordinate at a time.
+    assert !w.p.admits(w.r,rc_event(0,pick))
+    assert !w.p.admits(w.r,rc_event(1,pick,.Field))
+    let forged_key = w.p.admits(w.r,rc_event(1,clots.Pick {key:pick.key+1,..pick}))
+    if forged_key { std.sys.Stdio.write_out("EVENT_VIOLATION accepted forged key\n")? }
+    assert !forged_key
+    assert !w.p.admits(w.r,rc_event(1,clots.Pick {action:2,..pick}))
+    assert !w.p.admits(w.r,rc_event(1,clots.Pick {id:clots.Handle {slot:a.slot,generation:a.generation+1},..pick}))
+    assert !w.p.admits(w.r,rc_event(1,clots.Pick {binding:clots.Binding {site:pick.binding.site+1,..pick.binding},..pick}))
+    assert !w.p.admits(w.r,rc_event(1,clots.Pick {binding:clots.Binding {occurrence:pick.binding.occurrence+1,..pick.binding},..pick}))
+    assert !w.p.admits(w.r,rc_event(1,clots.Pick {binding:clots.Binding {owner:pick.binding.owner+1,..pick.binding},..pick}))
+    assert !w.p.admits(w.r,rc_event(1,clots.Pick {binding:clots.Binding {instance:RC_B,..pick.binding},..pick}))
+
+    // Positive endpoint: rejected revision 2 was never consumed. Moving
+    // a live row keeps handle identity but requires a fresh routed event.
+    t.begin(2)
+    t.moveBefore(BUTTONS,RC_B,RC_A)
+    t.text(RC_TEXT,"accepted")
+    t.commit()
+    assert w.turn(c,t,VIEW,false) is .Ok
+    assert w.r.resolve(c,rc_hole(RC_A)) == .Some(a)
+    rc_assert_rank(w.r,BUTTONS,RC_B,0)
+    rc_assert_rank(w.r,BUTTONS,RC_A,1)
+    assert !w.p.admits(w.r,event)
+    let .Some(fresh) = w.p.activate(w.r,a) else {assert false; return}
+    assert w.p.admits(w.r,fresh)
+    // Disable an ancestor, not A itself.
+    t.begin(3)
+    t.state(RC_DISABLED,true)
+    t.commit()
+    assert w.turn(c,t,VIEW,false) is .Ok
+    assert w.p.activate(w.r,a) is .None
+    assert !w.p.admits(w.r,rc_event(3,pick))
+    // Re-enable and replace A with the same logical key and new generation.
+    let replacement = clots.Inst {slot:2,generation:2}
+    t.begin(4)
+    t.state(RC_DISABLED,false)
+    t.remove(BUTTONS,RC_A)
+    rc_mount_button(mut t,replacement,button_key(2),2)
+    t.insert(BUTTONS,replacement,clots.Inst {})
+    t.commit()
+    assert w.turn(c,t,VIEW,false) is .Ok
+    assert w.r.resolve(c,rc_hole(RC_A)) is .None
+    let now = rc_handle(w.r,c,rc_hole(replacement))
+    assert now != a
+    assert !w.p.admits(w.r,rc_event(4,pick))
+    let .Some(new_event) = w.p.activate(w.r,now) else {assert false; return}
+    assert new_event.target.key == pick.key && w.p.admits(w.r,new_event)
+}
+
+fn row_interval_contract() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let c = caption_page()
+    let r = clots.Records.new()
+    let d = clots.Changes {}
+    let t = clots.Tape.new()
+    let ids: [clots.Inst;4] = [
+        clots.Inst {slot:2,generation:1},
+        clots.Inst {slot:3,generation:1},
+        clots.Inst {slot:4,generation:1},
+        clots.Inst {slot:5,generation:1}
+    ]
+    let heights: [u64;4] = [0,2,3,1]
+    let total = 6u64
+    let rev = 1u64
+    t.begin(rev)
+    t.mount(ROOT,1,1,ui.key("root"))
+    for i in 0..4u64 {
+        rc_mount_button(mut t,ids[i],button_key(i+2),i+2)
+        t.insert(BUTTONS,ids[i],clots.Inst {})
+    }
+    t.commit()
+    assert r.apply(c,t,mut d) is .Ok
+    for i in 0..4u64 { assert r.set_height(BUTTONS,ids[i],heights[i].to_f32()) is .Ok }
+    let count = 0u64
+    for a in 0..4u64 { for b in 0..4u64 { for k in 0..4u64 { for j in 0..4u64 {
+        if a == b || a == k || a == j || b == k || b == j || k == j { continue }
+        let perm: [u64;4] = [a,b,k,j]
+        count += 1
+        rev += 1
+        t.begin(rev)
+        for ix in perm { t.moveBefore(BUTTONS,ids[ix],clots.Inst {}) }
+        t.commit()
+        assert r.apply(c,t,mut d) is .Ok
+        let top = 0u64
+        for i in 0..4u64 {
+            let ix = perm[i]
+            let .Some(row) = r.rank(BUTTONS,ids[ix]) else {assert false; return}
+            assert row.instance == ids[ix] && row.rank == i
+            assert row.top == top.to_f32() && row.height == heights[ix].to_f32()
+            top += heights[ix]
+        }
+        assert top == total
+        assert r.seek(BUTTONS,-1.0) is .None
+        assert r.seek(BUTTONS,total.to_f32()) is .None
+        for point in 0..(total*2) {
+            let edge = 0u64
+            let expected = 4u64
+            for pos in 0..4u64 {
+                edge += heights[perm[pos]]*2
+                if point < edge { expected = pos; break }
+            }
+            assert expected < 4
+            let .Some(hit) = r.seek(BUTTONS,point.to_f32()/2.0) else {
+                std.sys.Stdio.write_out("INTERVAL_VIOLATION missing point ${point} expected rank ${expected}\n")?
+                assert false
+                return
+            }
+            let right = hit.rank == expected && hit.instance == ids[perm[expected]]
+            if !right {
+                std.sys.Stdio.write_out("INTERVAL_VIOLATION point ${point} rank ${hit.rank} expected ${expected}\n")?
+            }
+            assert right
+        }
+    } } } }
+    assert count == 24
+    assert r.set_height(BUTTONS,ids[0],-1.0) is .Invalid
+    assert r.set_height(BUTTONS,clots.Inst {slot:2,generation:2},1.0) is .Invalid
+}
