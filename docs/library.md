@@ -1,3 +1,8 @@
+> The native-element compiler uses explicit property and event ports as documented in
+> [the engine contract](engine.md#native-primitives). Historical HTML-oriented form, label
+> forwarding and DOM-ref facilities below are not part of this compiler's authored API.
+> They remain lower-level library code until separately simplified.
+
 # The UI library
 
 `ui/` is a Blood package called `clots`. It keeps a record of everything on screen, takes a short
@@ -5,12 +10,6 @@ list of edits after each change, and brings layout, drawing, hit-testing and the
 up to date. It uses Blood's `ui` package for the window, the drawing backend and text.
 
 It is written for generated code. It has no stable interface yet.
-
-**Accepted accessibility differences, not Solid matches:**
-
-- Until the native role ABI supports `alert` and `status`, their visible text remains accessible under its ordinary element role but has no live-region announcement.
-- Landmark elements and containers with landmark roles (such as `nav`, `main` and `role="region"`) retain native `Group` semantics, without a web landmark announcement. Explicit accessible names are preserved.
-- Boolean `aria-pressed` on a button sets the native selected state, without a pressed announcement.
 
 ## One update
 
@@ -132,7 +131,7 @@ Run `app check` for the visible accessibility tree without showing a window. Com
 order; a final tree is always printed:
 
 ```sh
-app check size 900 600 theme light hover Done press Done resize 600 400 png todo.png
+app check size 900 600 theme light hover "Done: Buy milk" press "Remove Buy milk" resize 600 400 png todo.png
 app check focus 'Search titles' type task scroll 200 130 160 tree
 ```
 
@@ -167,20 +166,15 @@ with `Tape.access_name(hole, .Some(name))`.
 `.None` clears the override and uses the visible label again; `.Some("")` is an explicitly empty
 name. Blood v0.0.25 exposes only an accessibility label and value. With an explicit name the
 placeholder isn't announced separately. Without one the placeholder remains the accessibility
-label, never the value. The value is still the field's text. Empty fields use the theme's
-muted text color for the placeholder in both themes; the stock tracker comparison explicitly
-uses that color because Blood's `View.text_field` uses its configured text color for both.
+label, never the value. The value is still the field's text. Empty fields use the theme's muted text color for the placeholder in both themes.
 
 Input-method marked text is only displayed until it commits. Its choice goes to the field
 where the composition started, even if focus has already moved elsewhere.
 
-**Accepted difference (Dev, Dec 28, 2026):** Chromium drops half-typed text when
-Solid assigns a different field value or reassigns the current value because another
-prop in the same template changed. Writing the same value to the source alone
-causes no assignment, so the mark stays. clots keeps the half-typed text in all
-three cases, moving the mark to the end of a new app value. In both systems a
-subsequent commit appends the chosen text once. See the [native test and Chromium
-recording](../tests/engine/preedit/README.md).
+The native editor retains a half-typed composition through an app value
+update, moving its mark to the end of a new app value. A subsequent commit
+appends the chosen text once. Native composition, focus and editing are
+checked directly in the UI tests.
 
 Cmd+A, paste or undo during preedit can discard the half-typed word. Commit
 that word first if you want to keep it.

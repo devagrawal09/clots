@@ -1,0 +1,177 @@
+namespace clots_app
+
+fn name_of(r: clots.Records, id: clots.Handle) -> str {
+    let n = r.nodes[id.slot.to_u64()-1]
+    let sid = n.access_name ?? n.text
+    if sid.slot == 0 { return "" }
+    std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1].bytes.view_of())
+}
+
+fn find_named(r: clots.Records, at: clots.Handle, title: str) -> Option<clots.Handle> {
+    if name_of(r, at) == title { return .Some(at) }
+    let child = r.nodes[at.slot.to_u64()-1].first
+    while child.slot != 0 {
+        if find_named(r, child, title) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+
+fn tracker_find(r: clots.Records, title: str) -> Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_named(r, root, title) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+fn tracker_node(r: clots.Records, title: str) -> clots.Handle {
+    let .Some(found) = tracker_find(r, title) else { assert false; return clots.Handle {} }
+    found
+}
+
+fn tracker_order(r: clots.Records, at: clots.Handle, mut labels: Vec<str>) {
+    labels.push(name_of(r, at))
+    let child = r.nodes[at.slot.to_u64()-1].first
+    while child.slot != 0 {
+        tracker_order(r, child, mut labels)
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+}
+
+fn tracker_before(r: clots.Records, first: str, second: str) -> bool {
+    let labels: Vec<str> = []
+    for root in r.instances[r.root.slot.to_u64()-1].roots { tracker_order(r, root, mut labels) }
+    let seen = false
+    for label in labels {
+        if label == first { seen = true }
+        if label == second { return seen }
+    }
+    false
+}
+
+fn tracker_settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) needs { ui.WindowHost } {
+    let limits = clots.Constraints { width: 600.0, height: 1000.0, host: 0 }
+    for _ in 0..32u64 {
+        if t.sealed_revision() != 0 { assert w.turn(c, t, limits, false) is .Ok }
+        if !app.more() { assert w.ready(); return }
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+}
+
+fn tracker_press(mut app: App, mut w: clots.Loop, c: clots.Catalog, label: str) needs { ui.WindowHost, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("press: $label")
+    let at = tracker_node(w.r, label)
+    let key = w.r.nodes[at.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_PRESS,
+        a: key.to_u32().to_i32(), b: (key >> 32).to_u32().to_i32(), t_ns: w.revision }
+    assert w.event(c, 0, ev, mut events) is .Ok
+    let routed = false
+    for event in events.items { if app.route(w.r, event, events.bytes) { routed = true } }
+    assert routed
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    tracker_settle(mut app, mut w, c, mut t)
+}
+
+fn tracker_edit(mut app: App, mut w: clots.Loop, c: clots.Catalog, value: str) needs { ui.WindowHost } {
+    let field = tracker_node(w.r, "Search titles")
+    let key = w.r.nodes[field.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let focus = ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_FOCUS,
+        a: key.to_u32().to_i32(), b: (key >> 32).to_u32().to_i32(), t_ns: w.revision }
+    assert w.event(c, 0, focus, mut events) is .Ok
+    assert w.input.focus == field
+    assert w.editor.select(0, 0, w.editor.field.value.len)
+    // An empty replacement is a normal controlled edit. Delete the
+    // selection using the native editor's key route instead of synthesizing
+    // an empty IME commit for which the host emits no input.
+    if value.is_empty() {
+        let erase = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: ui.engine.HOST_KEY_BACKSPACE,
+            b: 0, mods: 0, t_ns: w.revision+1 }
+        assert w.event(c, 0, erase, mut events) is .Ok
+    } else {
+        let commit = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: 0, t_ns: w.revision+1 }
+        assert w.editor.ime(0, .None, commit, value, w.revision, mut events)
+    }
+    let accepted = false
+    for event in events.items { if app.route(w.r, event, events.bytes) { accepted = true } }
+    assert accepted
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    tracker_settle(mut app, mut w, c, mut t)
+}
+
+fn tracker_reply(mut app: App, mut host: Host, mut w: clots.Loop, c: clots.Catalog, want: f64)
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock } {
+    assert app.requests.len() == 1
+    let req = app.requests[0]
+    let id = req.id
+    let call = to_call(mut app.heap, req)
+    if call is .AssignIssue(arg) { assert arg == want }
+    else { assert false }
+    // Use the generated codec, the actual typed host implementation and
+    // the real app reply route; only the delivery time is controlled.
+    let answer = run_host(mut host, move call)
+    let t = clots.Tape.new()
+    assert app.accept(id, move answer, mut t)
+    tracker_settle(mut app, mut w, c, mut t)
+    assert app.requests.is_empty()
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio } {
+        let app = App.new()
+        let host = Host {}
+        let c = app_catalog()
+        let w = clots.Loop.new()
+        let t = clots.Tape.new()
+        app.start(mut t)
+        tracker_settle(mut app, mut w, c, mut t)
+        let one = tracker_node(w.r, "Issue 1")
+        let three = tracker_node(w.r, "Issue 3")
+        let _ = tracker_node(w.r, "2 open")
+        tracker_press(mut app,mut w,c,"Issue 1")
+        let _ = tracker_node(w.r,"Selected #1")
+        tracker_press(mut app,mut w,c,"Move #3 to top")
+        assert tracker_before(w.r,"Issue 3","Issue 1")
+        assert tracker_node(w.r,"Issue 1") == one
+        assert tracker_node(w.r,"Issue 3") == three
+        tracker_press(mut app,mut w,c,"Take #1")
+        let _ = tracker_node(w.r,"Assigning #1")
+        let take = tracker_node(w.r,"Take #1")
+        assert (w.r.nodes[take.slot.to_u64()-1].flags & ui.DISABLED) != 0
+        assert app.requests.len() == 1
+        tracker_reply(mut app,mut host,mut w,c,1.0)
+        let _ = tracker_node(w.r,"Owner #1: sam")
+        let _ = tracker_node(w.r,"Assigned #1")
+        let _ = tracker_node(w.r,"1 open")
+        assert tracker_find(w.r,"Assigning #1") is .None
+        tracker_press(mut app,mut w,c,"Take #2")
+        let _ = tracker_node(w.r,"Assigning #2")
+        tracker_reply(mut app,mut host,mut w,c,2.0)
+        let _ = tracker_node(w.r,"Owner #2: alex")
+        let _ = tracker_node(w.r,"Could not assign #2")
+        assert tracker_find(w.r,"Assigning #2") is .None
+        tracker_press(mut app,mut w,c,"Show open")
+        assert tracker_find(w.r,"Issue 1") is .None
+        assert tracker_find(w.r,"Task 2") is .None
+        assert tracker_node(w.r,"Issue 3") == three
+        tracker_press(mut app,mut w,c,"Show all")
+        tracker_edit(mut app,mut w,c,"task")
+        let _ = tracker_node(w.r,"Task 2")
+        let _ = tracker_node(w.r,"Task 4")
+        assert tracker_find(w.r,"Issue 3") is .None
+        tracker_edit(mut app,mut w,c,"")
+        let _ = tracker_node(w.r,"Issue 3")
+        tracker_press(mut app,mut w,c,"New issue")
+        let _ = tracker_node(w.r,"Issue 5")
+        let _ = tracker_node(w.r,"Selected #5")
+        tracker_press(mut app,mut w,c,"Delete #5")
+        assert tracker_find(w.r,"Issue 5") is .None
+        let _ = tracker_node(w.r,"No issue selected")
+    }
+    0
+}

@@ -1,4 +1,4 @@
-// Exercise the shared window with a hand-authored app and stock UI control.
+// Exercise the shared native window with a hand-authored app.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -13,7 +13,7 @@ if (existsSync(out) && readdirSync(out).length) throw Error(`${out} is not empty
 workspace(out);
 const app = join(out, 'apps/clots_app');
 mkdirSync(app);
-for (const file of ['fixture.blood', 'stock.blood', 'focus_tab.blood']) {
+for (const file of ['fixture.blood', 'focus_tab.blood']) {
   writeFileSync(join(app, file), read(join(import.meta.dirname, file)));
 }
 const main = read(join(root, 'examples/window/main.blood')).replace('App.new()', 'App.new(0)');
@@ -37,8 +37,7 @@ if (nativeWake) {
 `);
 }
 writeFileSync(join(app, 'main.blood'), main.replace(entry,
-  `        if (std.sys.Env.arg(0) ?? "") == "parity" { parity()? }
-        else if (std.sys.Env.arg(0) ?? "") == "focus-tab" { focus_tab()? }
+  `        if (std.sys.Env.arg(0) ?? "") == "focus-tab" { focus_tab()? }
         else if (std.sys.Env.var("CLOTS_TEST_TEXTAREA") ?? "") == "yes" {
             clots.run_window(App.new(0), textarea_catalog())?
         } else if (std.sys.Env.var("CLOTS_TEST_FORMS") ?? "") == "yes" {
@@ -50,7 +49,6 @@ build(out, 'clots_app', binary);
 const run = args => execFileSync(binary, args, {encoding: 'utf8'});
 const help = run(['check', '--help']);
 for (const term of ['settle', 'tree', 'press LABEL', 'UTF-8', 'docs/engine.md#writing-a-native-host']) assert.ok(help.includes(term));
-console.log(run(['parity']).trim());
 console.log(run(['focus-tab']).trim());
 for (const [w, h] of [[900, 600], [600, 400], [160, 120]]) {
   for (const theme of ['light', 'dark']) {

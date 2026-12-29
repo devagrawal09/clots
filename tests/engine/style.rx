@@ -1,8 +1,0 @@
-import { theme } from "clots"
-export default component Root() {
-  source active := false
-  layout = { direction: "row", gap: 8, h: "hug", bg: theme.surface }
-  <div style={layout}>
-    <button onClick={() => { active := !active }} style={{ opacity: active ? 0.5 : 1, bg: active ? theme.accent : theme.bg }}>{active ? "On" : "Off"}</button>
-  </div>
-}

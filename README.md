@@ -6,7 +6,7 @@ clots turns a small UI component into a native desktop app. You describe the scr
 button does. clots generates a program that builds the initial screen, then sends edits to the UI
 library as the data changes.
 
-**Status: experimental.** macOS only. It handles a [subset of RX](GAPS.md). A passing RX type check alone does not guarantee native support.
+**Status: experimental.** Native windows on macOS; headless native checks on Linux. It handles a [subset of RX](GAPS.md). A passing RX type check alone does not guarantee native support.
 
 ## What it is
 
@@ -30,7 +30,7 @@ There is no JavaScript engine, browser or web view in the result. The output is 
 
 [`examples/todo/todo.rx`](examples/todo/todo.rx):
 
-```jsx
+```rx
 export default component Todo() {
   source state := {
     todos: [
@@ -38,27 +38,27 @@ export default component Todo() {
       { id: 2, title: "Water the plants", done: true },
       { id: 3, title: "Call the bank", done: false },
     ],
-  };
+  }
 
-  <section>
-    <b>Todo</b>
+  <box>
+    <text value="Todo" style={{ font: { size: 20, face: "bold" } }} />
     {for todo in state.todos {
-      <p>
-        <span>{todo.title}</span>
-        <button onClick={() => {
-          state.todos[indexOf(state.todos, t => t.id == todo.id)].done := !todo.done
-        }}>{todo.done ? "Undo" : "Done"}</button>
-        <button onClick={() => {
+      <box style={{ direction: "row", gap: 8 }}>
+        <text value={todo.title} />
+        <toggle label={"Done: " + todo.title} checked={todo.done} onToggle={checked => {
+          state.todos[indexOf(state.todos, t => t.id == todo.id)].done := checked
+        }} />
+        <button label={"Remove " + todo.title} onActivate={() => {
           state.todos := filter(state.todos, t => t.id != todo.id)
-        }}>Remove</button>
-      </p>
+        }} />
+      </box>
     }}
-  </section>
+  </box>
 }
 ```
 
 The [generated Blood](examples/todo/generated.blood) stores the source and each row's state
-separately. The first button writes a field on a record. Remove writes a filtered array. The
+separately. The toggle writes a field on a record. Remove writes a filtered array. The
 handler does not have to describe either operation to the UI.
 
 ## How it works
@@ -101,14 +101,8 @@ bet on how updates should work, and it is much narrower.
 | What you can build | anything the toolkit offers, on desktop, iOS and the web | RX components with native layout, text, buttons and lists on macOS |
 | If it can't do something | you write more Blood | it stops and names the problem |
 
-The RX checks compare headless text with Solid 2.0.6. The separate stock toolkit comparison
-checks drawing, hit-testing and accessibility, including the [issue tracker](examples/tracker).
-[docs/layout.md](docs/layout.md#checks) has the commands.
-
-The tracker example can give an issue to the wrong row. Press Take on issue 1, then Move to top on
-issue 3 before the reply arrives: the reply then sets the owner of issue 3, not issue 1. The same RX
-does this on Solid 2.0.6 too, if the program answers Move to top by building a new list. If it moves
-the row inside the list, Solid gives it to issue 1. clots always acts like the new list.
+Native contract checks build and run the generated app headlessly and inspect its retained UI.
+The supported examples are Todo and the native Tracker. Notes has a real typed storage host, but its view is pending a native port.
 
 ## Try it
 
@@ -124,9 +118,9 @@ export BLOOD_BIN="$HOME/.local/share/blood/0.0.25/blood"
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 
 sh scripts/setup.sh     # fetch the RX compiler and npm packages
-node --conditions=browser scripts/build-app.mjs examples/todo/todo.rx build/todo
+node scripts/build-app.mjs examples/todo/todo.rx build/todo
 build/todo/app          # opens a window
-build/todo/app check press Done   # no window: presses a visible button and prints the tree
+build/todo/app check press "Remove Buy milk"   # no window: presses a visible button and prints the tree
 ```
 
 `BLOOD_SRC` can point to a separate Blood checkout that has the tag, or to a plain export.
@@ -136,7 +130,7 @@ with `BLOOD_SRC` set to an existing empty directory outside this repo.
 The generated Blood is in `build/todo/apps/clots_app/generated.blood`. To print it without building:
 
 ```sh
-node --conditions=browser scripts/build-app.mjs examples/todo/todo.rx --print
+node scripts/build-app.mjs examples/todo/todo.rx --print
 ```
 
 The example uses the same [ready-made window](docs/library.md#the-ready-made-mac-window) as other
@@ -146,51 +140,22 @@ generated apps. It also has an offscreen mode for scripted input and PNGs.
 
 ## What works
 
-The [RX engine](docs/engine.md) checks `.rx` modules with RX and TypeScript. It supports
-component props, callbacks, actions, records, lists, keyed projections, conditionals and
-native style objects. The [Notes example](examples/notes) calls typed methods in the
-adjacent `host.blood`. The first frame shows loading, then the host can supply its reply.
+The [RX engine](docs/engine.md) checks components, callbacks, actions, records, lists,
+keyed projections and conditionals. Native primitives use explicit labels and controlled
+events. Typed asynchronous host methods run on a worker; local list actions need no host.
 
-See [current limits](GAPS.md) and [frame checks](docs/layout.md#checks). The separate tracker
-comparison still uses the older generator and host interface during the migration.
+- [Todo](examples/todo/todo.rx): native list and toggle.
+- [Tracker](examples/tracker/README.md): native search, filters, list actions and assignment host.
+- [Notes](examples/notes/README.md): storage host retained, UI port pending.
 
-## Known defects in the older generator and UI library
+Run the native checks (no browser, no window) after setup:
 
-1. **Two actions can still be ignored while a save is pending.** This is about apps shaped like
-   the [issue tracker](examples/tracker), after you press Take and before the reply arrives. In
-   these two cases the list stays as it was and there is no message on screen:
-   - **Search**, if a row was deleted or moved to the top during the save. Solid does not drop
-     the search.
-   - **New issue**, in a tracker whose own code adds the row, if a row was deleted during the save
-     or the new row's key is already waiting further down the list. Solid adds the row. The example
-     here asks the program around it for the new row and does not have this problem.
-2. **Memory grows slowly as rows are added and removed.** Each row that is added and later removed
-   leaves a little bookkeeping behind that is never released. It affects apps whose rows come from
-   the host, and the per-row bookkeeping when every row is built. With text keys, or number keys
-   that skip values, the key of every deleted row is kept too. A fix is in progress.
-3. **A second row with the same key is refused.** If a click adds a row whose key is already in
-   the list, or changes a key to one that is taken, nothing changes on screen. Solid shows both
-   rows. In an ordinary list, `App.stop_reason()` then says why. The program around the app has to
-   ask, and the example window here does not. If the program around the issue tracker adds such a
-   row, it is ignored with no reason given.
-   In a tracker that adds rows itself, appending a row from the host when no save is open can
-   reset the next issue number to one already in use. New then does nothing. The
-   [tracker example](examples/tracker) gets its numbers from the host instead.
-4. **One frame can differ.** When a dialog opens over a button, the button can lose its hover
-   color one frame earlier than in Blood's stock UI.
-5. **Virtualized lists can hold on to memory** for pages you have visited, even after the list
-   is cleared.
-6. **Virtualized lists can drop focus.** If a visible row is removed and put back in the same
-   update, it can lose focus, hover and half-typed text where the stock UI keeps them.
-7. **An optional accessibility mode gets the order wrong** when rows move and hide in the same
-   update. It is off by default.
-8. **A third theme is drawn as the light one.** An app shaped like the issue tracker has a light
-   and a dark style. If the component can set its theme to any other value, the generator accepts
-   it and draws the light style, with no message. A fix is in progress.
-9. **Some host moves are refused.** When a filter or search hides any row, the tracker refuses
-   all swaps and won't move a hidden row to the top. During a save it also refuses swaps past
-   the end of the old list, even if the new list is longer.
-   See [host commands](docs/generator.md#tracker-host-commands).
+```sh
+sh scripts/check-native.sh
+```
+
+Current limits are in [GAPS.md](GAPS.md). Historical browser and stock parity
+experiments remain in repository history rather than in the supported toolchain.
 
 ## Status
 

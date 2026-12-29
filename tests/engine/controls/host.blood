@@ -1,8 +1,0 @@
-namespace clots_app
-
-pub struct Host { receipt: f64 = 0.0 }
-
-pub fn Host.saveMemo(mut host: Host, body: str) -> Result<f64, str> {
-    host.receipt += 1.0
-    .Ok(host.receipt)
-}

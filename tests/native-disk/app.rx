@@ -1,0 +1,6 @@
+// Only the real host API is under test here. The historical Notes view needs a separate native port.
+import { loadNotebook, saveNote, createNote, pinNote, deleteNote, createFolder } from "../../examples/notes/api"
+
+export default component HostContract() {
+  <text value="Notes storage" />
+}

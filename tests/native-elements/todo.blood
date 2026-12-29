@@ -1,0 +1,50 @@
+namespace clots_app
+
+fn find_in(r: clots.Records,id: clots.Handle,label: str) -> Option<clots.Handle> {
+    let n = r.nodes[id.slot.to_u64()-1]
+    let key = n.access_name ?? n.text
+    if key.slot != 0 && std.bytes.eq(r.strings[key.slot.to_u64()-1].bytes.view_of(), label) { return .Some(id) }
+    let child = n.first
+    while child.slot != 0 {
+        if find_in(r,child,label) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+
+fn find(r: clots.Records,label: str) -> Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_in(r,root,label) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let app = App.new()
+        let c = app_catalog()
+        let w = clots.Loop.new()
+        let t = clots.Tape.new()
+        let limits = clots.Constraints { width: 900.0,height: 600.0,host: 0 }
+        app.start(mut t)
+        assert w.turn(c,t,limits,false) is .Ok
+        assert find(w.r,"Buy milk") is .Some(_)
+        let .Some(toggle) = find(w.r,"Done: Water the plants") else { assert false; return 1 }
+        assert (w.r.nodes[toggle.slot.to_u64()-1].flags & ui.CHECKED) != 0
+        t = clots.Tape.new()
+        assert app.click(w.r,toggle,mut t)
+        assert w.turn(c,t,limits,false) is .Ok
+        assert (w.r.nodes[toggle.slot.to_u64()-1].flags & ui.CHECKED) == 0
+        let .Some(remove) = find(w.r,"Remove Buy milk") else { assert false; return 1 }
+        t = clots.Tape.new()
+        assert app.click(w.r,remove,mut t)
+        assert w.turn(c,t,limits,false) is .Ok
+        assert find(w.r,"Buy milk") is .None
+        assert find(w.r,"Remove Buy milk") is .None
+        assert find(w.r,"Done: Buy milk") is .None
+        assert find(w.r,"Water the plants") is .Some(_)
+        assert find(w.r,"Call the bank") is .Some(_)
+        assert !app.more()
+    }
+    0
+}

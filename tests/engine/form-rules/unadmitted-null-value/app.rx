@@ -1,6 +1,0 @@
-export default component NullFields() {
-  <main>
-    <input aria-label="Null input" value={null} />
-    <textarea aria-label="Null textarea" value={null} />
-  </main>
-}

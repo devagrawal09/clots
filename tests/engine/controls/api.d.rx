@@ -1,1 +1,0 @@
-export fn saveMemo(body: string): Promise<number>

@@ -4,7 +4,7 @@
 #   sh scripts/setup.sh
 #
 # frontend/upstream/     the ReactiveScript compiler snapshot named in frontend/pins.json
-# frontend/node_modules/ three npm packages and what they depend on
+# frontend/node_modules/ the checker projection packages and their dependencies
 #
 # CLOTS_RX_REPO overrides the ReactiveScript URL, for example with a local clone.
 set -eu

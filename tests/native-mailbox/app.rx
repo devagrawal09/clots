@@ -1,0 +1,16 @@
+import { inventory, saveStock } from "./api"
+
+component Bin(props: { sku: string; label: string }) {
+  source count: number = await inventory(props.sku)
+  {errored fallback { <text value={props.label + " unavailable"} /> } {
+    {loading fallback { <text value={"Loading " + props.sku} /> } { <text value={props.label + " " + str(count)} /> }}
+  }}
+}
+
+export default component Shelf() {
+  <box>
+    <Bin sku="apples" label="Apples" />
+    <Bin sku="oranges" label="Oranges" />
+    <Bin sku="lemons" label="Lemons" />
+  </box>
+}

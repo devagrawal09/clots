@@ -204,16 +204,6 @@ priv fn native_style(mut h: Heap, src: Value, box: ui.Box) -> NativeStyle {
     result
 }
 
-// Text uses its declaring element's face and ink, not a second copy of the
-// container's border, padding or background.
-priv fn typography(s: NativeStyle) -> NativeStyle {
-    NativeStyle {
-        box: ui.Box { w: .Fill, h: .Hug },
-        light: ui.Style { color: s.light.color, font: s.light.font },
-        dark: ui.Style { color: s.dark.color, font: s.dark.font }
-    }
-}
-
 // No background specified means the enclosing surface remains visible.
 // An explicit hover/press color still wins; default tints are overlays.
 priv fn control_surface(s: ui.Style, ink: ui.Color, dark: bool) -> ui.Style {

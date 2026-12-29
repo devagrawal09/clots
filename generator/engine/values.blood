@@ -3,7 +3,7 @@ namespace clots_app
 // Scalars travel by value, arrays and records by identity. A source or memo
 // owns a single slot. Its fields have independent versions for memo reads.
 @derive(Copy, Eq)
-priv enum Tag { Handle, Missing, Null, Number, Theme, Flag, String, Record, List }
+priv enum Tag { Missing, Null, Number, Theme, Flag, String, Record, List }
 @derive(Copy, Eq)
 priv struct Value { tag: Tag = .Missing, n: i64 = 0, d: f64 = 0.0, ref_id: u64 = 0, draft: bool = false }
 @derive(Copy)
@@ -30,7 +30,6 @@ priv struct Cell {
     guess: Value = Value {}
 }
 priv struct Object {
-    target: clots.Hole = clots.Hole { instance: clots.Inst {}, local: 0 }
     string: str = ""
     units: Vec<u16> = []
     fields: Vec<Cell> = []
@@ -157,27 +156,19 @@ priv fn json_value(h: Heap, v: Value) -> str {
     out.push_byte(if list { 93u8 } else { 125u8 })
     move out
 }
-priv fn append_value(h: Heap, v: Value, formatted: bool, mut units: Vec<u16>) {
+priv fn append_value(h: Heap, v: Value, mut units: Vec<u16>) {
     if v.tag is .String {
         for unit in h.objects[v.ref_id].units { units.push(unit) }
     } else {
-        let text = if formatted && !(v.tag is .Missing) { json_value(h, v) } else { display(h, v) }
+        let text = display(h, v)
         for unit in std.utf16.utf8_to_utf16(text) { units.push(unit) }
     }
-}
-priv fn label(h: Heap, parts: Vec<Value>) -> str {
-    let units: Vec<u16> = []
-    for v in parts {
-        if v.tag is .List && size(h, v) == 0 { continue }
-        append_value(h, v, true, mut units)
-    }
-    std.utf16.utf16_to_utf8_lossy(units.view_of())
 }
 priv fn plus(mut h: Heap, a: Value, b: Value) -> Value {
     if a.tag is .String || b.tag is .String {
         let units: Vec<u16> = []
-        append_value(h, a, false, mut units)
-        append_value(h, b, false, mut units)
+        append_value(h, a, mut units)
+        append_value(h, b, mut units)
         return unit_string(mut h, move units)
     }
     number(numeric(a) + numeric(b))

@@ -1,9 +1,0 @@
-export default component SortTies() {
-  source items := [{ id: 2, rank: 1 }, { id: 1, rank: 0 }]
-  rows key id = items.map(row => ({ id: row.id, rank: row.rank })).toSorted((a, b) => a.rank - b.rank)
-  <main>
-    <button onClick={() => { items[0].rank := 0 }}>Make ranks equal</button>
-    <button onClick={() => { items := old => [old[1], old[0]] }}>Swap equal ranks</button>
-    {for row in rows { <p>Same label</p> }}
-  </main>
-}

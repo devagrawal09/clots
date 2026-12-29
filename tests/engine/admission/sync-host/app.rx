@@ -1,9 +1,0 @@
-import { emit as send } from "./api"
-
-export default component Announcement() {
-  source receipt := "No message"
-  <main>
-    <button onClick={() => { receipt := send("Hall opens") }}>Announce</button>
-    <p>{receipt}</p>
-  </main>
-}

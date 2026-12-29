@@ -1,5 +1,5 @@
-import { attributeKeywords, elements } from "./elements.ts";
-import { checkOperations, DOM_REFS, domKind, isCopiedEvent, isDOMCommand, isRefElement, projectOperationPrelude } from "./operations.ts";
+import { elements, nativeJSX } from "./elements.ts";
+import { checkOperations, projectOperationPrelude } from "./operations.ts";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
@@ -11,7 +11,7 @@ import type { Plan, Type } from "./schema.ts";
 import { ProjectionMap, unwrap } from "./projection-map.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const operationPrelude = projectOperationPrelude(PRELUDE);
+const operationPrelude = projectOperationPrelude(PRELUDE.replace('import type { JSX } from "@solidjs/web/jsx-runtime";', ""));
 const THEME_FIELDS = ["bg", "surface", "border", "text", "muted", "subtle", "accent"];
 const STYLE_FIELDS = new Set([
   "direction", "scroll", "w", "h", "gap", "radius", "minW", "minH", "maxW", "maxH", "borderWidth", "opacity",
@@ -43,11 +43,6 @@ export declare function nativeStyle<const S extends ClotsStyle | undefined>(s: S
 export declare function styleMemo<const T>(v: T, ok: Async<T> extends true ? "MISSING_AWAIT" : true): T;
 `;
 const THEME = `declare module "clots" { export const theme: { ${THEME_FIELDS.map(n => `${n}: { r: number; g: number; b: number; a: number }`).join("; ")} }; }`;
-const NATIVE_REF = `
-// Solid JSX also accepts an element or an array here; the native ABI
-// is only a callback receiving the handle for this element.
-export declare function nativeRef<T>(f: (handle: T) => void): (handle: T) => void;
-`;
 // Keep TS's check of the authored target path, but don't infer a setter
 // from that flow-narrowed read. The type query runs beside the declaration;
 // each computed path key is checked using its type at the site.
@@ -73,9 +68,9 @@ export declare function writeSlot<T>(): <const P extends readonly PropertyKey[]>
 `;
 const options: ts.CompilerOptions = {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
-  jsx: ts.JsxEmit.Preserve, jsxImportSource: "@solidjs/web", allowImportingTsExtensions: true,
+  jsx: ts.JsxEmit.Preserve, allowImportingTsExtensions: true,
   strict: true, noImplicitAny: false, noEmit: true, skipLibCheck: true, types: [],
-  lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.esnext.d.ts"],
+  lib: ["lib.es2022.d.ts", "lib.esnext.d.ts"],
 };
 const unknown: Type = { kind: "unknown" };
 const bool: Type = { kind: "boolean" };
@@ -151,21 +146,11 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
       if (token) edits.push({ start: token.getStart(), end: token.end, text: "" });
     }
     for (const [m, site] of first?.sites ?? []) if (/^[a-z]/.test(m.tag)) m.attrs.forEach((a, i) => {
-      if (a.name !== "style" && a.name !== "ref") return;
+      if (a.name !== "style") return;
       const attr = first!.attribute(site, i);
       const init = attr.initializer;
-      if (a.name === "ref") {
-        if (!isRefElement(m.tag) || !init || !ts.isJsxExpression(init) || !init.expression) {
-          throw new Error(`${p.rx}:${m.line ?? 1}: unsupported ref on <${m.tag}>: expected a callback`);
-        }
-        edits.push({ start: init.expression.getStart(), end: init.expression.getStart(),
-          text: `__.nativeRef<${DOM_REFS[m.tag].type}>(` });
-        edits.push({ start: init.expression.end, end: init.expression.end, text: ")" });
-        return;
-      }
       if (!init || !ts.isJsxExpression(init)) throw new Error(`${p.rx}:${m.line ?? 1}: native style must be an object`);
       const e = init.expression!;
-      edits.push({ start: attr.name.getStart(), end: attr.name.end, text: "data-clots-style" });
       edits.push({ start: e.getStart(), end: e.getStart(), text: "__.nativeStyle(" });
       edits.push({ start: e.end, end: e.end, text: ")" });
     });
@@ -177,11 +162,11 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   const host = ts.createCompilerHost(options);
   const originalGetSource = host.getSourceFile.bind(host);
   const cache = new Map<string, ts.SourceFile>();
-  const projected = new Map<string, string>([[supplement, operationPrelude.ambient + THEME]]);
+  const projected = new Map<string, string>([[supplement, operationPrelude.ambient + THEME + nativeJSX]]);
   const projectedLines = new Map<string, number[]>();
   host.getSourceFile = (f, version, onError) => {
     if (projected.has(f)) return ts.createSourceFile(f, projected.get(f)!, version, true);
-    if (isPrelude(f)) return ts.createSourceFile(f, operationPrelude.prelude + NATIVE_STYLE + NATIVE_REF + WRITE_SLOT, version, true);
+    if (isPrelude(f)) return ts.createSourceFile(f, operationPrelude.prelude + NATIVE_STYLE + WRITE_SLOT, version, true);
     if (cache.has(f)) return cache.get(f);
     const sf = originalGetSource(f, version, onError);
     if (sf) cache.set(f, sf);
@@ -294,8 +279,6 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
       for (const site of uses) {
         for (const [name, init] of supplied(site)) {
           const t = init ? checker.getTypeAtLocation(init) : undefined;
-          const dom = t && !isView(t) && domKind(checker, t);
-          if (dom && !isRefElement(dom)) throw new Error(`${entry}: dom-handle: ${name}`);
           const text = init ? typeText(checker, t!, f) : name === "children" ? "View" : "true";
           const field = fields.get(name) ?? { types: new Set(), count: 0 };
           field.types.add(text);
@@ -331,24 +314,11 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
         return `${name}${line ? `:${line}` : ""}`;
       };
       checkOperations(checker, map.expressions, (n, op, reason) => {
-        const feature = op.startsWith("DOM ") ? op : `operation ${op}`;
+        const feature = `operation ${op}`;
         unsupported.push(`${location(n)}: unsupported ${feature}${reason ? `: ${reason}` : ""}`);
       });
       for (const apply of map.effects.values()) if (hasOwnAwait(apply.body)) {
         unsupported.push(`${location(apply)}: unsupported await in effect`);
-      }
-      for (const [m] of map.sites) if (isRefElement(m.tag)) {
-        for (const a of m.attrs) if (a.name === "ref") {
-          const n = map.expressions.get(a.e)!;
-          const t = checker.getTypeAtLocation(n);
-          // A named action without a parameter annotation doesn't receive
-          // contextual typing from JSX. Require a lowerable callback handle.
-          const unchecked = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter;
-          if (t.flags & unchecked || t.getCallSignatures().some(sig => sig.parameters[0] &&
-            checker.getTypeOfSymbolAtLocation(sig.parameters[0], n).flags & unchecked)) {
-            unsupported.push(`${location(n)}: RX type mismatch in view attribute ref: annotate the callback handle as ${DOM_REFS[m.tag].type}`);
-          }
-        }
       }
       for (const e of styleSites(map)) {
         const n = map.expressions.get(e)!;
@@ -470,11 +440,8 @@ function rejectCycles(entry: string, calls: Map<Decl, Set<Decl>>) {
 }
 
 function isView(t: ts.Type): boolean {
-  return !!t.aliasSymbol?.declarations?.some(d => {
-    const f = d.getSourceFile().fileName;
-    return f.endsWith("/__prelude.ts") && t.aliasSymbol?.name === "View" ||
-      /[/\\]@solidjs[/\\]web[/\\].*[/\\]jsx\.d\.ts$/.test(f) && t.aliasSymbol?.name === "Element";
-  });
+  return !!t.getProperty("__clotsView")?.declarations?.some(d =>
+    d.getSourceFile().fileName.endsWith("/__clots_prelude.d.ts"));
 }
 
 function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
@@ -520,10 +487,6 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
       const item = combine(present.map(x => convert(x, n)));
       return missing.length && present.length ? { kind: "optional", item } : present.length ? item : empty;
     }
-    const dom = domKind(c, t);
-    if (dom === "event") return unknown; // only its whitelisted copies may be observed
-    if (dom === "unsupported") throw new Error(`${entry}: dom-handle: ${n.getText()} (${c.typeToString(t)})`);
-    if (dom) return { kind: "handle", element: dom };
     if (c.isArrayType(t) || c.isTupleType(t)) {
       return { kind: "array", item: combine(c.getTypeArguments(t as ts.TypeReference).map(a => convert(a, n))) };
     }
@@ -537,32 +500,6 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
   for (const [key, n] of map.values) {
     const t = at(n);
     const e = key as Expr;
-    // These are observations copied into a native event at dispatch, not
-    // values the program can store or pass as DOM objects.
-    const expr = map.expressions.get(e);
-    if (t.isUnion() || t.isStringLiteral() || t.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.BooleanLiteral)) {
-      const choices = t.isUnion() ? t.types : [t];
-      const keywords: (string | undefined)[] = [];
-      for (const choice of choices) {
-        if (choice.isStringLiteral()) keywords.push(choice.value);
-        else if (choice.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)
-          || choice.flags & ts.TypeFlags.BooleanLiteral && c.typeToString(choice) === "false") keywords.push(undefined);
-        else break;
-      }
-      if (keywords.length === choices.length) attributeKeywords.set(key, keywords);
-    }
-    const event = expr && !isView(t) && isCopiedEvent(c, expr);
-    if (event) {
-      types.set(key, unknown);
-      continue;
-    }
-    if (expr && isDOMCommand(c, expr)) {
-      // The native ABI deliberately omits browser-only FocusOptions.
-      const command: Type = { kind: "fn", params: [], result: empty };
-      types.set(key, t.isUnion() && t.types.some(t => !!(t.flags & ts.TypeFlags.Undefined))
-        ? { kind: "optional", item: command } : command);
-      continue;
-    }
     let type = ts.isJsxAttribute(n) ? bool : convert(t, n);
     if (map.expressions.has(e)) {
       const x = n as ts.Expression;
@@ -571,15 +508,12 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
       // element type where present (typed source, function return, write, etc.).
       if ((type.kind === "array" && type.item.kind === "unknown") || type.kind === "void") {
         const context = c.getContextualType(x);
-        // JSX children include DOM Node in their context. That union is not
-        // evidence that a literal null is a stored browser handle.
         if (context && !ts.findAncestor(x, ts.isJsxExpression)) {
           const ct = convert(context, n);
           if (ct.kind === type.kind || ct.kind === "optional") type = ct;
         }
       }
       if (e.k === "fn" && e.stmts) types.set(e.body, empty); // upstream synthetic tail
-      if (!isView(t) && domKind(c, t) === "event") throw new Error(`${entry}: dom-handle: ${n.getText()}`);
     }
     if (ts.isTypeAliasDeclaration(n) || ts.isInterfaceDeclaration(n)) {
       const symbol = c.getSymbolAtLocation(n.name);
@@ -587,7 +521,6 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
     }
     const d = key as Decl;
     if (d.k === "source") {
-      if (domKind(c, t) === "event") throw new Error(`${entry}:${d.line}: dom-handle: ${d.name}`);
       if (type.kind === "unknown") throw new Error(`${entry}:${d.line}: unknown-type: ${d.name}`);
     }
     types.set(key, type);
@@ -598,7 +531,6 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
     types.set(target, convert(c.getTypeOfSymbolAtLocation(slot, setter), setter));
   }
   for (const [e, n] of map.expressions) if (e.k === "call" && ts.isCallExpression(n)) {
-    if (isDOMCommand(c, unwrap(n.expression))) continue;
     const sig = c.getResolvedSignature(n);
     if (sig) {
       const fn = signature(sig, n);
@@ -741,36 +673,36 @@ function validate(entry: string, p: Program) {
       case "error": refuse("error class", d.name); break;
     }
   });
-  const view = (ms: Markup[], inButton = false): void => ms.forEach(m => {
+  const view = (ms: Markup[]): void => ms.forEach(m => {
     line = m.line ?? line;
     switch (m.k) {
-      case "text": break;
-      case "read": expr(m.e); break;
-      case "el":
-        if (inButton && isRefElement(m.tag)) refuse("interactive element in button", m.tag);
-
-        if (/^[a-z]/.test(m.tag) && !elements.has(m.tag)) {
-          if (["details", "select", "option", "progress", "meter", "datalist", "img"].includes(m.tag)) refuse("element", m.tag);
-          refuse("unknown-element", m.tag);
-        }
-        for (const a of m.attrs) {
-          if (m.tag === "input" && a.name === "type") {
-            if (a.e.k !== "lit" || typeof a.e.v !== "string") refuse("dynamic input type");
-            else if (a.e.v !== "text" && a.e.v !== "checkbox") refuse("input type", a.e.v);
+      case "text": if (m.s.trim()) refuse("literal text outside native <text value={...}>"); break;
+      case "read": expr(m.e); break; // only component children are a view expression
+      case "el": {
+        if (/^[a-z]/.test(m.tag)) {
+          const spec = elements.get(m.tag);
+          if (!spec) { refuse("unsupported native element", m.tag); break; }
+          const supplied = new Set<string>();
+          for (const a of m.attrs) {
+            if (!Object.hasOwn(spec.attrs, a.name)) refuse("unsupported native attribute", `${m.tag}.${a.name}`);
+            if (supplied.has(a.name)) refuse("duplicate native attribute", `${m.tag}.${a.name}`);
+            supplied.add(a.name);
+            if (m.tag === "field" && a.name === "multiline" && (a.e.k !== "lit" || typeof a.e.v !== "boolean"))
+              refuse("field.multiline must be a boolean literal");
+            if (a.name === "style" && a.e.k === "rec") {
+              for (const f of a.e.fields) if ("key" in f && !STYLE_FIELDS.has(f.key)) refuse("unknown-style-field", f.key);
+            }
           }
-          if (/^[a-z]/.test(m.tag) && a.name === "title") refuse("attribute", `${m.tag}.${a.name}`);
-          if (/^[a-z]/.test(m.tag) && a.name === "ref" && !isRefElement(m.tag)) refuse("ref", m.tag);
-          if (/^[a-z]/.test(m.tag) && /^on(?::)?(?:drag|drop)/i.test(a.name)) refuse("browser-drag-payload", a.name);
-          if (/^[a-z]/.test(m.tag) && a.name === "style" && a.e.k === "rec") {
-            for (const f of a.e.fields) if ("key" in f && !STYLE_FIELDS.has(f.key)) refuse("unknown-style-field", f.key);
-          }
-          expr(a.e);
+          for (const name of spec.required) if (!supplied.has(name)) refuse("missing native attribute", `${m.tag}.${name}`);
+          if (!spec.children && m.children.length) refuse("native leaf cannot have children", m.tag);
         }
-        view(m.children, inButton || m.tag === "button"); break;
-      case "mif": expr(m.c); decls(m.tDecls); view(m.t, inButton); decls(m.fDecls); view(m.f, inButton); break;
-      case "mfor": expr(m.xs); decls(m.decls); view(m.body, inButton); break;
-      case "loading": if (m.on) expr(m.on); view(m.fallback, inButton); decls(m.decls); view(m.body, inButton); break;
-      case "errored": view(m.fallback, inButton); decls(m.decls); view(m.body, inButton); break;
+        for (const a of m.attrs) expr(a.e);
+        view(m.children); break;
+      }
+      case "mif": expr(m.c); decls(m.tDecls); view(m.t); decls(m.fDecls); view(m.f); break;
+      case "mfor": expr(m.xs); decls(m.decls); view(m.body); break;
+      case "loading": if (m.on) expr(m.on); view(m.fallback); decls(m.decls); view(m.body); break;
+      case "errored": view(m.fallback); decls(m.decls); view(m.body); break;
       case "portal": refuse("portal"); break;
       case "style": refuse("CSS style element"); break;
     }

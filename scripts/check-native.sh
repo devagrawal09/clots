@@ -1,0 +1,16 @@
+#!/bin/sh
+# Native contract gate. Only the temporary directory created here is removed.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT HUP INT TERM
+(cd frontend && node_modules/.bin/tsc --noEmit --types node --strict --skipLibCheck --allowImportingTsExtensions --target es2022 --module nodenext reader/read.ts reader/infer.ts)
+node tests/native-elements/admission.mjs
+node tests/native-elements/check.mjs
+node tests/native-elements/check.mjs todo
+node examples/tracker/check.mjs "$out/tracker"
+node tests/ui/check.mjs "$out/ui"
+node tests/controls/check.mjs "$out/controls" --hostless
+node tests/native-mailbox/check.mjs
+node tests/native-disk/check.mjs

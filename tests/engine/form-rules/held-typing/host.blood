@@ -1,3 +1,0 @@
-namespace clots_app
-pub struct Host {}
-pub fn Host.storeNote(mut host: Host) -> Result<f64, str> { .Ok(1.0) }

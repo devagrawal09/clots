@@ -116,13 +116,6 @@ priv fn js_string(mut h: Heap, value: Value) -> Value {
     let text = display(h, value)
     string_value(mut h, text)
 }
-// A text control's value property is set to value ?? "" and then coerced
-// by the DOM, unlike an RX text interpolation's formatting.
-priv fn field_value(mut h: Heap, value: Value) -> str {
-    if value.tag is .Missing | .Null { return "" }
-    let text = js_string(mut h, value)
-    display(h, text)
-}
 priv fn lexical_order(mut h: Heap, a: Value, b: Value) -> i64 {
     let x = js_string(mut h, a)
     let y = js_string(mut h, b)
@@ -169,11 +162,11 @@ priv fn join_list(mut h: Heap, xs: Value, separator: Value) -> Value {
     let units: Vec<u16> = []
     let n = read_size(mut h, xs)
     for i in 0..n {
-        if i != 0 { append_value(h, sep, false, mut units) }
+        if i != 0 { append_value(h, sep, mut units) }
         let value = fetch(mut h, offset(xs, i), false)
         if value.tag is .Missing | .Null { continue }
         let item = js_string(mut h, value)
-        append_value(h, item, false, mut units)
+        append_value(h, item, mut units)
     }
     unit_string(mut h, move units)
 }

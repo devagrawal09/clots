@@ -1,4 +1,0 @@
-export component Card(props: { index: number, caption: string }) {
-  source edits := 0
-  <button onClick={() => { edits := edits + 1 }}>{props.index}:{props.caption}:{edits}</button>
-}

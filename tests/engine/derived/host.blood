@@ -1,7 +1,0 @@
-namespace clots_app
-pub struct Host { calls: f64 = 0.0 }
-pub fn Host.load(mut host: Host) -> Result<LoadResult, str> {
-    host.calls += 1.0
-    .Ok(LoadResult { title: if host.calls == 2.0 { "Loaded" } else { "Reloaded" }, notes: [host.calls] })
-}
-pub fn Host.save(mut host: Host, value: str) -> Result<str, str> { .Ok(value.clone()) }

@@ -2,55 +2,40 @@
 
 | Directory | What it holds |
 |---|---|
-| `frontend/` | Reads an RX component and turns it into a checked plan. TypeScript, run directly by Node. `sh scripts/setup.sh` puts the ReactiveScript compiler in `frontend/upstream/` |
-| `generator/` | Turns a checked plan into Blood. The `.blood` files in it are pieces of the generated code. See [generator.md](generator.md) |
-| `ui/` | The UI library that the generated code drives, as a Blood package called `clots`. See [library.md](library.md) |
-| `examples/todo/` | The todo list from the README: component and generated Blood |
-| `examples/window/` | The small window program that `build-app.mjs` puts around a generated app |
-| `examples/tracker/` | An issue tracker, twice: generated from RX, and written by hand with Blood's own toolkit in `stock/` |
-| `tests/engine/` | Headless checks against Solid 2.0.6 |
-| `tests/lists/` | Four small lists, checked against hand-written versions |
-| `scripts/` | Setup, build, and the tracker check |
+| `frontend/reader/` | Checks native RX through the pinned upstream parser and typed projection |
+| `generator/engine/` | The single compiler, its typed host ABI and Blood runtime fragments |
+| `ui/` | Retained native screen, layout, input, drawing and accessibility in Blood |
+| `examples/todo/` | Native Todo |
+| `examples/tracker/` | Native issue tracker and synthetic assignment host |
+| `examples/notes/` | Real Notes storage host; older UI source awaits native port |
+| `examples/window/` | Default native window entry for generated apps |
+| `tests/native-elements/` | Admission and direct hostless compiled-app tests |
+| `tests/native-mailbox/` | Real typed worker, reply ownership, wake and draining |
+| `tests/native-disk/` | Real Notes typed storage host and isolated disk checks |
+| `tests/ui/`, `tests/controls/` | Native retained UI and input tests |
+| `tests/window/` | Optional macOS surface and IME/focus checks |
+| `scripts/` | Setup, build, and native checks |
 
 ## Checks
 
-All of these need `sh scripts/setup.sh`, `BLOOD_SRC` and `BLOOD_BIN`, as in the README. The tracker, window and
-library checks take a new build directory. The others clean up temporary builds. No window opens and nothing is timed.
+Run after `sh scripts/setup.sh`, setting `BLOOD_SRC` and `BLOOD_BIN` as in
+the README. Use an ordinary non-root POSIX user for disk permissions.
 
 ```sh
-node --conditions=browser scripts/check-tracker.mjs build/tracker
-npm ci --prefix tests/engine
-node --conditions=browser tests/engine/reader.mjs
-node --conditions=browser tests/engine/check.mjs
-node --conditions=browser tests/lists/check.mjs
-node --conditions=browser tests/window/check.mjs build/window
-node tests/ui/check.mjs build/ui
+sh scripts/check-native.sh
 ```
 
-The tracker check runs the same steps through the generated tracker and the hand-written one, and
-compares drawing commands, accessibility tree and hit-test results after every step. It covers rows
-of one height and rows with wrapped titles, with every row built and with only the visible rows
-built. The list is 120 issues long unless you add other sizes at the end of the command.
+All default checks use direct native headless execution. They cover
+typed admission, compiled UI, retained row lifetime, authoritative editor
+values, native tracker actions, host reply order/shutdown and persistent
+storage; no browser or old stock parity.
 
-Before that it runs `examples/tracker/pending.blood`, which presses buttons and searches while a save
-is pending, and checks what is on screen after each action. The expected text is written in the
-check. There is no hand-written version to compare with.
+macOS surface tests are separate; they require a real renderer:
 
-The engine check compares text, controls, style values, themes and row identities with the same RX on Solid. The list check compares drawing,
-accessibility and hit tests with hand-written views. The four inputs are checked RX. Previously the
-board identity variant was constructed in the check and the Groups plan was edited by hand.
+```sh
+node tests/window/check.mjs build/window
+node tests/window/check-focus/check.mjs build/window-focus
+node tests/window/ime-probe/check.mjs build/window-ime
+```
 
-The library check makes random edits and input on one kept screen. After every turn it compares the
-drawing, hit tests and accessibility tree with a screen built from nothing in the same state, and
-checks that the updates sent to the host add up to the same tree. It also checks every element's
-position against its row's place in the list, since both screens could share a mistake. The screens
-include long and wrapped rows, rows added in bulk, and a list beside a scroll area. The window in this check
-can refuse an update or take only half of it, and its screen-reader focus has to stay right when the
-focused control is hidden, put back or rebuilt.
-
-The tracker and list checks also run once with a deliberate mistake, to show that they would notice one.
-
-The window check compares wheel offsets with stock UI for independent and nested scroll areas.
-It then uses the ready-made window offscreen to check resize, focus, text edits, themes, and PNG
-output. Add `--native-wake` after the build directory to open a real test window on macOS and
-check background replies while idle and typing, appearance changes, and wake handles after close.
+These tests exercise the lower-level window API, not a browser.

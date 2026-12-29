@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Turn an .rx entry into a Blood app.
 //
-//   node --conditions=browser scripts/build-app.mjs examples/todo/todo.rx OUT
-//   node --conditions=browser scripts/build-app.mjs examples/todo/todo.rx --print
+//   node scripts/build-app.mjs examples/todo/todo.rx OUT
+//   node scripts/build-app.mjs examples/todo/todo.rx --print
 //
 // OUT/apps/clots_app/generated.blood is the
 // generated app and OUT/app is the program. Needs scripts/setup.sh, BLOOD_SRC and BLOOD_BIN.

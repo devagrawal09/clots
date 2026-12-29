@@ -7,10 +7,6 @@
   },
   "dependencies": {
     "@solidjs/compiler": "2.0.0-rc.21",
-    "@solidjs/web": "2.0.6",
-    "entities": "8.1.0",
-    "oxc-parser": "0.155.0",
-    "solid-js": "2.0.6",
     "typescript": "6.0.3"
   },
   "devDependencies": {

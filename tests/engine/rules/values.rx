@@ -1,15 +1,0 @@
-export default component Values() {
-  source text := "A😀b"
-  source nums := [3,1,3]
-  source stop: number | undefined := undefined
-  source spaces := "  　﻿value "
-  source mixed := "İ ΟΣ ΟΣΑ ß"
-  <main>
-    <button onClick={() => { text := ""; nums := []; stop := 0 }}>Clear</button>
-    <p>text={text.slice(0, stop)}:{text.includes("A", 1)}</p>
-    <p>list={nums.slice(0, stop)}:{nums.map((n, i, all) => n + i + all.length)}</p>
-    <p>chars={[...text]}</p>
-    {for char in text { <span>{char}</span> }}
-    <p>case={spaces.trim()}:{mixed.toLowerCase()}:{mixed.toUpperCase()}</p>
-  </main>
-}
