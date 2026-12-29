@@ -1,0 +1,71 @@
+namespace clots_app
+
+fn contract_string_at(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot==0 { return "" }
+    let s=r.strings[id.slot.to_u64()-1]
+    assert s.id==id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+fn contract_collect(r: clots.Records, id: clots.Handle, mut texts: Vec<str>, mut flips: Vec<clots.Handle>) {
+    let n=r.nodes[id.slot.to_u64()-1]
+    assert n.id==id
+    if n.kind is .Text { texts.push(contract_string_at(r,n.text)) }
+    if n.kind is .Button && contract_string_at(r,n.access_name ?? n.text)=="Flip inputs" { flips.push(id) }
+    let child=n.first
+    while child.slot!=0 {
+        contract_collect(r,child,mut texts,mut flips)
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+}
+fn contract_settle(mut app: App, mut r: clots.Records, c: clots.Catalog, mut t: clots.Tape) -> bool {
+    for _ in 0..32u64 {
+        let changes=clots.Changes {}
+        if t.sealed_revision()!=0 && !(r.apply(c,t,mut changes) is .Ok) { return false }
+        if !app.more() { return true }
+        t=clots.Tape.new()
+        if !app.emit(mut t) { return false }
+    }
+    false
+}
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio } {
+        let mutant=std.sys.Env.arg(0)==.Some("mutant")
+        let app=App.new()
+        let c=app_catalog()
+        let r=clots.Records.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        if !contract_settle(mut app,mut r,c,mut t) { return 1 }
+        let correct=true
+        // Initial, changed vector and return to initial value, without remounting.
+        for step in 0..3u64 {
+            let phase=step==1
+            let texts: Vec<str> = []
+            let flips: Vec<clots.Handle> = []
+            for root in r.instances[r.root.slot.to_u64()-1].roots { contract_collect(r,root,mut texts,mut flips) }
+            let want=expected_values(phase)
+            if texts.len()!=want.len() || flips.len()!=1 {
+                std.sys.Stdio.write_out("bad screen shape: texts=${texts.len()} expected=${want.len()} buttons=${flips.len()}\n")?
+                return 1
+            }
+            let mismatches=0u64
+            let exact_mutant=false
+            for i in 0..want.len() {
+                if texts[i]!=want[i] {
+                    mismatches+=1
+                    std.sys.Stdio.write_out("phase $phase row $i expected [${want[i]}] actual [${texts[i]}]\n")?
+                    if i==mutant_row() && texts[i]==mutant_value() { exact_mutant=true }
+                }
+            }
+            std.sys.Stdio.write_out("phase $phase matched ${want.len()-mismatches}/${want.len()}\n")?
+            if (mutant && !(mismatches==1 && exact_mutant)) || (!mutant && mismatches!=0) {
+                correct=false
+            }
+            if step<2 {
+                t=clots.Tape.new()
+                if !app.click(r,flips[0],mut t) || !contract_settle(mut app,mut r,c,mut t) { return 1 }
+            }
+        }
+        if correct {0} else {1}
+    }
+}

@@ -22,3 +22,4 @@ node tests/native-verify-actions/check.mjs
 node tests/ui/verify-mutants.mjs
 node tests/native-verify-join/check.mjs
 node tests/tooling-contract/check.mjs
+node tests/compiler-values/check.mjs

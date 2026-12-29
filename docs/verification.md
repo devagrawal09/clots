@@ -145,6 +145,27 @@ versus rebuilt comparison can share a common bug in the layout engine.
   state. Native binary reproducibility and new setup fault behavior are
   separate unmeasured contracts.
 
+- Actual admitted operation value semantics (tests/compiler-values):
+  107 independent expected screen rows include all 66 admitted operation
+  families, with two concrete input vectors and a return to the first.
+  Pinned native releases matched 321/321. The separately compiled checked
+  findLast-to-find source substitution disagreed on exactly the intended
+  row in all three phases (2 rather than 3). This is a finite value trace,
+  not exhaustive value domains or proof of effectful callback order,
+  native row lifetime or memo invalidation.
+
+Combined checkpoint: the fetched main commit
+91a963eddcb0ee1520ac7092900420106e1c7a65 (tree
+30631c975da29811ce526087bc85dd49ffd9d519) ran the whole 16-command
+native gate with exit 0. It included all ten compiled mutation witnesses,
+247 direct controls with zero wrong, the old randomized UI suites and all
+four bounded transition/conformance baselines. Ten real-font/window
+macOS-only controls were explicitly skipped in the Linux hostless run.
+CLI source verification added after that checkpoint passed separately
+twice; the operation value suite then passed separately. Broader native
+platform behavior, the unresolved strict type-surface questions, and
+unmeasured obligations are not covered by this green checkpoint.
+
 The companion [verification-obligations.tsv](verification-obligations.tsv) lists 77 initial independently reviewable obligations. It is a working inventory, not an exhaustive claim about the required semantics; amend it when new contracts or gaps are discovered. Existing examples and proof scopes are separated, and mutation evidence is attributed to the exact target.
 
 This is an obligation ledger, not a file/tick coverage percentage. Each domain
