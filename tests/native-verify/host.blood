@@ -1,0 +1,5 @@
+namespace clots_app
+
+pub struct Host {}
+pub fn Host.readA(mut host: Host) -> Result<f64, str> { .Ok(11.0) }
+pub fn Host.readB(mut host: Host) -> Result<f64, str> { .Ok(21.0) }

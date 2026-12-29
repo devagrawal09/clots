@@ -1,0 +1,16 @@
+import { readA, readB } from "./api"
+
+export default component App() {
+  source a: number = await readA()
+  source b: number = await readB()
+  <box>
+    <button label="Refresh A" onActivate={() => { refresh a }} />
+    <button label="Refresh B" onActivate={() => { refresh b }} />
+    {errored fallback(err) { <text value={"A error:" + err.message} /> } {
+      {loading fallback { <text value="A loading" /> } { <text value={"A:" + str(a)} /> }}
+    }}
+    {errored fallback(err) { <text value={"B error:" + err.message} /> } {
+      {loading fallback { <text value="B loading" /> } { <text value={"B:" + str(b)} /> }}
+    }}
+  </box>
+}

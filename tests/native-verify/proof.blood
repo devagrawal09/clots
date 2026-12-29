@@ -1,0 +1,297 @@
+namespace clots_app
+
+// One independent standing question per method. At most one explicit refresh
+// of each, with success/failure replies delivered in any order. All concrete
+// transport IDs are learned from the generated app, never supplied by the model.
+@derive(Copy, Eq, Hash)
+priv struct QuestionState {
+    launched: u8 = 1
+    waiting: u8 = 1
+    shown: u8 = 0 // 0 loading; 1/2 success generation; 3/4 failure generation
+}
+@derive(Copy, Eq, Hash)
+priv struct QuestionWorld {
+    a: QuestionState = QuestionState {}
+    b: QuestionState = QuestionState {}
+    last_accepted: bool = false
+    last_published: bool = false
+}
+@derive(Copy, Eq, Hash)
+priv enum QuestionAct {
+    Refresh { side: u8 },
+    Deliver { side: u8, generation: u8, success: bool },
+    WrongMethod { side: u8, generation: u8 },
+}
+priv struct QuestionModel {}
+
+priv fn question_at(s: QuestionWorld, side: u8) -> QuestionState {
+    if side == 0 { s.a } else { s.b }
+}
+priv fn assign_question(mut s: QuestionWorld, side: u8, q: QuestionState) {
+    if side == 0 { s.a = q } else { s.b = q }
+}
+priv fn question_bit(generation: u8) -> u8 { 1u8 << (generation-1u8) }
+
+impl verify.Model<QuestionWorld, QuestionAct> for QuestionModel {
+    fn init(m: Self, mut out: Vec<QuestionWorld>) { out.push(QuestionWorld {}) }
+    fn actions(m: Self, s: QuestionWorld, mut out: Vec<QuestionAct>) {
+        for side: u8 in 0u8..2u8 {
+            let q = question_at(s,side)
+            if q.launched == 1 { out.push(.Refresh { side }) }
+            // Include consumed IDs as illegal duplicate deliveries. Include
+            // wrong typed method even for a live ID; it must not consume it.
+            for generation: u8 in 1u8..q.launched+1u8 {
+                out.push(.Deliver { side, generation, success:true })
+                out.push(.Deliver { side, generation, success:false })
+                out.push(.WrongMethod { side, generation })
+            }
+        }
+    }
+    fn step(m: Self, s: QuestionWorld, a: QuestionAct) -> Option<QuestionWorld> {
+        let next = s
+        match a {
+            .Refresh { side } => {
+                let q = question_at(s,side)
+                if q.launched != 1 { return .None }
+                q.launched = 2
+                q.waiting = q.waiting | 2u8
+                assign_question(mut next,side,q)
+                // Refresh is an activation, not a delivered response.
+                next.last_published = true
+            },
+            .Deliver { side, generation, success } => {
+                let q = question_at(s,side)
+                if generation > q.launched { return .None }
+                let bit = question_bit(generation)
+                if (q.waiting & bit) == 0 { return .None }
+                q.waiting = q.waiting & (255u8-bit)
+                next.last_accepted = generation == q.launched
+                next.last_published = next.last_accepted
+                if next.last_accepted { q.shown = if success { generation } else { generation+2u8 } }
+                assign_question(mut next,side,q)
+            },
+            .WrongMethod { .. } => return .None,
+        }
+        .Some(next)
+    }
+    fn check(m: Self, s: QuestionWorld, mut broken: Vec<verify.FailureId>) {
+        for q in [s.a,s.b] {
+            let current_waiting = (q.waiting & question_bit(q.launched)) != 0
+            let displayed_generation = if q.shown > 2 { q.shown-2u8 } else { q.shown }
+            if displayed_generation > q.launched || (!current_waiting && displayed_generation != q.launched) {
+                broken.push(verify.FailureId.invariant("question-version", .Custom("stale-or-missing-publication")))
+            }
+            if q.launched == 1 && q.waiting > 1 || q.launched > 2 || q.waiting > 3 {
+                broken.push(verify.FailureId.invariant("request-budget", .Custom("unexpected-generation")))
+            }
+        }
+    }
+}
+impl verify.Named<QuestionAct> for QuestionModel {
+    fn action_name(m: Self, a: QuestionAct) -> str {
+        match a {
+            .Refresh { side } => "refresh ${side}",
+            .Deliver { side, generation, success } => "reply ${side}/${generation} ${success}",
+            .WrongMethod { side, generation } => "wrong method ${side}/${generation}",
+        }
+    }
+}
+
+// This SUT is the real generated App, real retained records and actual tape
+// application. It has no independent protocol implementation. Its ID history
+// is an observation of the host boundary, not a source of expected IDs.
+priv struct QuestionSut {
+    app: App = App.new()
+    records: clots.Records = clots.Records.new()
+    catalog: clots.Catalog = app_catalog()
+    ids_a: Vec<u64> = []
+    ids_b: Vec<u64> = []
+    last_accepted: bool = false
+    last_published: bool = false
+}
+
+priv fn has_id(ids: Vec<u64>, id: u64) -> bool {
+    for v in ids { if v == id { return true } }
+    false
+}
+priv fn remember_requests(mut sut: QuestionSut) {
+    for req in sut.app.requests {
+        if req.method == "readA" {
+            if !has_id(sut.ids_a,req.id) { sut.ids_a.push(req.id) }
+        } else if req.method == "readB" {
+            if !has_id(sut.ids_b,req.id) { sut.ids_b.push(req.id) }
+        } else { assert false }
+    }
+}
+priv fn apply_frame(mut sut: QuestionSut, tape: clots.Tape) {
+    if tape.sealed_revision() != 0 {
+        let changes = clots.Changes {}
+        assert sut.records.apply(sut.catalog,tape,mut changes) is .Ok
+    }
+    remember_requests(mut sut)
+}
+priv fn find_text(r: clots.Records, at: clots.Handle, title: str) -> Option<clots.Handle> {
+    let n = r.nodes[at.slot.to_u64()-1u64]
+    let sid = n.access_name ?? n.text
+    if sid.slot != 0 {
+        let text = std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1u64].bytes.view_of())
+        if text == title { return .Some(at) }
+    }
+    let child = n.first
+    while child.slot != 0 {
+        if find_text(r,child,title) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1u64].next
+    }
+    .None
+}
+priv fn named(r: clots.Records, title: str) -> Option<clots.Handle> {
+    for at in r.instances[r.root.slot.to_u64()-1u64].roots {
+        if find_text(r,at,title) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+priv fn value_of(side: u8, generation: u8) -> u8 { (side+1u8)*10u8+generation }
+priv fn error_of(side: u8, generation: u8) -> str { "failed-${value_of(side,generation)}" }
+priv fn visible_question(r: clots.Records, side: u8) -> u8 {
+    let label = if side == 0 { "A" } else { "B" }
+    let seen = 0u8
+    let shown = 255u8
+    if named(r,"${label} loading") is .Some(_) { shown = 0; seen += 1 }
+    for gen: u8 in 1u8..3u8 {
+        if named(r,"${label}:${value_of(side,gen)}") is .Some(_) { shown=gen; seen += 1 }
+        if named(r,"${label} error:${error_of(side,gen)}") is .Some(_) { shown=gen+2u8; seen += 1 }
+    }
+    // Unknown/multiple view output is observable drift, not masked.
+    if seen == 1 { shown } else { 255u8 }
+}
+priv fn observe_question(sut: QuestionSut, side: u8, ids: Vec<u64>) -> QuestionState {
+    let waiting = 0u8
+    for i in 0..ids.len() {
+        for req in sut.app.requests {
+            if req.id == ids[i] {
+                if i < 2 { waiting = waiting | question_bit(i.to_u8()+1u8) }
+                else { waiting = 255u8 }
+            }
+        }
+    }
+    QuestionState { launched: ids.len().to_u8(), waiting, shown: visible_question(sut.records,side) }
+}
+priv fn id_for(sut: QuestionSut, side: u8, generation: u8) -> Option<u64> {
+    if side == 0 {
+        if generation.to_u64() > sut.ids_a.len() { return .None }
+        .Some(sut.ids_a[generation.to_u64()-1u64])
+    } else {
+        if generation.to_u64() > sut.ids_b.len() { return .None }
+        .Some(sut.ids_b[generation.to_u64()-1u64])
+    }
+}
+priv fn deliver_reply(side: u8, generation: u8, success: bool) -> HostReply {
+    let res: Result<f64,str> = if success { .Ok(value_of(side,generation).to_f64()) } else { .Err(error_of(side,generation)) }
+    if side == 0 { .ReadA(move res) } else { .ReadB(move res) }
+}
+impl verify.Sut<QuestionWorld, QuestionAct> for QuestionSut {
+    fn reset(mut sut: Self) {
+        sut.app = App.new()
+        sut.records = clots.Records.new()
+        sut.catalog = app_catalog()
+        sut.ids_a.clear()
+        sut.ids_b.clear()
+        sut.last_accepted = false
+        sut.last_published = false
+        let tape = clots.Tape.new()
+        sut.app.start(mut tape)
+        apply_frame(mut sut,tape)
+    }
+    fn apply(mut sut: Self, action: QuestionAct) fails { verify.Refused } {
+        let tape = clots.Tape.new()
+        match action {
+            .Refresh { side } => {
+                let label = if side == 0 { "Refresh A" } else { "Refresh B" }
+                let .Some(target) = named(sut.records,label) else { fail verify.Refused {} }
+                if !sut.app.click(sut.records,target,mut tape) { fail verify.Refused {} }
+            },
+            .Deliver { side, generation, success } => {
+                let .Some(id) = id_for(sut,side,generation) else { fail verify.Refused {} }
+                let count = sut.app.requests.len()
+                let accepted = sut.app.accept(id,deliver_reply(side,generation,success),mut tape)
+                // A stale-but-outstanding reply is drained, not published.
+                // Duplicate or wrong-ID replies must be refused and unchanged.
+                if !accepted && sut.app.requests.len() == count {
+                    // Illegal duplicate/unknown response must not emit a tape.
+                    if tape.sealed_revision() != 0 { sut.last_published = true; apply_frame(mut sut,tape) }
+                    fail verify.Refused {}
+                }
+                sut.last_accepted = accepted
+            },
+            .WrongMethod { side, generation } => {
+                let .Some(id) = id_for(sut,side,generation) else { fail verify.Refused {} }
+                if !sut.app.accept(id,deliver_reply(1u8-side,generation,true),mut tape) {
+                    if tape.sealed_revision() != 0 { sut.last_published = true; apply_frame(mut sut,tape) }
+                    fail verify.Refused {}
+                }
+                sut.last_accepted = true
+            },
+        }
+        sut.last_published = tape.sealed_revision() != 0
+        apply_frame(mut sut,tape)
+    }
+    fn observe(sut: Self) -> QuestionWorld {
+        QuestionWorld {
+            a: observe_question(sut,0,sut.ids_a),
+            b: observe_question(sut,1,sut.ids_b),
+            last_accepted: sut.last_accepted,
+            last_published: sut.last_published,
+        }
+    }
+}
+
+// 0 baseline, 1 stale guard removal, 2 wrong-method guard removal.
+priv const EXPECT_MUTATION: u8 = 0
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemStdio } {
+        let model = QuestionModel {}
+        let sp = verify.spec<QuestionModel,QuestionWorld,QuestionAct>(model)
+        let found = sp.try_explore(.{name:"native-questions",max_states:.Some(4096u64)})
+        if found.verdict is verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}} {
+            std.sys.Stdio.write_out("MODEL Proved: ${states} states, ${edges} legal edges, depth ${depth}\n")?
+        } else {
+            std.sys.Stdio.write_out("MODEL not Proved\n")?
+            return 1
+        }
+        let offered: Vec<QuestionAct> = []
+        let refused = 0u64
+        let legal = 0u64
+        for i in 0..found.space.states_len() {
+            let .Some(state) = found.space.get_cloned(i) else { return 1 }
+            offered.clear()
+            verify.Model.actions(QuestionModel {}, state, mut offered)
+            for act in offered {
+                if verify.Model.step(QuestionModel {},state,act) is .None { refused += 1 }
+                else { legal += 1 }
+            }
+        }
+        assert legal == found.space.generated_edges()
+        std.sys.Stdio.write_out("MODEL offered: ${legal} legal, ${refused} refused edges\n")?
+        let sut = QuestionSut {}
+        let outcome = sp.try_conform(found.space,mut sut,.{name:"native-questions"})
+        match outcome {
+            verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}} => {
+                std.sys.Stdio.write_out("CONFORM Proved: ${states} states, ${edges} checked edges, depth ${depth}\n")?
+                if EXPECT_MUTATION != 0 { return 1 }
+                0
+            },
+            verify.Proof.Violated {id,witness:verify.Witness.Edge {steps,..},detail,..} => {
+                std.sys.Stdio.write_out("CONFORM Violated: ${id.text()} ${detail}\n")?
+                for step in steps { std.sys.Stdio.write_out("  ${verify.Named.action_name(QuestionModel {},step)}\n")? }
+                if EXPECT_MUTATION == 1 && id.kind is verify.FailureKind.ConformDrift { return 0 }
+                if EXPECT_MUTATION == 2 && id.kind is verify.FailureKind.ConformAccepted { return 0 }
+                1
+            },
+            _ => {
+                std.sys.Stdio.write_out("CONFORM not Proved (no acceptable witness)\n")?
+                1
+            },
+        }
+    }
+}

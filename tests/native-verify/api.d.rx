@@ -1,0 +1,2 @@
+export pure fn readA(): Promise<number>
+export pure fn readB(): Promise<number>
