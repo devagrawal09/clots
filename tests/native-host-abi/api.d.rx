@@ -1,0 +1,5 @@
+export type Row = { code: number; label: string; hint: string | undefined }
+export type Packet = { title: string; rows: Row[]; meta: { active: boolean; codes: number[] } | undefined }
+export type Answer = { name: string; rows: Row[]; info: { enabled: boolean; values: number[] } | undefined }
+export pure fn mirror(packet: Packet, salt: number, marker: string | undefined): Promise<Answer>
+export pure fn ping(): Promise<number>

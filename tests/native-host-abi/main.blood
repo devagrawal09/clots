@@ -1,0 +1,143 @@
+namespace clots_app
+
+priv fn find_text(r: clots.Records, at: clots.Handle, wanted: str) -> bool {
+    let n = r.nodes[at.slot.to_u64()-1]
+    if n.text.slot != 0 {
+        let s = r.strings[n.text.slot.to_u64()-1]
+        if std.text.from_utf8_lossy(s.bytes.view_of()) == wanted { return true }
+    }
+    let child = n.first
+    while child.slot != 0 {
+        if find_text(r, child, wanted) { return true }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    false
+}
+
+priv fn has_text(r: clots.Records, wanted: str) -> bool {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_text(r, root, wanted) { return true }
+    }
+    false
+}
+
+priv fn need_text(r: clots.Records, wanted: str)
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if !has_text(r, wanted) {
+        std.sys.Stdio.write_out("VERIFY_ENCODE_MISMATCH: $wanted\n")?
+        assert false
+    }
+}
+
+priv fn take_message(links: u64) -> HostMessage {
+    std.hot.with_box<HostLinks, HostMessage>(links, |ports| {
+        let .Ok(msg) = ports.replies.recv_timeout(2_000_000_000u64) else {
+            assert false
+            return HostMessage { id: 0, reply: .InvalidHostCall("timeout") }
+        }
+        move msg
+    })
+}
+
+// Return a call created from a real generated request, but leave the original
+// app/heap scope before invoking the Host. The typed call must own every value.
+priv fn capture() -> HostCall {
+    let app = App.new()
+    let tape = clots.Tape.new()
+    app.start(mut tape)
+    assert app.requests.len() == 2
+    for req in app.requests {
+        assert req.method == "mirror" && req.args.len() == 3
+        if req.args[1].d == 7.0 {
+            return to_call(mut app.heap, req)
+        }
+    }
+    assert false
+    .InvalidHostCall("no success request")
+}
+
+priv fn verify() needs { std.sys.Env, std.sys.Fs, std.sys.Threads, std.sys.Clock, std.sys.Stdio, std.sys.Process, clots.WindowWakeHost, ui.WindowHost }
+    fails { std.sys.IoError } {
+    let host = Host {}
+    let call = capture()
+    // Host validates detached argument values; the generated caller is gone.
+    let answer = run_host(mut host, move call)
+    match move answer {
+        .Mirror(.Ok(value)) => assert value.name == "reply-β",
+        _ => assert false
+    }
+    let heap = Heap {}
+    let invalid = to_call(mut heap, Request { id: 100, method: "missing", args: [] })
+    let answer = run_host(mut host, move invalid)
+    match move answer {
+        .InvalidHostCall(problem) => assert problem == "unknown host method missing",
+        _ => assert false
+    }
+    let invalid = to_call(mut heap, Request { id: 101, method: "mirror", args: [] })
+    let answer = run_host(mut host, move invalid)
+    match move answer {
+        .InvalidHostCall(problem) => assert problem == "mirror: wrong number of arguments",
+        _ => assert false
+    }
+
+    let (links, thread) = start_mailbox()?
+    let win = MailboxWindow { app: App.new(), links }
+    let screen = clots.Loop.new()
+    let catalog = app_catalog()
+    let limits = clots.Constraints { host: 0, width: 640.0, height: 480.0 }
+    let tape = clots.Tape.new()
+    assert win.emit_window(mut tape)
+    assert screen.turn(catalog, tape, limits, false) is .Ok
+    assert has_text(screen.r, "Wait good") && has_text(screen.r, "Wait broken")
+    assert win.app.requests.len() == 2
+    let good = 0u64
+    let broken = 0u64
+    for req in win.app.requests {
+        assert req.method == "mirror" && req.args.len() == 3
+        if req.args[1].d == 7.0 { good = req.id }
+        else { assert req.args[1].d == 0.0; broken = req.id }
+    }
+    assert good != 0 && broken != 0 && good != broken
+    let initial_revision = win.app.revision
+    // Mismatched variant must not consume the valid request or publish a tape.
+    assert !win.app.accept(good, .Ping(.Ok(23.0)), mut tape)
+    assert win.app.requests.len() == 2 && win.app.revision == initial_revision
+
+    // Real repeated submission with the same watermark must not enqueue again.
+    submit_jobs(mut win.app, links, .None, mut win.sent)
+    // Close while jobs might still be queued. Joining is a positive terminal;
+    // once joined, the reply queue is complete, never just temporarily quiet.
+    drain_host(links, move thread)
+    let first = take_message(links)
+    let second = take_message(links)
+    assert first.id != second.id
+    assert (first.id == good || first.id == broken) && (second.id == good || second.id == broken)
+    assert poll_reply(links) is .None
+    close_mailbox(links)
+    assert mailbox_apply(mut win, move first, mut tape)
+    assert screen.turn(catalog, tape, limits, false) is .Ok
+    tape = clots.Tape.new()
+    assert mailbox_apply(mut win, move second, mut tape)
+    assert screen.turn(catalog, tape, limits, false) is .Ok
+    assert win.app.requests.is_empty()
+    std.sys.Stdio.write_out("ABI_WORKER_DRAINED\n")?
+    need_text(screen.r, "name:reply-β")?
+    need_text(screen.r, "row0:-8:reversed:none")?
+    need_text(screen.r, "row1:0:é:")?
+    need_text(screen.r, "info:false:0:-7")?
+    need_text(screen.r, "failure:typed failure β")?
+    let settled = win.app.revision
+    tape = clots.Tape.new()
+    assert !win.app.accept(good, .Mirror(.Err("duplicate")), mut tape)
+    assert !win.app.accept(12345, .Ping(.Ok(1.0)), mut tape)
+    assert win.app.revision == settled && tape.sealed_revision() == 0
+    std.sys.Stdio.write_out("PASS generated host ABI\n")?
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Threads.Live, std.sys.Clock.Live,
+        ui.WindowHost, clots.WindowWakeHost } {
+        verify()?
+        0u8
+    }
+}

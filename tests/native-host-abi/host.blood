@@ -1,0 +1,31 @@
+namespace clots_app
+
+pub struct Host {}
+
+pub fn Host.ping(mut host: Host) -> Result<f64, str> { .Ok(99.0) }
+
+pub fn Host.mirror(mut host: Host, packet: MirrorArg1, salt: f64, marker: Option<str>) -> Result<MirrorResult, str> {
+    // Independent expected values, not derived from generated codec or echoed input.
+    assert packet.title == "α👩‍💻"
+    assert packet.rows.len() == 2
+    assert packet.rows[0].code == 0.0 && packet.rows[0].label == "first"
+    assert packet.rows[0].hint is .Some(value) && value == ""
+    assert packet.rows[1].code == -3.0 && packet.rows[1].label == "second"
+    assert packet.rows[1].hint is .None
+    let .Some(meta) = packet.meta else { assert false; return .Err("absent meta") }
+    assert !meta.active && meta.codes.len() == 3
+    assert meta.codes[0] == 5.0 && meta.codes[1] == 0.0 && meta.codes[2] == -2.0
+    if salt == 0.0 {
+        assert marker is .Some(value) && value == "fail"
+        return .Err("typed failure β")
+    }
+    assert salt == 7.0 && marker is .None
+    .Ok(MirrorResult {
+        name: "reply-β",
+        rows: [
+            MirrorResultRowsItem { code: -8.0, label: "reversed", hint: .None },
+            MirrorResultRowsItem { code: 0.0, label: "é", hint: .Some("") }
+        ],
+        info: .Some(MirrorResultInfoSome { enabled: false, values: [0.0, -7.0] })
+    })
+}

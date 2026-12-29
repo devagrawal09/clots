@@ -178,6 +178,15 @@ unmeasured obligations are not covered by this green checkpoint.
   This is the bounded single branch-selecting memo contract; broader
   dependency graphs, async and hidden alternate histories remain open.
 
+- Generated host ABI (tests/native-host-abi): actual typed nested record,
+  array and optional arguments/results, original declaration through alias,
+  detached owned argument capture, correct/refused request IDs/methods and
+  actual serial worker drain were exercised. The independently compiled
+  generated string-encoder mutation reached a positive worker drain and
+  then the exact rendered reply mismatch. No external service, browser or
+  parallel-worker proof; broader type and boundary combination coverage
+  remains open.
+
 The companion [verification-obligations.tsv](verification-obligations.tsv) lists 77 initial independently reviewable obligations. It is a working inventory, not an exhaustive claim about the required semantics; amend it when new contracts or gaps are discovered. Existing examples and proof scopes are separated, and mutation evidence is attributed to the exact target.
 
 This is an obligation ledger, not a file/tick coverage percentage. Each domain

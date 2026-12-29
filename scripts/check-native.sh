@@ -24,3 +24,5 @@ node tests/native-verify-join/check.mjs
 node tests/tooling-contract/check.mjs
 node tests/compiler-values/check.mjs
 node tests/native-verify-memo/check.mjs
+node tests/native-host-abi/check.mjs
+node tests/native-host-abi/check.mjs --mutant

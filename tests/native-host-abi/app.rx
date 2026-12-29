@@ -1,0 +1,27 @@
+import { mirror as inspect, ping, Packet, Answer } from "./api"
+
+export default component App() {
+  source packet: Packet := {
+    title: "α👩‍💻",
+    rows: [
+      { code: 0, label: "first", hint: "" },
+      { code: -3, label: "second", hint: undefined }
+    ],
+    meta: { active: false, codes: [5, 0, -2] }
+  }
+  source good: Answer = await inspect(packet, 7, undefined)
+  source broken: Answer = await inspect(packet, 0, "fail")
+  <box>
+    {errored fallback(error) { <text value={"unexpected:" + error.message} /> } {
+      {loading fallback { <text value="Wait good" /> } {
+        <text value={"name:" + good.name} />
+        <text value={"row0:" + str(good.rows[0]?.code ?? 99) + ":" + (good.rows[0]?.label ?? "missing") + ":" + (good.rows[0]?.hint ?? "none")} />
+        <text value={"row1:" + str(good.rows[1]?.code ?? 99) + ":" + (good.rows[1]?.label ?? "missing") + ":" + (good.rows[1]?.hint ?? "none")} />
+        <text value={"info:" + ((good.info?.enabled ?? true) ? "true" : "false") + ":" + str(good.info?.values[0] ?? 99) + ":" + str(good.info?.values[1] ?? 99)} />
+      }}
+    }}
+    {errored fallback(error) { <text value={"failure:" + error.message} /> } {
+      {loading fallback { <text value="Wait broken" /> } { <text value={"unexpected result:" + broken.name} /> }}
+    }}
+  </box>
+}
