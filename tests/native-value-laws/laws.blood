@@ -1,0 +1,193 @@
+namespace clots_app
+
+// This is a finite relation, not the engine's matching implementation.
+// A retained prefix/suffix has priority. For the remaining region, the
+// kth occurrence of a value must consume the kth available old occurrence.
+// Unmatched entries use old length, and no old occurrence is used twice.
+priv fn occurrence_law(old: Vec<u64>, next: Vec<u64>, got: Vec<u64>) -> bool {
+    let n = old.len()
+    let m = next.len()
+    if got.len() != m { return false }
+    let prefix = 0u64
+    while prefix < n && prefix < m && old[prefix] == next[prefix] { prefix += 1 }
+    let suffix = 0u64
+    while suffix < n - prefix && suffix < m - prefix && old[n-1-suffix] == next[m-1-suffix] { suffix += 1 }
+    let seen = Vec.filled<bool>(n, false)
+    for i in 0..m {
+        let j = got[i]
+        if i < prefix {
+            if j != i { return false }
+        } else if i >= m - suffix {
+            if j != n - (m - i) { return false }
+        } else {
+            let rank = 0u64
+            for k in prefix..i { if next[k] == next[i] { rank += 1 } }
+            let candidate = n
+            for k in prefix..(n-suffix) {
+                if old[k] != next[i] { continue }
+                if rank == 0 { candidate = k; break }
+                rank -= 1
+            }
+            if j != candidate { return false }
+        }
+        if j < n {
+            if seen[j] || old[j] != next[i] { return false }
+            seen[j] = true
+        } else if j != n { return false }
+    }
+    true
+}
+
+priv fn token_value(mut h: Heap, id: u64, negative_zero: bool, first: Value, second: Value) -> Value {
+    match id {
+        0 => number(if negative_zero { -0.0 } else { 0.0 })
+        1 => number(1.0)
+        2 => number(std.f64.NAN)
+        3 => string_value(mut h, "x")
+        4 => string_value(mut h, "y")
+        5 => first
+        _ => second
+    }
+}
+
+priv fn actual_match(old: Vec<u64>, next: Vec<u64>) -> Vec<u64> {
+    let h = Heap {}
+    let first = allocate(mut h, .Record)
+    let second = allocate(mut h, .Record)
+    let before: Vec<Value> = []
+    for k in old { before.push(token_value(mut h, k, false, first, second)) }
+    let after = allocate(mut h, .List)
+    for k in next {
+        let value = token_value(mut h, k, true, first, second)
+        put(mut h, after, 0, value)
+    }
+    matches(h, before, after)
+}
+
+priv fn finite_sequences() -> Vec<Vec<u64>> {
+    // Every sequence of length 0..4 over 0,1,NaN: 1+3+9+27+81=121.
+    let all: Vec<Vec<u64>> = [[]]
+    let start = 0u64
+    let end = 1u64
+    for _ in 0..4 {
+        for i in start..end {
+            for token in 0u64..3u64 {
+                let seq = all[i].clone()
+                seq.push(token)
+                all.push(move seq)
+            }
+        }
+        start = end
+        end = all.len()
+    }
+    move all
+}
+
+priv fn finite_value_laws() -> bool {
+    let cases = finite_sequences()
+    assert cases.len() == 121
+    for old in cases {
+        for new in cases {
+            let got = actual_match(old, new)
+            if !occurrence_law(old, new, got) { return false }
+        }
+    }
+    true
+}
+
+priv fn token_sequence(mut t: std.Tape) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let count = t.pick(21u64)
+    for _ in 0..count { out.push(t.pick(7u64)) }
+    move out
+}
+
+priv fn value_laws(mut t: std.Tape) -> bool {
+    let old = token_sequence(mut t)
+    let new = token_sequence(mut t)
+    let got = actual_match(old, new)
+    let ok = occurrence_law(old, new, got)
+    t.show("old classes", old)
+    t.show("new classes", new)
+    t.show("matches", got)
+    ok
+}
+
+// Exact coverage of the ordinary heap field reference graph: every directed
+// graph on three live allocated objects and every subset of roots. Not a
+// proof of all roots collected by the App, or memo/forecast/host edges.
+priv fn graph_law(edges: u64, roots: u64) -> bool {
+    let h = Heap {}
+    let values = [allocate(mut h, .List), allocate(mut h, .List), allocate(mut h, .List)]
+    let reach = roots
+    for i in 0u64..3u64 {
+        if ((roots >> i) & 1u64) != 0 { h.roots.push(values[i].ref_id) }
+        for j in 0u64..3u64 {
+            if ((edges >> (3*i+j)) & 1u64) != 0 { put(mut h, values[i], 0, values[j]) }
+        }
+    }
+    // The independent closure is exactly three rounds of boolean reachability.
+    for _ in 0..3 {
+        let next = reach
+        for i in 0u64..3u64 {
+            if ((reach >> i) & 1u64) != 0 { next = next | ((edges >> (3*i)) & 7u64) }
+        }
+        reach = next
+    }
+    collect(mut h)
+    let free = 0u64
+    for i in 0u64..3u64 {
+        let gone = ((reach >> i) & 1u64) == 0
+        if h.objects[values[i].ref_id].vacant != gone { return false }
+        if gone { free += 1 }
+    }
+    if h.free.len() != free { return false }
+    // All recycled slots were unreachable; allocation cannot return a
+    // currently reachable slot or the same free slot twice.
+    let recycled: Vec<u64> = []
+    for _ in 0..free {
+        let v = allocate(mut h, .List)
+        let seen = false
+        for i in 0u64..3u64 {
+            if values[i].ref_id == v.ref_id && ((reach >> i) & 1u64) == 0 { seen = true }
+        }
+        if !seen { return false }
+        for prior in recycled { if prior == v.ref_id { return false } }
+        recycled.push(v.ref_id)
+    }
+    true
+}
+
+priv const EXPECT_MUTATION: bool = false
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.SystemStdio } {
+        let finite = finite_value_laws()
+        if EXPECT_MUTATION {
+            assert !finite
+            std.sys.Stdio.write_out("Finite occurrence law caught mutant\n")?
+        } else {
+            assert finite
+            std.sys.Stdio.write_out("Finite occurrence law: 14641 pairs\n")?
+        }
+        let sampled = verify.check(.{name:"native_occurrence_law",seed:20261229,trials:500,shrink_replays:128}, |mut t: std.Tape| -> bool value_laws(mut t))
+        if EXPECT_MUTATION {
+            match sampled {
+                .Violated { detail, .. } => std.sys.Stdio.write_out("Sampled occurrence law caught mutant: ${detail}\n")?
+                _ => assert false
+            }
+        } else {
+            match sampled {
+                .Sampled { accepted, rejected, masked } => {
+                    assert accepted == 500 && rejected == 0 && masked == 0
+                    std.sys.Stdio.write_out("Sampled occurrence law: 500 accepted, 0 rejected\n")?
+                }
+                _ => assert false
+            }
+            for edges in 0u64..512u64 {
+                for roots in 0u64..8u64 { assert graph_law(edges,roots) }
+            }
+            std.sys.Stdio.write_out("Finite heap graph law: 4096 graphs/root sets\n")?
+        }
+        0u8
+    }
+}

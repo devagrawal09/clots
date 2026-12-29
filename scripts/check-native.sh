@@ -16,3 +16,4 @@ node tests/controls/check.mjs "$out/controls" --hostless
 node tests/native-mailbox/check.mjs
 node tests/native-disk/check.mjs
 node tests/native-verify/check.mjs
+node tests/native-value-laws/check.mjs

@@ -1,0 +1,111 @@
+# Verification contract and coverage
+
+Clots is a native RX framework. Verify the language's intended semantics
+and Clots' own public native behavior, not HTML or a browser's implementation.
+Tests exercise the actual reader, generated Blood program, retained UI and
+host adapter. A reference may be a mathematical model, the language
+specification, an independent calculation or a deliberately small
+executable oracle. Repeating production code in a second function is not
+an independent oracle.
+
+## Evidence levels
+
+- **Finite exhaustive:** enumerate the declared finite input/state domain,
+  no unvisited offered transitions, report states/edges/depth and limits.
+  For a stateful protocol also check implementation conformance. A
+  `verify.Spec.explore` result is about the model; `conform` checks a fresh
+  replay of representative paths for legal and offered illegal edges.
+  Use `refine` / `refine_out` when a sound concrete snapshot is available
+  and multiple realizations of the same abstract state matter.
+- **Sampled property:** deterministic tape trials, report accepted/rejected
+  counts, seed, required reach sites, save shrunk failure tokens for replay.
+  A cap or sampled verdict never constitutes an exhausted proof.
+- **Native integration:** observe actual outputs at native event/commit
+  boundaries, independently calculate what is required at each checkpoint.
+  Do not infer delivery/ordering from timing or a lack of events.
+- **Mutation:** make one exact, meaningful change to a temporary copy of
+  the actual target and require the appropriate test to catch the expected
+  violation. Build failure, wrong error, harness failure or incomplete run
+  are not detection. Record equivalent/out-of-scope mutants separately.
+- **Platform:** distinguish hostless native UI state from platform rendering,
+  window events, operating-system accessibility/IME and real device tests.
+  A headless pass cannot prove platform correctness.
+
+Every new law should state its requirement independently of the current
+algorithm, name the concrete system under test, include a positive control,
+and report finite scope or sampling and unmeasured cases. Avoid abstracting
+away the very detail being tested (request identity, owner generation,
+particular error, visible field, retained row, output sequence).
+
+The pinned Blood library provides `verify`'s exact exploration, conformance,
+refinement, liveness with fairness, differential property testing, replay,
+shrinking and mutation gates. `requires` and `ensures` are useful runtime
+contracts but are not proofs of application behavior. Blood compiler
+verification is not a substitute for Clots-specific semantics.
+
+## Baseline and coverage obligations
+
+Baseline: production tree `b661909f76d2d3ca79bfa57527d9d9b67edde17c`
+(`d99ef925c636b45802a56a7ae5d852a20e0852c4`).
+The existing `scripts/check-native.sh` contains ten entry points: strict
+TypeScript, native admission, native controls, Todo, pending effects,
+Tracker, UI, headless controls, mailbox, disk. These are useful existing
+evidence, not a complete formal verification suite. In particular retained
+versus rebuilt comparison can share a common bug in the layout engine.
+
+| Domain | Concrete target | Required obligations | Existing evidence and remaining gap |
+|---|---|---|---|
+| Reader and typed admission | frontend/reader | lexical binding, import aliases, scoped type/identity, optional values, all admitted operations/refusals | Strict TS and native-element admission; no exhaustive operation inventory validation or broad semantic oracle |
+| Code lowering | generator/engine/*.mjs | equivalent renames/actions/callbacks and composition, correct evaluation/short circuit, checked failure for unsupported expressions | Real fixture generation and integration; broad metamorphic and native expression checks missing |
+| Value algebra and collections | values, numbers, text, expressions, Unicode | scalar vs identity equality, signed zero/NaN, UTF-16/index bounds, record spread, collection order/occurrence, projection and depth | Examples/native controls; independent typed properties and edge-domain coverage missing |
+| Heap and caches | values, latest, runtime | reachability including all owner/continuation roots, no live slot reuse, memo read-set freshness and no excess recompute | Application scenarios; independent graph/capture laws and mutation checks missing |
+| Transaction and async | changes, questions, latest, runtime | committed vs draft, atomic publish, valid dependency joins, independent progress, optimistic settlement, same-value holds, obsolete/repeated or wrong-method replies, loading/error isolation | Pending-effect/example/mailbox cases; bounded real SUT exploration and conformance needed |
+| Lifetime and effects | owners, order, regions, effects | scoped keys, move/retain/removal/reentry, initialization at creation, cleanup exactly once, pending/changed input and owner disposal | Native controls and Tracker; exhaustive finite owner/effect interleavings and stale events missing |
+| Retained records/tapes | ui/records* and contract/schema | validity/generation, one owner/attachment, list key identity, ordered tree, rejected tape atomicity | UI requests/fresh/recovery; invalid-prefix, stale generation and independent tree oracle missing |
+| Layout | ui/layout* | constraints, finite dimensions, child bounds, rank/seek and clipping, order, overflow and extent | UI tests mostly rebuild differential; independent arithmetic/simple exact geometries, adversarial numeric domains missing |
+| Input, editor, focus | ui/editor*, projection_input/tab/window, loop | accepted/rejected edits, selection and graphemes, focus/Tab, disabled and stale route, identity, no duplicate handler on repair | Controls include independent random text model; expand event authorization and multi-owner/repair cases |
+| Accessibility, output | ui/output*, scene_frame, projection | ordered tree, explicit role/name/value/state, same identity on moves, layout and hit correspondence, recovery output | UI accessibility/output checks; independent semantic graph oracle and platform exercise missing |
+| Native host bridge | generator/engine/hosts.mjs, mailbox, ui/app_window, native wake | typed codec and argument capture, exact request/reply association, at-most-once delivery, close/drain, wake and failures, no arena handles across worker | Real threaded mailbox, wake and shutdown probes; codec type matrix, lifecycle traces and concurrency model gaps |
+| Persistent example host | examples/notes/host.blood | durable data, exact error semantics, no corruption or resurrected deleted notes, restart/recovery, version migration | Real disk generated-ABI test covers permissions, corrupt/damaged data, restart, serial writes and shutdown; failpoint/crash and additional schema cases missing |
+| End-to-end native apps | examples/todo, tracker, window | whole pipeline from source to app event to committed drawing/accessibility, interaction/failure compositions | Todo and Tracker headless; real native surfaces and platform integration unmeasured |
+| Tooling | scripts/*.mjs, setup, frontend pins | deterministic compilation, exact package pins, readiness/refusal, no stale build artifact reuse | Setup and build used by tests; reproducible negative and clean-workspace controls missing |
+
+## Initial verification results
+
+- Native standing questions (tests/native-verify): pinned Blood exact model
+  and actual generated-app conformance Proved over 191 states, 598 legal
+  edges, 1,530 offered refused edges, depth 6. Two compilable mutants,
+  stale ticket and incorrect reply method, yield exact conformance failures.
+  Scope is two independent methods and one refresh each; remaining
+  transaction/action/owner combinations are not covered.
+- Value occurrence and ordinary heap graph laws (tests/native-value-laws):
+  finite execution of 14,641 sequence pairs and 4,096 graph/root sets passed;
+  500 tape trials accepted. The actual duplicate-use guard omission was
+  caught by both finite and sampled oracles. Heap graph fault detection,
+  full root enumeration, other edge kinds and language operation semantics
+  remain gaps. These finite direct executions and sampled checks do not
+  imply a proof of all heap or list behavior.
+
+This is an obligation ledger, not a file/tick coverage percentage. Each domain
+must eventually have checked actual-system evidence for its high-risk rules,
+independent expected outputs, and adversarial tests with witnessed failure
+detection. Maintain per-obligation statuses: not tested, existing example,
+sampled, finite exhaustive, conformance, witnessed mutation, failing
+counterexample, or explicitly excluded. Mark underlying platform boundaries
+and unresolved requirements separately. Passing all listed current tests
+does not make a domain complete.
+
+## Learning from Blood and Anomaly
+
+Read the pinned [Blood verify documentation](https://github.com/anomalyco/blood/blob/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/verify/README.md),
+its [ownership property tests](https://github.com/anomalyco/blood/blob/427981f4d5a53da52eaa1f70b75170bd23c2de46/compiler/prove/own_prop_tests.blood),
+and [rate-limiter model and implementation tests](https://github.com/anomalyco/blood/blob/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/ratelimit/model_tests.blood).
+The ownership tests use independent canonical/path-set references and bias
+choices around structural boundaries. The rate-limiter test compares two
+actual implementations with the independent model at each observed state.
+The library's mutation gates fail closed on inconclusive results.
+Public [Tear PBT specification](https://github.com/anomalyco/tear/blob/dev/pbt/spec/SPEC.md)
+adds the notion of stable failure/replay identities, reach coverage and
+shrinking. [Rune state machine](https://github.com/anomalyco/rune/blob/dev/crates/rune-core/src/machine.rs)
+illustrates fencing stale effects with explicit states and request identity.
+The latter is an architecture pattern, not evidence of a formal proof.
