@@ -1,6 +1,7 @@
 // After sourcing BLOOD_BIN/BLOOD_SRC and running scripts/setup.sh:
 //    node tests/native-disk/check.mjs
 import assert from 'node:assert/strict';
+import {checkNotebookModel,checkNotebookMutation} from './model.mjs';
 import {spawnSync} from 'node:child_process';
 import {
   accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync,
@@ -50,7 +51,7 @@ function readOnly(home, check) {
   }
 }
 
-export function checkDisk(binary, runDir) {
+export function checkDisk(binary, runDir, {mutant=false}={}) {
   const cases = [];
   const tempHome = label => {
     const home = mkdtempSync(join(runDir, `${label}-`));
@@ -74,6 +75,11 @@ export function checkDisk(binary, runDir) {
     return replies;
   }
   const verify = (label, check) => { check(); cases.push(label); console.log(`ok: ${label}`); };
+
+  if(mutant) {
+    checkNotebookMutation({verify,tempHome,stageBook,fileOf,request});
+    return cases;
+  }
 
   verify('durable folder, create/save/pin/delete and monotonic IDs after process restart', () => {
     const home = tempHome('restart');
@@ -182,10 +188,11 @@ export function checkDisk(binary, runDir) {
     assert.deepEqual(noteIn(ok(request(home, ['load'])[0]), 11), empty(11, 1, updated+1));
   });
 
+  checkNotebookModel({verify,tempHome,stageBook,fileOf,request});
   return cases;
 }
 
-export async function check() {
+export async function check({mutant=false}={}) {
   assert.ok(process.getuid && process.getuid() !== 0, 'run as a non-root POSIX user to verify the permission failure');
   checkSetup();
   const runDir = mkdtempSync(join(tmpdir(), 'clots-disk-'));
@@ -201,11 +208,23 @@ export async function check() {
     const app = join(out, 'apps', name);
     mkdirSync(app);
     writeHost(app, join(root, 'examples/notes/app.rx'), hosts);
+    if(mutant) {
+      const staged=join(app,'host.blood');
+      const original=readFileSync(staged,'utf8');
+      const target='    book.clock += 1\n    book.notes[index].title = title.clone()';
+      assert.equal(original.split(target).length,2,'mutation target must match exactly once');
+      const mutated=original.replace(target,'    book.notes[index].title = title.clone()');
+      assert.notEqual(mutated,original);
+      writeFileSync(staged,mutated);
+      assert.equal(readFileSync(join(root,'examples/notes/host.blood'),'utf8'),original,
+        'production host must be untouched');
+      console.log('MUTATION staged: omit Host.saveNote clock increment only');
+    }
     writeFileSync(join(app, 'package.blood'), packageFile(name, true));
     writeFileSync(join(app, 'generated.blood'), code);
     copyFileSync(join(import.meta.dirname, 'main.blood'), join(app, 'main.blood'));
     build(out, name, binary);
-    return checkDisk(binary, runDir);
+    return checkDisk(binary, runDir, {mutant});
   } finally {
     if (oldCache === undefined) delete process.env.XDG_CACHE_HOME;
     else process.env.XDG_CACHE_HOME = oldCache;
@@ -213,4 +232,8 @@ export async function check() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) await check();
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
+  assert.ok(process.argv.length===2 || (process.argv.length===3&&process.argv[2]==='--mutant-save-clock'),
+    'usage: check.mjs [--mutant-save-clock]');
+  await check({mutant:process.argv[2]==='--mutant-save-clock'});
+}

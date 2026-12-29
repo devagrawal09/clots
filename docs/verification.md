@@ -196,6 +196,16 @@ unmeasured obligations are not covered by this green checkpoint.
   unsupported declarations. The separate strict type-surface diagnostics
   are not reclassified by this suite.
 
+- Real persistence model (tests/native-disk): independent 64 ordered
+  operation pairs in a fixed lifecycle spine across same-process and
+  restart-every-step schedules, 1,664 actual typed operation receipts and
+  128 terminal restart reads. 24 malformed stored schema cases, exact
+  retained bytes, and valid counter exhaustion/last-safe-ID controls passed.
+  The compiled actual save-clock omission successfully persisted edits
+  and restarted but returned revision 11 rather than 12; the independent
+  comparator caught that exact mismatch. No concurrent writer, OS crash
+  durability or arbitrary sequence proof.
+
 The companion [verification-obligations.tsv](verification-obligations.tsv) lists 77 initial independently reviewable obligations. It is a working inventory, not an exhaustive claim about the required semantics; amend it when new contracts or gaps are discovered. Existing examples and proof scopes are separated, and mutation evidence is attributed to the exact target.
 
 This is an obligation ledger, not a file/tick coverage percentage. Each domain
