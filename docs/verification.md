@@ -121,6 +121,15 @@ versus rebuilt comparison can share a common bug in the layout engine.
   caught with exact witnesses. Existing randomized UI trials also passed;
   structural fault mutation and broader graph/layout domains remain gaps.
 
+- Same-cell joined transaction (tests/native-verify-join): finite model and
+  actual generated App/Records conformance Proved over 40 states, 84 legal
+  and 80 offered refused transitions, depth 5. Positive functional deltas
+  compose into latest truth, while ordinary publication waits for the final
+  joined reply and unrelated independent state progresses. A compiled
+  premature-publication mutation failed at Start A. The mutation is a wait
+  guard fault, not a join-specific fault; dependent-memo and net-zero,
+  optimistic and multi-await cases remain unverified.
+
 The companion [verification-obligations.tsv](verification-obligations.tsv) lists 77 initial independently reviewable obligations. It is a working inventory, not an exhaustive claim about the required semantics; amend it when new contracts or gaps are discovered. Existing examples and proof scopes are separated, and mutation evidence is attributed to the exact target.
 
 This is an obligation ledger, not a file/tick coverage percentage. Each domain

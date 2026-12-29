@@ -1,0 +1,25 @@
+import { save } from "./api"
+
+export default component App() {
+  source shared := 0
+  source unrelated := 0
+
+  action add(amount: number) {
+    shared := n => n + amount
+    try {
+      let answer = await save(amount)
+      shared := n => n + answer
+    } catch (error) {
+      shared := n => n + amount * 30
+    }
+  }
+
+  <box>
+    <button label="Start A" onActivate={() => { add(1) }} />
+    <button label="Start B" onActivate={() => { add(2) }} />
+    <button label="Unrelated" onActivate={() => { unrelated := unrelated + 1 }} />
+    <text value={"Published:" + str(shared)} />
+    <text value={"Truth:" + str(latest shared)} />
+    <text value={"Other:" + str(unrelated)} />
+  </box>
+}

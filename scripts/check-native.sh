@@ -20,3 +20,4 @@ node tests/native-value-laws/check.mjs
 node tests/compiler-contract/check.mjs
 node tests/native-verify-actions/check.mjs
 node tests/ui/verify-mutants.mjs
+node tests/native-verify-join/check.mjs
