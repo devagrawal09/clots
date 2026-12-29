@@ -118,23 +118,13 @@ fn project_surviving_pick(r: Records, changes: Changes, before: Pick) -> Option<
 }
 
 priv fn project_surviving_route(r: Records, changes: Changes, before: Pick) -> Option<Pick> {
-    // A button can change its default action without losing focus or a grab.
-    // Refresh the live route, but keep old already-issued events invalid.
-    if project_live(r, before.id) && (before.action == 1 || before.action == SUBMIT_ACTION) {
-        let n = r.nodes[before.id.slot.to_u64()-1]
-        let after = project_pick(n)
-        if n.action is .Press && before.action != after.action && (after.action == 1 || after.action == SUBMIT_ACTION)
-            && before.key == after.key && project_bound(r, before.binding, after.binding) && project_pick_live(r, after) {
-            return .Some(after)
-        }
-    }
     let .Some(after) = project_surviving_pick(r, changes, before) else { return .None }
     if project_pick_live(r, after) { .Some(after) } else { .None }
 }
 
 fn project_owner(n: Node) -> ProjectOwner {
     let role = if project_scroll(n) || project_control(n) { project_action(n) } else { 0u32 }
-    ProjectOwner { key: n.key.bits, role: if role == SUBMIT_ACTION { 1u32 } else { role } }
+    ProjectOwner { key: n.key.bits, role }
 }
 
 fn project_owner_path(r: Records, id: Handle, mut path: Vec<ProjectOwner>) {
@@ -187,7 +177,6 @@ fn project_rebind_input(mut i: Interaction, r: Records, changes: Changes) {
 }
 
 fn project_repair(mut i: Interaction, p: Projection, r: Records, l: Layout) {
-    if i.label_down is .Some(label) && !project_pick_live(r, label) { i.label_down = .None }
     let focus = i.focused
     if !(focus is .Some(f) && f.id == i.focus) { focus = project_default_pick(r, i.focus) }
     if focus is .Some(f) && project_pick_live(r, f) && !project_is_covered(p, r, l, f.id) {
@@ -260,27 +249,16 @@ fn project_press(mut i: Interaction, id: Handle) {
     }
 }
 
-fn project_pointer(p: Projection, r: Records, mut i: Interaction, x: f32, y: f32) -> (Option<Pick>, bool) {
+fn project_pointer(p: Projection, r: Records, mut i: Interaction, x: f32, y: f32) -> Option<Pick> {
     i.x = x
     i.y = y
     let (at, tests) = project_hit_at(p, .Control, x, y, 1, 0, p.hit_base, p.hits.len())
     i.hit_tests += tests
-    if at is .Some(j) && p.hits[j].pick is .Some(pick) {
-        if project_pick_live(r, pick) { return (.Some(pick), false) }
-        // Disabled controls inside a label block forwarding. A label's own
-        // disabled control still clears focus, just like background.
-        if project_live(r, pick.id) {
-            let n = r.nodes[pick.id.slot.to_u64()-1]
-            if project_control(n) && project_under_label(r, n) {
-                return (.None, !project_under_label(r, n, true))
-            }
-        }
-    }
-    (.None, false)
+    if at is .Some(j) && p.hits[j].pick is .Some(pick) && project_pick_live(r, pick) { return .Some(pick) }
+    .None
 }
 
 fn project_drop_grip(mut i: Interaction) {
-    i.label_down = .None
     i.grip = .None
     i.grip_path.clear()
     i.capture = Handle {}
@@ -290,23 +268,6 @@ fn project_drop_grip(mut i: Interaction) {
 fn project_pointer_focus(p: Projection, r: Records, mut i: Interaction, mut out: Events, pick: Option<Pick>) {
     let visible = pick is .Some(h) && h.action == 2 && (r.nodes[h.id.slot.to_u64()-1].flags & ui.READ_ONLY) == 0
     project_focus(p, r, mut i, mut out, pick, visible)
-}
-
-fn project_release_label(p: Projection, r: Records, l: Layout, mut i: Interaction, mut out: Events,
-    down: Pick, up: Option<Pick>) {
-    if !(up is .Some(label) && label.id == down.id && label.action == LABEL_ACTION)
-        || !project_pick_live(r, down) { return }
-    let id = r.nodes[down.id.slot.to_u64()-1].label_for
-    if !project_live(r, id) { return }
-    let target = project_default_pick(r, id)
-    if target is .None && project_child_of(r, id, down.id) { return }
-    project_pointer_focus(p, r, mut i, mut out, target)
-    if target is .Some(pick) {
-        // Revealing the control on Down can move its label out from under
-        // the pointer before the click completes.
-        project_reveal_focus(p, r, l, mut i, mut out, id)
-        project_activate(p, r, mut out, pick)
-    }
 }
 
 fn project_tab(p: Projection, r: Records, id: Handle, reverse: bool) -> Option<Pick> {
@@ -341,78 +302,21 @@ fn project_displayed(p: Projection, r: Records, key: u64) -> Option<Pick> {
     .None
 }
 
-fn project_default_submit(r: Records, form: Handle, mut blockers: u64) -> Handle {
-    // Walk document order rather than visible hits: a clipped default button
-    // still owns implicit submission, and nested forms own their own buttons.
-    let h = r.nodes[form.slot.to_u64()-1].first
-    while project_live(r, h) {
-        let node = r.nodes[h.slot.to_u64()-1]
-        if node.submit { return h }
-        if node.action is .Field && !node.multiline { blockers += 1 }
-        if !node.form && project_live(r, node.first) {
-            h = node.first
-            continue
-        }
-        loop {
-            let n = r.nodes[h.slot.to_u64()-1]
-            if project_live(r, n.next) { h = n.next; break }
-            if !project_live(r, n.parent) || n.parent == form { return Handle {} }
-            h = n.parent
-        }
-    }
-    Handle {}
-}
-
-fn project_form(r: Records, source: Handle) -> Handle {
-    let h = r.nodes[source.slot.to_u64()-1].parent
-    while project_live(r, h) {
-        let node = r.nodes[h.slot.to_u64()-1]
-        if node.form { return h }
-        h = node.parent
-    }
-    Handle {}
-}
-
-/// The nearest form of a live control, independent of its click binding.
-pub fn Projection.submit_target(p: Projection, r: Records, source: Handle) -> Option<Routed> {
-    if !project_live(r, source) { return .None }
-    let h = project_form(r, source)
-    if h.slot == 0 { return .None }
-    let target = project_pick(r.nodes[h.slot.to_u64()-1])
-    let event = Routed { revision: p.revision, target, kind: .Submit }
-    if p.admits(r, event) { .Some(event) } else { .None }
-}
-
 pub fn Projection.activate(p: Projection, r: Records, id: Handle) -> Option<Routed> {
     if !project_live(r, id) { return .None }
     let node = r.nodes[id.slot.to_u64()-1]
     let target = project_pick(node)
     if !project_pick_live(r, target) { return .None }
-    if target.action == SUBMIT_ACTION && (!node.submit_click || target.binding.site == 0) {
-        return p.submit_target(r, id)
-    }
     if target.binding.site == 0 { return .None }
     if target.action == CHECKBOX_ACTION {
         .Some(Routed { revision: p.revision, target, kind: .Checked, checked: (node.flags & ui.CHECKED) == 0 })
-    } else if target.action == 1 || target.action == SUBMIT_ACTION {
+    } else if target.action == 1 {
         .Some(Routed { revision: p.revision, target, kind: .Activate })
     } else { .None }
 }
 
 fn project_activate(p: Projection, r: Records, mut out: Events, target: Pick) {
     if p.activate(r, target.id) is .Some(event) { out.items.push(event) }
-}
-
-fn project_implicit_submit(p: Projection, r: Records, mut out: Events, source: Handle) {
-    let form = project_form(r, source)
-    if form.slot == 0 { return }
-    let blockers = 0u64
-    let button = project_default_submit(r, form, mut blockers)
-    if button.slot != 0 {
-        if p.activate(r, button) is .Some(event) { out.items.push(event) }
-    } else if blockers <= 1 {
-        if p.submit_target(r, source) is .Some(event) { out.items.push(event) }
-    }
 }
 
 fn project_scroll_delta(p: Projection, mut i: Interaction, mut out: Events,
@@ -527,25 +431,12 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
     let .Some(ev) = event.input(input.x, input.y) else { return .Ok }
     match ev {
         .Move { x, y } => {
-            let (pick, _) = project_pointer(p, r, mut input, x, y)
+            let pick = project_pointer(p, r, mut input, x, y)
             project_hover(mut input, r, pick)
         }
         .Down { x, y } => {
             if (event.mods & ui.engine.BUTTON_MASK) != 0 { return .Ok }
-            let (pick, blocked) = project_pointer(p, r, mut input, x, y)
-            if blocked || (pick is .Some(source) && source.action == LABEL_ACTION) {
-                project_drop_grip(mut input)
-                if pick is .Some(label) {
-                    let id = r.nodes[label.id.slot.to_u64()-1].label_for
-                    if project_child_of(r, id, label.id) && project_default_pick(r, id) is .None {
-                        project_pointer_focus(p, r, mut input, mut out, .None)
-                    } else {
-                        input.label_down = pick
-                    }
-                }
-                return .Ok
-            }
-            input.label_down = .None
+            let pick = project_pointer(p, r, mut input, x, y)
             let id = if pick is .Some(h) { h.id } else { Handle {} }
             input.grip = pick
             project_owner_path(r, id, mut input.grip_path)
@@ -555,10 +446,8 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
         }
         .Up { x, y } => {
             if (event.mods & ui.engine.BUTTON_MASK) != 0 { return .Ok }
-            let (pick, _) = project_pointer(p, r, mut input, x, y)
-            if input.label_down is .Some(label) {
-                project_release_label(p, r, l, mut input, mut out, label, pick)
-            } else if input.grip is .Some(down) && pick is .Some(up) && input.capture == down.id
+            let pick = project_pointer(p, r, mut input, x, y)
+            if input.grip is .Some(down) && pick is .Some(up) && input.capture == down.id
                 && down.id == up.id && down.key == up.key && down.action == up.action
                 && project_bound(r, down.binding, up.binding) {
                 project_activate(p, r, mut out, up)
@@ -588,14 +477,9 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
             } else if key is .Enter | .Space && !mods.shift {
                 if input.focused is .Some(target) && project_displayed_layout(p, r, l, target.key) is .Some(shown)
                     && target.id == shown.id && project_bound(r, target.binding, shown.binding) {
-                    if shown.action == 2 {
-                        let field = r.nodes[shown.id.slot.to_u64()-1]
-                        if key is .Enter && field.action is .Field && !field.multiline && (field.flags & ui.READ_ONLY) == 0 {
-                            project_implicit_submit(p, r, mut out, shown.id)
-                        }
-                    } else if shown.action == CHECKBOX_ACTION && key is .Enter {
-                        project_implicit_submit(p, r, mut out, shown.id)
-                    } else { project_activate(p, r, mut out, shown) }
+                    // The editor handles text and multiline Enter. A button or toggle
+                    // activates itself; there is no implicit action on another control.
+                    if shown.action != 2 { project_activate(p, r, mut out, shown) }
                 }
             } else if key is .Up | .Down | .PageUp | .PageDown | .Home | .End {
                 project_keyboard_scroll(p, r, mut input, mut out, key)
@@ -606,7 +490,7 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
         }
         .Focus { id } => {
             if id.is_none() { project_focus(p, r, mut input, mut out, .None, false) }
-            else if project_displayed_layout(p, r, l, id.bits) is .Some(shown) && shown.action != LABEL_ACTION {
+            else if project_displayed_layout(p, r, l, id.bits) is .Some(shown) {
                 project_focus(p, r, mut input, mut out, .Some(shown), true)
                 project_reveal_focus(p, r, l, mut input, mut out, shown.id)
             }

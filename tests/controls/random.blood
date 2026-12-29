@@ -220,7 +220,7 @@ fn random_tabs(mut r: Report, first: u64, seeds: u64) needs { std.sys.Stdio, ui.
     for seed in first..(first+seeds) {
         let d = Dice { random: seed.wrapping_mul(0x9e3779b97f4a7c15u64) | 1 }
         let kinds: Vec<u32> = []
-        for i in 0..(d.next(24)+2) { let _ = i; kinds.push(d.next(5).to_u32()+SINGLE) }
+        for i in 0..(d.next(24)+2) { let _ = i; kinds.push([SINGLE, MULTI, PRESS, CHECK][d.next(4)]) }
         let s = Screen.open(kinds, 200.0, 60.0, true)
         s.limits.height = 90.0 + d.next(200).to_f32()
         let t = s.tape()
@@ -242,7 +242,7 @@ fn random_tabs(mut r: Report, first: u64, seeds: u64) needs { std.sys.Stdio, ui.
             let box = s.box(on[at])
             let focused = s.w.input.focus == s.control(on[at])
             let seen = box.y >= -0.5 && box.y+box.h <= s.limits.height+0.5
-            if !focused || !seen || !s.w.input.focus_visible || s.changes+s.submits+s.checks+s.presses != 0 {
+            if !focused || !seen || !s.w.input.focus_visible || s.changes+s.checks+s.presses != 0 {
                 bad += 1
                 std.sys.Stdio.write_out("  seed $seed step $step back $back: focused $focused, box ${box.y}+${box.h} in ${s.limits.height}\n")?
                 break

@@ -23,5 +23,5 @@ try {
   build(out,'clots_app',binary);
   const run = spawnSync(binary,[],{stdio:'inherit',timeout:30000});
   assert.equal(run.status,0,run.error?.message ?? 'native element contract');
-  console.log(todo ? 'PASS actual Todo toggle and remove through headless native app' : 'PASS native activation, authoritative edit acceptance/rejection, accessibility labels, toggle/disabled, effects, list lifetime, conditional remount and scoped nested keys');
+  console.log(todo ? 'PASS actual Todo toggle and remove through headless native app' : 'PASS native accessibility/keyboard activation, no implicit field activation, authoritative edit acceptance/rejection, accessibility labels, toggle/disabled, effects, list lifetime, conditional remount and scoped nested keys');
 } finally { rmSync(out,{recursive:true,force:true}); }

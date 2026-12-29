@@ -8,7 +8,6 @@ pub enum AxReceiver { Stock, OrderedIdentity }
 /// Bytes here stay valid after Records.release and across delivery retries.
 struct AxSlot {
     id: Handle = Handle {}
-    hidden_focus: Handle = Handle {}
     wire: Option<ui.engine.A11yNode> = .None
     bytes: Vec<u8> = []
     rank: u64 = 0
@@ -100,27 +99,6 @@ fn ax_role(n: Node) -> Option<ui.engine.Role> {
 
 fn ax_label(n: Node) -> StringId { n.access_name ?? n.text }
 
-fn Semantics.aria_hidden(ax: Semantics, r: Records, id: Handle) -> bool {
-    let i = id.slot.to_u64() - 1
-    r.nodes[i].ax_hidden && ax.slots[i].hidden_focus != id
-}
-
-// Chromium rejects aria-hidden on a focused node and each hidden ancestor.
-// The rejection lasts for that mounted node, not just this focus update.
-fn Semantics.keep_focus_reachable(mut ax: Semantics, r: Records, focus: Handle) -> bool {
-    let id = focus
-    let changed = false
-    while output_live(r, id) {
-        let i = id.slot.to_u64() - 1
-        if ax.aria_hidden(r, id) {
-            ax.slots[i].hidden_focus = id
-            changed = true
-        }
-        id = r.nodes[i].parent
-    }
-    changed
-}
-
 /// A scroll viewport clips pixels but not the reachable AX subtree.
 fn Semantics.compute_area(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection, id: Handle) -> ui.Rect {
     let i = id.slot.to_u64() - 1
@@ -169,7 +147,6 @@ fn Semantics.area(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: 
 }
 
 fn ax_decorative(r: Records, c: Catalog, i: u64) -> bool {
-    if r.nodes[i].ax_role is .Some(_) { return false }
     let inst = r.nodes[i].instance
     if inst.slot == 0 || inst.slot.to_u64() > r.instances.len() { return false }
     let t = r.instances[inst.slot.to_u64()-1].template.to_u64()
@@ -183,7 +160,7 @@ fn Semantics.wire(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: 
     let i = id.slot.to_u64() - 1
     let .Some(role) = ax.list_role(r, i) else { return .None }
     let seat = if ax.list_marks_by_node.is_empty() { ListMark {} } else { ax.list_marks_by_node[i] }
-    if ax.aria_hidden(r, id) || ax_decorative(r, c, i) { return .None }
+    if ax_decorative(r, c, i) { return .None }
     let a = ax.area(r, c, layout, p, id)
     if !(a.w > 0.0 && a.h > 0.0) { return .None }
     let origin = ui.Rect.zero()
@@ -192,7 +169,7 @@ fn Semantics.wire(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: 
     let flags = r.nodes[i].flags
     while parent.slot != 0 {
         let k = parent.slot.to_u64() - 1
-        if ax.aria_hidden(r, parent) || ax_decorative(r, c, k) { return .None }
+        if ax_decorative(r, c, k) { return .None }
         if r.nodes[k].kind is .Scroll | .List { at: _ } {
             let _ = ax.area(r, c, layout, p, parent)
             if ax.slots[k].viewport_closed { return .None }
@@ -390,8 +367,7 @@ pub fn Semantics.sync_with_catalog(mut ax: Semantics, r: Records, c: Catalog, la
     // Projection has proved that only the edited content could differ.
     // This proof covers just one turn, and excludes host-provided set
     // metadata, which can change records without moving any element.
-    let exposed = ax.keep_focus_reachable(r, input.focus)
-    let content = !exposed && ax.epoch > 1 && changes.ax_content_only && p.content_only && local_content && ax.parked_edit == editor.parked_edit &&
+    let content = ax.epoch > 1 && changes.ax_content_only && p.content_only && local_content && ax.parked_edit == editor.parked_edit &&
         p.turn_stamp == ax.projected + 1 && layout.epoch == ax.solved + 1 && r.turn == ax.applied + 1
     if content {
         if ax.editing != editor.id || ax.field_revision != editor.field.rev {

@@ -1,7 +1,5 @@
-> The native-element compiler uses explicit property and event ports as documented in
-> [the engine contract](engine.md#native-primitives). Historical HTML-oriented form, label
-> forwarding and DOM-ref facilities below are not part of this compiler's authored API.
-> They remain lower-level library code until separately simplified.
+The native-element compiler uses explicit property and event ports as documented in
+[the engine contract](engine.md#native-primitives).
 
 # The UI library
 
@@ -10,6 +8,12 @@ list of edits after each change, and brings layout, drawing, hit-testing and the
 up to date. It uses Blood's `ui` package for the window, the drawing backend and text.
 
 It is written for generated code. It has no stable interface yet.
+
+Accessibility uses native roles from `Spec.role` (or the native kind/action when it is absent),
+explicit `access_name` and current control values. Decorative nodes and genuinely hidden or
+occluded geometry are omitted. A text caption is not a routing relationship; pressing it
+does not focus or activate a neighboring control. There is no separate ARIA role/hidden
+adapter or web landmark model.
 
 ## One update
 
@@ -31,7 +35,7 @@ number of the hole:
 |---|---|
 | `mount` | make a new instance of a template |
 | `text`, `style`, `field`, `state` | set a text, a style, a text field's value, or an on/off state |
-| `access_name` | set or clear the accessibility label override, without changing what is drawn |
+| `access_name` | set or clear the native accessible name, without changing what is drawn |
 | `bind` | say which handler an element reports to |
 | `insert`, `moveBefore`, `remove` | change the rows of a list |
 | `show` | switch a conditional part, or park it outside the visible tree while retaining its instance and bindings |
@@ -46,24 +50,16 @@ Activating it reports `.Checked` with the proposed `event.checked`; it does not 
 displayed state until a tape accepts that value. Its accessibility role is `Switch`, like
 `ui.kit.checkbox`.
 
-Set `Spec.form` on a container and bind its submit handler with `Port.Bind`. A `.Button` with
-`Spec.submit`, or Enter from an editable single-line field, reports one `.Submit` to the nearest
-form's binding, even if the button has a binding of its own. An unbound inner form does not submit
-an outer form. A generated app can opt a bound button into `Spec.submit_click`: the library then
-reports `.Activate` instead, and the app runs the click handler and decides whether to submit after
-the resulting updates settle.
+A button with a binding emits `.Activate` for its own native pointer or keyboard activation.
+A checkbox emits `.Checked` for its own proposed value. Enter and Space activate the focused
+button or checkbox. A single-line field has no implicit action on another control; a multiline
+field inserts a line break. The application decides whether to attach another explicit shortcut
+or button action.
+
 `Tape.state` with `Port.Disabled` (or the initial `ui.DISABLED` flag) dims the element and its
 descendants and removes them from focus and input routing while preserving their accessibility nodes.
 
-A label can forward a click without becoming a tab stop. Give the label a `Port.LabelFor`
-hole and call `Tape.label_for(label, .Some(control_bind))` after both instances are mounted.
-The target is the control's `Port.Bind` hole, even if the app has not bound a handler.
-`.None` unlinks it. Pressing and releasing the same label focuses and reveals its control,
-and activates a button or checkbox. Dragging off leaves focus alone. Clicking an enclosed
-control acts directly, without forwarding. Disabled controls never activate; clicking a
-label for a disabled external control clears focus.
-
-App refs use `Tape.ref_action(bind_hole, .Focus | .Blur | .Select)`. The Bind
+Explicit native focus requests use `Tape.ref_action(bind_hole, .Focus | .Blur | .Select)`. The Bind
 hole names the live control even without a handler. Requests resolve after layout,
 including controls mounted by the same tape. Stale or disabled targets are
 ignored, and Focus and Select also require a visible or revealable target.
@@ -150,7 +146,7 @@ For IME replay, `preedit TEXT START END` shows a transient mark and `commit TEXT
 
 Use a `.Button` spec with `action: .Field` and a `.Bind` hole for its handler. Both modes use
 the same document and edit history. The default is one line: pasted breaks become spaces,
-text scrolls sideways, and Enter submits the form. `multiline: true` allows newlines, wraps at
+text scrolls sideways; Enter has no implicit action on another control. `multiline: true` allows newlines, wraps at
 the field's width, and scrolls vertically in a bounded box. A hugging field can grow with the text.
 
 Omit the model value for a field that owns its own text. To control it, declare a `.Field` hole

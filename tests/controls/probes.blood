@@ -4,7 +4,7 @@ struct Report { bad: u64 = 0, run: u64 = 0 }
 
 fn Report.say(mut r: Report, name: str, kind: u32, got: str, want: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     r.run += 1
-    let mode = if kind == SINGLE { "single-line" } else if kind == MULTI { "multi-line" } else { "form" }
+    let mode = if kind == SINGLE { "single-line" } else if kind == MULTI { "multi-line" } else { "controls" }
     if got == want { std.sys.Stdio.write_out("ok    $mode: ${name.replace("\n", "\\n")}\n")? }
     else {
         r.bad += 1
@@ -76,10 +76,10 @@ fn text_probes(mut r: Report, kind: u32) needs { std.sys.Stdio, ui.WindowHost } 
     s.kind_in("typed")
     for off in [true, false] {
         let t = s.tape()
-        t.state(hole(ROOT, 3), off)
+        t.state(hole(ROOT, 2), off)
         s.apply(mut t)
     }
-    r.say("text the app did not send back survives disabling the whole form", kind, s.spoken(0), "typed")?
+    r.say("text the app did not send back survives disabling the enclosing panel", kind, s.spoken(0), "typed")?
 
     // Typing brings the field back into sight.
     let s = Screen.open([kind, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS, PRESS], 300.0, 60.0, true)
@@ -265,31 +265,35 @@ fn area_probes(mut r: Report) needs { std.sys.Stdio, ui.WindowHost } fails { std
     r.say("a word that fits stays on its line, the space hangs", MULTI, "${s.w.editor.field.selection.caret}", "0")?
 }
 
-fn form_probes(mut r: Report) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+fn direct_control_probes(mut r: Report) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     let enter = ui.engine.HOST_KEY_ENTER
-    let s = Screen.open([SINGLE, SUBMIT], 300.0, 60.0, true)
+    let s = Screen.open([SINGLE, PRESS], 300.0, 60.0, true)
     s.enter(0)
     s.key(enter)
-    r.say("Enter in a field submits once, not to the button's own binding", 0, "${s.submits} ${s.presses} ${s.changes}", "1 0 0")?
+    r.say("Enter in a single-line field does not activate another control", 0, "${s.presses} ${s.changes}", "0 0")?
     s.click(1)
-    r.say("a click submits once, not to the button's own binding", 0, "${s.submits} ${s.presses}", "1 0")?
+    r.say("a click activates the button once", 0, "${s.presses}", "1")?
+    s.key(enter)
+    r.say("Enter activates the focused button", 0, "${s.presses}", "1")?
+    s.key(ui.engine.HOST_KEY_SPACE)
+    r.say("Space activates the focused button", 0, "${s.presses}", "1")?
     s.disable(1, true)
     s.enter(0)
     s.key(enter)
-    r.say("Enter does not submit when the submit button is disabled", 0, "${s.submits}", "0")?
+    r.say("Enter does not leave the field", 0, "${s.presses}", "0")?
     s.click(1)
-    r.say("a disabled submit button does nothing", 0, "${s.submits}", "0")?
-    let s = Screen.open([MULTI, SUBMIT], 300.0, 60.0, true)
+    r.say("a disabled button does nothing", 0, "${s.presses}", "0")?
+    let s = Screen.open([MULTI, PRESS], 300.0, 60.0, true)
     s.enter(0)
     s.key(enter)
-    r.say("Enter in a text area makes a line", 0, "${s.submits} ${s.changes} ${s.shown() == "\n"}", "0 1 true")?
-    let s = Screen.open([CHECK, SUBMIT], 300.0, 60.0, true)
+    r.say("Enter in a multiline field makes a line", 0, "${s.presses} ${s.changes} ${s.shown() == "\n"}", "0 1 true")?
+    let s = Screen.open([CHECK, PRESS], 300.0, 60.0, true)
     s.click(0)
-    r.say("a click proposes one check", 0, "${s.checks}", "1")?
+    r.say("a click proposes one toggle", 0, "${s.checks}", "1")?
     s.key(ui.engine.HOST_KEY_SPACE)
-    r.say("Space proposes one check", 0, "${s.checks}", "1")?
+    r.say("Space proposes one toggle", 0, "${s.checks}", "1")?
     s.key(enter)
-    r.say("Enter on a checkbox submits and does not toggle, as on the web", 0, "${s.checks} ${s.submits}", "0 1")?
+    r.say("Enter proposes one toggle on the focused control", 0, "${s.checks} ${s.presses}", "1 0")?
     let s = Screen.open([CHECK], 300.0, 60.0, true)
     s.w.paint.window_chrome = true
     s.other()
@@ -313,7 +317,7 @@ fn form_probes(mut r: Report) needs { std.sys.Stdio, ui.WindowHost } fails { std
     }
 }
 
-fn form_host_probes(mut r: Report, first: u64, seeds: u64, host: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+fn control_host_probes(mut r: Report, first: u64, seeds: u64, host: u64) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
     for kind in [SINGLE, MULTI] {
         caret_places(mut r, kind, host)?
         random_edits(mut r, kind, first, seeds, host)?
@@ -328,10 +332,10 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let r = Report {}
         for kind in [SINGLE, MULTI] { text_probes(mut r, kind)?; late_probes(mut r, kind)? }
         area_probes(mut r)?
-        form_probes(mut r)?
+        direct_control_probes(mut r)?
         let seeds = std.num.parse_u64(std.sys.Env.arg(0) ?? "200") catch { _ => 200u64 }
         let first = std.num.parse_u64(std.sys.Env.arg(1) ?? "1") catch { _ => 1u64 }
-        form_host_probes(mut r, first, seeds, 0)?
+        control_host_probes(mut r, first, seeds, 0)?
         if std.sys.Env.arg(2) == .Some("--hostless") {
             for name in ["offscreen window opens", "right-to-left drawn caret", "real-font caret clicks, single-line",
                 "real-font caret clicks, multi-line", "real-font Down/Up caret movement, multi-line",
@@ -344,7 +348,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             defer { window.close() }
             if window.is_open() {
                 drawn_probes(mut r, window.host_handle())?
-                form_host_probes(mut r, first, seeds, window.host_handle())?
+                control_host_probes(mut r, first, seeds, window.host_handle())?
             } else {
                 r.say("offscreen window opens", 0, "no", "yes")?
             }

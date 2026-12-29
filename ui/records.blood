@@ -381,14 +381,13 @@ priv fn record_mount(mut r: Records, catalog: Catalog, mut changes: Changes, id:
             kind: s.kind, box: s.box, viewport_width_minus: s.viewport_width_minus, fixed_x: s.fixed_x, fixed_y: s.fixed_y,
             style_token: s.style_token, style_revision: changes.revision, text: label, access_name,
             role: if s.checkbox { .Some(.Switch) } else { s.role },
-            ax_role: s.ax_role, ax_presentation: s.ax_presentation,
-            action: if s.checkbox || s.submit { ui.engine.Action.Press } else { s.action },
+            action: if s.checkbox { ui.engine.Action.Press } else { s.action },
             multiline: s.multiline, flags: s.flags,
             binding: Binding { instance: id, owner },
-            tab_stop: s.tab_stop ?? (s.checkbox || s.submit || s.action is .Press || s.action is .Field),
+            tab_stop: s.tab_stop ?? (s.checkbox || s.action is .Press || s.action is .Field),
             inherit_hover: s.inherit_hover, blocks_input: s.blocks_input, tier: s.tier, z: s.z,
             clip_children: clips, transition: s.transition, fade_exit: s.fade_exit, payload: s.payload,
-            checkbox: s.checkbox, form: s.form, submit: s.submit, submit_click: s.submit_click
+            checkbox: s.checkbox
         })
         let indexed = key_insert(mut r.keys, node_key.bits)
         record_key_work(mut r, indexed)
@@ -1094,18 +1093,6 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
                 let (id, _) = record_target(mut r, catalog, hole)
                 record_write_access_name(mut r, mut changes, id, tape.bytes.view_of(), bytes)
             }
-            .LabelFor { hole, target } => {
-                let (id, spec) = record_target(mut r, catalog, hole)
-                let next = Handle {}
-                if target is .Some(link) { let (control, _) = record_target(mut r, catalog, link); next = control }
-                let i = ni(id)
-                let mask = spec.extra_dirty
-                if r.nodes[i].label_for != next {
-                    r.nodes[i].label_for = next
-                    mask = mask | ROUTES
-                }
-                record_mark(mut r, mut changes, id, mask)
-            }
             .RefAction { request } => { changes.ref_actions.push(request) }
             .Style { hole, token } => {
                 let (id, spec) = record_target(mut r, catalog, hole)
@@ -1159,21 +1146,6 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
             .State { hole, value } => {
                 let (id, spec) = record_target(mut r, catalog, hole)
                 let i = ni(id)
-                if spec.port is .Submit {
-                    let mask = spec.extra_dirty
-                    if r.nodes[i].submit != value {
-                        r.nodes[i].submit = value
-                        mask = mask | ROUTES
-                    }
-                    record_mark(mut r, mut changes, id, mask)
-                    continue
-                }
-                if spec.port is .AxHidden {
-                    let changed = r.nodes[i].ax_hidden != value
-                    r.nodes[i].ax_hidden = value
-                    record_mark(mut r, mut changes, id, spec.extra_dirty | if changed { SEMANTICS } else { 0u32 })
-                    continue
-                }
                 let bit = if spec.port is .Disabled { ui.DISABLED }
                     else if spec.port is .Checked { ui.CHECKED } else { ui.SELECTED }
                 let flags = r.nodes[i].flags

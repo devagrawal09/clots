@@ -53,7 +53,7 @@ region constructor instead of expanding it. Store its child by handle, so state 
 
 Rows and Show ports nest and share anchors (`before_local`, then hole order). Layout needs one scene
 root and one root per physical row: use a document root and move sibling roots as one logical group.
-Gate ranges without static roots on the nearest container. Keep text, style and form values in holes.
+Gate ranges without static roots on the nearest container. Keep text, style and field values in holes.
 
 ## Native primitives
 
@@ -85,7 +85,9 @@ accessible name, not a synthetic neighboring text node. Application state is aut
 proposes its full value, the callback decides what to write, and the published field accepts or
 rejects that proposal even when the model remains unchanged. Toggle activation proposes a boolean;
 unchanged model state stays unchanged. A disabled box disables descendant controls; disabling a
-control suppresses activation through native routing. There is no implicit form submission, event
+control suppresses activation through native routing. Enter and Space activate a focused button
+or toggle; single-line Enter has no implicit action on another control, while multiline Enter edits
+text. There is no implicit form submission, event
 target, DOM ref, ARIA role/relationship inference, global name lookup or HTML content normalization.
 The leaf primitives cannot have children. Native view children can still be components, slots,
 conditional regions and lists.
@@ -232,7 +234,7 @@ Generate typed request and reply variants from host signatures, e.g. `Save(Call,
 matching success or failure; the runner owns queues and wake notifications.
 An immediate data reply still follows the first loading frame. Ignore obsolete question versions;
 resume every live action at its own await, with captured locals, catch target and change ID.
-An untracked `latest` read joins held truth only inside an already open transaction (for example, after launching an action); a plain click or submit that copies it to an unrelated source publishes immediately.
+An untracked `latest` read joins held truth only inside an already open transaction (for example, after launching an action); a plain activation that copies it to an unrelated source publishes immediately.
 Traversing a held path for a nested write joins the change; ordinary writes in the joined group stay hidden until its last wait ends.
 Overlapping changes to the same slot join too; unrelated changes proceed. A write equal to the published value starts no hold. The pinned signal setter joins an existing hold before testing equality; an individual store property compares the draft first, so two actions assigning that property the same value can settle separately.
 While a memo has a staged branch, its new reads and previous published dependencies coexist until landing. A write reaching either joins the hold; ordinary reads still see the published value, while a functional updater receives the draft.

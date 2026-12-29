@@ -9,7 +9,7 @@ pub struct Handle { slot: u32 = 0, generation: u32 = 0 }
 pub struct StringId { slot: u32 = 0, generation: u32 = 0 }
 
 @derive(Copy)
-pub enum Port { Text, Style, Presentation, Bind, Field, Disabled, Checked, Selected, Show, Rows, Scroll, AccessName, LabelFor, Submit, AxHidden }
+pub enum Port { Text, Style, Presentation, Bind, Field, Disabled, Checked, Selected, Show, Rows, Scroll, AccessName }
 
 @derive(Copy)
 pub struct HoleSpec {
@@ -30,8 +30,6 @@ pub struct Spec {
     /// AX label override, independent of the visible label or placeholder.
     access_name: Option<Span> = .None
     role: Option<ui.engine.Role> = .None
-    ax_role: Option<ui.engine.Role> = .None
-    ax_presentation: bool = false
     action: ui.engine.Action = .Scope
     multiline: bool = false
     flags: u8 = 0
@@ -48,12 +46,6 @@ pub struct Spec {
     payload: u32 = 0
     /// A Button with a Switch role. Port.Checked controls its value.
     checkbox: bool = false
-    /// A container whose Port.Bind receives submit events.
-    form: bool = false
-    /// A Button that submits its nearest form instead of dispatching Activate.
-    submit: bool = false
-    /// Let a bound submitter's app run its click and decide the default action.
-    submit_click: bool = false
 }
 
 pub struct Template {
@@ -96,15 +88,10 @@ pub struct Node {
     style_revision: u64 = 0
     text: StringId = StringId {}
     access_name: Option<StringId> = .None
-    ax_hidden: bool = false
-    /// The linked control's slot and generation, so recycling never retargets a label.
-    label_for: Handle = Handle {}
     value: StringId = StringId {}
     field_revision: u64 = 0
     field_replacement: u64 = 0
     role: Option<ui.engine.Role> = .None
-    ax_role: Option<ui.engine.Role> = .None
-    ax_presentation: bool = false
     flags: u8 = 0
     action: ui.engine.Action = .Scope
     multiline: bool = false
@@ -124,9 +111,6 @@ pub struct Node {
     order: u32 = 0
     dirty: u32 = 0
     checkbox: bool = false
-    form: bool = false
-    submit: bool = false
-    submit_click: bool = false
 }
 
 pub struct Instance {

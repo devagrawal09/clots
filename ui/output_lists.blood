@@ -46,8 +46,6 @@ fn Semantics.list_marks(mut ax: Semantics, r: Records, c: Catalog) -> bool {
 }
 
 fn Semantics.list_role(ax: Semantics, r: Records, i: u64) -> Option<ui.engine.Role> {
-    if r.nodes[i].ax_presentation { return .None }
-    if r.nodes[i].ax_role is .Some(role) { return .Some(role) }
     if !ax.list_marks_by_node.is_empty() {
         // Stock applies field/switch/dialog marks *after* role_of(kind,
         // seat, clickable). A template's ordinary Group/Button fallback

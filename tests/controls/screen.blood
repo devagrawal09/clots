@@ -1,6 +1,6 @@
 namespace control_checks
 
-// A form with a scrolling list. Each row holds one control and has its own record of what the app
+// A panel with a scrolling list. Each row holds one control and has its own record of what the app
 // was told, so a test can say what the screen should show without asking the library.
 const ROOT: clots.Inst = clots.Inst { slot: 1, generation: 1 }
 const NONE: clots.Inst = clots.Inst {}
@@ -8,7 +8,6 @@ const SINGLE: u32 = 2
 const MULTI: u32 = 3
 const PRESS: u32 = 4
 const CHECK: u32 = 5
-const SUBMIT: u32 = 6
 
 struct Row { key: u64, id: clots.Inst, kind: u32, value: str = "", revision: u64 = 1, off: bool = false, on: bool = false }
 
@@ -22,7 +21,6 @@ struct Screen {
     clock: u64 = 1_000_000_000
     // What the app heard, most recent call only.
     changes: u64 = 0
-    submits: u64 = 0
     checks: u64 = 0
     presses: u64 = 0
     scrolls: u64 = 0
@@ -47,12 +45,10 @@ fn catalog(tall: f32) -> clots.Catalog {
     let c = clots.Catalog { light: styles(ui.Theme.light()), dark: styles(ui.Theme.dark()) }
     let t = clots.Template {}
     part(mut t, 0, "", .Col(.Start), ui.Box.fill(), 0)
-    t.nodes[0].form = true
     part(mut t, 1, "area", .Scroll, ui.Box.fill(), 0)
-    t.holes = [clots.HoleSpec { node: 2, port: .Rows }, clots.HoleSpec { node: 1, port: .Bind },
-        clots.HoleSpec { node: 1, port: .Disabled }]
+    t.holes = [clots.HoleSpec { node: 2, port: .Rows }, clots.HoleSpec { node: 1, port: .Disabled }]
     c.templates.push(move t)
-    for kind in SINGLE..(SUBMIT+1) {
+    for kind in SINGLE..(CHECK+1) {
         let t = clots.Template {}
         let h = if kind == MULTI { tall } else { 28.0 }
         part(mut t, 0, "", .Col(.Start), ui.Box { w: .Fill, h: .Fixed(h+4.0) }, 0)
@@ -63,7 +59,6 @@ fn catalog(tall: f32) -> clots.Catalog {
         t.bytes.push_str("Hint")
         if kind == PRESS { t.nodes[1].action = .Press }
         t.nodes[1].checkbox = kind == CHECK
-        t.nodes[1].submit = kind == SUBMIT
         t.holes = [clots.HoleSpec { node: 2, port: .Bind }, clots.HoleSpec { node: 2, port: .Disabled }]
         if kind == SINGLE || kind == MULTI { t.holes.push(clots.HoleSpec { node: 2, port: .Field }) }
         if kind == CHECK { t.holes.push(clots.HoleSpec { node: 2, port: .Checked }) }
@@ -77,7 +72,6 @@ fn Screen.open(kinds: Vec<u32>, width: f32, tall: f32, echo: bool, host: u64 = 0
     let s = Screen { c: catalog(tall), limits: clots.Constraints { width, height: 300.0, host }, echo }
     let t = s.tape()
     t.mount(ROOT, 1, 1, ui.key("root"))
-    t.bind(hole(ROOT, 2), 9, 0)
     for i in 0..kinds.len() { s.add(mut t, i+1, kinds[i]) }
     s.apply(mut t)
     move s
@@ -150,14 +144,12 @@ fn Screen.fail_and_recover(mut s: Screen) needs { ui.WindowHost } {
 
 fn Screen.hear(mut s: Screen, out: clots.Events) needs { ui.WindowHost } {
     s.changes = 0
-    s.submits = 0
     s.checks = 0
     s.presses = 0
     s.scrolls = 0
     for item in out.items {
         assert s.w.p.admits(s.w.r, item)
         match item.kind {
-            .Submit => { s.submits += 1 }
             .Checked => { s.checks += 1 }
             .Activate => { s.presses += 1 }
             .Scroll => { s.scrolls += 1 }

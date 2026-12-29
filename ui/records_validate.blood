@@ -93,21 +93,10 @@ priv fn preview_check_template(mut p: RecordPreview, catalog: Catalog, template:
         if s.kind is .Grid { at, cols } {
             if at.to_u64() + cols.to_u64() > catalog.tracks.len() { return false }
         }
-        if s.checkbox || s.submit {
-            if s.form || (s.checkbox && s.submit) || !(s.kind is .Button || (s.submit && s.action is .Press))
-                || !(s.action is .Scope | .Press) { return false }
-        }
-        if s.submit_click && (s.checkbox || s.form || (!s.submit && !(s.action is .Press))) { return false }
-        if s.form && (!(s.action is .Scope) || !(s.kind is .Col(_) | .Row(_) | .Stack | .Grid { .. })) {
-            return false
-        }
+        if s.checkbox && (!(s.kind is .Button) || !(s.action is .Scope | .Press)) { return false }
     }
     for h in t.holes {
         if h.node == 0 || h.node.to_u64() > t.nodes.len() { return false }
-        if h.port is .Submit {
-            let s = t.nodes[h.node.to_u64()-1]
-            if s.checkbox || s.form || !(s.action is .Press) { return false }
-        }
         if h.port is .Rows || h.port is .Show {
             if !preview_container(t.nodes[h.node.to_u64() - 1].kind) { return false }
             if h.before_local != 0 && (h.before_local.to_u64() > t.nodes.len()
@@ -323,20 +312,6 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
                 if !(h.port is .AccessName)
                     || (bytes is .Some(span) && !record_span_valid(tape.bytes.view_of(), span)) { return .None }
             }
-            .LabelFor { hole, target } => {
-                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
-                if !(h.port is .LabelFor) { return .None }
-                let from_template = preview_at(p, r, hole.instance.slot).template.to_u64()-1
-                let label = catalog.templates[from_template].nodes[h.node.to_u64()-1]
-                if !(label.action is .Scope) || label.kind is .Button | .Scroll || label.form { return .None }
-                if target is .Some(link) {
-                    let .Some(bind) = preview_lookup(p, r, catalog, link) else { return .None }
-                    if !(bind.port is .Bind) { return .None }
-                    let to_template = preview_at(p, r, link.instance.slot).template.to_u64()-1
-                    let control = catalog.templates[to_template].nodes[bind.node.to_u64()-1]
-                    if control.kind is .Scroll || !(control.kind is .Button || control.action is .Field | .Press) { return .None }
-                }
-            }
             .Style { hole, token } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
                 if !(h.port is .Style) || !preview_token(catalog, token) { return .None }
@@ -351,7 +326,7 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
             }
             .State { hole, .. } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
-                if !(h.port is .Disabled || h.port is .Checked || h.port is .Selected || h.port is .Submit || h.port is .AxHidden) { return .None }
+                if !(h.port is .Disabled || h.port is .Checked || h.port is .Selected) { return .None }
             }
             .Show { hole, child, parked, .. } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }

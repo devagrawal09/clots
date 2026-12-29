@@ -13,7 +13,7 @@ const all = generate(readPlan(import.meta.dirname+'/app.rx',read));
 assert.match(all.code, /t\.access_name\(/);
 assert.match(all.code, /t\.replace_field\(/);
 assert.match(all.code, /flag\(event.checked\)/);
-assert.doesNotMatch(all.code, /\.LabelFor|submit_click|NameSite|dom_prop|currentTarget|preventDefault/);
+assert.doesNotMatch(all.code, /\.LabelFor|AxHidden|ax_presentation|submit_click|NameSite|dom_prop|currentTarget|preventDefault/);
 assert.throws(()=>compile('<div />'), /unsupported native element.*div/);
 assert.throws(()=>compile('<button label="Go" onClick={() => {}} />'), /unsupported native attribute.*button.onClick/);
 assert.throws(()=>compile('<button label="Go" onActivate={() => {}} role="link" />'), /unsupported native attribute.*button.role/);

@@ -42,11 +42,8 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
     assert sh.is_open()
     defer { sh.close() }
     let root = clots.Template {
-        nodes: [clots.Spec { kind: .Col(.Start), box: ui.Box.fill() },
-            clots.Spec { parent_local: 1, name: clots.Span { len: 1 }, label: clots.Span { len: 1 },
-                kind: .Text, box: ui.Box.fixed(90.0, 20.0) }],
-        holes: [clots.HoleSpec { node: 1, port: .Rows }, clots.HoleSpec { node: 2, port: .LabelFor }],
-        bytes: [76u8]
+        nodes: [clots.Spec { kind: .Col(.Start), box: ui.Box.fill() }],
+        holes: [clots.HoleSpec { node: 1, port: .Rows }]
     }
     let field = clots.Template {
         nodes: [clots.Spec { kind: .Button, action: .Field, box: ui.Box.fixed(200.0, 28.0) }],
@@ -64,7 +61,6 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
         t.bind(hole(row), 1, row.slot.to_u64()-1)
         t.insert(ROWS, row, clots.Inst {})
     }
-    t.label_for(hole(ROOT, 2), .Some(hole(B)))
     t.ref_action(hole(A), .Focus)
     t.commit()
     assert w.turn(c, t, limits, true) is .Ok
@@ -90,14 +86,14 @@ fn probe(how: u64) -> bool needs { ui.WindowHost, Probe, std.sys.Stdio } fails {
     } else if (how >= 7 && how <= 10) || how == 13 {
         let out = clots.Events {}
         if how != 9 && how != 13 {
-            let address = if how == 10 { hole(ROOT, 2) } else { hole(A) }
+            let address = if how == 10 { hole(B) } else { hole(A) }
             let .Some(id) = w.r.resolve(c, address) else { assert false; return false }
             let .Some(pose) = w.p.resolve_pose(w.r, w.layout, id) else { assert false; return false }
             let x = ((pose.presented.x+pose.presented.w*0.5)*16.0).to_i32()
             let y = ((pose.presented.y+pose.presented.h*0.5)*16.0).to_i32()
             let before = w.input.focus
             assert w.event(c, limits.host, event(ui.engine.EV_DOWN, x, y), mut out) is .Ok
-            assert w.input.focus == before
+            if how == 10 { assert w.input.focus != before } else { assert w.input.focus == before }
             assert w.event(c, limits.host, event(ui.engine.EV_UP, x, y), mut out) is .Ok
             if how == 10 { assert w.input.focus != before }
         } else {

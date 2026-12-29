@@ -3,20 +3,21 @@ namespace clots_app
 const ROOT: clots.Inst = clots.Inst { slot: 1, generation: 1 }
 const FIELD: clots.Hole = clots.Hole { instance: ROOT, local: 1 }
 const FIELD_BIND: clots.Hole = clots.Hole { instance: ROOT, local: 2 }
-const FORM_BIND: clots.Hole = clots.Hole { instance: ROOT, local: 3 }
+const ROOT_BIND: clots.Hole = clots.Hole { instance: ROOT, local: 3 }
 const CHECK_BIND: clots.Hole = clots.Hole { instance: ROOT, local: 4 }
 const CHECKED: clots.Hole = clots.Hole { instance: ROOT, local: 5 }
+const SAVE_BIND: clots.Hole = clots.Hole { instance: ROOT, local: 6 }
 
 pub struct App {
     revision: u64 = 0
     field_revision: u64 = 1
     dirty: bool = true
     text: str = ""
-    forms: bool = false
+    controls: bool = false
     checked: bool = false
 }
 
-pub fn App.new(seed: u64) -> App { App { forms: seed == 1 } }
+pub fn App.new(seed: u64) -> App { App { controls: seed == 1 } }
 pub fn App.more(a: App) -> bool { false }
 
 pub fn App.emit(mut a: App, mut t: clots.Tape) -> bool {
@@ -26,12 +27,13 @@ pub fn App.emit(mut a: App, mut t: clots.Tape) -> bool {
     if a.revision == 1 {
         t.mount(ROOT, 1, 1, ui.key("root"))
         t.bind(FIELD_BIND, 1, 0)
-        if a.forms {
-            t.bind(FORM_BIND, 2, 0)
+        if a.controls {
+            t.bind(ROOT_BIND, 2, 0)
+            t.bind(SAVE_BIND, 4, 0)
             t.bind(CHECK_BIND, 3, 0)
         }
     }
-    if a.forms { t.state(CHECKED, a.checked) }
+    if a.controls { t.state(CHECKED, a.checked) }
     t.field(FIELD, a.field_revision, a.text)
     t.commit()
     a.dirty = false
@@ -40,16 +42,15 @@ pub fn App.emit(mut a: App, mut t: clots.Tape) -> bool {
 
 pub fn App.route(mut a: App, r: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
     if event.revision != r.revision { return false }
-    if a.forms && event.target.binding.site == 3 && event.kind is .Checked {
+    if a.controls && event.target.binding.site == 3 && event.kind is .Checked {
         a.checked = event.checked
         a.dirty = true
         return true
     }
-    if a.forms && event.target.binding.site == 2 {
-        if event.kind is .Submit { a.text = "submitted" }
-        else if event.kind is .Shortcut && event.mods.cmd && event.key == .Some(ui.KeyIn.Char { ch: 115 }) {
-            a.text = "shortcut"
-        } else { return false }
+    if a.controls && ((event.target.binding.site == 4 && event.kind is .Activate)
+        || (event.target.binding.site == 2 && event.kind is .Shortcut && event.mods.cmd
+        && event.key == .Some(ui.KeyIn.Char { ch: 115 }))) {
+        a.text = if event.kind is .Activate { "saved" } else { "shortcut" }
         a.field_revision += 1
         a.dirty = true
         return true
@@ -116,19 +117,18 @@ fn textarea_catalog() -> clots.Catalog {
     move c
 }
 
-fn forms_catalog() -> clots.Catalog {
+fn controls_catalog() -> clots.Catalog {
     let c = app_catalog()
     let t = std.mem.replace(mut c.templates[0], clots.Template {})
-    t.nodes[0].form = true
     let checkbox = node(mut t, 1, "checked", .Button, fixture_box(28.0), 4, "Remember")
     t.nodes[checkbox.to_u64()-1].checkbox = true
-    let submit = node(mut t, 1, "submit", .Button, fixture_box(28.0), 4, "Submit")
-    t.nodes[submit.to_u64()-1].submit = true
+    let save = node(mut t, 1, "save", .Button, fixture_box(28.0), 4, "Save", .None, .Press)
     let disabled = node(mut t, 1, "disabled", .Button, fixture_box(28.0), 4, "Unavailable", .None, .Press)
     t.nodes[disabled.to_u64()-1].flags = ui.DISABLED
     t.holes.push(clots.HoleSpec { node: 1, port: .Bind })
     t.holes.push(clots.HoleSpec { node: checkbox, port: .Bind })
     t.holes.push(clots.HoleSpec { node: checkbox, port: .Checked })
+    t.holes.push(clots.HoleSpec { node: save, port: .Bind })
     c.templates[0] = move t
     move c
 }

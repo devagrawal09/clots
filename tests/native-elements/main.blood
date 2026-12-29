@@ -63,13 +63,19 @@ fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) 
     assert false
 }
 
-fn press(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str) needs { ui.WindowHost } {
+fn press(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str, key_code: i32 = 0) needs { ui.WindowHost } {
     let id = node(w.r,title)
     let key = w.r.nodes[id.slot.to_u64()-1].key.bits
     let events = clots.Events {}
-    let event = ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_PRESS,
-        a:key.to_u32().to_i32(), b:(key >> 32).to_u32().to_i32(), t_ns:w.revision }
-    assert w.event(c,0,event,mut events) is .Ok
+    let a = key.to_u32().to_i32()
+    let b = (key >> 32).to_u32().to_i32()
+    if key_code != 0 {
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_FOCUS, a, b, t_ns:w.revision },mut events) is .Ok
+        assert w.input.focus == id
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_KEY, a:key_code, b:0, mods:0, t_ns:w.revision+1 },mut events) is .Ok
+    } else {
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_PRESS, a, b, t_ns:w.revision },mut events) is .Ok
+    }
     let routed = false
     for e in events.items {
         if app.route(w.r,e,events.bytes) { routed = true }
@@ -127,18 +133,24 @@ pub fn main() -> u8 {
         assert ax_named(w,"Enabled",toggle)
         assert ax_named(w,"Add",node(w.r,"Add"))
         assert !app.click(w.r,node(w.r,"Reset"),mut t)
-        press(mut app,mut w,c,"Add")
+        press(mut app,mut w,c,"Add",ui.engine.HOST_KEY_SPACE)
         let _ = node(w.r,"Seed 1")
         let _ = node(w.r,"Effect 1")
         edit(mut app,mut w,c,"Name","New")
         let _ = node(w.r,"New 1")
         assert w.editor.field.value == "New"
         assert string_at(w.r,w.r.nodes[field.slot.to_u64()-1].value) == "New"
+        // Enter on the focused single-line field is not a hidden Save or
+        // Add activation; the edited value and unrelated count stay put.
+        let entered = clots.Events {}
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_KEY, a:ui.engine.HOST_KEY_ENTER, b:0, mods:0, t_ns:w.revision },mut entered) is .Ok
+        assert entered.items.is_empty()
+        let _ = node(w.r,"New 1")
         edit(mut app,mut w,c,"Name","blocked")
         let _ = node(w.r,"New 1")
         assert w.editor.field.value == "New"
         assert string_at(w.r,w.r.nodes[field.slot.to_u64()-1].value) == "New"
-        press(mut app,mut w,c,"Enabled")
+        press(mut app,mut w,c,"Enabled",ui.engine.HOST_KEY_ENTER)
         assert (w.r.nodes[toggle.slot.to_u64()-1].flags & ui.CHECKED) != 0
         press(mut app,mut w,c,"Reset")
         let _ = node(w.r,"New 0")

@@ -532,12 +532,14 @@ fn random_stock(mut r: Report, first: u64, seeds: u64, host: u64) needs { std.sy
 }
 
 fn late_probes(mut r: Report, kind: u32) needs { std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
-    // The usual "add" form: type, Enter, the app clears the field, go on typing.
-    let s = Screen.open([kind, SUBMIT], 300.0, 60.0, true)
+    // Type, activate an explicit Add button, clear the field, return to editing.
+    let s = Screen.open([kind, PRESS], 300.0, 60.0, true)
     s.enter(0)
     for item in ["milk", "milk", "eggs"] {
         s.kind_in(item)
-        if kind == SINGLE { s.key(ui.engine.HOST_KEY_ENTER) } else { s.click(1); s.enter(0) }
+        s.click(1)
+        assert s.presses == 1
+        s.enter(0)
         let revision = s.w.editor.field.rev
         s.write_as(0, "", revision)
         r.say("the field is empty after adding $item", kind, s.shown(), "")?

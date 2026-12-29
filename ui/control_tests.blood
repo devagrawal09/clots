@@ -1,163 +1,53 @@
 namespace clots
 
-test "clots label clicks reach their linked enabled controls once" {
+test "clots native captions do not forward activation and explicit control names stay accessible" {
     provide { ui.WindowHost } {
         let t = Template {}
         let line = ui.Box { w: .Fill, h: .Fixed(28.0) }
         control_add(mut t, 0, "", ui.Box.fill(), .Col(.Start))
-        control_add(mut t, 1, "field-label", line, .Text)
+        control_add(mut t, 1, "caption", line, .Text)
         t.nodes[1].label = t.nodes[1].name
         control_add(mut t, 1, "field", line, .Button)
         t.nodes[2].action = .Field
-        control_add(mut t, 1, "wrapped-label", ui.Box { h: .Fixed(84.0), ..line }, .Col(.Start))
-        control_add(mut t, 4, "caption", line, .Text)
-        t.nodes[4].label = t.nodes[4].name
-        control_add(mut t, 4, "check", line, .Button)
-        t.nodes[5].checkbox = true
-        control_add(mut t, 4, "disabled-button", line, .Button)
-        t.nodes[6].action = .Press
-        t.nodes[6].flags = ui.DISABLED
-        control_add(mut t, 1, "second-label", line, .Text)
-        t.nodes[7].label = t.nodes[7].name
-        t.holes.push(HoleSpec { node: 2, port: .LabelFor })
+        control_add(mut t, 1, "check", line, .Button)
+        t.nodes[3].checkbox = true
         t.holes.push(HoleSpec { node: 3, port: .Bind })
-        t.holes.push(HoleSpec { node: 4, port: .LabelFor })
-        t.holes.push(HoleSpec { node: 6, port: .Bind })
-        t.holes.push(HoleSpec { node: 6, port: .Disabled })
-        t.holes.push(HoleSpec { node: 8, port: .LabelFor })
         t.holes.push(HoleSpec { node: 3, port: .Field })
+        t.holes.push(HoleSpec { node: 3, port: .AccessName })
+        t.holes.push(HoleSpec { node: 4, port: .Bind })
+        t.holes.push(HoleSpec { node: 4, port: .AccessName })
         let c = Catalog { templates: [move t] }
         let tape = Tape.new()
         let w = Loop.new()
         tape.begin(1)
         tape.mount(CONTROL_ROOT, 1, 41, CONTROL_KEY)
-        tape.bind(control_hole(2), 101, 11)
+        tape.bind(control_hole(1), 101, 11)
+        tape.field(control_hole(2), 1, "Choose this text")
+        tape.access_name(control_hole(3), .Some("Editor"))
         tape.bind(control_hole(4), 102, 12)
-        tape.label_for(control_hole(1), .Some(control_hole(2)))
-        tape.label_for(control_hole(3), .Some(control_hole(4)))
-        tape.label_for(control_hole(6), .Some(control_hole(4)))
-        tape.field(control_hole(7), 1, "Choose this text")
+        tape.access_name(control_hole(5), .Some("Choice"))
         tape.commit()
         assert w.turn(c, tape, CONTROL_LIMITS, false) is .Ok
-
         let field = w.r.nodes[2].id
-        let check = w.r.nodes[5].id
-        let down = control_event(mut w, c, ui.engine.EV_DOWN, 8*16, 14*16)
-        assert down.items.is_empty() && w.input.focus.slot == 0 && !w.editor.active
-        let up = control_event(mut w, c, ui.engine.EV_UP, 8*16, 42*16)
-        assert up.items.is_empty() && w.input.focus.slot == 0
-
-        let clicked = control_click(mut w, c, 14)
-        assert clicked.items.len() == 1 && clicked.items[0].kind is .Focus
-        assert w.input.focus == field && w.editor.active
-
-        // A field can keep selecting text while its drag passes over a label.
-        let _ = control_event(mut w, c, ui.engine.EV_DOWN, 8*16, 42*16)
-        let moved = control_event(mut w, c, ui.engine.EV_MOVE, 200*16, 70*16)
-        let up = control_event(mut w, c, ui.engine.EV_UP, 200*16, 70*16)
-        assert moved.items.is_empty() && up.items.is_empty() && w.input.focus == field
-        assert w.editor.area.selection.anchor == 0 && w.editor.area.selection.caret == "Choose this text".len
-        assert !w.editor.area.dragging
-
-        let edit = Events {}
-        assert w.editor.ime(0, .None, ui.engine.HostEvent { kind: ui.engine.EV_COMMIT,
-            a: 0, b: 0, mods: 0, t_ns: 1 }, "text", w.revision, mut edit)
-        assert edit.items.len() == 1 && edit.items[0].target.id == field && edit.items[0].target.binding.site == 101
-        // Two labels for the same checkbox are not the same gesture source,
-        // and neither is the checkbox itself.
-        for y in [42i32, 98i32, 154i32] {
-            let down = control_event(mut w, c, ui.engine.EV_DOWN, 8*16, 70*16)
-            let up = control_event(mut w, c, ui.engine.EV_UP, 8*16, y*16)
-            assert down.items.is_empty() && up.items.is_empty() && w.input.focus == field
-        }
-        let inactive = control_click(mut w, c, 126)
-        assert inactive.items.is_empty() && w.input.focus == field
-        for y in [98i32, 70i32, 154i32] {
-            let clicked = control_click(mut w, c, y)
-            assert clicked.items.len() == 1 && clicked.items[0].kind is .Checked
-            assert clicked.items[0].checked && clicked.items[0].target.id == check && w.input.focus == check
-        }
-
-        tape.begin(2)
-        tape.state(control_hole(5), true)
-        tape.commit()
-        assert w.turn(c, tape, CONTROL_LIMITS, false) is .Ok
-        // Clicking either the caption or its disabled nested checkbox blurs
-        // on Down. Neither can activate the checkbox on Up.
-        for y in [70i32, 98i32] {
-            let _ = control_click(mut w, c, 14)
-            let down = control_event(mut w, c, ui.engine.EV_DOWN, 8*16, y*16)
-            assert down.items.len() == 1 && down.items[0].kind is .Blur && down.items[0].target.id == field
-            assert w.input.focus.slot == 0
-            let up = control_event(mut w, c, ui.engine.EV_UP, 8*16, y*16)
-            assert up.items.is_empty() && w.input.focus.slot == 0
-        }
-        let _ = control_click(mut w, c, 14)
-        let external = control_click(mut w, c, 154)
-        assert external.items.len() == 1 && external.items[0].kind is .Blur && w.input.focus.slot == 0
-
-        tape.begin(3)
-        tape.label_for(control_hole(3), .None)
-        tape.state(control_hole(5), false)
-        tape.commit()
-        assert w.turn(c, tape, CONTROL_LIMITS, false) is .Ok
-        assert control_click(mut w, c, 70).items.is_empty()
-        let direct = control_click(mut w, c, 98)
-        assert direct.items.len() == 1 && direct.items[0].kind is .Checked
-
-        tape.begin(4)
-        tape.label_for(control_hole(1), .Some(control_hole(99)))
-        tape.commit()
-        assert w.turn(c, tape, CONTROL_LIMITS, false) is .Invalid
-        assert w.ready() && w.revision == 3
-    }
-}
-
-test "clots label reveals a later row in its own scroll only after release" {
-    provide { ui.WindowHost } {
-        let line = ui.Box { w: .Fill, h: .Fixed(28.0) }
-        let root = Template {
-            nodes: [Spec { kind: .Scroll, box: ui.Box.fill() }],
-            holes: [HoleSpec { node: 1, port: .Rows }]
-        }
-        let label = Template {
-            nodes: [Spec { kind: .Text, box: line, label: Span { at: 0, len: 5 } }],
-            holes: [HoleSpec { node: 1, port: .LabelFor }]
-        }
-        label.bytes.push_str("label")
-        let spacer = Template { nodes: [Spec { kind: .Spacer, box: ui.Box { h: .Fixed(280.0), ..line } }] }
-        let check = Template {
-            nodes: [Spec { kind: .Button, checkbox: true, box: line }],
-            holes: [HoleSpec { node: 1, port: .Bind }]
-        }
-        let c = Catalog { templates: [move root, move label, move spacer, move check] }
-        let tape = Tape.new()
-        let w = Loop.new()
-        let a = Inst { slot: 2, generation: 1 }
-        let gap = Inst { slot: 3, generation: 1 }
-        let b = Inst { slot: 4, generation: 1 }
-        let from = Hole { instance: a, local: 1 }
-        let to = Hole { instance: b, local: 1 }
-        tape.begin(1)
-        tape.mount(CONTROL_ROOT, 1, 41, CONTROL_KEY)
-        tape.mount(a, 2, 42, CONTROL_KEY.child("label"))
-        tape.mount(gap, 3, 43, CONTROL_KEY.child("spacer"))
-        tape.mount(b, 4, 44, CONTROL_KEY.child("check"))
-        for row in [a, gap, b] { tape.insert(control_hole(1), row, Inst {}) }
-        tape.bind(to, 101, 11)
-        tape.label_for(from, .Some(to))
-        tape.commit()
-        assert w.turn(c, tape, CONTROL_LIMITS, false) is .Ok
-        let .Some(target) = w.r.resolve(c, to) else { assert false; return }
-        assert project_displayed(w.p, w.r, CONTROL_KEY.child("check").bits) is .None
-        let down = control_event(mut w, c, ui.engine.EV_DOWN, 8*16, 14*16)
-        assert down.items.is_empty() && w.input.focus.slot == 0 && w.input.pending_scroll.is_empty()
-        assert w.refresh(c, CONTROL_LIMITS) is .Ok && w.p.scrolls[0].offset == 0.0
-        let up = control_event(mut w, c, ui.engine.EV_UP, 8*16, 14*16)
-        assert up.items.len() == 3 && up.items[0].kind is .Focus && up.items[1].kind is .Scroll
-        assert up.items[2].kind is .Checked && up.items[2].target.id == target && w.input.focus == target
-        assert w.refresh(c, CONTROL_LIMITS) is .Ok && w.p.scrolls[0].offset > 0.0
-        assert project_displayed(w.p, w.r, CONTROL_KEY.child("check").bits) is .Some(_)
+        let check = w.r.nodes[3].id
+        assert control_ax(w.ax.delta,CONTROL_KEY.child("field")).label_len == 6
+        assert control_ax(w.ax.delta,CONTROL_KEY.child("check")).label_len == 6
+        assert control_click(mut w, c, 14).items.is_empty() && w.input.focus.slot == 0
+        let direct = control_event(mut w,c,ui.engine.EV_DOWN,8*16,42*16)
+        assert direct.items.len() == 1 && direct.items[0].kind is .Focus && w.input.focus == field
+        assert control_event(mut w,c,ui.engine.EV_UP,8*16,42*16).items.is_empty()
+        // Selection belongs to the field during a pointer drag across other views.
+        let _ = control_event(mut w,c,ui.engine.EV_DOWN,8*16,42*16)
+        let _ = control_event(mut w,c,ui.engine.EV_MOVE,200*16,14*16)
+        let _ = control_event(mut w,c,ui.engine.EV_UP,200*16,14*16)
+        assert w.input.focus == field && !w.editor.area.dragging
+        assert w.editor.area.selection.caret == "Choose this text".len
+        let inert = control_event(mut w,c,ui.engine.EV_DOWN,8*16,14*16)
+        assert inert.items.len() == 1 && inert.items[0].kind is .Blur && w.input.focus.slot == 0
+        assert control_event(mut w,c,ui.engine.EV_UP,8*16,14*16).items.is_empty()
+        let clicked = control_click(mut w,c,70)
+        assert clicked.items.len() == 1 && clicked.items[0].kind is .Checked
+        assert clicked.items[0].checked && clicked.items[0].target.id == check
     }
 }
 
@@ -177,28 +67,29 @@ priv fn control_catalog() -> Catalog {
     let t = Template {}
     let row = ui.Box { w: .Fill, h: .Fixed(28.0) }
     control_add(mut t, 0, "", ui.Box.fill(), .Col(.Start))
-    t.nodes[0].form = true
     control_add(mut t, 1, "check", row, .Button)
     t.nodes[1].checkbox = true
     t.nodes[1].label = Span { at: t.bytes.len(), len: 6 }
     t.bytes.push_str("Set up")
     control_add(mut t, 1, "nested", ui.Box { w: .Fill, h: .Fixed(84.0) }, .Col(.Start))
-    t.nodes[2].form = true
     control_add(mut t, 3, "save", row, .Button)
-    t.nodes[3].submit = true
+    t.nodes[3].action = .Press
     control_add(mut t, 3, "field", row, .Button)
     t.nodes[4].action = .Field
     control_add(mut t, 3, "off", row, .Button)
-    t.nodes[5].submit = true
+    t.nodes[5].action = .Press
     t.nodes[5].flags = ui.DISABLED
     control_add(mut t, 1, "send", row, .Button)
-    t.nodes[6].submit = true
+    t.nodes[6].action = .Press
     t.holes.push(HoleSpec { node: 1, port: .Bind })
     t.holes.push(HoleSpec { node: 2, port: .Bind })
     t.holes.push(HoleSpec { node: 2, port: .Checked })
-    t.holes.push(HoleSpec { node: 3, port: .Bind })
+    t.holes.push(HoleSpec { node: 4, port: .Bind })
     t.holes.push(HoleSpec { node: 3, port: .Disabled })
     t.holes.push(HoleSpec { node: 4, port: .Disabled })
+    t.holes.push(HoleSpec { node: 7, port: .Bind })
+    t.holes.push(HoleSpec { node: 5, port: .Bind })
+    t.holes.push(HoleSpec { node: 5, port: .Field })
     Catalog { templates: [move t] }
 }
 
@@ -208,6 +99,9 @@ priv fn control_tape(mut t: Tape) {
     t.bind(control_hole(1), 101, 11)
     t.bind(control_hole(2), 102, 12)
     t.bind(control_hole(4), 103, 13)
+    t.bind(control_hole(7), 104, 14)
+    t.bind(control_hole(8), 105, 15)
+    t.field(control_hole(9), 1, "")
     t.commit()
 }
 
@@ -295,7 +189,7 @@ test "clots checkbox uses the stock role and dispatches a controlled next value"
     }
 }
 
-test "clots submit routes exactly once to the nearest enabled form" {
+test "clots controls activate only their own binding and respect ancestor disabled state" {
     provide { ui.WindowHost } {
         let c = control_catalog()
         let t = Tape.new()
@@ -310,22 +204,21 @@ test "clots submit routes exactly once to the nearest enabled form" {
         assert control_ax(w.ax.delta, off).flags & ui.DISABLED != 0
         let clicked = control_click(mut w, c, 42)
         assert clicked.items.len() == 1
-        let submit = clicked.items[0]
-        assert submit.kind is .Submit && w.p.admits(w.r, submit)
-        assert submit.target.key == nested.bits && submit.target.binding.site == 103
-        assert submit.target.binding.owner == 41 && submit.target.binding.occurrence == 13
+        let press = clicked.items[0]
+        assert press.kind is .Activate && w.p.admits(w.r, press)
+        assert press.target.key == button.bits && press.target.binding.site == 103
+        assert press.target.binding.owner == 41 && press.target.binding.occurrence == 13
         let _ = control_click(mut w, c, 70)
         assert w.editor.id == w.input.focus && w.input.focus.slot != 0
         let enter = control_event(mut w, c, ui.engine.EV_KEY, ui.engine.HOST_KEY_ENTER)
-        assert enter.items.len() == 1 && enter.items[0].kind is .Submit
-        assert enter.items[0].target.key == nested.bits && w.p.admits(w.r, enter.items[0])
+        assert enter.items.is_empty() && w.editor.active
         let space = control_event(mut w, c, ui.engine.EV_KEY, ui.engine.HOST_KEY_SPACE)
         for e in space.items { assert e.kind is .Field }
         let disabled = control_click(mut w, c, 98)
         assert disabled.items.is_empty() && w.input.focus.slot == 0
         let outer = control_click(mut w, c, 126)
-        assert outer.items.len() == 1 && outer.items[0].kind is .Submit
-        assert outer.items[0].target.key == CONTROL_KEY.bits && outer.items[0].target.binding.site == 101
+        assert outer.items.len() == 1 && outer.items[0].kind is .Activate
+        assert outer.items[0].target.key == CONTROL_KEY.child("send").bits && outer.items[0].target.binding.site == 104
 
         let _ = control_click(mut w, c, 70)
         t.begin(2)
@@ -347,7 +240,7 @@ test "clots submit routes exactly once to the nearest enabled form" {
         assert w.r.nodes[w.input.focus.slot.to_u64()-1].key == CONTROL_KEY.child("check")
         let _ = control_event(mut w, c, ui.engine.EV_KEY, ui.engine.HOST_KEY_TAB)
         assert w.r.nodes[w.input.focus.slot.to_u64()-1].key == CONTROL_KEY.child("send")
-        assert !w.p.admits(w.r, submit)
+        assert !w.p.admits(w.r, press)
 
         t.begin(3)
         t.state(control_hole(5), false)
@@ -355,8 +248,8 @@ test "clots submit routes exactly once to the nearest enabled form" {
         t.commit()
         assert w.turn(c, t, CONTROL_LIMITS, false) is .Ok
         assert control_ax(w.ax.delta, button).flags & ui.DISABLED == 0
-        let no_bubble = control_click(mut w, c, 42)
-        assert no_bubble.items.is_empty()
+        let no_binding = control_click(mut w, c, 42)
+        assert no_binding.items.is_empty()
     }
 }
 
@@ -385,31 +278,28 @@ test "clots routes window shortcuts to the displayed root binding" {
     }
 }
 
-test "clots implicit submit respects the first button in its own form" {
+test "clots Enter and Space activate the selected button or toggle only" {
     provide { ui.WindowHost } {
         let c = control_catalog()
-        // The later submit stays enabled while the first is toggled.
-        c.templates[0].nodes[5].flags = 0
         let t = Tape.new()
         control_tape(mut t)
         let w = Loop.new()
         assert w.turn(c, t, CONTROL_LIMITS, false) is .Ok
-        t.begin(2)
-        t.state(control_hole(6), true)
-        t.commit()
-        assert w.turn(c, t, CONTROL_LIMITS, false) is .Ok
+        let _ = control_click(mut w, c, 42)
+        for key in [ui.engine.HOST_KEY_ENTER, ui.engine.HOST_KEY_SPACE] {
+            let activate = control_event(mut w, c, ui.engine.EV_KEY, key)
+            assert activate.items.len() == 1 && activate.items[0].kind is .Activate
+            assert activate.items[0].target.binding.site == 103
+        }
+        let _ = control_click(mut w, c, 14)
+        for key in [ui.engine.HOST_KEY_ENTER, ui.engine.HOST_KEY_SPACE] {
+            let proposal = control_event(mut w, c, ui.engine.EV_KEY, key)
+            assert proposal.items.len() == 1 && proposal.items[0].kind is .Checked
+            assert proposal.items[0].target.binding.site == 102 && proposal.items[0].checked
+        }
         let _ = control_click(mut w, c, 70)
         let enter = control_event(mut w, c, ui.engine.EV_KEY, ui.engine.HOST_KEY_ENTER)
-        assert enter.items.is_empty()
-        // An explicit click can choose a later enabled submit.
-        let later = control_click(mut w, c, 98)
-        assert later.items.len() == 1 && later.items[0].kind is .Submit
-        assert later.items[0].target.key == CONTROL_KEY.child("nested").bits
-        // The nested form's disabled default doesn't own the outer checkbox.
-        let _ = control_click(mut w, c, 14)
-        let check = control_event(mut w, c, ui.engine.EV_KEY, ui.engine.HOST_KEY_ENTER)
-        assert check.items.len() == 1 && check.items[0].kind is .Submit
-        assert check.items[0].target.key == CONTROL_KEY.bits
+        assert enter.items.is_empty() && w.editor.active
     }
 }
 
@@ -418,7 +308,6 @@ test "clots window chrome provides visible keyboard focus in both themes" {
         for dark in [false, true] {
             let c = control_catalog()
             // Cover an actionable label as well as the stock button shapes.
-            c.templates[0].nodes[6].submit = false
             c.templates[0].nodes[6].kind = .Text
             c.templates[0].nodes[6].action = .Press
             let t = Tape.new()
