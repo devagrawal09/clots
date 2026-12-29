@@ -86,6 +86,8 @@ versus rebuilt comparison can share a common bug in the layout engine.
   remain gaps. These finite direct executions and sampled checks do not
   imply a proof of all heap or list behavior.
 
+The companion [verification-obligations.tsv](verification-obligations.tsv) lists 77 initial independently reviewable obligations. It is a working inventory, not an exhaustive claim about the required semantics; amend it when new contracts or gaps are discovered. Existing examples and proof scopes are separated, and mutation evidence is attributed to the exact target.
+
 This is an obligation ledger, not a file/tick coverage percentage. Each domain
 must eventually have checked actual-system evidence for its high-risk rules,
 independent expected outputs, and adversarial tests with witnessed failure
