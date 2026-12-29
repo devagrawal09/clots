@@ -148,7 +148,7 @@ export const operations: readonly NativeOperation[] = [
   prelude("sum", notLowered),
   prelude("fail", notLowered),
   prelude("fetch", "declare an ordinary typed host import instead"),
-  prelude("log", notLowered),
+  prelude("log"),
   prelude("until", notLowered),
   prelude("onSettled", notLowered),
   prelude("onFlush", notLowered),
@@ -210,6 +210,7 @@ export function checkOperations(c: ts.TypeChecker, nodes: Map<Expr, ts.Expressio
   refuse: (at: ts.Node, name: string, reason?: string) => void) {
   const at = (n: ts.Node) => c.getTypeAtLocation(n);
   const callee = new Set<Expr>();
+  const logs: ts.Expression[] = [];
   for (const e of nodes.keys()) if (e.k === "call") callee.add(e.f);
   function allowed(n: ts.Node, form: Form, receiver: Domain, name: string) {
     const op = lookupOperation(form, receiver, name);
@@ -217,9 +218,19 @@ export function checkOperations(c: ts.TypeChecker, nodes: Map<Expr, ts.Expressio
       refuse(n, op?.id ?? `${receiver}.${name}`, op?.refusal);
     }
   }
-  function reference(n: ts.Node, form: Form, receiver: Domain, name: string, e: Expr) {
+  function reference(n: ts.Expression, form: Form, receiver: Domain, name: string, e: Expr) {
     allowed(n, form, receiver, name);
     if (!callee.has(e)) refuse(n, `${receiver}.${name}`, "library functions must be called directly");
+    if (form === "prelude" && name === "log") {
+      logs.push(n);
+      const call = directCall(n);
+      const scalar = (t: ts.Type): boolean => t.isUnion() ? t.types.every(scalar) : !!(t.flags &
+        (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike |
+          ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void));
+      if (!call || call.arguments.some(a => ts.isSpreadElement(a) || !scalar(at(a)))) {
+        refuse(n, "prelude.log", "native logging requires scalar arguments (string, number, boolean, null or undefined)");
+      }
+    }
   }
 
   for (const [e, n] of nodes) {
@@ -303,4 +314,5 @@ export function checkOperations(c: ts.TypeChecker, nodes: Map<Expr, ts.Expressio
       case "spread": allowed(n, "syntax", "list", "..."); break;
     }
   }
+  return logs;
 }

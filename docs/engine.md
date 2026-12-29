@@ -142,6 +142,12 @@ A container's target can be a different element. Clots refuses that read by name
 `effect (a, b)` runs after the first settled screen and when a listed value changes; `$0` and `$1` are its inputs.
 Its writes start a new change. Cleanup runs before the next apply or when the owning component or row leaves.
 Disposals commit in the same creator queue order as mounts, unwinding the creator’s parked children and each owner’s registrations in stack order before live effects run.
+Direct prelude `log(...)` in imperative bodies records its scalar arguments in source order, including
+returned cleanup bodies. Structured values and spreads are refused by name until their full RX
+snapshot semantics are supported. Apps declaring imported host functions and using the prelude log
+are refused by name until those outputs have a shared ordered delivery path. The native window writes messages to standard error once per
+route or emit, independently of tape delivery retries. The UTF-8 output uses the ordinary text
+boundary's replacement policy for unpaired surrogate units; the log comparison retains UTF-16.
 Each flush queues subscribers in registration order within increasing dependency and creator heights; a hold appends these queues in adoption order, and the landing flush runs its own notifications before those saved queues, delivering a changed effect only once at its first position.
 A store replacement removes missing keys before writing the replacement’s own keys in enumeration order (indices before array length). Those writes feed the same queue as individual field writes.
 A source contributes no height. A memo contributes its own height plus one,

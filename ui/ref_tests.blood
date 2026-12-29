@@ -145,7 +145,7 @@ impl WindowApp for RefApp {
 }
 
 test "clots ref events reach a window app once" {
-    provide { ui.WindowHost } {
+    provide { ui.WindowHost, std.sys.SystemStdio } {
         let app = RefApp {}
         let w = AppWindow { catalog: ref_catalog(), limits: REF_VIEW, dark: false }
         assert emit_window(mut w, mut app, false)

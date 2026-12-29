@@ -88,6 +88,10 @@ export function nativeFrames(stdout) {
     for (const row of rows) {
       let m;
       if ((m = /^F (button|input) (\d+)$/u.exec(row))) frame.focus = {kind:m[1], index:Number(m[2])};
+      else if ((m = /^G ((?:[0-9a-f]{4})*)$/u.exec(row))) {
+        const units = m[1].match(/.{4}/g) ?? [];
+        (frame.logs ??= []).push(units.map(unit => String.fromCharCode(parseInt(unit,16))).join(''));
+      }
       else if ((m = /^L (\d+:\d+)$/u.exec(row))) frame.rows.push(m[1]);
       else if ((m = /^D ([01])$/u.exec(row))) frame.dark = m[1] === '1';
       else if (/^S (?:row|col) /u.test(row)) (frame.styles ??= []).push(decodeStyle(row.slice(2).split(' ')));
@@ -203,6 +207,7 @@ export function compareReplay(binary, suite, entry, mode) {
         assert.equal(Boolean(flags & 4), nativeSelected, `${context}: ${name} native selected bit`);
       }
       if (frames[i].nodes) assert.deepEqual(frame.nodes,frames[i].nodes,`${context}: retained control identity`);
+      if (frames[i].logs) assert.deepEqual(frame.logs ?? [], frames[i].logs, `${context}: ordered log messages`);
       const controls = frames[i].buttons.concat(frames[i].inputs);
       if (controls.some(c=>c.accessibleName != null)) {
         assert.deepEqual(frame.names, controls.map(c=>c.accessibleName), `${context}: AX names`);

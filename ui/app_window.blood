@@ -11,6 +11,8 @@ pub trait WindowApp {
     fn more_window(app: Self) -> bool { false }
     /// Only for an explicit offscreen `settle`: idle, ready, or timed out.
     fn wait_window(mut app: Self) -> Option<bool> { .None }
+    /// Ordered log messages from this application's most recent dispatch.
+    fn take_logs(mut app: Self) -> Vec<Vec<u16>> { [] }
 }
 
 /// A sendable notification handle, not window ownership or access to app state.
@@ -95,7 +97,18 @@ fn refresh_window(mut w: AppWindow, force: bool) -> bool needs { ui.WindowHost }
     settle_window(mut w, status)
 }
 
-fn emit_window<A: WindowApp>(mut w: AppWindow, mut app: A, force: bool) -> bool needs { ui.WindowHost } {
+// Consume once, independently of tape retries. The UTF-8 sink uses the same
+// replacement policy for unpaired surrogates as the native text boundary.
+fn write_logs<A: WindowApp>(mut app: A) needs { std.sys.Stdio } {
+    for units in app.take_logs() {
+        let text = std.utf16.utf16_to_utf8_lossy(units.view_of())
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_str(text)
+        bytes.push_byte(10)
+        let _ = try { std.sys.Stdio.write_err_bytes(bytes.view_of())?; true } catch { _ => false }
+    }
+}
+fn emit_window<A: WindowApp>(mut w: AppWindow, mut app: A, force: bool) -> bool needs { ui.WindowHost, std.sys.Stdio } {
     let theme = Option<bool>.Some(w.dark)
     let redraw = force
     // Focus/scroll and any interrupted edit use the same app route as input.
@@ -103,7 +116,9 @@ fn emit_window<A: WindowApp>(mut w: AppWindow, mut app: A, force: bool) -> bool 
     // keeps requesting another focus change.
     w.ref_followup = false
     for _ in 0..64 {
-        let status = if app.emit_window(mut w.tape) {
+        let emitted = app.emit_window(mut w.tape)
+        write_logs(mut app)
+        let status = if emitted {
             w.engine.turn(w.catalog, w.tape, w.limits, redraw, theme)
         } else { w.engine.refresh(w.catalog, w.limits, redraw, theme) }
         if !settle_window(mut w, status) { return false }
@@ -117,7 +132,7 @@ fn emit_window<A: WindowApp>(mut w: AppWindow, mut app: A, force: bool) -> bool 
     true
 }
 
-fn update_window<A: WindowApp>(mut w: AppWindow, mut app: A, force: bool) -> bool needs { ui.WindowHost, AppearanceHost } {
+fn update_window<A: WindowApp>(mut w: AppWindow, mut app: A, force: bool) -> bool needs { ui.WindowHost, AppearanceHost, std.sys.Stdio } {
     // An ordinary input emit can service the pending notification too. Clear
     // before querying, so a reply published during the query can request another.
     if w.wake.token != 0 {
@@ -133,13 +148,14 @@ fn update_window<A: WindowApp>(mut w: AppWindow, mut app: A, force: bool) -> boo
     false
 }
 
-fn window_route<A: WindowApp>(mut w: AppWindow, mut app: A, out: Events) {
+fn window_route<A: WindowApp>(mut w: AppWindow, mut app: A, out: Events) needs { std.sys.Stdio } {
     for item in out.items {
         let _ = app.route_window(w.engine.r, item, out.bytes)
+        write_logs(mut app)
     }
 }
 
-fn window_event<A: WindowApp>(mut w: AppWindow, mut app: A, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, AppearanceHost } {
+fn window_event<A: WindowApp>(mut w: AppWindow, mut app: A, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, AppearanceHost, std.sys.Stdio } {
     if !w.engine.ready() && !settle_window(mut w, .Rebuild) { return false }
     if ev.kind == ui.engine.EV_RESIZE {
         if ev.a <= 0 || ev.b <= 0 { return true }

@@ -324,16 +324,18 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
     // Reject unknown native operations before expanding their callable
     // types: overloaded TS library types can contain recursive signatures.
     const unsupported: string[] = [];
+    const logSites: string[] = [];
     for (const [name, map] of maps) {
       const location = (n: ts.Node) => {
         const f = n.getSourceFile();
         const line = projectedLines.get(f.fileName)?.[f.getLineAndCharacterOfPosition(n.getStart(f)).line];
         return `${name}${line ? `:${line}` : ""}`;
       };
-      checkOperations(checker, map.expressions, (n, op, reason) => {
+      const logs = checkOperations(checker, map.expressions, (n, op, reason) => {
         const feature = op.startsWith("DOM ") ? op : `operation ${op}`;
         unsupported.push(`${location(n)}: unsupported ${feature}${reason ? `: ${reason}` : ""}`);
       });
+      logSites.push(...logs.map(location));
       for (const apply of map.effects.values()) if (hasOwnAwait(apply.body)) {
         unsupported.push(`${location(apply)}: unsupported await in effect`);
       }
@@ -384,6 +386,12 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
       const sf = program.getSourceFile(pathOf(`${name}.tsx`))!;
       collectTypes(name, map, checker, components, types,
         set.programs.get(name)!.decls.filter(d => d.k === "import" && !d.resolved && d.from !== "clots"), sf, hosts);
+    }
+    // The window drains logs after emission, while the mailbox can dispatch
+    // jobs during that emission. There is not yet a single ordered host/log
+    // delivery path. Refuse the combination before generating either sink.
+    if (logSites.length && [...hosts.values()].some(bindings => bindings.size)) {
+      throw new Error([...new Set(logSites)].map(site => `${site}: unsupported operation prelude.log: cannot order logs with imported host calls`).join("\n"));
     }
     return { entry, modules: set.programs, types, order, hosts };
   }

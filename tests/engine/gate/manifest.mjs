@@ -53,6 +53,7 @@ export const groups = {
   ops: `${node} --conditions=development tests/engine/operations.mjs --native`,
   admission: `${engine}/admission/chromium.mjs && ${engine}/admission/check.mjs`,
   forms: `${engine}/form-rules/check.mjs`,
+  'effect-logs': `${engine}/effects/logs.mjs`,
   preedit: `${engine}/preedit/chromium.mjs >"$OUT/preedit.jsonl" && cmp tests/engine/preedit/chromium-known-difference.jsonl "$OUT/preedit.jsonl" && ` +
     `${engine}/preedit/native.mjs && ${node} scripts/build-app.mjs tests/engine/preedit/app.rx "$TMPDIR/preedit"`,
   held: actions(held),

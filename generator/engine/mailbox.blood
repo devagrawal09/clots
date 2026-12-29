@@ -130,6 +130,7 @@ priv fn mailbox_apply(mut win: MailboxWindow, move message: HostMessage, mut t: 
 }
 
 impl clots.WindowApp for MailboxWindow {
+    fn take_logs(mut win: MailboxWindow) -> Vec<Vec<u16>> { win.app.take_logs() }
     fn wake_ready(mut win: MailboxWindow, wake: clots.WindowWake) { win.wake = .Some(wake) }
 
     fn wait_window(mut win: MailboxWindow) -> Option<bool> {

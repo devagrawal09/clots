@@ -16,7 +16,7 @@ const inputs = 'main input, main textarea';
 
 // Reuse the pinned Notes browser build and mount path, with a different RX
 // entry point and no host calls. Neither the app nor compiler is monkeypatched.
-export async function withFixture(name, use, source, {api,host} = {}) {
+export async function withFixture(name, use, source, {api,host,observeLog = false} = {}) {
   const stage = await mkdtemp(join(tmpdir(), 'clots-effects-'));
   const app = join(stage, 'examples', name);
   let server;
@@ -25,7 +25,15 @@ export async function withFixture(name, use, source, {api,host} = {}) {
     await Promise.all([
       symlink(join(root, 'frontend'), join(stage, 'frontend')),
       symlink(join(notes, 'node_modules'), join(app, 'node_modules')),
-      copyFile(join(notes, 'web.mjs'), join(app, 'web.mjs')),
+      observeLog ? (async () => {
+        // Expose the existing pinned RX runtime log to this test, without
+        // editing the production Notes fixture or replacing its log function.
+        const body = await readFile(join(notes, 'web.mjs'), 'utf8');
+        const anchor = 'window.notesTest = { host, flush, error: () => app.asyncError?.stack };';
+        assert.equal(body.split(anchor).length, 2, 'Notes test export changed');
+        await writeFile(join(app, 'web.mjs'), body.replace(anchor,
+          'window.notesTest = { host, flush, error: () => app.asyncError?.stack, log: () => app.log.slice() };'));
+      })() : copyFile(join(notes, 'web.mjs'), join(app, 'web.mjs')),
       source === undefined ? copyFile(join(here, `${name}.rx`), join(app, 'app.rx')) : writeFile(join(app, 'app.rx'), source),
       writeFile(join(app, 'style.css'), ''),
       ...(api ? [writeFile(join(app, 'api.d.rx'), api)] : []),
@@ -40,7 +48,7 @@ export async function withFixture(name, use, source, {api,host} = {}) {
   }
 }
 
-async function replay(browser, name, stream) {
+export async function replay(browser, name, stream, {observeLog = false} = {}) {
   return withFixture(name.split(':')[0], async url => {
     const page = await browser.newPage({viewport: {width: 900, height: 720}});
     page.setDefaultTimeout(4000);
@@ -88,6 +96,7 @@ async function replay(browser, name, stream) {
                 .map(el => [el.id, el.textContent])),
               rows: [...document.querySelectorAll('main [data-row]')]
                 .map(el => ({id: el.dataset.row, node: effectOracleNode(el)})),
+              ...(window.notesTest.log ? {logs: window.notesTest.log()} : {}),
               error: window.notesTest.error() ?? null,
             };
           }, [buttons, inputs]);
@@ -105,7 +114,7 @@ async function replay(browser, name, stream) {
     } finally {
       await page.close();
     }
-  });
+  }, undefined, {observeLog});
 }
 
 export async function captureEffects() {

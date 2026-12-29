@@ -2,6 +2,7 @@ namespace clots_app
 
 impl clots.WindowApp for App {
     fn more_window(app: App) -> bool { app.more() }
+    fn take_logs(mut app: App) -> Vec<Vec<u16>> { app.take_logs() }
     fn emit_window(mut app: App, mut tape: clots.Tape) -> bool { app.emit(mut tape) }
     fn route_window(mut app: App, records: clots.Records, event: clots.Routed, bytes: Vec<u8>) -> bool {
         app.route(records, event, bytes)

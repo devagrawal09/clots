@@ -203,6 +203,11 @@ export function emitter(plan) {
         // guards. There is no callback body to expand at an omitted site.
         if (callee?.omitted) return emit('Value {}');
         if (callee?.def) return apply(callee, e.args.map(x => sub(x)), out, draft, active);
+        if (!callee && e.f.k === 'id' && e.f.name === 'log') {
+          const values = e.args.map(x => sub(x));
+          out.push(`app.logs.push(log_line(app.heap, [${values.join(', ')}]))`);
+          return emit('Value {}');
+        }
         const method = e.f.k === 'member', name = method ? e.f.p : e.f.name;
         const [seq, ...args] = method ? [e.f.o,...e.args] : e.args;
         if (!method && name === 'str') return emit(`to_text(mut app.heap, ${sub(seq)})`);

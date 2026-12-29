@@ -244,6 +244,13 @@ fn native_replay(mut delivery: Delivery) needs { std.sys.Stdio, std.sys.Env, ui.
             native_hex(mut line, std.bytes.of_str(request.method))
             line.push_byte(10)
         }
+        // Logs are independent of visual tape output. Retain UTF-16 exactly
+        // for comparison with the RX runtime's JS string values.
+        for message in app.take_logs() {
+            line.push_str("G ")
+            for unit in message { line.push_hex(unit.to_u64(), 4, .Lower) }
+            line.push_byte(10)
+        }
         line.push_byte(10)
         std.sys.Stdio.write_out(line.view_of())?
     }

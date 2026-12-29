@@ -403,6 +403,7 @@ pub struct App {
     priv due: bool = false
     priv bindings: Vec<Callback> = []
     priv commands: Vec<Command> = []
+    priv logs: Vec<Vec<u16>> = []
     priv names: Names = Names {}
     priv requests: Vec<Request> = []
     priv serial: u64 = 0
@@ -415,6 +416,7 @@ pub struct App {
 }
 priv struct Submission { button: clots.Hole, event: clots.Routed }
 pub fn App.new() -> App { App {} }
+pub fn App.take_logs(mut app: App) -> Vec<Vec<u16>> { std.mem.replace(mut app.logs, []) }
 pub fn App.more(app: App) -> bool { app.submission is .Some(_) || app.due }
 pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     if app.revision == 0 { app.start(mut t); return true }

@@ -20,7 +20,7 @@ impl WindowApp for RefChain {
 }
 
 test "clots long ref chains yield without failing or sending a focus twice" {
-    provide { ui.WindowHost } {
+    provide { ui.WindowHost, std.sys.SystemStdio } {
         let c = Catalog { templates: [Template {
             nodes: [Spec { kind: .Col(.Start), box: ui.Box.fill() },
                 Spec { parent_local: 1, name: Span { len: 1 }, kind: .Button, action: .Press,

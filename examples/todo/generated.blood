@@ -1437,6 +1437,17 @@ priv fn append_value(h: Heap, v: Value, formatted: bool, mut units: Vec<u16>) {
         for unit in std.utf16.utf8_to_utf16(text) { units.push(unit) }
     }
 }
+// The RX log prelude formats scalar values with fmt, not String(). Preserve
+// UTF-16 until the log is delivered, including individual surrogate units.
+priv fn log_line(h: Heap, args: Vec<Value>) -> Vec<u16> {
+    let units: Vec<u16> = std.utf16.utf8_to_utf16("log(")
+    for i in 0..args.len() {
+        if i != 0 { units.push(44u16); units.push(32u16) }
+        append_value(h, args[i], true, mut units)
+    }
+    units.push(41u16)
+    move units
+}
 priv fn label(h: Heap, parts: Vec<Value>) -> str {
     let units: Vec<u16> = []
     for v in parts {
@@ -2200,6 +2211,7 @@ pub struct App {
     priv due: bool = false
     priv bindings: Vec<Callback> = []
     priv commands: Vec<Command> = []
+    priv logs: Vec<Vec<u16>> = []
     priv names: Names = Names {}
     priv requests: Vec<Request> = []
     priv serial: u64 = 0
@@ -2212,6 +2224,7 @@ pub struct App {
 }
 priv struct Submission { button: clots.Hole, event: clots.Routed }
 pub fn App.new() -> App { App {} }
+pub fn App.take_logs(mut app: App) -> Vec<Vec<u16>> { std.mem.replace(mut app.logs, []) }
 pub fn App.more(app: App) -> bool { app.submission is .Some(_) || app.due }
 pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     if app.revision == 0 { app.start(mut t); return true }

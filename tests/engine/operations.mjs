@@ -141,7 +141,8 @@ const rxValue = v => {
   if (typeof v === 'object') return `{${Object.entries(v).map(([k, x]) => `${k}: ${rxValue(x)}`).join(', ')}}`;
   return String(v);
 };
-const supported = operations.filter(op => !op.refusal);
+// log is an imperative operation with its own fresh Chrome gate, not a read.
+const supported = operations.filter(op => !op.refusal && op.id !== "prelude.log");
 assert.equal(new Set(operations.map(op => op.id)).size, operations.length, 'duplicated operation ID');
 assert.deepEqual([...examples.keys()].sort(), supported.map(op => op.id).sort(), 'one differential example per allowed operation');
 const cells = supported.flatMap(op => examples.get(op.id).map((example, i) => ({
@@ -185,7 +186,11 @@ for (const op of rejected.filter(op => op.form === 'global')) {
   const root = op.name.split('.')[0];
   assert.throws(() => readInline(`<p>{${op.name}(2)}</p>`), new RegExp(`UNBOUND: ${root}\\b`));
 }
-for (const [name, args] of [['log', '1'], ['until', '() => true'], ['onSettled', '() => {}'], ['onFlush', '() => {}']]) {
+assert.throws(() => readInline('<button onClick={() => { log({ a: 1 }) }}>Go</button>'), /prelude.log/);
+assert.throws(() => readInline('<button onClick={() => { log([1, 2]) }}>Go</button>'), /prelude.log/);
+assert.throws(() => readInline('<p>{log(1)}</p>'), /IO_IN_REACTIVE/);
+assert.doesNotThrow(() => readInline('<p>{log(1)}</p>', 'fn log(x: number): number => x'));
+for (const [name, args] of [['until', '() => true'], ['onSettled', '() => {}'], ['onFlush', '() => {}']]) {
   assert.throws(() => readInline(`<button onClick={() => { ${name}(${args}) }}>Go</button>`), new RegExp(`\\b${name}\\b`));
 }
 // Lexical methods do not become native operations merely by having the same name.

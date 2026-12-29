@@ -1,0 +1,38 @@
+export default component Logs() {
+  source a := 0
+  source unrelated := 0
+  source mounted := true
+  source rows := [{ id: 1 }, { id: 2 }]
+  effect (a) {
+    log("first", $0, unrelated)
+    log()
+    log("🌿".at(0), "line\nbreak")
+    return () => { log("clean", $0) }
+  }
+  effect (a) {
+    log("second", $0, (-0), (0 / 0), (1 / 0), false, null, undefined, "🌿")
+  }
+  <main>
+    <button onClick={() => { a := a + 1 }}>Change</button>
+    <button onClick={() => { unrelated := unrelated + 1 }}>Unrelated</button>
+    <button onClick={() => { a := a }}>Equal</button>
+    <button onClick={() => { rows := old => [old[1], old[0]] }}>Move</button>
+    <button onClick={() => { rows := old => [old[0]] }}>Remove row</button>
+    <button onClick={() => { mounted := !mounted }}>Toggle</button>
+    <p id="a">{a}</p>
+    <p id="unrelated">{unrelated}</p>
+    {if mounted {
+      effect (a) {
+        log("child", $0)
+        return () => { log("child-clean", $0) }
+      }
+      {for row in rows {
+        effect (a) {
+          log("row", row.id, $0)
+          return () => { log("row-clean", row.id, $0) }
+        }
+        <p data-row={row.id}>Row {row.id}</p>
+      }}
+    }}
+  </main>
+}
