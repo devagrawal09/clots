@@ -63,6 +63,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         visible_accessibility_focus()
         independent_access_name()
         access_name_validation_and_retirement()
+        if !structural_generation_contract()? { return 1 }
         record_contract()?
         std.sys.Stdio.write_out("record and routed-event contracts passed\n")?
         row_interval_contract()?
@@ -71,6 +72,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         std.sys.Stdio.write_out("60 independent geometry cells passed\n")?
         ax_graph_contract()
         std.sys.Stdio.write_out("two independent native AX graph traces passed\n")?
+        if !forest_contract()? || !parked_tree_contract()? { return 1 }
         recover_loses_removals()
         refused_delivery_keeps_the_prepared_frame()
         let probes = form_probes()?

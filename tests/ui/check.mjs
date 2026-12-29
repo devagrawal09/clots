@@ -34,6 +34,13 @@ const binary = join(out, 'ui-checks');
 const mode = process.argv[3];
 if (mode) {
   const variants = {
+    'retired-generation': {
+      file: 'records_validate.blood',
+      from: 'if old.id.slot != 0 || old.id.generation == 0xffff_ffffu32 || id.generation != old.id.generation + 1 { return false }',
+      to: 'if old.id.slot != 0 || old.id.generation == 0xffff_ffffu32 || (id.generation != old.id.generation + 1 && id.generation != old.id.generation) { return false }',
+      call: 'if !structural_generation_contract()? { return 1 }',
+      marker: /WRONG structural generation: retired instance accepted; stale Hole resolves replacement owner=true; revision 3/,
+    },
     'event-key': {
       file: 'projection.blood', from: 'if n.key.bits != target.key || project_action(n) != target.action',
       to: 'if project_action(n) != target.action',

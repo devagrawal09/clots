@@ -62,3 +62,30 @@ compiled native faults were caught at independent assertion sites:
 The fault runner targets only the tested assertion site, not a generic
 crash or failed build. Other axes, flex min/max, complex clipping, natural
 text and actual native surface rendering remain unverified.
+
+## Native finite forest and retired generation
+
+A real Records.apply trace mounts and removes generation 1, tries the
+retired generation with a new key and owner, and requires rejection with
+the previously valid prefix unchanged and stale Hole absent. The same
+revision with generation 2 succeeds. A disposable compiled validation
+mutation permits only same-generation reuse after retirement; the actual
+Records accepted the old generation and resolved the old Hole to the
+replacement owner, revision 3. The exact unsafe alias is detected without
+crashing or traversing an arbitrarily malformed state.
+
+An independent small forest model uses five fixed logical slots and order
+vectors, not runtime pointers. It enumerates all 9³ candidate histories of
+length three with explicit prerequisites. Native release passed 729 initial
+publications, 115 complete valid histories, 614 histories stopped by a
+reference precondition, and all 736 accepted action steps (repeated
+prefixes included). Each accepted tape checks membership/generation,
+exact sibling and parent links, rank, retired handles, fresh re-entry and
+retained identity. Separate Show histories test park/repeated park/unpark,
+hide from both modes, and fresh branch/leaf generation on remount. Parked
+logical ownership and visible attachment are distinct.
+
+These are bounded valid native histories and a separate malformed
+generation witness. Arbitrary topology, unbounded generations, concurrent
+events and output/OS behavior are not implied; the other structural
+mutation targets remain uncovered.

@@ -6,9 +6,9 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
-const modes=process.argv[2]?[process.argv[2]]:['event-key','row-edge','layout-gap','ax-origin'];
+const modes=process.argv[2]?[process.argv[2]]:['event-key','row-edge','layout-gap','ax-origin','retired-generation'];
 for (const mode of modes) {
-  assert.ok(['event-key','row-edge','layout-gap','ax-origin'].includes(mode),mode);
+  assert.ok(['event-key','row-edge','layout-gap','ax-origin','retired-generation'].includes(mode),mode);
   const out=mkdtempSync(join(tmpdir(),'clots-record-mutant-'));
   try {
     const r=spawnSync(process.execPath,[join(import.meta.dirname,'check.mjs'),out,mode],{encoding:'utf8',timeout:300000,maxBuffer:8*1024*1024});

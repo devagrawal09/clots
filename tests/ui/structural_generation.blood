@@ -1,0 +1,66 @@
+namespace ui_checks
+
+fn structural_generation_contract() -> bool needs {std.sys.Stdio} fails {std.sys.IoError} {
+    let c = caption_page()
+    let r = clots.Records.new()
+    let d = clots.Changes {}
+    let t = clots.Tape.new()
+    let old = clots.Inst {slot:2,generation:1}
+    let stale = clots.Hole {instance:old,local:1}
+    t.begin(1)
+    t.mount(ROOT,1,1,ui.key("root"))
+    t.mount(old,2,2,button_key(2))
+    t.bind(stale,1,2)
+    t.insert(BUTTONS,old,clots.Inst {})
+    t.commit()
+    assert r.apply(c,t,mut d) is .Ok
+    let .Some(first) = r.resolve(c,stale) else {assert false; return false}
+    assert r.nodes[first.slot.to_u64()-1].binding.owner == 2
+
+    t.begin(2)
+    t.remove(BUTTONS,old)
+    t.commit()
+    assert r.apply(c,t,mut d) is .Ok
+    assert r.revision == 2 && r.resolve(c,stale) is .None
+
+    // New owner/key, otherwise valid tree operation. Only generation stale.
+    t.begin(3)
+    t.theme(true) // observable valid prefix must not publish on refusal
+    t.mount(old,2,99,button_key(99))
+    t.bind(stale,1,99)
+    t.insert(BUTTONS,old,clots.Inst {})
+    t.commit()
+    let status = r.apply(c,t,mut d)
+    if status is .Ok {
+        let alias = false
+        if r.resolve(c,stale) is .Some(now) {
+            alias = now != first && r.nodes[now.slot.to_u64()-1].binding.owner == 99
+        }
+        std.sys.Stdio.write_out("WRONG structural generation: retired instance accepted; stale Hole resolves replacement owner=$alias; revision ${r.revision}\n")?
+        return false
+    }
+    if !(status is .Invalid) {
+        std.sys.Stdio.write_out("WRONG structural generation: unexpected Rebuild result\n")?
+        return false
+    }
+    assert r.revision == 2 && !r.dark && r.resolve(c,stale) is .None
+    // The rejected revision was not consumed. Same new owner/key with
+    // the proper next generation must attach and publish successfully.
+    let next = clots.Inst {slot:2,generation:2}
+    let live = clots.Hole {instance:next,local:1}
+    t.begin(3)
+    t.theme(true)
+    t.mount(next,2,99,button_key(99))
+    t.bind(live,1,99)
+    t.insert(BUTTONS,next,clots.Inst {})
+    t.commit()
+    assert r.apply(c,t,mut d) is .Ok
+    assert r.revision == 3 && r.dark
+    assert r.resolve(c,stale) is .None
+    let .Some(now) = r.resolve(c,live) else {assert false; return false}
+    assert now != first && r.nodes[now.slot.to_u64()-1].binding.owner == 99
+    let .Some(rank) = r.rank(BUTTONS,next) else {assert false; return false}
+    assert rank.rank == 0
+    std.sys.Stdio.write_out("PASS structural generation: stale retired Hole stays absent; next generation publishes\n")?
+    true
+}

@@ -206,6 +206,17 @@ unmeasured obligations are not covered by this green checkpoint.
   comparator caught that exact mismatch. No concurrent writer, OS crash
   durability or arbitrary sequence proof.
 
+- Retired generation and finite ownership forest (tests/ui):
+  actual native Records accepted all 736 valid tape steps across 729
+  length-three candidates (115 complete, 614 reference-precondition
+  stopped) in a five-logical-slot independent ordered forest. Separate
+  parked Show histories distinguish logical ownership and physical
+  visibility, then require recursive retirement and fresh generations.
+  The compiled same-retired-generation validation mutation produced the
+  exact stale Hole alias to the replacement new owner at revision 3;
+  baseline rejects and then accepts correct next generation. No arbitrary
+  topology or unbounded history proof.
+
 The companion [verification-obligations.tsv](verification-obligations.tsv) lists 77 initial independently reviewable obligations. It is a working inventory, not an exhaustive claim about the required semantics; amend it when new contracts or gaps are discovered. Existing examples and proof scopes are separated, and mutation evidence is attributed to the exact target.
 
 This is an obligation ledger, not a file/tick coverage percentage. Each domain
