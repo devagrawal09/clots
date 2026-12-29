@@ -333,6 +333,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         for kind in [SINGLE, MULTI] { text_probes(mut r, kind)?; late_probes(mut r, kind)? }
         area_probes(mut r)?
         direct_control_probes(mut r)?
+        unicode_literal_contract(mut r)?
+        pointer_publication_contract(mut r)?
+        parked_lifetime_contract(mut r)?
         let seeds = std.num.parse_u64(std.sys.Env.arg(0) ?? "200") catch { _ => 200u64 }
         let first = std.num.parse_u64(std.sys.Env.arg(1) ?? "1") catch { _ => 1u64 }
         control_host_probes(mut r, first, seeds, 0)?

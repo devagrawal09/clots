@@ -1,0 +1,176 @@
+namespace control_checks
+fn literal_expect(mut r: Report,s: Screen,name: str,kind: u32,value: str,anchor: u64,caret: u64,reports: u64,prev: u64)
+    needs {std.sys.Stdio} fails {std.sys.IoError} {
+    let sel = s.w.editor.field.selection
+    let actual = "${s.shown()}|${s.spoken(0)}|${sel.anchor}:${sel.caret}|${s.changes}|${s.w.editor.field.rev}"
+    let wanted = "$value|$value|$anchor:$caret|$reports|${prev+reports}"
+    r.say(name,kind,actual,wanted)?
+    if reports > 0 {r.say("$name payload",kind,s.heard,value)?}
+}
+
+fn unicode_literal_contract(mut r: Report) needs {std.sys.Stdio,ui.WindowHost} fails {std.sys.IoError} {
+    for kind in [SINGLE,MULTI] {
+        for (cluster,bytes) in [("e\u{301}",3u64),("👩‍💻",11u64),("👍🏽",8u64),("🇫🇷",8u64)] {
+            for backspace in [false,true] {
+                for echo in [false,true] {
+                    let s = Screen.open([kind],300.0,60.0,echo)
+                    s.enter(0)
+                    let text = "A${cluster}B"
+                    let rev = s.w.editor.field.rev
+                    s.kind_in(text)
+                    literal_expect(mut r,s,"literal cluster insert",kind,text,bytes+2,bytes+2,1,rev)?
+                    assert s.pick(2,2)
+                    let sel = s.w.editor.field.selection
+                    r.say("inside $cluster snaps to start",kind,"${sel.anchor}:${sel.caret}","1:1")?
+                    let at = if backspace {bytes+1} else {1u64}
+                    assert s.pick(at,at)
+                    let rev = s.w.editor.field.rev
+                    s.key(if backspace {ui.engine.HOST_KEY_BACKSPACE} else {ui.engine.HOST_KEY_DELETE})
+                    literal_expect(mut r,s,"literal cluster deletion",kind,"AB",1,1,1,rev)?
+                    let rev = s.w.editor.field.rev
+                    s.key(122,CMD)
+                    literal_expect(mut r,s,"undo restores exact position",kind,text,at,at,1,rev)?
+                    let rev = s.w.editor.field.rev
+                    s.key(122,CMD|SHIFT)
+                    literal_expect(mut r,s,"redo restores deletion",kind,"AB",1,1,1,rev)?
+                }
+            }
+        }
+        let s = Screen.open([kind],300.0,60.0,true)
+        s.enter(0)
+        s.kind_in("A👩‍💻B")
+        assert s.pick(13,1)
+        let rev = s.w.editor.field.rev
+        s.kind_in("X")
+        literal_expect(mut r,s,"backward selection replacement",kind,"AX",2,2,1,rev)?
+        let rev = s.w.editor.field.rev
+        s.key(122,CMD)
+        literal_expect(mut r,s,"undo restores selection direction",kind,"A👩‍💻B",13,1,1,rev)?
+        let rev = s.w.editor.field.rev
+        s.kind_in("Y")
+        literal_expect(mut r,s,"new edit after undo",kind,"AY",2,2,1,rev)?
+        let rev = s.w.editor.field.rev
+        s.key(122,CMD|SHIFT)
+        literal_expect(mut r,s,"redo cannot resurrect discarded branch",kind,"AY",2,2,0,rev)?
+    }
+}
+
+fn grip_event(mut s: Screen,kind: u32,x: f32,y: f32) -> clots.Events needs {ui.WindowHost} {
+    let out = clots.Events {}
+    s.clock += 1_000_000_000
+    let e = ui.engine.HostEvent {kind,a:(x*16.0).to_i32(),b:(y*16.0).to_i32(),mods:0,t_ns:s.clock}
+    assert s.w.event(s.c,0,e,mut out) is .Ok
+    assert s.w.refresh(s.c,s.limits) is .Ok
+    move out
+}
+
+fn grip_activations(mut r: Report,s: Screen,out: clots.Events,label: str,expected: clots.Handle,owner: u64,occurrence: u64)
+    needs {std.sys.Stdio} fails {std.sys.IoError} {
+    let n = 0u64
+    let correct = true
+    for e in out.items {
+        if e.kind is .Activate {
+            n += 1
+            if e.target.id != expected || e.target.binding.owner != owner ||
+                e.target.binding.occurrence != occurrence || e.revision != s.w.revision ||
+                !s.w.p.admits(s.w.r,e) {correct = false}
+        }
+    }
+    r.say(label,0,"$n $correct",if expected.slot == 0 {"0 true"} else {"1 true"})?
+}
+
+fn pointer_publication_contract(mut r: Report) needs {std.sys.Stdio,ui.WindowHost} fails {std.sys.IoError} {
+    for phase in 0..8u64 {
+        let s = Screen.open([PRESS,PRESS],300.0,60.0,false)
+        let first = s.control(0)
+        let box = s.box(0)
+        let x = box.x+10.0
+        let y = box.y+12.0
+        let down = grip_event(mut s,ui.engine.EV_DOWN,x,y)
+        grip_activations(mut r,s,down,"pointer $phase down",clots.Handle {},0,0)?
+        assert s.w.input.capture == first
+        let fresh_at = 0u64
+        let occurrence = 1u64
+        match phase {
+            0 => s.other()
+            1 => {
+                let t = s.tape()
+                t.moveBefore(hole(ROOT,1),s.rows[0].id,NONE)
+                s.apply(mut t)
+                fresh_at = 1
+                occurrence = 2
+            }
+            2 => {
+                let t = s.tape()
+                t.remove(hole(ROOT,1),s.rows[0].id)
+                s.apply(mut t)
+                fresh_at = 1
+                occurrence = 2
+            }
+            3 => {s.disable(0,true); s.disable(0,false)}
+            4 | 5 => {
+                let t = s.tape()
+                t.remove(hole(ROOT,1),s.rows[0].id)
+                if phase == 5 {s.apply(mut t); t = s.tape()}
+                s.slots += 1
+                s.rows[0].id = clots.Inst {slot:s.slots,generation:1}
+                mount_row(mut t,s.rows[0])
+                t.moveBefore(hole(ROOT,1),s.rows[0].id,s.rows[1].id)
+                s.apply(mut t)
+                assert s.control(0) != first
+            }
+            6 => {
+                let t = s.tape()
+                t.bind(hole(s.rows[0].id,1),PRESS,99)
+                s.apply(mut t)
+                occurrence = 99
+            }
+            _ => {
+                let cancel = grip_event(mut s,ui.engine.EV_BLUR,0.0,0.0)
+                grip_activations(mut r,s,cancel,"native blur cancels without activation",clots.Handle {},0,0)?
+            }
+        }
+        let up = grip_event(mut s,ui.engine.EV_UP,x,y)
+        let expected = if phase == 0 || phase == 4 {s.control(0)} else {clots.Handle {}}
+        let owner = if expected.slot != 0 {s.rows[0].id.slot.to_u64()} else {0u64}
+        grip_activations(mut r,s,up,"held pointer phase $phase release",expected,owner,1)?
+        assert s.w.input.capture.slot == 0 && s.w.input.press.slot == 0
+        let current = s.control(fresh_at)
+        let box = s.box(fresh_at)
+        let _ = grip_event(mut s,ui.engine.EV_DOWN,box.x+10.0,box.y+12.0)
+        let clicked = grip_event(mut s,ui.engine.EV_UP,box.x+10.0,box.y+12.0)
+        grip_activations(mut r,s,clicked,"pointer $phase fresh click",current,s.rows[fresh_at].id.slot.to_u64(),occurrence)?
+    }
+}
+
+fn parked_lifetime_contract(mut r: Report) needs {std.sys.Stdio,ui.WindowHost} fails {std.sys.IoError} {
+    for kind in [SINGLE,MULTI] {
+        let s = Screen.open([kind,kind],300.0,60.0,false)
+        s.enter(0)
+        s.kind_in("discarded draft")
+        let old = s.control(0)
+        s.enter(1)
+        s.kind_in("other draft")
+        let peer = s.control(1)
+        assert s.spoken(0) == "discarded draft" && s.shown() == "other draft"
+        let t = s.tape()
+        t.remove(hole(ROOT,1),s.rows[0].id)
+        s.apply(mut t)
+        assert s.w.ready() && s.control(0).slot == 0 && s.w.input.focus == peer
+        r.say("peer survives committed absence",kind,s.shown(),"other draft")?
+        let t = s.tape()
+        s.slots += 1
+        s.rows[0] = Row {key:1,id:clots.Inst {slot:s.slots,generation:1},kind,value:"fresh",revision:1}
+        mount_row(mut t,s.rows[0])
+        t.moveBefore(hole(ROOT,1),s.rows[0].id,s.rows[1].id)
+        s.apply(mut t)
+        assert s.control(0) != old && s.w.input.focus == peer
+        r.say("peer survives same-key re-entry",kind,s.shown(),"other draft")?
+        s.enter(0)
+        r.say("re-entered key starts its own model",kind,s.shown(),"fresh")?
+        s.key(122,CMD)
+        r.say("re-entered key cannot undo to disposed draft",kind,"${s.shown()}|${s.changes}","fresh|0")?
+        s.enter(1)
+        r.say("independent parked peer still has input",kind,s.shown(),"other draft")?
+    }
+}

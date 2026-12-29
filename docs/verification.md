@@ -217,6 +217,15 @@ unmeasured obligations are not covered by this green checkpoint.
   baseline rejects and then accepts correct next generation. No arbitrary
   topology or unbounded history proof.
 
+- Native editor/input (tests/controls/contracts): independent literal
+  grapheme byte-selection and undo/redo cases, reverse selection, eight
+  captured pointer histories across native publications, and two parked
+  editor lifetime cases. Actual release controls passed 584 checks with
+  zero wrong, ten explicit platform skips. The actual compiled
+  undo-direction mutation disagreed exactly twice (single/multi-line,
+  actual 1:13 versus required 13:1) in the isolated 302-check literal
+  suite. OS IME/font/focus and full Unicode domains remain open.
+
 The companion [verification-obligations.tsv](verification-obligations.tsv) lists 77 initial independently reviewable obligations. It is a working inventory, not an exhaustive claim about the required semantics; amend it when new contracts or gaps are discovered. Existing examples and proof scopes are separated, and mutation evidence is attributed to the exact target.
 
 This is an obligation ledger, not a file/tick coverage percentage. Each domain
