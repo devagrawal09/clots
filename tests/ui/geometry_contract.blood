@@ -1,0 +1,342 @@
+namespace ui_checks
+
+fn geo_resolve(r: clots.Records, c: clots.Catalog, local: u32) -> clots.Handle {
+    let h = clots.Hole {instance:ROOT,local}
+    let .Some(id) = r.resolve(c,h) else {assert false; return clots.Handle {}}
+    id
+}
+
+fn geo_rect(w: clots.Loop, id: clots.Handle, x: f32, y: f32, width: f32, height: f32) {
+    let .Some((pose,_)) = w.p.resolve_geometry(w.r,w.layout,id) else {assert false; return}
+    assert pose.presented == ui.Rect.new(x,y,width,height)
+}
+
+fn geo_hit(w: clots.Loop, x: f32, y: f32, expected: clots.Handle) {
+    let hit = w.p.pick_layout(w.r,w.layout,.Control,x,y)
+    if expected.slot == 0 { assert hit is .None }
+    else if hit is .Some(actual) { assert actual.id == expected }
+    else { assert false }
+}
+
+fn geo_make(row: bool, pad: f32, gap: f32, align: ui.Align, justify: ui.Justify, fill_last: bool) -> clots.Catalog {
+    let page = clots.Template {}
+    page.bytes.push_str("ABC")
+    page.nodes.push(clots.Spec {
+        kind:if row {.Row(align)} else {.Col(align)},
+        box:ui.Box {w:.Fill,h:.Fill,pad:ui.Insets.all(pad),gap,align,justify}
+    })
+    let mains: [f32;3] = [20.0,30.0,10.0]
+    let crosses: [f32;3] = [10.0,14.0,12.0]
+    for i in 0..3u64 {
+        let main = if i == 2 && fill_last {ui.Sizing.Fill} else {ui.Sizing.Fixed(mains[i])}
+        let cross = ui.Sizing.Fixed(crosses[i])
+        page.nodes.push(clots.Spec {
+            parent_local:1,name:clots.Span {at:i,len:1},label:clots.Span {at:i,len:1},
+            kind:.Button,action:.Press,
+            box:ui.Box {w:if row {main} else {cross},h:if row {cross} else {main}}
+        })
+        page.holes.push(clots.HoleSpec {node:i.to_u32()+2,port:.Bind})
+    }
+    clots.Catalog {templates:[move page]}
+}
+
+fn geo_start(mut w: clots.Loop, c: clots.Catalog, row: bool, primary: f32) needs {ui.WindowHost} {
+    let t = clots.Tape.new()
+    t.begin(1)
+    t.mount(ROOT,1,1,ui.key("geometry"))
+    for i in 1..4u32 {t.bind(clots.Hole {instance:ROOT,local:i},i,i.to_u64())}
+    t.commit()
+    let viewport = clots.Constraints {width:if row {primary} else {60.0},height:if row {60.0} else {primary},host:0}
+    assert w.turn(c,t,viewport,false) is .Ok
+}
+
+fn geo_check(w: clots.Loop, c: clots.Catalog, row: bool, pad: f32, gap: f32, align: ui.Align,
+    mains: [f32;3], lead: f32, extra: f32) {
+    let crosses: [f32;3] = [10.0,14.0,12.0]
+    let p = pad + lead
+    for i in 0..3u64 {
+        // Independent fixture arithmetic: all children have known fixed cross size.
+        let cross = crosses[i]
+        let room = 60.0-2.0*pad-cross
+        let offset = pad + match align {.Start => 0.0, .Center => room/2.0, .End => room, _ => 0.0}
+        let id = geo_resolve(w.r,c,i.to_u32()+1)
+        let size = mains[i]
+        if row {
+            geo_rect(w,id,p,offset,size,cross)
+            geo_hit(w,p+size/2.0,offset+cross/2.0,id)
+            if i != 2 && gap+extra > 0.0 {geo_hit(w,p+size,offset+cross/2.0,clots.Handle {})}
+        } else {
+            geo_rect(w,id,offset,p,cross,size)
+            geo_hit(w,offset+cross/2.0,p+size/2.0,id)
+            if i != 2 && gap+extra > 0.0 {geo_hit(w,offset+cross/2.0,p+size,clots.Handle {})}
+        }
+        p += size+gap+extra
+    }
+    geo_hit(w,-1.0,-1.0,clots.Handle {})
+}
+
+fn geometry_contract() needs {ui.WindowHost} {
+    let count = 0u64
+    for row in [true,false] {
+        for primary in [100.0f32,120.0f32] {
+            for pad in [0.0f32,5.0f32] {
+                for gap in [0.0f32,4.0f32] {
+                    for align in [ui.Align.Start,ui.Align.Center,ui.Align.End] {
+                        let c = geo_make(row,pad,gap,align,.Start,true)
+                        let w = clots.Loop.new()
+                        geo_start(mut w,c,row,primary)
+                        let remaining = primary-2.0*pad-2.0*gap-50.0
+                        geo_check(w,c,row,pad,gap,align,[20.0,30.0,remaining],0.0,0.0)
+                        count += 1
+                    }
+                }
+            }
+        }
+    }
+    assert count == 48
+    let count = 0u64
+    // Hand-calculated from 126 total, 12 padding, 60 child sizes, 6 gaps => 48 slack.
+    for row in [true,false] {
+        for j in [ui.Justify.Start,ui.Justify.Center,ui.Justify.End,ui.Justify.SpaceBetween,ui.Justify.SpaceAround,ui.Justify.SpaceEvenly] {
+            let (lead,extra) = match j {
+                .Start => (0.0f32,0.0f32),
+                .Center => (24.0f32,0.0f32),
+                .End => (48.0f32,0.0f32),
+                .SpaceBetween => (0.0f32,24.0f32),
+                .SpaceAround => (8.0f32,16.0f32),
+                .SpaceEvenly => (12.0f32,12.0f32)
+            }
+            let c = geo_make(row,6.0,3.0,.Start,j,false)
+            let w = clots.Loop.new()
+            geo_start(mut w,c,row,126.0)
+            geo_check(w,c,row,6.0,3.0,.Start,[20.0,30.0,10.0],lead,extra)
+            count += 1
+        }
+    }
+    assert count == 12
+}
+
+const AX_HEADER: clots.Hole = clots.Hole {instance:ROOT,local:1}
+const AX_ROWS: clots.Hole = clots.Hole {instance:ROOT,local:2}
+const AX_SHOW: clots.Hole = clots.Hole {instance:ROOT,local:3}
+const AX_FOOT: clots.Hole = clots.Hole {instance:ROOT,local:4}
+const AX_OFF: clots.Hole = clots.Hole {instance:ROOT,local:5}
+const AX_VIEW: clots.Constraints = clots.Constraints {width:120.0,height:160.0,host:0}
+
+fn graph_key(i: u64) -> ui.Id {ui.key("ax-graph").index(i)}
+
+fn graph_catalog() -> clots.Catalog {
+    let page = clots.Template {}
+    page.bytes.push_str("headerscrollfooter")
+    page.nodes.push(clots.Spec {kind:.Col(.Start),box:ui.Box {w:.Fill,h:.Fill,pad:ui.Insets.all(10.0),gap:5.0}})
+    page.nodes.push(clots.Spec {parent_local:1,name:clots.Span {len:6},label:clots.Span {len:6},kind:.Text,box:ui.Box.fixed(80.0,20.0)})
+    page.nodes.push(clots.Spec {parent_local:1,name:clots.Span {at:6,len:6},kind:.Scroll,box:ui.Box.fixed(80.0,40.0)})
+    page.nodes.push(clots.Spec {parent_local:1,name:clots.Span {at:12,len:6},label:clots.Span {at:12,len:6},kind:.Button,action:.Press,box:ui.Box.fixed(80.0,20.0)})
+    page.holes.push(clots.HoleSpec {node:2,port:.Text})
+    page.holes.push(clots.HoleSpec {node:3,port:.Rows})
+    page.holes.push(clots.HoleSpec {node:1,port:.Show,before_local:4})
+    page.holes.push(clots.HoleSpec {node:4,port:.Bind})
+    page.holes.push(clots.HoleSpec {node:3,port:.Disabled})
+    let item = clots.Template {}
+    item.bytes.push_str("Open")
+    item.nodes.push(clots.Spec {kind:.Button,action:.Press,label:clots.Span {len:4},box:ui.Box.fixed(80.0,20.0)})
+    item.holes.push(clots.HoleSpec {node:1,port:.Bind})
+    clots.Catalog {templates:[move page,move item]}
+}
+
+fn graph_packet(w: clots.Loop) -> clots.AxPacket {
+    let out = clots.AxPacket {}
+    w.ax.pack_full(mut out)
+    move out
+}
+
+fn graph_wire(packet: clots.AxPacket, key: u64) -> ui.engine.A11yNode {
+    for n in packet.nodes {if n.id == key {return n}}
+    assert false
+    packet.nodes[0]
+}
+
+fn graph_index(packet: clots.AxPacket, key: u64) -> Option<u64> {
+    for i in 0..packet.nodes.len() {if packet.nodes[i].id == key {return .Some(i)}}
+    .None
+}
+
+fn graph_valid(packet: clots.AxPacket, root: u64, count: u64) {
+    assert packet.nodes.len() == count && packet.removed.is_empty()
+    assert packet.nodes[0].id == root && packet.nodes[0].parent == 0
+    for i in 0..packet.nodes.len() {
+        let n = packet.nodes[i]
+        assert n.id != 0
+        for j in 0..i {assert n.id != packet.nodes[j].id}
+        if i != 0 {
+            let .Some(parent) = graph_index(packet,n.parent) else {assert false; return}
+            assert parent < i
+        }
+        assert std.f32.is_finite(n.x) && std.f32.is_finite(n.y) && std.f32.is_finite(n.w) && std.f32.is_finite(n.h)
+        assert n.w > 0.0 && n.h > 0.0
+        let la = n.label_at.to_u64()
+        let vl = n.value_at.to_u64()
+        let ll = n.label_len.to_u64()
+        let vn = n.value_len.to_u64()
+        assert la <= packet.bytes.len() && ll <= packet.bytes.len()-la
+        assert vl <= packet.bytes.len() && vn <= packet.bytes.len()-vl
+        assert std.bytes.is_valid_utf8_range(packet.bytes.view_of(),la,la+ll)
+        assert std.bytes.is_valid_utf8_range(packet.bytes.view_of(),vl,vl+vn)
+    }
+    if !packet.focus.is_none() {assert graph_index(packet,packet.focus.bits) is .Some(_)}
+}
+
+fn graph_key_of(r: clots.Records, id: clots.Handle) -> u64 {
+    r.nodes[id.slot.to_u64()-1].key.bits
+}
+
+fn graph_row(packet: clots.AxPacket, key: u64, parent: u64, relative_y: f32, position: u32, disabled: bool = false) {
+    let n = graph_wire(packet,key)
+    assert n.parent == parent && n.role == ui.engine.Role.ListItem.raw()
+    assert n.x == 0.0 && n.y == relative_y && n.w == 80.0 && n.h == 20.0
+    assert n.pos_in_set == position && n.set_size == 3
+    assert ((n.flags & ui.DISABLED) != 0) == disabled
+    let at = n.label_at.to_u64()
+    assert std.bytes.eq(packet.bytes.view_of()[at..at+n.label_len.to_u64()],"Open")
+}
+
+fn graph_list(mut t: clots.Tape) {t.lists.push(clots.ListSemantics {hole:AX_ROWS,count:3})}
+
+fn ax_graph_one(move receiver: clots.AxReceiver) needs {ui.WindowHost} {
+    let c = graph_catalog()
+    let a = clots.Inst {slot:2,generation:1}
+    let b = clots.Inst {slot:3,generation:1}
+    let d = clots.Inst {slot:4,generation:1}
+    let popup = clots.Inst {slot:5,generation:1}
+    let t = clots.Tape.new()
+    t.begin(1)
+    t.mount(ROOT,1,1,ui.key("ax-root"))
+    t.bind(AX_FOOT,1,1)
+    for i in 2..6u64 {
+        let id = clots.Inst {slot:i.to_u32(),generation:1}
+        t.mount(id,2,i,graph_key(i))
+        t.bind(clots.Hole {instance:id,local:1},2,i)
+        if i < 5 {t.insert(AX_ROWS,id,clots.Inst {})}
+        else {t.show(AX_SHOW,1,id)}
+    }
+    graph_list(mut t)
+    t.commit()
+    let w = clots.Loop.new()
+    w.ax.receiver = receiver
+    assert w.turn(c,t,AX_VIEW,false) is .Ok
+    let root = w.r.instances[ROOT.slot.to_u64()-1].roots[0]
+    let root_key = graph_key_of(w.r,root)
+    let header = geo_resolve(w.r,c,1)
+    let scroll = geo_resolve(w.r,c,2)
+    let foot = geo_resolve(w.r,c,4)
+    let ah = w.r.instances[a.slot.to_u64()-1].roots[0]
+    let bh = w.r.instances[b.slot.to_u64()-1].roots[0]
+    let dh = w.r.instances[d.slot.to_u64()-1].roots[0]
+    let ph = w.r.instances[popup.slot.to_u64()-1].roots[0]
+    let sk = graph_key_of(w.r,scroll)
+    let fk = graph_key_of(w.r,foot)
+    let hk = graph_key_of(w.r,header)
+    let pk = graph_key_of(w.r,ph)
+    let ak = graph_key_of(w.r,ah)
+    let bk = graph_key_of(w.r,bh)
+    let dk = graph_key_of(w.r,dh)
+    let full = graph_packet(w)
+    graph_valid(full,root_key,8)
+    assert graph_wire(full,hk).parent == root_key
+    assert graph_wire(full,sk).parent == root_key && graph_wire(full,sk).role == ui.engine.Role.List.raw()
+    assert graph_wire(full,fk).parent == root_key && graph_wire(full,pk).parent == root_key
+    geo_rect(w,header,10.0,10.0,80.0,20.0)
+    geo_rect(w,scroll,10.0,35.0,80.0,40.0)
+    geo_rect(w,ah,10.0,35.0,80.0,20.0)
+    geo_rect(w,bh,10.0,55.0,80.0,20.0)
+    geo_rect(w,dh,10.0,75.0,80.0,20.0)
+    geo_rect(w,ph,10.0,80.0,80.0,20.0)
+    geo_rect(w,foot,10.0,105.0,80.0,20.0)
+    graph_row(full,ak,sk,0.0,1)
+    graph_row(full,bk,sk,20.0,2)
+    graph_row(full,dk,sk,40.0,3) // reachable offscreen AX row, not a painted/hit promise
+    geo_hit(w,15.0,36.0,ah)
+    geo_hit(w,15.0,56.0,bh)
+    geo_hit(w,15.0,77.0,clots.Handle {})
+
+    t.begin(2)
+    t.scroll(AX_ROWS,20.0)
+    graph_list(mut t)
+    t.commit()
+    assert w.turn(c,t,AX_VIEW,false) is .Ok
+    assert w.p.scrolls.len() == 1 && w.p.scrolls[0].offset == 20.0 && w.p.scrolls[0].limit == 20.0
+    let shifted = graph_packet(w)
+    graph_valid(shifted,root_key,8)
+    graph_row(shifted,ak,sk,-20.0,1)
+    graph_row(shifted,bk,sk,0.0,2)
+    graph_row(shifted,dk,sk,20.0,3)
+    geo_hit(w,15.0,20.0,clots.Handle {})
+    geo_hit(w,15.0,36.0,bh)
+    geo_hit(w,15.0,56.0,dh)
+    geo_hit(w,15.0,75.0,clots.Handle {})
+
+    // Move third before first and assert actual retained identities, geometry,
+    // set positions and visible hit order, not relationship to a second renderer.
+    t.begin(3)
+    t.moveBefore(AX_ROWS,d,a)
+    graph_list(mut t)
+    t.commit()
+    assert w.turn(c,t,AX_VIEW,false) is .Ok
+    assert w.r.instances[a.slot.to_u64()-1].roots[0] == ah
+    assert w.r.instances[b.slot.to_u64()-1].roots[0] == bh
+    assert w.r.instances[d.slot.to_u64()-1].roots[0] == dh
+    assert w.p.scrolls[0].offset == 20.0
+    let moved = graph_packet(w)
+    graph_valid(moved,root_key,8)
+    graph_row(moved,dk,sk,-20.0,1)
+    graph_row(moved,ak,sk,0.0,2)
+    graph_row(moved,bk,sk,20.0,3)
+    geo_hit(w,15.0,36.0,ah)
+    geo_hit(w,15.0,56.0,bh)
+
+    // Focus the actual visible A row through native A11Y action.
+    let out = clots.Events {}
+    let focus = ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_FOCUS,
+        a:ak.to_u32().to_i32(),b:(ak>>32).to_u32().to_i32(),t_ns:w.revision}
+    assert w.event(c,0,focus,mut out) is .Ok
+    assert w.refresh(c,AX_VIEW) is .Ok && w.input.focus == ah
+    let focused = graph_packet(w)
+    graph_valid(focused,root_key,8)
+    assert focused.focus.bits == ak
+
+    t.begin(4)
+    t.state(AX_OFF,true) // ancestor only; rows are still in accessibility graph
+    graph_list(mut t)
+    t.commit()
+    assert w.turn(c,t,AX_VIEW,false) is .Ok
+    let off = graph_packet(w)
+    graph_valid(off,root_key,8)
+    assert (graph_wire(off,sk).flags & ui.DISABLED) != 0
+    assert (graph_wire(off,ak).flags & ui.DISABLED) != 0
+    assert (graph_wire(off,bk).flags & ui.DISABLED) != 0
+    assert (graph_wire(off,dk).flags & ui.DISABLED) != 0
+    assert (graph_wire(off,fk).flags & ui.DISABLED) == 0
+    geo_hit(w,15.0,36.0,clots.Handle {})
+    geo_hit(w,15.0,106.0,foot)
+
+    t.begin(5)
+    t.state(AX_OFF,false)
+    t.show(AX_SHOW,0,clots.Inst {})
+    graph_list(mut t)
+    t.commit()
+    assert w.turn(c,t,AX_VIEW,false) is .Ok
+    let end = graph_packet(w)
+    graph_valid(end,root_key,7)
+    assert graph_index(end,pk) is .None
+    assert w.ax.delta.removed.contains(pk)
+    assert (graph_wire(end,ak).flags & ui.DISABLED) == 0
+    geo_rect(w,foot,10.0,80.0,80.0,20.0)
+    geo_hit(w,15.0,81.0,foot)
+}
+
+fn ax_graph_contract() needs {ui.WindowHost} {
+    let stock: clots.AxReceiver = .Stock
+    ax_graph_one(move stock)
+    let ordered: clots.AxReceiver = .OrderedIdentity
+    ax_graph_one(move ordered)
+}

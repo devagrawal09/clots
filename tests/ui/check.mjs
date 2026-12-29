@@ -44,6 +44,16 @@ if (mode) {
       to: 'if offset <= row_sum_round(end) {',
       call: 'row_interval_contract()?', marker: /INTERVAL_VIOLATION point \d+ rank \d+ expected \d+/,
     },
+    'layout-gap': {
+      file: 'layout_flex.blood', from: 'if count > 1 { gap * (count - 1).to_f32() } else { 0.0 }',
+      to: 'if count > 1 { gap * count.to_f32() } else { 0.0 }',
+      call: 'geometry_contract()', trap: /assertion_failed in ui_checks:ui_checks\.geo_rect at apps\/ui_checks\/geometry_contract\.blood:11\b/,
+    },
+    'ax-origin': {
+      file: 'output_ax.blood', from: 'x: a.x - origin.x, y: a.y - origin.y, w: a.w, h: a.h,',
+      to: 'x: a.x - origin.x, y: a.y, w: a.w, h: a.h,',
+      call: 'ax_graph_contract()', trap: /assertion_failed in ui_checks:ui_checks\.graph_row at apps\/ui_checks\/geometry_contract\.blood:196\b/,
+    },
   };
   const v = variants[mode];
   assert.ok(v, 'unknown mutant');
@@ -67,7 +77,8 @@ if (mode) {
   process.stdout.write(r.stdout??''); process.stderr.write(r.stderr??'');
   assert.ifError(r.error);
   assert.ok(r.status!==null&&r.status!==0 || r.signal==='SIGABRT','expected semantic assertion failure');
-  assert.match(r.stdout??'',v.marker,'require actual independent oracle violation');
+  if(v.marker) assert.match(r.stdout??'',v.marker,'require actual independent oracle violation');
+  else assert.match(r.stderr??'',v.trap,'require exact independent geometry/AX assertion site');
   console.log(`Caught actual native ${mode} fault`);
 } else {
   build(out, 'ui_checks', binary);

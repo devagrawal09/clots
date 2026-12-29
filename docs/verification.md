@@ -130,6 +130,13 @@ versus rebuilt comparison can share a common bug in the layout engine.
   guard fault, not a join-specific fault; dependent-memo and net-zero,
   optimistic and multi-await cases remain unverified.
 
+- Independent geometry/AX graph (tests/ui/geometry_contract): pinned native
+  baseline 60 fixed/fill and justify layout cases and two native receiver
+  graph traces passed, with actual hit and parent-relative bounds checks.
+  Actual count-vs-count-minus-one gap and AX absolute-vs-relative-y
+  mutations compiled and were caught by the exact independent assertions.
+  Complex layout geometry and real platform surfaces remain open.
+
 The companion [verification-obligations.tsv](verification-obligations.tsv) lists 77 initial independently reviewable obligations. It is a working inventory, not an exhaustive claim about the required semantics; amend it when new contracts or gaps are discovered. Existing examples and proof scopes are separated, and mutation evidence is attributed to the exact target.
 
 This is an obligation ledger, not a file/tick coverage percentage. Each domain

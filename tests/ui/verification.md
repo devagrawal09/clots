@@ -34,3 +34,31 @@ domains remain open. No OS/window/paint claim.
 Run the ordinary tests/ui/check.mjs OUT and tests/ui/verify-mutants.mjs
 with pinned setup. Each mutant is applied only in the test build's copy,
 never to source implementation.
+
+# Independent fixed geometry and accessibility graph
+
+The same UI baseline also checks 48 independent fixed/fill row/column cases
+(direction, primary size, padding, gap and three alignments), plus 12
+justification cases covering all six supported modes in both directions.
+The expected sizes and positions are integer or exact half-point arithmetic,
+independent of the actual layout algorithm. Actual geometry and hit queries
+must agree, including gaps and out-of-bounds hits.
+
+Separate nested scroll/Show traces in both Stock and OrderedIdentity receiver
+modes check actual AX full graph and removal packet, explicit parent and
+relative coordinates, roles/names/flags, offscreen logical rows, set positions,
+focus, moved rows, disabled ancestor and hidden branch. A full graph must have
+unique IDs, correct parent-before-child membership, finite bounds and valid
+UTF-8 string slices. This does not prove screen-reader integration on an OS.
+
+The pinned native release baseline passed 60 geometry cases and two graph
+traces, all previous record checks, and existing random UI checks. Two
+compiled native faults were caught at independent assertion sites:
+
+- count instead of count-1 gaps: exact geometry assertion in geo_rect.
+- AX absolute y instead of parent-relative y: exact graph_row geometry
+  assertion on the nested logical list.
+
+The fault runner targets only the tested assertion site, not a generic
+crash or failed build. Other axes, flex min/max, complex clipping, natural
+text and actual native surface rendering remain unverified.
