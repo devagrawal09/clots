@@ -71,10 +71,11 @@ for (const name of ['m2', 'm3', 'm4', 'controls', '--mutation']) {
 for (const path of ['disk/check', 'actions/check', 'actions/questions', 'derived/check', 'mailbox/check']) {
   groups[path.replace('/', '-')] = `${engine}/${path}.mjs`;
 }
-for (const name of ['label-remount', 'label-cases', 'ax-cases']) {
+for (const name of ['label-remount', 'label-cases', 'ax-cases', 'name-index']) {
   const fixture = `tests/engine/${name}`, trace = `"$OUT/${name}.json"`;
   groups[name] = `${engine}/notes.mjs controls ${fixture} >${trace} && ${engine}/native.mjs ${fixture}/app.rx ${trace} m3`;
 }
+groups['name-index'] += ` && ${engine}/name-index/ports.mjs`;
 for (const entry of ['todo/todo.rx', 'notes/app.rx']) {
   const name = entry.split('/')[0], dir = `"$TMPDIR/${name}"`;
   groups[name] = `${node} scripts/build-app.mjs examples/${entry} ${dir} && HOME=${dir} ${dir}/app check --help`;

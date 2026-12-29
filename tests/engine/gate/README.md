@@ -40,7 +40,8 @@ Do not combine parallel lanes with a shared build lock.
   `chromium-stores` (seven) cover the rest, each from its own fresh capture.
   `held` (nine), `held-order` (eight) and `held-writes` (eight) split the
   original held suite. `--list` prints every case for all six groups. Each
-  group can run or resume independently. `forms` records its own cases; `stores` verifies its saved reference before native replay.
+  group can run or resume independently. The name-index fixture checks renamed fields,
+  moved keyed instances, multiple local name sites, and removed/recreated ports. `forms` records its own cases; `stores` verifies its saved reference before native replay.
 - `ui` runs both direct library suites in separate build directories.
   `tests/ui` checks retained frames, input and recovery; `tests/controls` checks
   form routing (including a submit button with its own binding), editor and IME

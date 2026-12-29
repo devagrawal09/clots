@@ -1,0 +1,55 @@
+// Deliberately raw resolver inputs; duplicate ports are not a valid UI tree.
+priv fn test_port(slot: u32, generation: u32, local: u32) -> clots.Hole {
+    clots.Hole { instance: clots.Inst { slot, generation }, local }
+}
+pub fn main() {
+    let a = test_port(17, 2, 1)
+    let b = test_port(17, 2, 2)
+    let remount = test_port(17, 3, 1)
+    let other = test_port(18, 2, 1)
+    let prior = Names { sites: [
+        NameSite { port: a, name: "same" },
+        NameSite { port: a, name: "not the first" },
+        NameSite { port: b, name: "right" },
+        NameSite { port: other, name: "old" },
+    ] }
+    let now = Names { sites: [
+        NameSite { port: b, explicit: "right" },
+        NameSite { port: a, explicit: "same" },
+        NameSite { port: other, explicit: "changed" },
+        NameSite { port: remount, explicit: "same" },
+    ] }
+    assert name_port_key(a) != name_port_key(b)
+    assert name_port_key(a) != name_port_key(remount)
+    assert name_port_key(a) != name_port_key(other)
+    let tape = clots.Tape.new()
+    tape.begin(1)
+    resolve_names(mut tape, mut now, prior)
+    assert tape.calls.len() == 3
+    let .AccessName { hole: changed, bytes: changed_bytes } = tape.calls[1] else { assert false; return }
+    let .AccessName { hole: fresh, bytes: fresh_bytes } = tape.calls[2] else { assert false; return }
+    assert changed == other && fresh == remount
+    assert changed_bytes is .Some(_) && fresh_bytes is .Some(_)
+    assert now.sites[0].name == "right" && now.sites[1].name == "same"
+    assert now.sites[2].name == "changed" && now.sites[3].name == "same"
+    let label = test_port(20, 7, 1)
+    let old_target = test_port(21, 2, 1)
+    let new_target = test_port(21, 3, 1)
+    let before = Names { sites: [
+        NameSite { port: label, labeled_control: true, key: "linked", target: .Some(old_target) },
+        NameSite { port: old_target, control: .Some(old_target), key: "linked", name: "Caption" },
+    ] }
+    let after = Names { sites: [
+        NameSite { port: label, labeled_control: true, key: "linked", content: "Caption" },
+        NameSite { port: new_target, control: .Some(new_target), key: "linked" },
+    ] }
+    let link = clots.Tape.new()
+    link.begin(1)
+    resolve_names(mut link, mut after, before)
+    assert link.calls.len() == 3
+    let .LabelFor { hole: label_port, target } = link.calls[1] else { assert false; return }
+    let .AccessName { hole: name_port, bytes: name_bytes } = link.calls[2] else { assert false; return }
+    assert label_port == label && target == .Some(new_target)
+    assert name_port == new_target && name_bytes is .Some(_)
+    assert after.sites[1].name == "Caption"
+}

@@ -20,6 +20,13 @@ priv struct NameSite {
     name: str = ""
 }
 priv struct Names { sites: Vec<NameSite> = [], stack: Vec<u64> = [], hidden: u64 = 0 }
+// A logical port is the full Hole identity, including the generation of
+// a reused instance slot and the local hole address within that instance.
+@derive(Copy, Eq, Hash)
+priv struct NamePortKey { slot: u32, generation: u32, local: u32 }
+priv fn name_port_key(port: clots.Hole) -> NamePortKey {
+    NamePortKey { slot: port.instance.slot, generation: port.instance.generation, local: port.local }
+}
 priv fn enabled_submitter(names: Names, hole: clots.Hole) -> bool {
     for site in names.sites { if site.control == .Some(hole) { return site.submitter && !site.disabled } }
     false
@@ -71,9 +78,17 @@ priv fn resolve_names(mut t: clots.Tape, mut names: Names, prior: Names) {
             break
         }
     }
+    // Index the previous frame once. Insertion retains the first occurrence
+    // (the same choice as the former forward scan). Do not iterate the map:
+    // current tree order still governs the tape and accessible name updates.
+    let prior_ports = Map.with_capacity<NamePortKey, u64>(prior.sites.len())
+    for j in 0..prior.sites.len() {
+        let key = name_port_key(prior.sites[j].port)
+        if prior_ports.lookup(key) is .None { prior_ports.insert(key, j) }
+    }
     for i in 0..names.sites.len() {
         let port = names.sites[i].port
-        let old = for j in 0..prior.sites.len() { if prior.sites[j].port == port { break j } } else { prior.sites.len() }
+        let old = prior_ports.lookup(name_port_key(port)) ?? prior.sites.len()
         if names.sites[i].labeled_control {
             let target = names.sites[i].target
             if old == prior.sites.len() || prior.sites[old].target != target { t.label_for(port, target) }
