@@ -1,0 +1,40 @@
+import { save } from "./api"
+
+export default component App() {
+  source a := 0
+  source b := 0
+  source aDone := false
+  source bDone := false
+  source unrelated := 0
+
+  action saveA(amount: number) {
+    a := amount
+    try {
+      let answer = await save(amount)
+      a := answer + amount
+    } catch (error) {
+      a := 90 + amount
+    }
+    aDone := true
+  }
+  action saveB(amount: number) {
+    b := amount
+    try {
+      let answer = await save(amount)
+      b := answer + amount
+    } catch (error) {
+      b := 90 + amount
+    }
+    bDone := true
+  }
+  <box>
+    <button label="Start A" onActivate={() => { saveA(1) }} />
+    <button label="Start B" onActivate={() => { saveB(2) }} />
+    <button label="Unrelated" onActivate={() => { unrelated := unrelated + 1 }} />
+    <text value={"A:" + str(a)} />
+    <text value={"B:" + str(b)} />
+    <text value={aDone ? "A done" : "A open"} />
+    <text value={bDone ? "B done" : "B open"} />
+    <text value={"Other:" + str(unrelated)} />
+  </box>
+}

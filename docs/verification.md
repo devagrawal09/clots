@@ -104,6 +104,14 @@ versus rebuilt comparison can share a common bug in the layout engine.
   inherited type policy and actual native downstream consequences are
   unresolved. Do not treat the source census as execution of value laws.
 
+- Same-method concurrent actions (tests/native-verify-actions): model and
+  actual generated App/Records conformance Proved over 32 states, 64 legal
+  transitions and 112 offered refusals, depth 5. Distinct captured arguments,
+  independent held writes, both success/error catch paths and an unrelated
+  update are in the finite domain. Actual wait-release deletion produced
+  ConformDrift on the two-step start A / successful reply A trace. Same-cell
+  joins, combined guesses, multi-await and removed owners remain unverified.
+
 The companion [verification-obligations.tsv](verification-obligations.tsv) lists 77 initial independently reviewable obligations. It is a working inventory, not an exhaustive claim about the required semantics; amend it when new contracts or gaps are discovered. Existing examples and proof scopes are separated, and mutation evidence is attributed to the exact target.
 
 This is an obligation ledger, not a file/tick coverage percentage. Each domain

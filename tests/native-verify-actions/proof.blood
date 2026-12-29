@@ -1,0 +1,259 @@
+namespace clots_app
+
+@derive(Copy, Eq, Hash)
+priv struct ActionState {
+    started: bool = false
+    pending: bool = false
+    value: u8 = 0
+    done: bool = false
+}
+@derive(Copy, Eq, Hash)
+priv struct ActionWorld {
+    a: ActionState = ActionState {}
+    b: ActionState = ActionState {}
+    other: u8 = 0
+    invalid_wire: bool = false
+}
+@derive(Copy, Eq, Hash)
+priv enum ActionAct {
+    Start { side: u8 },
+    Reply { side: u8, success: bool },
+    Unrelated,
+    Wrong { side: u8 },
+}
+priv struct ActionModel {}
+priv fn action_at(s: ActionWorld, side: u8) -> ActionState { if side == 0 { s.a } else { s.b } }
+priv fn action_set(mut s: ActionWorld, side: u8, a: ActionState) {
+    if side == 0 { s.a = a } else { s.b = a }
+}
+priv fn success_value(side: u8) -> u8 { (side+1u8)*11u8 }
+priv fn failure_value(side: u8) -> u8 { 91u8+side }
+impl verify.Model<ActionWorld,ActionAct> for ActionModel {
+    fn init(m: Self, mut out: Vec<ActionWorld>) { out.push(ActionWorld {}) }
+    fn actions(m: Self, s: ActionWorld, mut out: Vec<ActionAct>) {
+        if s.other == 0 { out.push(.Unrelated) }
+        for side: u8 in 0u8..2u8 {
+            let a = action_at(s,side)
+            if !a.started { out.push(.Start { side }) }
+            else {
+                // Re-delivery of a consumed request and wrong-variant delivery
+                // are offered illegal actions, checked by conform.
+                out.push(.Reply { side, success:true })
+                out.push(.Reply { side, success:false })
+                out.push(.Wrong { side })
+            }
+        }
+    }
+    fn step(m: Self, s: ActionWorld, action: ActionAct) -> Option<ActionWorld> {
+        let next = s
+        match action {
+            .Unrelated => {
+                if s.other != 0 { return .None }
+                next.other = 1
+            },
+            .Start { side } => {
+                let a = action_at(s,side)
+                if a.started { return .None }
+                a.started=true
+                a.pending=true
+                // The plain pre-await write remains held.
+                action_set(mut next,side,a)
+            },
+            .Reply { side, success } => {
+                let a=action_at(s,side)
+                if !a.pending { return .None }
+                a.pending=false
+                a.done=true
+                a.value=if success { success_value(side) } else { failure_value(side) }
+                action_set(mut next,side,a)
+            },
+            .Wrong { .. } => return .None,
+        }
+        .Some(next)
+    }
+    fn check(m: Self, s: ActionWorld, mut bad: Vec<verify.FailureId>) {
+        for side: u8 in 0u8..2u8 {
+            let a = action_at(s,side)
+            if a.pending && (a.done || a.value != 0) {
+                bad.push(verify.FailureId.invariant("action-hold",.Custom("premature-publication")))
+            }
+            if a.started && !a.pending && (!a.done || (a.value != success_value(side) && a.value != failure_value(side))) {
+                bad.push(verify.FailureId.invariant("action-settled",.Custom("wrong-continuation")))
+            }
+            if !a.started && (a.pending || a.done || a.value != 0) {
+                bad.push(verify.FailureId.invariant("action-ownership",.Custom("unlaunched-work")))
+            }
+        }
+    }
+}
+impl verify.Named<ActionAct> for ActionModel {
+    fn action_name(m: Self, a: ActionAct) -> str {
+        match a {
+            .Start {side} => "start ${side}",
+            .Reply {side,success} => "reply ${side} ${success}",
+            .Unrelated => "unrelated",
+            .Wrong {side} => "wrong variant ${side}",
+        }
+    }
+}
+
+priv struct ActionSut {
+    app: App = App.new()
+    records: clots.Records = clots.Records.new()
+    catalog: clots.Catalog = app_catalog()
+    id_a: u64 = 0
+    id_b: u64 = 0
+    invalid_wire: bool = false
+}
+priv fn remember_actions(mut sut: ActionSut) {
+    for req in sut.app.requests {
+        if req.method != "save" || req.args.len() != 1 { sut.invalid_wire=true; continue }
+        // These are actual Request arguments, not expected model counters.
+        let amount = req.args[0].d
+        if amount == 1.0 {
+            if sut.id_a != 0 && sut.id_a != req.id { sut.invalid_wire=true }
+            sut.id_a=req.id
+        } else if amount == 2.0 {
+            if sut.id_b != 0 && sut.id_b != req.id { sut.invalid_wire=true }
+            sut.id_b=req.id
+        } else { sut.invalid_wire=true }
+    }
+    if sut.id_a != 0 && sut.id_a == sut.id_b { sut.invalid_wire=true }
+}
+priv fn action_frame(mut sut: ActionSut,tape: clots.Tape) {
+    if tape.sealed_revision() != 0 {
+        let changes=clots.Changes {}
+        assert sut.records.apply(sut.catalog,tape,mut changes) is .Ok
+    }
+    remember_actions(mut sut)
+}
+priv fn action_find(r: clots.Records, at: clots.Handle, title: str) -> Option<clots.Handle> {
+    let n=r.nodes[at.slot.to_u64()-1u64]
+    let sid=n.access_name ?? n.text
+    if sid.slot != 0 {
+        let text=std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1u64].bytes.view_of())
+        if text == title { return .Some(at) }
+    }
+    let child=n.first
+    while child.slot != 0 {
+        if action_find(r,child,title) is .Some(found) { return .Some(found) }
+        child=r.nodes[child.slot.to_u64()-1u64].next
+    }
+    .None
+}
+priv fn action_named(r: clots.Records,title: str) -> Option<clots.Handle> {
+    for at in r.instances[r.root.slot.to_u64()-1u64].roots {
+        if action_find(r,at,title) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+priv fn action_visible(r: clots.Records,side: u8) -> u8 {
+    let label=if side == 0 { "A" } else { "B" }
+    let count=0u8
+    let value=255u8
+    // Include the pre-await write as a positive observation of early leakage.
+    for n in [0u8,side+1u8,success_value(side),failure_value(side)] {
+        if action_named(r,"${label}:${n}") is .Some(_) { count+=1; value=n }
+    }
+    if count==1 { value } else { 255u8 }
+}
+priv fn action_observe(sut: ActionSut,side: u8,id: u64) -> ActionState {
+    let label=if side==0 { "A" } else { "B" }
+    let pending=false
+    for req in sut.app.requests { if req.id==id && id!=0 { pending=true } }
+    let done=action_named(sut.records,"${label} done") is .Some(_)
+    let open=action_named(sut.records,"${label} open") is .Some(_)
+    let value=if done==open { 255u8 } else { action_visible(sut.records,side) }
+    ActionState { started:id!=0,pending,value,done }
+}
+impl verify.Sut<ActionWorld,ActionAct> for ActionSut {
+    fn reset(mut sut: Self) {
+        sut.app=App.new()
+        sut.records=clots.Records.new()
+        sut.catalog=app_catalog()
+        sut.id_a=0
+        sut.id_b=0
+        sut.invalid_wire=false
+        let tape=clots.Tape.new()
+        sut.app.start(mut tape)
+        action_frame(mut sut,tape)
+    }
+    fn apply(mut sut: Self,act: ActionAct) fails { verify.Refused } {
+        let tape=clots.Tape.new()
+        match act {
+            .Start {side} => {
+                let label=if side==0 { "Start A" } else { "Start B" }
+                let .Some(target)=action_named(sut.records,label) else { fail verify.Refused {} }
+                if !sut.app.click(sut.records,target,mut tape) { fail verify.Refused {} }
+            },
+            .Unrelated => {
+                let .Some(target)=action_named(sut.records,"Unrelated") else { fail verify.Refused {} }
+                if !sut.app.click(sut.records,target,mut tape) { fail verify.Refused {} }
+            },
+            .Reply {side,success} => {
+                let id=if side==0 { sut.id_a } else { sut.id_b }
+                let answer: Result<f64,str> = if success { .Ok((side+1u8).to_f64()*10.0) } else { .Err("synthetic rejection") }
+                if !sut.app.accept(id,.Save(move answer),mut tape) {
+                    if tape.sealed_revision()!=0 { sut.invalid_wire=true; action_frame(mut sut,tape) }
+                    fail verify.Refused {}
+                }
+            },
+            .Wrong {side} => {
+                let id=if side==0 { sut.id_a } else { sut.id_b }
+                if !sut.app.accept(id,.InvalidHostCall("wrong method"),mut tape) {
+                    if tape.sealed_revision()!=0 { sut.invalid_wire=true; action_frame(mut sut,tape) }
+                    fail verify.Refused {}
+                }
+            },
+        }
+        action_frame(mut sut,tape)
+    }
+    fn observe(sut: Self) -> ActionWorld {
+        let zero=action_named(sut.records,"Other:0") is .Some(_)
+        let one=action_named(sut.records,"Other:1") is .Some(_)
+        ActionWorld {
+            a:action_observe(sut,0,sut.id_a),
+            b:action_observe(sut,1,sut.id_b),
+            other:if zero!=one { if zero { 0u8 } else { 1u8 } } else { 255u8 },
+            invalid_wire:sut.invalid_wire,
+        }
+    }
+}
+priv const EXPECT_MUTATION: bool = false
+pub fn main() -> u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemStdio} {
+        let sp=verify.spec<ActionModel,ActionWorld,ActionAct>(ActionModel {})
+        let found=sp.try_explore(.{name:"native-actions",max_states:.Some(1024u64)})
+        if found.verdict is verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}} {
+            std.sys.Stdio.write_out("MODEL Proved: ${states} states, ${edges} legal edges, depth ${depth}\n")?
+        } else {std.sys.Stdio.write_out("MODEL not Proved\n")?; return 1}
+        let offered: Vec<ActionAct> = []
+        let refused=0u64
+        let legal=0u64
+        for i in 0..found.space.states_len() {
+            let .Some(state)=found.space.get_cloned(i) else { return 1 }
+            offered.clear()
+            verify.Model.actions(ActionModel {},state,mut offered)
+            for act in offered {
+                if verify.Model.step(ActionModel {},state,act) is .None {refused+=1}
+                else {legal+=1}
+            }
+        }
+        assert legal==found.space.generated_edges()
+        std.sys.Stdio.write_out("MODEL offered: ${legal} legal, ${refused} refused edges\n")?
+        let sut=ActionSut {}
+        let outcome=sp.try_conform(found.space,mut sut,.{name:"native-actions"})
+        match outcome {
+            verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}} => {
+                std.sys.Stdio.write_out("CONFORM Proved: ${states} states, ${edges} checked edges, depth ${depth}\n")?
+                if EXPECT_MUTATION {1} else {0}
+            },
+            verify.Proof.Violated {id,detail,witness:verify.Witness.Edge {steps,..},..} => {
+                std.sys.Stdio.write_out("CONFORM Violated: ${id.text()} ${detail}\n")?
+                for step in steps {std.sys.Stdio.write_out("  ${verify.Named.action_name(ActionModel {},step)}\n")?}
+                if EXPECT_MUTATION && id.kind is verify.FailureKind.ConformDrift {0} else {1}
+            },
+            _ => {std.sys.Stdio.write_out("CONFORM not Proved\n")?;1},
+        }
+    }
+}
