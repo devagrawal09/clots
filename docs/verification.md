@@ -166,6 +166,18 @@ twice; the operation value suite then passed separately. Broader native
 platform behavior, the unresolved strict type-surface questions, and
 unmeasured obligations are not covered by this green checkpoint.
 
+- Actual-read memo invalidation (tests/native-verify-memo): finite model
+  and actual generated unkeyed record-producing memo/retained Records
+  conformance Proved 189 states, 828 legal and 306 offered refused
+  transitions; model depth 9, conform representative depth 8. Inactive
+  dependency or same-value writes retain generation-stamped owner and its
+  local edit; active input changes and branch switches update the result
+  and replace the relevant owner. Two real compiled memo validation faults
+  were caught: suppressing required invalidation (increment active left)
+  and recomputing despite clean actual reads (increment inactive right).
+  This is the bounded single branch-selecting memo contract; broader
+  dependency graphs, async and hidden alternate histories remain open.
+
 The companion [verification-obligations.tsv](verification-obligations.tsv) lists 77 initial independently reviewable obligations. It is a working inventory, not an exhaustive claim about the required semantics; amend it when new contracts or gaps are discovered. Existing examples and proof scopes are separated, and mutation evidence is attributed to the exact target.
 
 This is an obligation ledger, not a file/tick coverage percentage. Each domain

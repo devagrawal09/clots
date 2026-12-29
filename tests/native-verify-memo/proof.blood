@@ -1,0 +1,220 @@
+namespace clots_app
+
+// Independent observable lifetime model for an unkeyed record-producing memo.
+// No engine memo versions, dependency tables, row key matching or allocation
+// algorithm enter this oracle.
+@derive(Copy,Eq,Hash)
+priv struct MemoWorld {
+    left:u8=0
+    right:u8=10
+    switches:u8=0
+    use_left:bool=true
+    row_value:u8=0
+    visits:u8=0
+    mounts:u8=1
+    invalid:bool=false
+}
+@derive(Copy,Eq,Hash)
+priv enum MemoAct { IncLeft,IncRight,Switch,SameLeft,SameRight,Visit }
+priv struct MemoModel {}
+priv fn reset_row(mut s:MemoWorld) {
+    s.row_value=if s.use_left {s.left} else {s.right}
+    s.visits=0
+    s.mounts+=1
+}
+impl verify.Model<MemoWorld,MemoAct> for MemoModel {
+    fn init(m:Self,mut out:Vec<MemoWorld>) {out.push(MemoWorld {})}
+    fn actions(m:Self,s:MemoWorld,mut out:Vec<MemoAct>) {
+        // Include disabled actions, so the conformance driver verifies
+        // refusal and no public mutation at each bound.
+        out.push(.IncLeft);out.push(.IncRight);out.push(.Switch)
+        out.push(.SameLeft);out.push(.SameRight);out.push(.Visit)
+    }
+    fn step(m:Self,s:MemoWorld,a:MemoAct)->Option<MemoWorld> {
+        let next=s
+        match a {
+            .IncLeft=>{
+                if s.left==2 {return .None}
+                next.left+=1
+                if s.use_left {reset_row(mut next)}
+            },
+            .IncRight=>{
+                if s.right==12 {return .None}
+                next.right+=1
+                if !s.use_left {reset_row(mut next)}
+            },
+            .Switch=>{
+                if s.switches==2 {return .None}
+                next.switches+=1
+                next.use_left=!s.use_left
+                reset_row(mut next)
+            },
+            .SameLeft|.SameRight=>{},
+            .Visit=>{
+                if s.visits==2 {return .None}
+                next.visits+=1
+            },
+        }
+        .Some(next)
+    }
+    fn check(m:Self,s:MemoWorld,mut bad:Vec<verify.FailureId>) {
+        if s.row_value!=(if s.use_left {s.left} else {s.right}) {
+            bad.push(verify.FailureId.invariant("branch-value",.Custom("stale-selected-input")))
+        }
+        if s.left>2 || s.right<10 || s.right>12 || s.switches>2 || s.visits>2 || s.mounts<1 ||
+           s.mounts>1+s.left+(s.right-10u8)+s.switches {
+            bad.push(verify.FailureId.invariant("owner-budget",.Custom("invalid-lifetime")))
+        }
+    }
+}
+impl verify.Named<MemoAct> for MemoModel {
+    fn action_name(m:Self,a:MemoAct)->str {
+        match a {
+            .IncLeft=>"inc left",.IncRight=>"inc right",.Switch=>"switch",
+            .SameLeft=>"same left",.SameRight=>"same right",.Visit=>"visit",
+        }
+    }
+}
+
+priv struct MemoSut {
+    app:App=App.new()
+    records:clots.Records=clots.Records.new()
+    catalog:clots.Catalog=app_catalog()
+    owner:clots.Handle=clots.Handle {}
+    mounts:u8=0
+    invalid:bool=false
+}
+priv fn find_row_text(r:clots.Records,at:clots.Handle,title:str)->Option<clots.Handle> {
+    let n=r.nodes[at.slot.to_u64()-1u64]
+    let sid=n.access_name ?? n.text
+    if sid.slot!=0 {
+        let text=std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1u64].bytes.view_of())
+        if text==title {return .Some(at)}
+    }
+    let child=n.first
+    while child.slot!=0 {
+        if find_row_text(r,child,title) is .Some(found) {return .Some(found)}
+        child=r.nodes[child.slot.to_u64()-1u64].next
+    }
+    .None
+}
+priv fn row_named(r:clots.Records,title:str)->Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1u64].roots {
+        if find_row_text(r,root,title) is .Some(found) {return .Some(found)}
+    }
+    .None
+}
+priv fn scan_row_scalar(r:clots.Records,at:clots.Handle,prefix:str,mut seen:u64,mut value:u8) {
+    let n=r.nodes[at.slot.to_u64()-1u64]
+    if n.text.slot!=0 {
+        let bytes=r.strings[n.text.slot.to_u64()-1u64].bytes.view_of()
+        let text=std.text.from_utf8_lossy(bytes)
+        if text.starts_with(prefix) {
+            seen+=1
+            let end=prefix.len()
+            if end>bytes.len {value=255;return}
+            let parsed=std.bytes.parse_u64(bytes,10u8,mut end) catch {_=>255u64}
+            value=if end==bytes.len && parsed<255 {parsed.to_u8()} else {255u8}
+        }
+    }
+    let child=n.first
+    while child.slot!=0 {
+        scan_row_scalar(r,child,prefix,mut seen,mut value)
+        child=r.nodes[child.slot.to_u64()-1u64].next
+    }
+}
+priv fn row_scalar(r:clots.Records,prefix:str)->u8 {
+    let seen=0u64
+    let value=255u8
+    for root in r.instances[r.root.slot.to_u64()-1u64].roots {
+        scan_row_scalar(r,root,prefix,mut seen,mut value)
+    }
+    if seen==1 {value} else {255u8}
+}
+priv fn inspect_owner(mut sut:MemoSut) {
+    let .Some(node)=row_named(sut.records,"Visit") else {sut.invalid=true;return}
+    // The real retained handle includes its generation. The adapter counts
+    // an actual replacement, never infers a remount from changed input.
+    if node!=sut.owner {sut.owner=node;sut.mounts+=1}
+}
+priv fn memo_frame(mut sut:MemoSut,tape:clots.Tape) {
+    if tape.sealed_revision()!=0 {
+        let changes=clots.Changes {}
+        assert sut.records.apply(sut.catalog,tape,mut changes) is .Ok
+    }
+    inspect_owner(mut sut)
+}
+impl verify.Sut<MemoWorld,MemoAct> for MemoSut {
+    fn reset(mut sut:Self) {
+        sut.app=App.new()
+        sut.records=clots.Records.new()
+        sut.catalog=app_catalog()
+        sut.owner=clots.Handle {}
+        sut.mounts=0
+        sut.invalid=false
+        let tape=clots.Tape.new()
+        sut.app.start(mut tape)
+        memo_frame(mut sut,tape)
+    }
+    fn apply(mut sut:Self,a:MemoAct) fails {verify.Refused} {
+        let label=match a {
+            .IncLeft=>"Inc left",.IncRight=>"Inc right",.Switch=>"Switch",
+            .SameLeft=>"Same left",.SameRight=>"Same right",.Visit=>"Visit",
+        }
+        let .Some(target)=row_named(sut.records,label) else {fail verify.Refused {}}
+        let tape=clots.Tape.new()
+        if !sut.app.click(sut.records,target,mut tape) {
+            if tape.sealed_revision()!=0 {sut.invalid=true;memo_frame(mut sut,tape)}
+            fail verify.Refused {}
+        }
+        memo_frame(mut sut,tape)
+    }
+    fn observe(sut:Self)->MemoWorld {
+        let left=row_named(sut.records,"Branch:L") is .Some(_)
+        let right=row_named(sut.records,"Branch:R") is .Some(_)
+        MemoWorld {
+            left:row_scalar(sut.records,"Left:"), right:row_scalar(sut.records,"Right:"),
+            switches:row_scalar(sut.records,"Switches:"),use_left:left,
+            row_value:row_scalar(sut.records,"Row:"),visits:row_scalar(sut.records,"Visits:"),
+            mounts:sut.mounts,invalid:sut.invalid || left==right,
+        }
+    }
+}
+priv const EXPECT_MUTATION: u8 = 0
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemStdio} {
+        let sp=verify.spec<MemoModel,MemoWorld,MemoAct>(MemoModel {})
+        let found=sp.try_explore(.{name:"native-memo",max_states:.Some(4096u64)})
+        if found.verdict is verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}} {
+            std.sys.Stdio.write_out("MODEL Proved: ${states} states, ${edges} legal edges, depth ${depth}\n")?
+        } else {std.sys.Stdio.write_out("MODEL not Proved\n")?;return 1}
+        let offered:Vec<MemoAct> = []
+        let refused=0u64
+        let legal=0u64
+        for i in 0..found.space.states_len() {
+            let .Some(state)=found.space.get_cloned(i) else {return 1}
+            offered.clear()
+            verify.Model.actions(MemoModel {},state,mut offered)
+            for act in offered {
+                if verify.Model.step(MemoModel {},state,act) is .None {refused+=1}
+                else {legal+=1}
+            }
+        }
+        assert legal==found.space.generated_edges()
+        std.sys.Stdio.write_out("MODEL offered: ${legal} legal, ${refused} refused edges\n")?
+        let sut=MemoSut {}
+        let outcome=sp.try_conform(found.space,mut sut,.{name:"native-memo"})
+        match outcome {
+            verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}}=>{
+                std.sys.Stdio.write_out("CONFORM Proved: ${states} states, ${edges} checked edges, depth ${depth}\n")?
+                if EXPECT_MUTATION==0 {0} else {1}
+            },
+            verify.Proof.Violated {id,detail,witness:verify.Witness.Edge {steps,..},..}=>{
+                std.sys.Stdio.write_out("CONFORM Violated: ${id.text()} ${detail}\n")?
+                for step in steps {std.sys.Stdio.write_out("  ${verify.Named.action_name(MemoModel {},step)}\n")?}
+                if EXPECT_MUTATION!=0 && id.kind is verify.FailureKind.ConformDrift {0} else {1}
+            },
+            _=>{std.sys.Stdio.write_out("CONFORM not Proved\n")?;1},
+        }
+    }
+}

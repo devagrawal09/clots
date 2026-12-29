@@ -1,0 +1,28 @@
+export default component App() {
+  source left := 0
+  source right := 10
+  source useLeft := true
+  source switches := 0
+
+  rows = [{value: useLeft ? left : right}]
+
+  <box>
+    <button label="Inc left" disabled={left == 2} onActivate={() => { left := left + 1 }} />
+    <button label="Inc right" disabled={right == 12} onActivate={() => { right := right + 1 }} />
+    <button label="Switch" disabled={switches == 2} onActivate={() => { useLeft := !useLeft; switches := switches + 1 }} />
+    <button label="Same left" onActivate={() => { left := left }} />
+    <button label="Same right" onActivate={() => { right := right }} />
+    <text value={"Left:" + str(left)} />
+    <text value={"Right:" + str(right)} />
+    <text value={"Switches:" + str(switches)} />
+    <text value={useLeft ? "Branch:L" : "Branch:R"} />
+    {for row in rows {
+      source visits := 0
+      <box>
+        <button label="Visit" disabled={visits == 2} onActivate={() => { visits := visits + 1 }} />
+        <text value={"Row:" + str(row.value)} />
+        <text value={"Visits:" + str(visits)} />
+      </box>
+    }}
+  </box>
+}
