@@ -360,16 +360,14 @@ export class ProjectionMap {
           m.attrs.forEach((a, j) => {
             const attr = this.attribute(open, j);
             const name = attr.name.getText(this.source);
-            if (name !== a.name && !(name === "data-clots-style" && a.name === "style")) this.mismatch(`view attribute ${a.name}`, attr);
+            if (name !== a.name) this.mismatch(`view attribute ${a.name}`, attr);
             this.locations.set(attr, `view attribute ${a.name}`);
             const init = attr.initializer;
             if (init || a.e.k !== "lit" || a.e.v !== true) {
               let v = this.need(init, ts.isJsxExpression).expression;
-              if (a.name === "style" && this.attribute(open, j).name.getText(this.source) === "data-clots-style") {
+              if (a.name === "style" && v && ts.isCallExpression(v) && v.expression.getText(this.source) === "__.nativeStyle") {
                 v = this.need(v, ts.isCallExpression).arguments[0];
               }
-              if (a.name === "ref" && v && ts.isCallExpression(v) &&
-                v.expression.getText(this.source) === "__.nativeRef") v = v.arguments[0];
               this.expr(a.e, v);
             }
             // Bare boolean attributes have no TS expression; their literal type is known.

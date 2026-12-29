@@ -187,16 +187,6 @@ export function emitter(plan) {
         return emit(`number(${e.op === '%' ? 'remainder' : 'divide'}(numeric(${a}), numeric(${b})))`);
       }
       case 'call': {
-        if (e.f.k === 'member' && domain(e.f.o) === 'handle') {
-          const target = sub(e.f.o), op = {focus:'Focus',blur:'Blur',select:'Select'}[e.f.p];
-          need(op, `DOM property ${e.f.p}`);
-          out.push(`if ${target}.tag is .Handle { app.commands.push(Command { target: app.heap.objects[${target}.ref_id].target, op: .${op} }) }`);
-          return emit('Value {}');
-        }
-        if (e.f.k === 'member' && e.f.p === 'preventDefault' && binding(e.f.o,env)?.event) {
-          out.push('app.prevented = true');
-          return emit('Value {}');
-        }
         const callee = binding(e.f, env);
         need(!callee?.host, `synchronous imported host call: ${callee?.host}; use await`);
         // The reader checks optional calls at their definition, including
@@ -306,11 +296,11 @@ export function emitter(plan) {
     const frame = f => f && ({...f,env:scope(f.env),tail:frame(f.tail),error:frame(f.error)});
     return {saved,scope,frame};
   }
-  function callback(def, env, arg) {
+  function callback(def, env) {
     const {saved,scope} = captures(), body = [];
     const inner = scope(env);
     if (def.k === 'effect') steps(def.body, inner, body, new Set(), 'cleanup');
-    else apply({def,env:inner}, arg ? [inner.get(arg).value] : [], body, false, new Set());
+    else apply({def,env:inner}, [], body, false, new Set());
     const site = jobs.push(`${jobs.length+1} => ${block(body)}`);
     return `Callback { site: ${site}, saved: [${[...saved.keys()].join(', ')}] }`;
   }
@@ -402,25 +392,11 @@ export function emitter(plan) {
     const args = call.args.map(a=>expr(a,env,out,true));
     out.push('app.heap.tracking = false', `ask(mut app, ${target}, ${quote(host)}, [${args.join(', ')}], ${change})`);
   }
-  function ref(e,env) {
-    const fn = binding(e,env);
-    need(fn?.def, 'ref callback');
-    const arg = Symbol('element');
-    return callback(fn.def,new Map(fn.env).set(arg,{value:'handle'}),arg);
-  }
-  return {expr, key, fields, ask, continuations, callback, jobs, memos, memo, ref, invoke(e, env, out) {
+  return {expr, key, fields, ask, continuations, callback, jobs, memos, memo, invoke(e, env, out, kind) {
     const fn = binding(e, env);
-    need(fn?.def, 'expected event callback');
-    const args = [];
-    if (fn.def.params.length) {
-      const target = letVar(out, 'allocate(mut app.heap, .Record)');
-      const input = letVar(out, 'string_value(mut app.heap, std.text.from_utf8_lossy(bytes.view_of()[event.value.at..event.value.at+event.value.len]))');
-      out.push(`put(mut app.heap, ${target}, ${key('value')}, ${input})`,
-        `put(mut app.heap, ${target}, ${key('checked')}, flag(event.checked))`);
-      const record = letVar(out,'allocate(mut app.heap, .Record)');
-      for (const name of ['target','currentTarget']) out.push(`put(mut app.heap, ${record}, ${key(name)}, ${target})`);
-      args.push({value:record,event:true});
-    }
+    need(fn?.def, 'expected native event callback');
+    const args = kind === 'Field' ? [letVar(out, 'string_value(mut app.heap, std.text.from_utf8_lossy(bytes.view_of()[event.value.at..event.value.at+event.value.len]))')]
+      : kind === 'Checked' ? ['flag(event.checked)'] : [];
     apply(fn, args, out, false, new Set());
   }};
 }

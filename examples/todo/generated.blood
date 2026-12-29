@@ -34,115 +34,6 @@ priv fn text(mut t: clots.Tape, hole: clots.Hole, mut last: str, move value: str
 }
 
 
-// Resolve names over this frame's entire live tree. A label can precede,
-// follow or wrap its control and either can live in a moving row.
-priv struct NameSite {
-    port: clots.Hole
-    own_name: Option<clots.Hole> = .None
-    control: Option<clots.Hole> = .None
-    labeled_control: bool = false
-    from_content: bool = false
-    disabled: bool = false
-    submitter: bool = false
-    key: str = ""
-    explicit: str = ""
-    hint: str = ""
-    content: str = ""
-    hidden: u64 = 0
-    wrapped: u64 = 0
-    target: Option<clots.Hole> = .None
-    name: str = ""
-}
-priv struct Names { sites: Vec<NameSite> = [], stack: Vec<u64> = [], hidden: u64 = 0 }
-// A logical port is the full Hole identity, including the generation of
-// a reused instance slot and the local hole address within that instance.
-@derive(Copy, Eq, Hash)
-priv struct NamePortKey { slot: u32, generation: u32, local: u32 }
-priv fn name_port_key(port: clots.Hole) -> NamePortKey {
-    NamePortKey { slot: port.instance.slot, generation: port.instance.generation, local: port.local }
-}
-priv fn enabled_submitter(names: Names, hole: clots.Hole) -> bool {
-    for site in names.sites { if site.control == .Some(hole) { return site.submitter && !site.disabled } }
-    false
-}
-priv fn name_space(value: str, trim: bool) -> str {
-    let out = std.bytes.Bytes.new()
-    let gap = false
-    for b in std.bytes.of_str(value) {
-        if b == 32 || b == 9 || b == 10 || b == 12 || b == 13 { gap = true; continue }
-        if gap && (!trim || out.len() != 0) { out.push_byte(32) }
-        gap = false
-        out.push_byte(b)
-    }
-    if gap && !trim { out.push_byte(32) }
-    std.text.from_utf8_lossy(out.view_of())
-}
-priv fn name_text(mut names: Names, text: str) {
-    for index in names.stack {
-        if names.sites[index].hidden == names.hidden && names.sites[index].from_content { names.sites[index].content.push(text) }
-    }
-}
-priv fn name_open(mut names: Names, move site: NameSite) {
-    site.hidden = names.hidden
-    if site.control is .Some(_) {
-        for index in names.stack {
-            if names.sites[index].labeled_control { site.wrapped = index+1 }
-        }
-    }
-    names.stack.push(names.sites.len())
-    names.sites.push(move site)
-}
-priv fn resolve_names(mut t: clots.Tape, mut names: Names, prior: Names) {
-    for i in 0..names.sites.len() {
-        if !names.sites[i].labeled_control { continue }
-        let linked = !names.sites[i].key.is_empty()
-        for j in 0..names.sites.len() {
-            let .Some(control) = names.sites[j].control else { continue }
-            if linked && names.sites[i].key != names.sites[j].key { continue }
-            if !linked && names.sites[j].wrapped != i+1 { continue }
-            names.sites[i].target = .Some(control)
-            // The label's physical routing survives aria-hidden. Its
-            // accessible name, when exposed, is the field's caption.
-            if names.sites[i].hidden == 0 {
-                let explicit = names.sites[i].explicit
-                let caption = if name_space(explicit, true).is_empty() { names.sites[i].content.clone() } else { explicit.clone() }
-                names.sites[j].name.push(" ")
-                names.sites[j].name.push(caption)
-            }
-            break
-        }
-    }
-    // Index the previous frame once. Insertion retains the first occurrence
-    // (the same choice as the former forward scan). Do not iterate the map:
-    // current tree order still governs the tape and accessible name updates.
-    let prior_ports = Map.with_capacity<NamePortKey, u64>(prior.sites.len())
-    for j in 0..prior.sites.len() {
-        let key = name_port_key(prior.sites[j].port)
-        if prior_ports.lookup(key) is .None { prior_ports.insert(key, j) }
-    }
-    for i in 0..names.sites.len() {
-        let port = names.sites[i].port
-        let old = prior_ports.lookup(name_port_key(port)) ?? prior.sites.len()
-        if names.sites[i].labeled_control {
-            let target = names.sites[i].target
-            if old == prior.sites.len() || prior.sites[old].target != target { t.label_for(port, target) }
-        }
-        let own: Option<clots.Hole> = if names.sites[i].labeled_control { names.sites[i].own_name } else { .Some(port) }
-        if own is .Some(access) {
-            let name = name_space(names.sites[i].name, true)
-            if !name_space(names.sites[i].explicit, true).is_empty() { name = name_space(names.sites[i].explicit, false) }
-            if name.is_empty() { name = name_space(names.sites[i].content, true) }
-            if name.is_empty() { name = name_space(names.sites[i].hint, false) }
-            if old == prior.sites.len() || prior.sites[old].name != name { t.access_name(access, .Some(name.clone())) }
-            names.sites[i].name = move name
-        }
-    }
-}
-priv fn name_attr(h: Heap, value: Value) -> str {
-    if value.tag is .Missing | .Null { "" } else { display(h, value) }
-}
-
-
 // An edge keeps its registration position while its owner and read survive.
 // Rank starts with the flush queue, then the FIFO path through its dirty
 // heap. A source write precedes computed notifications, whose own heap
@@ -321,7 +212,6 @@ priv fn observe_memo(mut h: Heap, source: Value, floor: u64) {
 }
 
 // Jobs capture values and source cells, never the index of a retained row.
-priv struct Command { target: clots.Hole, op: clots.RefAction }
 priv struct Callback { site: u64 = 0, saved: Vec<Value> = [] }
 priv struct Effect {
     registered: u64 = 0
@@ -444,14 +334,6 @@ priv fn keep_jobs(mut app: App) {
 priv fn run_effects(mut app: App, mut t: clots.Tape) {
     app.due = false
     begin_change(mut app.heap)
-    if !app.bindings.is_empty() {
-        let jobs = std.mem.replace(mut app.bindings, [])
-        for job in jobs { let _ = apply_job(mut app, job) }
-        reconsider_1(mut app)
-        publish(mut app.heap)
-        render(mut app, mut t)
-        return
-    }
     // Disposed owners are absent from the just-published tree. Run their
     // cleanups inside out before delivering changed inputs to live owners.
     let dead = std.mem.replace(mut app.effects, [])
@@ -684,16 +566,6 @@ priv fn native_style(mut h: Heap, src: Value, box: ui.Box) -> NativeStyle {
         }
     }
     result
-}
-
-// Text uses its declaring element's face and ink, not a second copy of the
-// container's border, padding or background.
-priv fn typography(s: NativeStyle) -> NativeStyle {
-    NativeStyle {
-        box: ui.Box { w: .Fill, h: .Hug },
-        light: ui.Style { color: s.light.color, font: s.light.font },
-        dark: ui.Style { color: s.dark.color, font: s.dark.font }
-    }
 }
 
 // No background specified means the enclosing surface remains visible.
@@ -1220,77 +1092,10 @@ priv fn initial_read(mut app: App, source: Value) -> Value {
 }
 
 
-// The compiler runs one apply callback for the entire binding group. A
-// shown guess or a latest read of an unpublished answer makes it run
-// ahead; ordinary reads in that callback still use the published frame.
-priv fn dom_read_ahead(mut app: App, read: Read) -> bool {
-    let at = read.at
-    let o = app.heap.objects[at.owner]
-    if read.extent { return read.draft && o.added != 0 }
-    if at.index >= o.fields.len() { return false }
-    let cell = o.fields[at.index]
-    if cell.guessed { return true }
-    if read.latest {
-        let (value, _) = latest_value(mut app, Value { ref_id: at.owner })
-        return !same_store_value(app.heap, cell.value, value)
-    }
-    if read.draft && !same_store_value(app.heap, cell.value, cell.next) { return true }
-    if at.index == 0 && o.memo.site != 0 {
-        for i in 0..app.heap.objects[at.owner].memo_reads.len() {
-            let dep = app.heap.objects[at.owner].memo_reads[i]
-            if dom_read_ahead(mut app, dep) { return true }
-        }
-    }
-    false
-}
-
-priv fn dom_proposal(mut app: App, read: Read) -> Value {
-    if read.latest || read.draft { return Value {} }
-    let at = read.at
-    let o = app.heap.objects[at.owner]
-    if read.extent { return number(o.fields.len().to_f64()) }
-    if at.index == 0 && o.memo.site != 0 {
-        let (value, _) = latest_value(mut app, Value { ref_id: at.owner })
-        return committed(value)
-    }
-    let place = if read.absent && at.key != 0 {
-        member(app.heap, Value { ref_id: at.owner, draft: true }, at.key)
-    } else { at }
-    if place.index >= o.fields.len() { return Value {} }
-    let cell = o.fields[place.index]
-    if cell.written { cell.next } else { cell.value }
-}
-
-// Track proposal changes only for groups that read ahead. Mainline binding
-// groups keep using committed dependency versions and keep the local edit.
-priv fn dom_group_ahead(mut app: App, reads: Vec<Read>) -> bool {
-    for read in reads {
-        if dom_read_ahead(mut app, read) { return true }
-    }
-    false
-}
-priv fn dom_proposals(mut app: App, reads: Vec<Read>) -> Vec<Value> {
-    let values: Vec<Value> = []
-    if dom_group_ahead(mut app, reads) {
-        for read in reads { values.push(dom_proposal(mut app, read)) }
-    }
-    move values
-}
-priv fn dom_proposals_changed(mut app: App, reads: Vec<Read>, old: Vec<Value>) -> bool {
-    if !dom_group_ahead(mut app, reads) { return false }
-    if old.len() != reads.len() { return true }
-    for i in 0..reads.len() {
-        let next = dom_proposal(mut app, reads[i])
-        if !same_store_value(app.heap, old[i], next) { return true }
-    }
-    false
-}
-
-
 // Scalars travel by value, arrays and records by identity. A source or memo
 // owns a single slot. Its fields have independent versions for memo reads.
 @derive(Copy, Eq)
-priv enum Tag { Handle, Missing, Null, Number, Theme, Flag, String, Record, List }
+priv enum Tag { Missing, Null, Number, Theme, Flag, String, Record, List }
 @derive(Copy, Eq)
 priv struct Value { tag: Tag = .Missing, n: i64 = 0, d: f64 = 0.0, ref_id: u64 = 0, draft: bool = false }
 @derive(Copy)
@@ -1317,7 +1122,6 @@ priv struct Cell {
     guess: Value = Value {}
 }
 priv struct Object {
-    target: clots.Hole = clots.Hole { instance: clots.Inst {}, local: 0 }
     string: str = ""
     units: Vec<u16> = []
     fields: Vec<Cell> = []
@@ -1444,27 +1248,19 @@ priv fn json_value(h: Heap, v: Value) -> str {
     out.push_byte(if list { 93u8 } else { 125u8 })
     move out
 }
-priv fn append_value(h: Heap, v: Value, formatted: bool, mut units: Vec<u16>) {
+priv fn append_value(h: Heap, v: Value, mut units: Vec<u16>) {
     if v.tag is .String {
         for unit in h.objects[v.ref_id].units { units.push(unit) }
     } else {
-        let text = if formatted && !(v.tag is .Missing) { json_value(h, v) } else { display(h, v) }
+        let text = display(h, v)
         for unit in std.utf16.utf8_to_utf16(text) { units.push(unit) }
     }
-}
-priv fn label(h: Heap, parts: Vec<Value>) -> str {
-    let units: Vec<u16> = []
-    for v in parts {
-        if v.tag is .List && size(h, v) == 0 { continue }
-        append_value(h, v, true, mut units)
-    }
-    std.utf16.utf16_to_utf8_lossy(units.view_of())
 }
 priv fn plus(mut h: Heap, a: Value, b: Value) -> Value {
     if a.tag is .String || b.tag is .String {
         let units: Vec<u16> = []
-        append_value(h, a, false, mut units)
-        append_value(h, b, false, mut units)
+        append_value(h, a, mut units)
+        append_value(h, b, mut units)
         return unit_string(mut h, move units)
     }
     number(numeric(a) + numeric(b))
@@ -1889,13 +1685,6 @@ priv fn js_string(mut h: Heap, value: Value) -> Value {
     let text = display(h, value)
     string_value(mut h, text)
 }
-// A text control's value property is set to value ?? "" and then coerced
-// by the DOM, unlike an RX text interpolation's formatting.
-priv fn field_value(mut h: Heap, value: Value) -> str {
-    if value.tag is .Missing | .Null { return "" }
-    let text = js_string(mut h, value)
-    display(h, text)
-}
 priv fn lexical_order(mut h: Heap, a: Value, b: Value) -> i64 {
     let x = js_string(mut h, a)
     let y = js_string(mut h, b)
@@ -1942,11 +1731,11 @@ priv fn join_list(mut h: Heap, xs: Value, separator: Value) -> Value {
     let units: Vec<u16> = []
     let n = read_size(mut h, xs)
     for i in 0..n {
-        if i != 0 { append_value(h, sep, false, mut units) }
+        if i != 0 { append_value(h, sep, mut units) }
         let value = fetch(mut h, offset(xs, i), false)
         if value.tag is .Missing | .Null { continue }
         let item = js_string(mut h, value)
-        append_value(h, item, false, mut units)
+        append_value(h, item, mut units)
     }
     unit_string(mut h, move units)
 }
@@ -2213,32 +2002,20 @@ pub struct App {
     priv expected: Vec<Expected> = []
     priv live: Vec<Effect> = []
     priv due: bool = false
-    priv bindings: Vec<Callback> = []
-    priv commands: Vec<Command> = []
-    priv names: Names = Names {}
     priv requests: Vec<Request> = []
     priv serial: u64 = 0
     priv slots: Slots = Slots {}
     priv heap: Heap = Heap {}
     priv pending: clots.Tape = clots.Tape.new()
-    priv submission: Option<Submission> = .None
-    priv prevented: bool = false
     revision: u64 = 0
 }
-priv struct Submission { button: clots.Hole, event: clots.Routed }
 pub fn App.new() -> App { App {} }
-pub fn App.more(app: App) -> bool { app.submission is .Some(_) || app.due }
+pub fn App.more(app: App) -> bool { app.due }
 pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     if app.revision == 0 { app.start(mut t); return true }
     if app.pending.sealed_revision() == 0 {
         if app.due {
             run_effects(mut app, mut t)
-            return true
-        }
-        if std.mem.replace(mut app.submission, .None) is .Some(next) {
-            // Let the click's reactive work settle before its default action.
-            finish_submission(mut app, next)
-            render(mut app, mut t)
             return true
         }
         return false
@@ -2261,10 +2038,9 @@ pub fn app_catalog() -> clots.Catalog {
         let name = name_span(mut t, "n2")
         t.nodes.push(clots.Spec { name, parent_local: 1, kind: .Col { align: .Start }, role: .Some(.Group), box: ui.Box { w: .Fill, h: .Hug } })
         let name = name_span(mut t, "n3")
-        t.nodes.push(clots.Spec { name, parent_local: 2, kind: .Col { align: .Start }, role: .Some(.Group), box: ui.Box { w: .Fill, h: .Hug } })
-        let name = name_span(mut t, "n4")
-        t.nodes.push(clots.Spec { name, parent_local: 3, kind: .Text, role: .Some(.Label), box: ui.Box.fixed(180.0, 24.0) })
-        t.holes.push(clots.HoleSpec { node: 4, port: .Text, before_local: 0 })
+        t.nodes.push(clots.Spec { name, parent_local: 2, kind: .Text, role: .Some(.Label), box: ui.Box.fixed(180.0, 24.0) })
+        t.holes.push(clots.HoleSpec { node: 3, port: .Presentation, before_local: 0 })
+        t.holes.push(clots.HoleSpec { node: 3, port: .Text, before_local: 0 })
         t.holes.push(clots.HoleSpec { node: 2, port: .Rows, before_local: 0 })
         c.templates.push(move t)
     }
@@ -2275,20 +2051,18 @@ pub fn app_catalog() -> clots.Catalog {
         let name = name_span(mut t, "n2")
         t.nodes.push(clots.Spec { name, parent_local: 1, kind: .Col { align: .Start }, role: .Some(.Group), box: ui.Box { w: .Fill, h: .Hug } })
         let name = name_span(mut t, "n3")
-        t.nodes.push(clots.Spec { name, parent_local: 2, kind: .Col { align: .Start }, role: .Some(.Group), box: ui.Box { w: .Fill, h: .Hug } })
+        t.nodes.push(clots.Spec { name, parent_local: 2, kind: .Text, role: .Some(.Label), box: ui.Box.fixed(180.0, 24.0) })
         let name = name_span(mut t, "n4")
-        t.nodes.push(clots.Spec { name, parent_local: 3, kind: .Text, role: .Some(.Label), box: ui.Box.fixed(180.0, 24.0) })
+        t.nodes.push(clots.Spec { name, parent_local: 2, kind: .Button, checkbox: true, box: ui.Box.fixed(20.0, 20.0) })
         let name = name_span(mut t, "n5")
         t.nodes.push(clots.Spec { name, parent_local: 2, kind: .Button, role: .Some(.Button), action: .Press, box: ui.Box.fixed(180.0, 32.0) })
-        let name = name_span(mut t, "n6")
-        t.nodes.push(clots.Spec { name, parent_local: 2, kind: .Button, role: .Some(.Button), action: .Press, box: ui.Box.fixed(180.0, 32.0) })
-        t.holes.push(clots.HoleSpec { node: 4, port: .Text, before_local: 0 })
-        t.holes.push(clots.HoleSpec { node: 5, port: .AccessName, before_local: 0 })
+        t.holes.push(clots.HoleSpec { node: 2, port: .Presentation, before_local: 0 })
+        t.holes.push(clots.HoleSpec { node: 3, port: .Text, before_local: 0 })
+        t.holes.push(clots.HoleSpec { node: 4, port: .AccessName, before_local: 0 })
+        t.holes.push(clots.HoleSpec { node: 4, port: .Checked, before_local: 0 })
+        t.holes.push(clots.HoleSpec { node: 4, port: .Bind, before_local: 0 })
         t.holes.push(clots.HoleSpec { node: 5, port: .Text, before_local: 0 })
         t.holes.push(clots.HoleSpec { node: 5, port: .Bind, before_local: 0 })
-        t.holes.push(clots.HoleSpec { node: 6, port: .AccessName, before_local: 0 })
-        t.holes.push(clots.HoleSpec { node: 6, port: .Text, before_local: 0 })
-        t.holes.push(clots.HoleSpec { node: 6, port: .Bind, before_local: 0 })
         c.templates.push(move t)
     }
     move c
@@ -2308,7 +2082,8 @@ priv struct Region1 {
     registration: u64 = 0
     birth: Vec<u64> = []
     s1: Value = Value {}
-    last1: str = ""
+    last1: NativeStyle = NativeStyle {}
+    last2: str = ""
     s2: Value = Value {}
     child2: Vec<Region2> = []
 }
@@ -2373,11 +2148,23 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
     app.heap.roots.push(app.root.s2.ref_id)
     watch(mut app.heap, app.root.s2)
     observe_memo(mut app.heap, app.root.s2, app.root.floor)
-    let value = {
-        let v21 = string_value(mut app.heap, "Todo")
-        label(app.heap, [v21])
+    let v21 = allocate(mut app.heap, .Record)
+    let v22 = allocate(mut app.heap, .Record)
+    let v23 = number(std.f64.from_bits(0x4034000000000000u64))
+    put(mut app.heap, v22, 30, v23)
+    let v24 = string_value(mut app.heap, "bold")
+    put(mut app.heap, v22, 31, v24)
+    put(mut app.heap, v21, 20, v22)
+    let native_style_16 = native_style(mut app.heap, v21, ui.Box { w: .Fill, h: .Hug })
+    if fresh || !same_style(native_style_16, app.root.last1) {
+        t.present(clots.Hole { instance: id, local: 1 }, clots.Presentation { box: native_style_16.box, light: native_style_16.light, dark: native_style_16.dark, row: native_style_16.row, scroll: native_style_16.scroll })
+        app.root.last1 = native_style_16
     }
-    text(mut t, clots.Hole { instance: id, local: 1 }, mut app.root.last1, move value, fresh)
+    let value: str = {
+        let v25 = string_value(mut app.heap, "Todo")
+        display(app.heap, v25)
+    }
+    text(mut t, clots.Hole { instance: id, local: 2 }, mut app.root.last2, move value, fresh)
     let input = fetch(mut app.heap, offset(app.root.s2, 0), false)
     let xs = text_items(mut app.heap, input, false)
     app.heap.roots.push(xs.ref_id)
@@ -2403,7 +2190,7 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
         draw_2(mut app, mut t, i2)
         next.push(app.root.child2[i2].id)
     }
-    reconcile(mut t, clots.Hole { instance: id, local: 2 }, old, next)
+    reconcile(mut t, clots.Hole { instance: id, local: 3 }, old, next)
 }
 priv fn release_1(mut app: App, removal: Vec<u64>) {
     for i2 in 0..app.root.child2.len() { let branch = unwind(removal, 1)
@@ -2419,37 +2206,51 @@ priv struct Region2 {
     registration: u64 = 0
     birth: Vec<u64> = []
     item: Value = Value {}
-    last1: str = ""
-    last3: str = ""
+    last1: NativeStyle = NativeStyle {}
+    last2: str = ""
+    last3: Option<str> = .None
+    last4: bool = false
     last6: str = ""
 }
 priv fn draw_2(mut app: App, mut t: clots.Tape, i2: u64) {
     let fresh = app.root.child2[i2].id.slot == 0
     if fresh { app.root.child2[i2].id = mount(mut app.slots, mut t, 2); app.root.child2[i2].registration = sequence(mut app.heap) }
     let id = app.root.child2[i2].id
-    let value = {
-        let v22 = member(app.heap, app.root.child2[i2].item, 39)
-        let v23 = fetch(mut app.heap, v22, false)
-        label(app.heap, [v23])
+    let v26 = allocate(mut app.heap, .Record)
+    let v27 = string_value(mut app.heap, "row")
+    put(mut app.heap, v26, 11, v27)
+    let v28 = number(std.f64.from_bits(0x4020000000000000u64))
+    put(mut app.heap, v26, 3, v28)
+    let native_style_8 = native_style(mut app.heap, v26, ui.Box { w: .Fill, h: .Hug })
+    if fresh || !same_style(native_style_8, app.root.child2[i2].last1) {
+        t.present(clots.Hole { instance: id, local: 1 }, clots.Presentation { box: native_style_8.box, light: native_style_8.light, dark: native_style_8.dark, row: native_style_8.row, scroll: native_style_8.scroll })
+        app.root.child2[i2].last1 = native_style_8
     }
-    text(mut t, clots.Hole { instance: id, local: 1 }, mut app.root.child2[i2].last1, move value, fresh)
-    let value = {
-        let v24 = member(app.heap, app.root.child2[i2].item, 40)
-        let v25 = fetch(mut app.heap, v24, false)
-        let v28 = if truth(app.heap, v25) {
-            let v26 = string_value(mut app.heap, "Undo")
-            v26
-        } else {
-            let v27 = string_value(mut app.heap, "Done")
-            v27
-        }
-        label(app.heap, [v28])
+    let value: str = {
+        let v29 = member(app.heap, app.root.child2[i2].item, 39)
+        let v30 = fetch(mut app.heap, v29, false)
+        display(app.heap, v30)
     }
-    text(mut t, clots.Hole { instance: id, local: 3 }, mut app.root.child2[i2].last3, move value, fresh)
-    if fresh { t.bind(clots.Hole { instance: id, local: 4 }, 1, 0) }
-    let value = {
-        let v29 = string_value(mut app.heap, "Remove")
-        label(app.heap, [v29])
+    text(mut t, clots.Hole { instance: id, local: 2 }, mut app.root.child2[i2].last2, move value, fresh)
+    let value: Option<str> = {
+        let v31 = string_value(mut app.heap, "Done: ")
+        let v32 = member(app.heap, app.root.child2[i2].item, 39)
+        let v33 = fetch(mut app.heap, v32, false)
+        let v34 = plus(mut app.heap, v31, v33)
+        .Some(display(app.heap, v34))
+    }
+    if fresh || value != app.root.child2[i2].last3 { t.access_name(clots.Hole { instance: id, local: 3 }, value); app.root.child2[i2].last3 = move value }
+    let v35 = member(app.heap, app.root.child2[i2].item, 40)
+    let v36 = fetch(mut app.heap, v35, false)
+    let state = truth(app.heap, v36)
+    if fresh || state != app.root.child2[i2].last4 { t.state(clots.Hole { instance: id, local: 4 }, state); app.root.child2[i2].last4 = state }
+    if fresh { t.bind(clots.Hole { instance: id, local: 5 }, 1, 0) }
+    let value: str = {
+        let v37 = string_value(mut app.heap, "Remove ")
+        let v38 = member(app.heap, app.root.child2[i2].item, 39)
+        let v39 = fetch(mut app.heap, v38, false)
+        let v40 = plus(mut app.heap, v37, v39)
+        display(app.heap, v40)
     }
     text(mut t, clots.Hole { instance: id, local: 6 }, mut app.root.child2[i2].last6, move value, fresh)
     if fresh { t.bind(clots.Hole { instance: id, local: 7 }, 2, 0) }
@@ -2458,51 +2259,12 @@ priv fn release_2(mut app: App, removal: Vec<u64>, i2: u64) {
     app.slots.retired.push(app.root.child2[i2].id.slot)
     app.root.child2[i2] = Region2 {}
 }
-priv fn names_1(mut app: App, mut names: Names) {
-    if app.root.id.slot == 0 { return }
-    name_text(mut names, " ")
-    name_text(mut names, app.root.last1)
-    for i2 in 0..app.root.child2.len() { names_2(mut app, mut names, i2) }
-    name_text(mut names, " ")
-}
-priv fn names_2(mut app: App, mut names: Names, i2: u64) {
-    if app.root.child2[i2].id.slot == 0 { return }
-    name_text(mut names, " ")
-    name_text(mut names, app.root.child2[i2].last1)
-    name_text(mut names, " ")
-    name_open(mut names, NameSite { port: clots.Hole { instance: app.root.child2[i2].id, local: 2 }, labeled_control: false, from_content: true, key: "", explicit: "", hint: "", control: .Some(clots.Hole { instance: app.root.child2[i2].id, local: 4 }) })
-    name_text(mut names, app.root.child2[i2].last3)
-    name_text(mut names, " ")
-    let _ = names.stack.try_pop()
-    name_text(mut names, " ")
-    name_open(mut names, NameSite { port: clots.Hole { instance: app.root.child2[i2].id, local: 5 }, labeled_control: false, from_content: true, key: "", explicit: "", hint: "", control: .Some(clots.Hole { instance: app.root.child2[i2].id, local: 7 }) })
-    name_text(mut names, app.root.child2[i2].last6)
-    name_text(mut names, " ")
-    let _ = names.stack.try_pop()
-    name_text(mut names, " ")
-}
-priv fn refs_1(mut app: App) {
-    if app.root.id.slot == 0 { return }
-    for i2 in 0..app.root.child2.len() { refs_2(mut app, i2) }
-}
-priv fn refs_2(mut app: App, i2: u64) {
-    if app.root.child2[i2].id.slot == 0 { return }
-}
 priv fn effects_1(mut app: App) {
     if app.root.id.slot == 0 { return }
     for i2 in 0..app.root.child2.len() { effects_2(mut app, i2) }
 }
 priv fn effects_2(mut app: App, i2: u64) {
     if app.root.child2[i2].id.slot == 0 { return }
-}
-priv fn submit_1(mut app: App, event: clots.Routed) -> bool {
-    if app.root.id.slot == 0 { return false }
-    false
-}
-priv fn finish_submission(mut app: App, next: Submission) {
-    if !enabled_submitter(app.names, next.button) || !submit_1(mut app, next.event) { return }
-    reconsider_1(mut app)
-    publish(mut app.heap)
 }
 priv fn evaluate_latest(mut app: App, request: Callback) -> Value {
     match request.site {
@@ -2535,27 +2297,10 @@ priv fn render(mut app: App, mut t: clots.Tape) {
     app.heap.recording = false
     draw_1(mut app, mut t)
     app.heap.recording = false
-    let names = Names {}
-    names_1(mut app, mut names)
-    resolve_names(mut t, mut names, app.names)
-    app.names = move names
-    for command in app.commands { t.ref_action(command.target, command.op) }
-    app.commands.clear()
     t.commit()
-    refs_1(mut app)
-    if app.bindings.is_empty() {
-        effects_1(mut app)
-        verify_jobs(mut app)
-        keep_jobs(mut app)
-    } else {
-        app.due = true
-        for job in app.bindings { for value in job.saved { app.heap.roots.push(value.ref_id) } }
-        for e in app.effects {
-            app.heap.roots.push(e.inputs.ref_id)
-            for link in e.observer.links { root_read(mut app.heap, link.read) }
-            for value in e.cleanup.saved { app.heap.roots.push(value.ref_id) }
-        }
-    }
+    effects_1(mut app)
+    verify_jobs(mut app)
+    keep_jobs(mut app)
     for request in app.requests {
         app.heap.roots.push(request.target.ref_id)
         for arg in request.args { app.heap.roots.push(arg.ref_id) }
@@ -2580,9 +2325,45 @@ priv fn App.dispatch(mut app: App, records: clots.Records, event: clots.Routed, 
     if !projection.admits(records, event) { return false }
     let n = records.nodes[event.target.id.slot.to_u64()-1]
     let owner = n.instance
-    app.prevented = false
     match n.binding.site {
     1 => {
+        if n.local != 4 || !(event.kind is .Checked) { return false }
+        let .Some(h) = records.instances[owner.slot.to_u64() - 1].range else { return false }
+        let .Some(at) = records.rank(h, owner) else { return false }
+        let i2 = at.rank
+        owner = h.instance
+        if app.root.child2[i2].id != n.instance { return false }
+        begin_change(mut app.heap)
+        let v41 = Value {}
+        while true {
+            adopt_place(mut app.heap, offset(app.root.s1, 0))
+            let v42 = fetch(mut app.heap, offset(app.root.s1, 0), true)
+            let v43 = member(app.heap, v42, 37)
+            adopt_place(mut app.heap, v43)
+            let v44 = fetch(mut app.heap, v43, true)
+            let v45 = fetch(mut app.heap, offset(app.root.s1, 0), false)
+            let v46 = member(app.heap, v45, 37)
+            let v47 = fetch(mut app.heap, v46, false)
+            let v48 = read_size(mut app.heap, v47)
+            let v49 = number(-1.0)
+            for v50 in 0..v48 {
+                let v51 = fetch(mut app.heap, offset(v47, v50), false)
+                let v52 = member(app.heap, v51, 38)
+                let v53 = fetch(mut app.heap, v52, false)
+                let v54 = member(app.heap, app.root.child2[i2].item, 38)
+                let v55 = fetch(mut app.heap, v54, false)
+                let v56 = flag(same(app.heap, v53, v55))
+                if truth(app.heap, v56) { v49 = number(v50.to_f64()); break }
+            }
+            let v57 = index_place(v44, v49)
+            adopt_place(mut app.heap, v57)
+            let v58 = fetch(mut app.heap, v57, true)
+            let v59 = member(app.heap, v58, 40)
+            stage(mut app.heap, v59, flag(event.checked), false)
+            break
+        }
+    }
+    2 => {
         if n.local != 5 || !(event.kind is .Activate) { return false }
         let .Some(h) = records.instances[owner.slot.to_u64() - 1].range else { return false }
         let .Some(at) = records.rank(h, owner) else { return false }
@@ -2590,86 +2371,35 @@ priv fn App.dispatch(mut app: App, records: clots.Records, event: clots.Routed, 
         owner = h.instance
         if app.root.child2[i2].id != n.instance { return false }
         begin_change(mut app.heap)
-        let v30 = Value {}
+        let v60 = Value {}
         while true {
             adopt_place(mut app.heap, offset(app.root.s1, 0))
-            let v31 = fetch(mut app.heap, offset(app.root.s1, 0), true)
-            let v32 = member(app.heap, v31, 37)
-            adopt_place(mut app.heap, v32)
-            let v33 = fetch(mut app.heap, v32, true)
-            let v34 = fetch(mut app.heap, offset(app.root.s1, 0), false)
-            let v35 = member(app.heap, v34, 37)
-            let v36 = fetch(mut app.heap, v35, false)
-            let v37 = read_size(mut app.heap, v36)
-            let v38 = number(-1.0)
-            for v39 in 0..v37 {
-                let v40 = fetch(mut app.heap, offset(v36, v39), false)
-                let v41 = member(app.heap, v40, 38)
-                let v42 = fetch(mut app.heap, v41, false)
-                let v43 = member(app.heap, app.root.child2[i2].item, 38)
-                let v44 = fetch(mut app.heap, v43, false)
-                let v45 = flag(same(app.heap, v42, v44))
-                if truth(app.heap, v45) { v38 = number(v39.to_f64()); break }
+            let v61 = fetch(mut app.heap, offset(app.root.s1, 0), true)
+            let v62 = member(app.heap, v61, 37)
+            let v63 = fetch(mut app.heap, offset(app.root.s1, 0), false)
+            let v64 = member(app.heap, v63, 37)
+            let v65 = fetch(mut app.heap, v64, false)
+            let v66 = read_size(mut app.heap, v65)
+            let v67 = allocate(mut app.heap, .List)
+            for v68 in 0..v66 {
+                let v69 = fetch(mut app.heap, offset(v65, v68), false)
+                let v70 = member(app.heap, v69, 38)
+                let v71 = fetch(mut app.heap, v70, false)
+                let v72 = member(app.heap, app.root.child2[i2].item, 38)
+                let v73 = fetch(mut app.heap, v72, false)
+                let v74 = flag(!same(app.heap, v71, v73))
+                if truth(app.heap, v74) { put(mut app.heap, v67, 0, v69) }
             }
-            let v46 = index_place(v33, v38)
-            adopt_place(mut app.heap, v46)
-            let v47 = fetch(mut app.heap, v46, true)
-            let v48 = member(app.heap, v47, 40)
-            let v49 = member(app.heap, app.root.child2[i2].item, 40)
-            let v50 = fetch(mut app.heap, v49, false)
-            let v51 = flag(!truth(app.heap, v50))
-            stage(mut app.heap, v48, v51, false)
-            break
-        }
-    }
-    2 => {
-        if n.local != 6 || !(event.kind is .Activate) { return false }
-        let .Some(h) = records.instances[owner.slot.to_u64() - 1].range else { return false }
-        let .Some(at) = records.rank(h, owner) else { return false }
-        let i2 = at.rank
-        owner = h.instance
-        if app.root.child2[i2].id != n.instance { return false }
-        begin_change(mut app.heap)
-        let v52 = Value {}
-        while true {
-            adopt_place(mut app.heap, offset(app.root.s1, 0))
-            let v53 = fetch(mut app.heap, offset(app.root.s1, 0), true)
-            let v54 = member(app.heap, v53, 37)
-            let v55 = fetch(mut app.heap, offset(app.root.s1, 0), false)
-            let v56 = member(app.heap, v55, 37)
-            let v57 = fetch(mut app.heap, v56, false)
-            let v58 = read_size(mut app.heap, v57)
-            let v59 = allocate(mut app.heap, .List)
-            for v60 in 0..v58 {
-                let v61 = fetch(mut app.heap, offset(v57, v60), false)
-                let v62 = member(app.heap, v61, 38)
-                let v63 = fetch(mut app.heap, v62, false)
-                let v64 = member(app.heap, app.root.child2[i2].item, 38)
-                let v65 = fetch(mut app.heap, v64, false)
-                let v66 = flag(!same(app.heap, v63, v65))
-                if truth(app.heap, v66) { put(mut app.heap, v59, 0, v61) }
-            }
-            stage(mut app.heap, v54, v59, false)
+            stage(mut app.heap, v62, v67, false)
             break
         }
     }
     _ => return false
 }
-    let button_hole = submit_button_hole(n.binding.site)
-    if button_hole != 0 && event.kind is .Activate && !app.prevented {
-        if projection.submit_target(records, n.id) is .Some(submit) {
-            app.submission = .Some(Submission { button: clots.Hole { instance: n.instance, local: button_hole }, event: submit })
-        }
-    }
     reconsider_1(mut app)
     publish(mut app.heap)
     render(mut app, mut t)
     true
-}
-priv fn submit_button_hole(site: u32) -> u32 {
-    match site {
-    _ => 0
-}
 }
 priv fn resume_action(mut app: App, request: Request, ok: bool, answer: Value) {
     let returned = Value {}

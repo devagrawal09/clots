@@ -1,0 +1,176 @@
+namespace clots_app
+
+fn string_at(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot == 0 { return "" }
+    let s = r.strings[id.slot.to_u64()-1]
+    assert s.id == id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+
+fn find_node(r: clots.Records, id: clots.Handle, text: str) -> Option<clots.Handle> {
+    let n = r.nodes[id.slot.to_u64()-1]
+    assert n.id == id
+    if string_at(r, n.access_name ?? n.text) == text { return .Some(id) }
+    let child = n.first
+    while child.slot != 0 {
+        if find_node(r, child, text) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+
+fn find(r: clots.Records, text: str) -> Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_node(r, root, text) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+fn node(r: clots.Records, text: str) -> clots.Handle {
+    let .Some(found) = find(r, text) else { assert false; return clots.Handle {} }
+    found
+}
+
+fn labels(r: clots.Records, id: clots.Handle, mut out: Vec<str>) {
+    let n = r.nodes[id.slot.to_u64()-1]
+    out.push(string_at(r, n.access_name ?? n.text))
+    let child = n.first
+    while child.slot != 0 {
+        labels(r, child, mut out)
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+}
+
+fn before(r: clots.Records, first: str, second: str) -> bool {
+    let order: Vec<str> = []
+    for root in r.instances[r.root.slot.to_u64()-1].roots { labels(r,root,mut order) }
+    let seen = false
+    for name in order {
+        if name == first { seen = true }
+        if name == second { return seen }
+    }
+    false
+}
+
+fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) needs { ui.WindowHost } {
+    let limit = clots.Constraints { width: 1000.0, height: 1000.0, host: 0 }
+    for _ in 0..32u64 {
+        if t.sealed_revision() != 0 { assert w.turn(c,t,limit,false) is .Ok }
+        if !app.more() { assert w.ready(); return }
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+}
+
+fn press(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str) needs { ui.WindowHost } {
+    let id = node(w.r,title)
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let event = ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_PRESS,
+        a:key.to_u32().to_i32(), b:(key >> 32).to_u32().to_i32(), t_ns:w.revision }
+    assert w.event(c,0,event,mut events) is .Ok
+    let routed = false
+    for e in events.items {
+        if app.route(w.r,e,events.bytes) { routed = true }
+    }
+    assert routed
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    settle(mut app,mut w,c,mut t)
+}
+
+fn edit(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str, text: str) needs { ui.WindowHost } {
+    let id = node(w.r,title)
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let ev = ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_FOCUS,
+        a:key.to_u32().to_i32(), b:(key >> 32).to_u32().to_i32(), t_ns:w.revision }
+    assert w.event(c,0,ev,mut events) is .Ok
+    assert w.input.focus == id
+    assert w.editor.select(0,0,w.editor.field.value.len)
+    let commit = ui.engine.HostEvent { kind:ui.engine.EV_COMMIT, a:0, b:0, mods:0, t_ns:w.revision+1 }
+    assert w.editor.ime(0,.None,commit,text,w.revision,mut events)
+    let accepted = false
+    for event in events.items { if app.route(w.r,event,events.bytes) { accepted = true } }
+    assert accepted
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    settle(mut app,mut w,c,mut t)
+}
+
+fn ax_named(w: clots.Loop, title: str, id: clots.Handle) -> bool {
+    let packet = clots.AxPacket {}
+    w.ax.pack_full(mut packet)
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    for n in packet.nodes {
+        if n.id != key { continue }
+        let a = n.label_at.to_u64()
+        return std.bytes.eq(packet.bytes.view_of()[a..a+n.label_len.to_u64()],title)
+    }
+    false
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let app = App.new()
+        let c = app_catalog()
+        let w = clots.Loop.new()
+        let t = clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let _ = node(w.r,"Seed 0")
+        let _ = node(w.r,"Effect 0")
+        let field = node(w.r,"Name")
+        let toggle = node(w.r,"Enabled")
+        assert ax_named(w,"Name",field)
+        assert ax_named(w,"Enabled",toggle)
+        assert ax_named(w,"Add",node(w.r,"Add"))
+        assert !app.click(w.r,node(w.r,"Reset"),mut t)
+        press(mut app,mut w,c,"Add")
+        let _ = node(w.r,"Seed 1")
+        let _ = node(w.r,"Effect 1")
+        edit(mut app,mut w,c,"Name","New")
+        let _ = node(w.r,"New 1")
+        assert w.editor.field.value == "New"
+        assert string_at(w.r,w.r.nodes[field.slot.to_u64()-1].value) == "New"
+        edit(mut app,mut w,c,"Name","blocked")
+        let _ = node(w.r,"New 1")
+        assert w.editor.field.value == "New"
+        assert string_at(w.r,w.r.nodes[field.slot.to_u64()-1].value) == "New"
+        press(mut app,mut w,c,"Enabled")
+        assert (w.r.nodes[toggle.slot.to_u64()-1].flags & ui.CHECKED) != 0
+        press(mut app,mut w,c,"Reset")
+        let _ = node(w.r,"New 0")
+        let _ = node(w.r,"Effect 0")
+        let one = node(w.r,"One 0")
+        let two = node(w.r,"Two 0")
+        press(mut app,mut w,c,"One 0")
+        assert node(w.r,"One 1") == one
+        press(mut app,mut w,c,"Reverse")
+        assert node(w.r,"One 1") == one
+        assert node(w.r,"Two 0") == two
+        press(mut app,mut w,c,"One 1")
+        assert node(w.r,"One 2") == one
+        let visible = node(w.r,"Visible")
+        press(mut app,mut w,c,"Toggle branch")
+        assert find(w.r,"Visible") is .None
+        press(mut app,mut w,c,"Toggle branch")
+        assert node(w.r,"Visible") != visible
+        // Explicit key identity is scoped within a live parent. Independent
+        // children sharing key "x" keep their own counters across parent moves.
+        assert before(w.r,"A/x 0","B/x 0")
+        press(mut app,mut w,c,"A/x 0")
+        assert before(w.r,"A/x 1","B/x 0")
+        press(mut app,mut w,c,"Swap parents")
+        assert before(w.r,"B/x 0","A/x 1")
+        press(mut app,mut w,c,"B/x 0")
+        assert before(w.r,"B/x 1","A/x 1")
+        press(mut app,mut w,c,"Remove A")
+        assert find(w.r,"A/x 1") is .None
+        let _ = node(w.r,"B/x 1")
+        press(mut app,mut w,c,"Restore A")
+        assert before(w.r,"B/x 1","A/x 0")
+    }
+    0
+}

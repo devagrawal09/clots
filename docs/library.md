@@ -1,3 +1,8 @@
+> The native-element compiler uses explicit property and event ports as documented in
+> [the engine contract](engine.md#native-primitives). Historical HTML-oriented form, label
+> forwarding and DOM-ref facilities below are not part of this compiler's authored API.
+> They remain lower-level library code until separately simplified.
+
 # The UI library
 
 `ui/` is a Blood package called `clots`. It keeps a record of everything on screen, takes a short

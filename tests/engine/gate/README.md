@@ -1,3 +1,7 @@
+> Historical browser-differential gate. The native-elements branch replaces the UI contract;
+> this manifest is not its acceptance test. Run the native contract checks documented in
+> [the engine](../../../docs/engine.md#checks) instead. Existing HTML fixtures are not admitted.
+
 # Engine acceptance gate
 
 Use a clean checkout with history through `e9663577` (the published Notes and RX

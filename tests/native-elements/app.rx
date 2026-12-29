@@ -1,0 +1,43 @@
+component Entry(props: {label: string, value: string, onEdit: (value: string) => void}) {
+  <field label={props.label} value={props.value} onEdit={props.onEdit} />
+}
+
+export default component App() {
+  source title := "Seed"
+  source count := 0
+  source enabled := false
+  source show := true
+  source rows := [{id: 1, name: "One"}, {id: 2, name: "Two"}]
+  source observed := ""
+  effect (count) { observed := "Effect " + str($0) }
+  source families := [{id:"A", kids:[{id:"x"}]}, {id:"B", kids:[{id:"x"}]}]
+  parents key id = families.map(parent => ({...parent}))
+  description = title + " " + str(count)
+  <box label="Editor" style={{ gap: 4 }}>
+    <text value={description} />
+    <text value={observed} />
+    <button label="Add" onActivate={() => { count := count + 1 }} />
+    <Entry label="Name" value={title} onEdit={value => { if (value != "blocked") { title := value } }} />
+    <toggle label="Enabled" checked={enabled} onToggle={checked => { enabled := checked }} />
+    <box disabled={!enabled}>
+      <button label="Reset" onActivate={() => { count := 0 }} />
+    </box>
+    <button label="Reverse" onActivate={() => { rows := rows.toReversed() }} />
+    {for row in rows {
+      source local := 0
+      <button label={row.name + " " + str(local)} onActivate={() => { local := local + 1 }} />
+    }}
+    <button label="Toggle branch" onActivate={() => { show := !show }} />
+    {if show { <text value="Visible" /> }}
+    <button label="Swap parents" onActivate={() => { families := families.toReversed() }} />
+    <button label="Remove A" onActivate={() => { families := families.filter(parent => parent.id != "A") }} />
+    <button label="Restore A" onActivate={() => { families := [...families, {id:"A", kids:[{id:"x"}]}] }} />
+    {for parent in parents {
+      children key id = parent.kids.map(child => ({...child}))
+      {for child in children {
+        source visits := 0
+        <button label={parent.id + "/" + child.id + " " + str(visits)} onActivate={() => { visits := visits + 1 }} />
+      }}
+    }}
+  </box>
+}

@@ -178,7 +178,6 @@ priv fn observe_memo(mut h: Heap, source: Value, floor: u64) {
 }
 
 // Jobs capture values and source cells, never the index of a retained row.
-priv struct Command { target: clots.Hole, op: clots.RefAction }
 priv struct Callback { site: u64 = 0, saved: Vec<Value> = [] }
 priv struct Effect {
     registered: u64 = 0
@@ -301,14 +300,6 @@ priv fn keep_jobs(mut app: App) {
 priv fn run_effects(mut app: App, mut t: clots.Tape) {
     app.due = false
     begin_change(mut app.heap)
-    if !app.bindings.is_empty() {
-        let jobs = std.mem.replace(mut app.bindings, [])
-        for job in jobs { let _ = apply_job(mut app, job) }
-        reconsider_1(mut app)
-        publish(mut app.heap)
-        render(mut app, mut t)
-        return
-    }
     // Disposed owners are absent from the just-published tree. Run their
     // cleanups inside out before delivering changed inputs to live owners.
     let dead = std.mem.replace(mut app.effects, [])

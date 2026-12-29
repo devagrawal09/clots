@@ -1,3 +1,10 @@
+> **Native-element prototype:** the compiler on this branch accepts the five native
+> primitives in [the engine contract](docs/engine.md#native-primitives), not HTML.
+> Todo is migrated; older Notes/Tracker examples and browser-parity gate are historical
+> fixtures pending native replacements. The new checks are
+> `node --conditions=browser tests/native-elements/admission.mjs` and
+> `node --conditions=browser tests/native-elements/check.mjs` (append `todo` to check the actual Todo app headlessly). No browser is run.
+
 # clots
 
 **Native UI from ReactiveScript and Blood**
@@ -30,7 +37,7 @@ There is no JavaScript engine, browser or web view in the result. The output is 
 
 [`examples/todo/todo.rx`](examples/todo/todo.rx):
 
-```jsx
+```rx
 export default component Todo() {
   source state := {
     todos: [
@@ -38,27 +45,27 @@ export default component Todo() {
       { id: 2, title: "Water the plants", done: true },
       { id: 3, title: "Call the bank", done: false },
     ],
-  };
+  }
 
-  <section>
-    <b>Todo</b>
+  <box>
+    <text value="Todo" style={{ font: { size: 20, face: "bold" } }} />
     {for todo in state.todos {
-      <p>
-        <span>{todo.title}</span>
-        <button onClick={() => {
-          state.todos[indexOf(state.todos, t => t.id == todo.id)].done := !todo.done
-        }}>{todo.done ? "Undo" : "Done"}</button>
-        <button onClick={() => {
+      <box style={{ direction: "row", gap: 8 }}>
+        <text value={todo.title} />
+        <toggle label={"Done: " + todo.title} checked={todo.done} onToggle={checked => {
+          state.todos[indexOf(state.todos, t => t.id == todo.id)].done := checked
+        }} />
+        <button label={"Remove " + todo.title} onActivate={() => {
           state.todos := filter(state.todos, t => t.id != todo.id)
-        }}>Remove</button>
-      </p>
+        }} />
+      </box>
     }}
-  </section>
+  </box>
 }
 ```
 
 The [generated Blood](examples/todo/generated.blood) stores the source and each row's state
-separately. The first button writes a field on a record. Remove writes a filtered array. The
+separately. The toggle writes a field on a record. Remove writes a filtered array. The
 handler does not have to describe either operation to the UI.
 
 ## How it works
@@ -101,14 +108,8 @@ bet on how updates should work, and it is much narrower.
 | What you can build | anything the toolkit offers, on desktop, iOS and the web | RX components with native layout, text, buttons and lists on macOS |
 | If it can't do something | you write more Blood | it stops and names the problem |
 
-The RX checks compare headless text with Solid 2.0.6. The separate stock toolkit comparison
-checks drawing, hit-testing and accessibility, including the [issue tracker](examples/tracker).
-[docs/layout.md](docs/layout.md#checks) has the commands.
-
-The tracker example can give an issue to the wrong row. Press Take on issue 1, then Move to top on
-issue 3 before the reply arrives: the reply then sets the owner of issue 3, not issue 1. The same RX
-does this on Solid 2.0.6 too, if the program answers Move to top by building a new list. If it moves
-the row inside the list, Solid gives it to issue 1. clots always acts like the new list.
+Native contract checks build and run the generated app headlessly and inspect its retained UI.
+The historical browser comparisons and old Tracker example do not define the native contract.
 
 ## Try it
 
@@ -126,7 +127,7 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 sh scripts/setup.sh     # fetch the RX compiler and npm packages
 node --conditions=browser scripts/build-app.mjs examples/todo/todo.rx build/todo
 build/todo/app          # opens a window
-build/todo/app check press Done   # no window: presses a visible button and prints the tree
+build/todo/app check press "Remove Buy milk"   # no window: presses a visible button and prints the tree
 ```
 
 `BLOOD_SRC` can point to a separate Blood checkout that has the tag, or to a plain export.
@@ -146,13 +147,12 @@ generated apps. It also has an offscreen mode for scripted input and PNGs.
 
 ## What works
 
-The [RX engine](docs/engine.md) checks `.rx` modules with RX and TypeScript. It supports
-component props, callbacks, actions, records, lists, keyed projections, conditionals and
-native style objects. The [Notes example](examples/notes) calls typed methods in the
-adjacent `host.blood`. The first frame shows loading, then the host can supply its reply.
-
-See [current limits](GAPS.md) and [frame checks](docs/layout.md#checks). The separate tracker
-comparison still uses the older generator and host interface during the migration.
+The [RX engine](docs/engine.md) checks components, callbacks, actions, records, lists,
+keyed projections and conditionals. The five native primitives use explicit native labels,
+controlled edits and typed activation. The Native contract fixture tests these through a real
+headless Blood build. Imported async host methods still use the typed worker architecture; this branch's
+old Notes example is not yet migrated. The old generator and UI defects below are historical notes,
+not claims of browser compatibility or verified behavior in this branch.
 
 ## Known defects in the older generator and UI library
 

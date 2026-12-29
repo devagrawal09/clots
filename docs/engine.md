@@ -2,20 +2,19 @@
 
 ## One path
 
-Generate by RX operation and element. No app names, field conventions, counts, alternate list
-writers or special hosts. No optimization before notes and tracker run. At each milestone compare
-frames with Solid 2.0.6 after each click, input and reply; vary names, order, component boundaries,
-extra lists and handlers. An independent reviewer checks for shape tests and runs unseen apps.
+Compile RX directly to Blood's retained native UI. No browser semantics are a compatibility target.
+Specify the behavior of each primitive, then test the native app through its real event and frame
+publication path. No app names, counts, or private test conventions in lowering.
 
 ## Reader
 
 Keep the RX commit in `frontend/pins.json`. Use its `loadModules` and `checkModules` for the AST,
 resolved identities, reads and writes. Run TypeScript on `projectModules` with the RX prelude and
-Solid JSX types; take declaration types and call signatures from the checker. Projection lines are
+Clots native view types; take declaration types and call signatures from the checker. Projection lines are
 not expression IDs: follow lexical bindings, type arguments and narrow guards during lowering.
 These are internal RX APIs; run type and frame checks before changing the pin. The generator and its Blood runtime are about 3.4k lines.
-Only `.rx` is an input. Retire TSX and eval with the old plan. Refuse runtime eval, DOM handles
-and browser drag payloads by name: no native executable body or equivalent host object.
+Only `.rx` is an input. Retire TSX and eval with the old plan. Refuse runtime eval, browser objects
+by name: they are not native values.
 
 The typed plan keeps scoped definitions, structured types, ordered expressions, statements and
 markup. Preserve ordinary vs functional writes, initial value vs standing question, projection key,
@@ -56,17 +55,48 @@ Rows and Show ports nest and share anchors (`before_local`, then hole order). La
 root and one root per physical row: use a document root and move sibling roots as one logical group.
 Gate ranges without static roots on the nearest container. Keep text, style and form values in holes.
 
-Adjacent text and expressions form one label. Plain inline markup inside prose, such as
-`<p>Hello <b>you</b></p>`, contributes text to that same line. This does not simulate a browser’s
-font cascade. Explicitly styled inline boxes, controls and component boundaries keep their own
-layout. String indices and slices count UTF-16 units. At the UTF-8 display boundary an unpaired
-surrogate becomes the replacement character.
+## Native primitives
 
-## Admitted with no native effect
+This branch replaces authored HTML and DOM-like handlers; there is no compatibility mode.
+All visible text is explicit, all controls have fixed native roles, and names and events belong
+to the control that consumes them.
 
-`class` and `data-*` are web metadata. They do not select CSS, change layout, name a control or route native events. Write native styling explicitly in `style`.
+| Primitive | Required properties | Optional properties |
+|---|---|---|
+| `box` | children may be native views | style, disabled, label (accessible group name) |
+| `text` | value: string | style |
+| `button` | label: string, onActivate: () => void | style, disabled |
+| `field` | label: string, value: string, onEdit: (value: string) => void | style, disabled, multiline (boolean literal) |
+| `toggle` | label: string, checked: boolean, onToggle: (checked: boolean) => void | style, disabled |
 
-## Controls, style and host
+```rx
+source title := "Draft"
+source done := false
+<box style={{ gap: 8 }}>
+  <text value={title} />
+  <field label="Title" value={title} onEdit={value => { title := value }} />
+  <toggle label="Done" checked={done} onToggle={value => { done := value }} />
+  <button label="Clear" onActivate={() => { title := "" }} />
+</box>
+```
+
+A button's visible label is its accessible name. A field or toggle's explicit label is its native
+accessible name, not a synthetic neighboring text node. Application state is authoritative: an editor
+proposes its full value, the callback decides what to write, and the published field accepts or
+rejects that proposal even when the model remains unchanged. Toggle activation proposes a boolean;
+unchanged model state stays unchanged. A disabled box disables descendant controls; disabling a
+control suppresses activation through native routing. There is no implicit form submission, event
+target, DOM ref, ARIA role/relationship inference, global name lookup or HTML content normalization.
+The leaf primitives cannot have children. Native view children can still be components, slots,
+conditional regions and lists.
+
+Unsupported element and property names are rejected during reading. A checked string value is required;
+use `str` explicitly for numeric interpolation. The reader reuses the pinned RX syntax and semantic
+checker, but supplies its own JSX type namespace and no DOM library. The upstream compiler packages
+remain present because the pinned projection module imports them; no DOM compiler execution or
+source-map recovery is used in native generation.
+
+## Styling, effects and host
 
 Import `{ theme }` from `"clots"`. Use RX `style={{ pad: 8, gap: 4, radius: 6, bg: theme.surface, hoverBg: theme.accent }}`.
 Names and values follow Blood Box/Style: w, h, gap, align, justify, pad, min/max sizes, bg, hoverBg,
@@ -83,61 +113,11 @@ light/dark theme, name unknown fields in errors. No CSS, JSON sheet or invented 
 | Optional style values | `undefined`, including an out-of-range list read, leaves the property unset. |
 
 ```rx
-<div style={{ direction: "row", gap: 8 }}> ... </div>
-<div style={{ scroll: true, h: "fill" }}> ... </div>
+<box style={{ direction: "row", gap: 8 }}> ... </box>
+<box style={{ scroll: true, h: "fill" }}> ... </box>
 ```
 
-A disabled fieldset exempts the first direct legend actually reached, even through a component, slot, branch or row.
-A button inside a form submits by default. Clicking it, or pressing Enter to activate the default button, publishes the click handler’s writes before the submit handler reads them. Canceling the click or removing or disabling the submitter prevents submission. Without a submit button, Enter in a single-line input submits only if it is the sole blocking field; Enter in a textarea inserts a line break.
-
-The current button type controls activation, including changes made by the click itself. Constants behave like literals.
-Reset is refused by name, as is a dynamic type whose checked domain does not rule out reset.
-A textarea's plain or interpolated children supply its default while pristine; an explicit value takes priority.
-Use a text expression rather than nested markup or control flow as a textarea child.
-A text control’s `value` is a DOM property, not interpolated RX text: missing means an empty field, and other admitted values use JavaScript string conversion. The pinned view types reject literal `null` on `value`, and `null`, `""` and unknown button type strings on `type`. An omitted or `undefined` type and the legacy `menu` spelling default to submit.
-
-A checkbox toggles even with no handler, and a handler that leaves the model unchanged does not by itself undo the toggle. A text field without an input handler can keep a local edit until the app writes its value again.
-
-An `onInput` handler does not exclude a field from its template's binding group. After an edit the local draft and the app's accepted value can differ.
-When any attribute in a compiler binding group reruns, every dynamic `value` and `checked` in that group is assigned again from its expression. A plain field read uses the published value even while a newer value is held. A visible guess or a `latest` read ahead of publication can rerun the group when a held input changes.
-The pinned Solid compiler determines the groups. The generator reads its DOM
-binding effects and source maps, not the rendered screen; unplaceable field
-props are refused by name. This grouping can change with the compiler. The
-`form-rules/templates` check compares adjacent fields, separately expanded
-components, conditional boundaries and row lifetimes against Chromium.
-
-### Accessibility roles
-
-A statically known role uses the same mapping as a literal. A genuinely dynamic role is refused as `dynamic role`.
-
-| Authored ARIA role | Native role |
-|---|---|
-| `group`, `grid`, `list`, `listitem` | `Group`, `Grid`, `List`, `ListItem` |
-| `heading`, `img` | `Heading`, `Image` |
-| `button`, `textbox`, `switch`, `radio` | `Button`, `TextField`, `Switch`, `RadioButton` |
-| `dialog` | `Dialog` |
-
-Native `ScrollView`, `Label` and `Embed` have no equivalent authored role token here.
-`none` and `presentation` omit the element's own accessible role, not its children. Interactive or globally ARIA-named elements retain their ordinary role. Collections that need inherited presentation on owned children are refused by name.
-Landmark roles on containers are `banner`, `complementary`, `contentinfo`, `form`, `main`, `navigation`, `region` and `search`.
-Unsupported roles are refused by token, including `link`, `tab`, `tablist`, `tabpanel`, `menu`, `menuitem`, `checkbox`, `combobox`, `option`, `progressbar`, `separator`, `table`, `row`, `cell`, `tooltip` and `alertdialog`.
-The role of a native checkbox control is `Switch`; this is distinct from asking for a `checkbox` override on another element.
-
-`aria-label` supplies an accessible name. `aria-hidden` excludes the subtree from accessibility without hiding its pixels or preventing input. Chromium can reject hiding a focused subtree for the rest of the ancestor’s lifetime. Boolean `aria-pressed` is admitted on buttons. Mixed and non-button uses are refused by name.
-Other `aria-*` attributes, including `aria-labelledby`, `aria-describedby`, `aria-expanded`, `aria-disabled`, `aria-current` and `aria-live`, are refused by name because their states or relationships are not implemented natively.
-
-### Accepted accessibility differences
-
-These mappings are recorded separately by the gate, not counted as Solid matches.
-
-- Until the native role ABI supports `alert` and `status`, their visible text remains accessible under its ordinary element role but has no live-region announcement.
-- Structural containers such as `nav`, `main` and `role="region"` keep native `Group` semantics with their explicit names but no web landmark announcement (landmark elements and landmark roles on containers only).
-- Boolean `aria-pressed` on buttons updates native selected state, not a pressed announcement.
-
 ### Handlers and effects
-
-A field handler can copy `e.target.value` or `e.target.checked`, just like `currentTarget`.
-A container's target can be a different element. Clots refuses that read by name.
 
 `effect (a, b)` runs after the first settled screen and when a listed value changes; `$0` and `$1` are its inputs.
 Its writes start a new change. Cleanup runs before the next apply or when the owning component or row leaves.
@@ -152,10 +132,6 @@ checks the entire set of changed owner/site pairs against the jobs before
 publication settles; missing a subscription is an assertion failure.
 
 A whole store reads every field. In computed lists the same row counts as equal; different rows compare by contents.
-[Store effects](../tests/engine/effects/stores/README.md) and whole-store `latest` use RX runtime `00d07749` for comparison because the pin misses Solid 2.0.6 store snapshots.
-
-`ref={bind}` passes a handle you can store or pass on. Buttons and fields have `focus()` and `blur()`; text fields also have `select()`.
-Commands on disabled, hidden or stale handles do nothing. Other DOM properties and methods are refused by name.
 
 ### Writing a native host
 
@@ -300,57 +276,18 @@ identity of a host method or a row in the UI.
 
 ## Checks
 
-The universal renderer invokes the RX handlers directly, including Retry. It cannot check DOM
-click delegation, bubbling or whether the browser suppresses a disabled control. Before each seal,
-run `npm run record --prefix examples/notes` in Chromium and compare `recording.txt` byte for byte
-with the checked-in reference. Apply the same browser gate to the tracker when it migrates.
-`node --conditions=browser tests/engine/web-views.mjs` checks that native styling leaves the
-reference code unchanged. Both builds require one Solid and one signals package, with exactly one
-renderer: `@solidjs/web` in the browser or `@solidjs/universal` headless.
-
-`npm ci --prefix tests/engine` then `node --conditions=browser tests/engine/check.mjs` compares
-published text, names, disabled state, row lifetimes, style values and theme after every step
-in light and dark. `tests/engine/operations.mjs --native` compares the enabled operation table
-with JavaScript, Solid and native values. `tests/engine/derived/check.mjs` checks writable
-`source x = expr` derivations across edits, delayed host replies, retry and refresh. Board identity and Groups previously depended on a constructed
-variant or hand-edited plan; all four list inputs are now checked RX files. Groups declares the key
-required by RX for its map to fresh records. After M5 restore the 100 vs 10,000 row work-count check;
-it is deliberately not a gate while the app walks from the root.
-
-The [mutation checks](../tests/engine/mutations.md) list the distinguishing frames and rejected
-events. Use `node --conditions=browser tests/engine/notes.mjs all > notes.json` and
-`node --conditions=browser tests/engine/native.mjs examples/notes/app.rx notes.json`. The former
-records the 18-, 50- and 96-step Solid traces. The latter replays the first against the native
-loop. Append `m3` for the editing trace or `m4` for the full saving and failure trace.
-`tests/engine/chromium-ax.mjs` checks control names, lifetimes and linked label clicks against Chromium.
-`tests/engine/hosted-presentation.mjs` compares authored styles against native light and dark output for all three traces and the controls fixture.
-`tests/engine/disk/check.mjs` runs the [real mailbox and restart tests](../tests/engine/disk/README.md) in temporary homes.
-The pinned RX runtime has a known bug in nested functional writes: a setter
-at a nested path can receive the wrong prior value. Do not rely on that
-browser behavior as the specification for a native functional update.
-
-For effect, ref, lifetime and selection comparisons, run:
+Run the source admission checks and actual retained native app in a headless Blood process:
 
 ```sh
-trace=$(mktemp)
-node --conditions=browser tests/engine/admission/chromium.mjs
-node --conditions=browser tests/engine/admission/check.mjs
-node --conditions=browser tests/engine/form-rules/check.mjs
-# Accepted preedit difference: check each platform separately, not for parity.
-node --conditions=browser tests/engine/preedit/native.mjs
-node --conditions=browser tests/engine/preedit/chromium.mjs
-node --conditions=browser tests/engine/actions/held/check.mjs
-node --conditions=browser tests/engine/actions/held/check.mjs --drop-wait
-node --conditions=browser tests/engine/effects/chromium.mjs > "$trace"
-node --conditions=browser tests/engine/effects/native.mjs "$trace"
+node --conditions=browser tests/native-elements/admission.mjs
+node --conditions=browser tests/native-elements/check.mjs
+node --conditions=browser tests/native-elements/check.mjs todo
 ```
 
-## Milestones
-
-1. One-file typed reader, values, list replacement and identity, branches, callbacks and sync functions.
-   Build todo and list examples through the CLI, compare with Solid and delete `scalar*` and `plain-*`.
-2. Modules, memos, search, sorting, keyed projections and styles. Compare notes through immediate replies.
-3. Controlled fields, checkbox, submit, disabled and focus. Native multiline work runs in parallel in `ui/`.
-4. Delayed requests, errors, overlapping saves and guesses. Compare all 96 Notes frames.
-5. Tracker through the same host and entry. Remove `core/`, old generator, old reader, TSX/eval,
-   composed sheets, JSON styling and tracker commands. Rerun examples and unseen checks.
+The Node resolution condition is used by the pinned RX/tooling modules only; it does not launch
+a browser. The contract runner generates Blood, builds it, and uses native input, layout,
+accessibility and retained-record assertions. The historical browser-differential manifest and
+HTML fixtures are not this branch's acceptance gate; they have not yet been rewritten or removed.
+The Todo example uses native primitives. Notes and Tracker still contain obsolete authored HTML and
+are intentionally not admitted by this branch. Other native UI primitives (e.g. images, menus) and
+explicit native focus/shortcut APIs will need their own typed contracts; no pretend DOM equivalents.
