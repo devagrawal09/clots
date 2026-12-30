@@ -251,3 +251,21 @@ adds the notion of stable failure/replay identities, reach coverage and
 shrinking. [Rune state machine](https://github.com/anomalyco/rune/blob/dev/crates/rune-core/src/machine.rs)
 illustrates fencing stale effects with explicit states and request identity.
 The latter is an architecture pattern, not evidence of a formal proof.
+
+## Verification-first implementation checkpoint
+
+The unchanged product baseline at commit `d855978f6b1b72c51f373e186776c400cc3aad27`
+(tree `7b6d26623d161e684960a4ad6d7dff4f3c92a20c`) passed all 41 native gate
+commands in one run (Blood 0.0.25, pinned RX, Node 24.24.0, Linux). The
+ordered receipt SHA-256 was
+`97ef629fb346db039fb9081889abe3012628df35b5f7e797ddf37414643a02f0`.
+This is a bounded verification milestone across the ledger's 14 domains,
+not a proof of all programs. The ten Mac-only controls and conditional
+native-window/compositor/IME behavior remain outside the Linux hostless
+evidence. The unchecked indexing and unknown-value diagnostic remains an
+open type-policy issue with native witnesses.
+
+Subsequent implementation should establish the intended rule and a
+failing witness first, then change one general path and run the
+relevant actual native checks and the combined gate. Keep previous
+diagnostics and mutation evidence distinct from successful baselines.

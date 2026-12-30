@@ -59,4 +59,20 @@ export const negatives = [
   ['unknown key through alias',app('styleValue = {mystery:1}\naliased = styleValue','<box style={aliased}/>'),'mystery'],
   ['unknown key through mutable source',app('source styleValue := {gap:3,mystery:1}','<box style={styleValue}/>'),'mystery'],
   ['unknown key through spread',app('bag = {mystery:1}','<box style={{...bag,gap:3}}/>'),'mystery'],
+  ['unknown-only spread',app('bag = {mystery:1}','<box style={{...bag}}/>'),'mystery'],
+  ['unknown-only branch',app('source which := true\ngood = {gap:3}\nbad = {mystery:1}\nchoice = which ? good : bad','<box style={choice}/>'),'mystery'],
+  ['unknown keys in both branches',app('source which := true\nchoice = which ? {mystery:1} : {another:2}','<box style={choice}/>'),['mystery','another']],
+  ['chained alias of unknown-only memo',app('styleValue = {mystery:1}\na = styleValue\nb = a','<box style={b}/>'),'mystery'],
+  ['unknown-only spread through memo alias',app('bag = {mystery:1}\nstyleValue = {...bag}\naliased = styleValue','<box style={aliased}/>'),'mystery'],
+  ['open string index style',app('styleValue: { [key: string]: number } = {gap:3}','<box style={styleValue}/>'),'index signatures are incompatible'],
+  ['open record style',app('styleValue: Record<string, number> = {gap:3}','<box style={styleValue}/>'),'index signatures are incompatible'],
+];
+
+export const positives = [
+  ['empty style',app('','<box style={{}}/>')],
+  ['known field through memo',app('styleValue = {gap:3}','<box style={styleValue}/>')],
+  ['known literal through alias',app('styleValue = {w:"fill"}\naliased = styleValue','<box style={aliased}/>')],
+  ['optional style branch',app('source which := true\nchoice = which ? {gap:3} : undefined','<box style={choice}/>')],
+  ['known union branches',app('source which := true\nchoice = which ? {gap:3} : {w:"hug"}','<box style={choice}/>')],
+  ['known spread and override',app('bag = {w:"fill",gap:3}','<box style={{...bag,gap:4}}/>')],
 ];

@@ -11,31 +11,35 @@ The first build's test-only helper was rejected for passing a borrowed
 diagnostic string to Vec.push; cloning that string corrected the
 harness, with no changed expectations or production edits.
 
-The native value/presentation gate is green and registered; the
-**separate strict source admission suite remains red** for the observed
-unexpected admissions. Do not count its report mode as a pass.
+The native value/presentation gate and strict source admission suite
+are both registered in the default native check. Run
+`node tests/compiler-styles/source.mjs` for strict admission; `--report`
+is inventory-only and does not establish an admission pass.
 
-Run `node tests/compiler-styles/source.mjs` for strict admission;
-`--report` for an inventory preserving failures. On the pinned source,
-17/19 independently authored invalid cases refuse. Two unexpected
-admissions:
+The original admission bug reproduced on the product baseline:
+17/24 invalid cases were refused, and six positive controls were
+admitted. In particular, these seven shapes were incorrectly admitted:
+an unknown-only memo, its alias, a spread without known keys, a conditional
+with an unknown-only branch, two different unknown-only branches, a
+multi-hop alias, and a spread memo alias. Both explicit open-index type
+probes also refused on baseline through the existing generic check.
 
-```rx
-export default component App() {
-  styleValue = {mystery:1}
-  <box style={styleValue}/>
-}
-```
+The general rule is: every statically known top-level property of every
+alternative of a checked native style argument must be an admitted
+style field. The original argument type retains the unknown key even
+when the all-optional nativeStyle generic constraint falls back to
+ClotsStyle. Inspect alternatives individually, not shared union keys.
+The reader's final validation stage now names each unknown key, without
+changing memo inference or native style evaluation. This is a static
+shape contract, not a claim about properties erased by an explicit
+type annotation or nested records' structural extra fields. The two
+open string-index shapes still refuse by the pre-existing generic type
+check, not a new index-signature policy.
 
-A second alias of that memo also generates. With a known key alongside
-mystery, via a mutable source with a known key, direct literal, or direct
-spread, the checker names/refuses mystery. The empty-overlap memo/alias
-admission conflicts with docs/engine.md's "name unknown fields in errors"
-contract. This is an actual checked source and generation result; native
-ignored-field behavior of these rejected-by-contract sources has not been executed. Source code inspection:
-frontend/reader/read.ts checks inline record keys and nativeStyle's
-contextual ClotsStyle generic, while styles.blood's final match ignores
-unknown key IDs. Do not infer the precise admission cause from that alone.
+On the fixed source, strict generation checked 26/26 refusals (including
+both distinct keys from the union) and 6/6 positive controls. The full
+native fixture and the actual opacity mutant generate byte-identical
+Blood to their baseline generation.
 
 The positive fixture and actual checked source mutant both generate.
 Run `node tests/compiler-styles/check.mjs` after the pinned Blood setup

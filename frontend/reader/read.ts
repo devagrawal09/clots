@@ -322,7 +322,7 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
       }
       for (const e of styleSites(map)) {
         const n = map.expressions.get(e)!;
-        for (const message of invalidStyleWords(checker, n)) {
+        for (const message of invalidStyle(checker, n)) {
           unsupported.push(`${location(n)}: RX type mismatch in view attribute style: ${message}`);
         }
       }
@@ -359,7 +359,7 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   }
 }
 
-function invalidStyleWords(c: ts.TypeChecker, node: ts.Node): string[] {
+function invalidStyle(c: ts.TypeChecker, node: ts.Node): string[] {
   const alts = (t: ts.Type) => t.isUnion() ? t.types : [t];
   const property = (t: ts.Type, name: string) => {
     const p = c.getPropertyOfType(t, name);
@@ -372,7 +372,19 @@ function invalidStyleWords(c: ts.TypeChecker, node: ts.Node): string[] {
       return [`native style must be an object, got ${c.typeToString(type)}`];
     }
   }
-  return (Object.keys(STYLE_WORDS) as (keyof typeof STYLE_WORDS)[]).flatMap(field => {
+  // Inference of nativeStyle's generic constraint can fall back to the
+  // all-optional ClotsStyle shape for an object with no known keys. Check the
+  // original, checked argument instead of that inferred parameter type.
+  // Inspect every union alternative: the union's shared properties can omit
+  // keys present in only one conditional branch.
+  const unknownFields = new Set<string>();
+  for (const type of styles) {
+    if (type.flags & ts.TypeFlags.Undefined) continue;
+    for (const field of c.getPropertiesOfType(type)) {
+      if (!STYLE_FIELDS.has(field.getName())) unknownFields.add(field.getName());
+    }
+  }
+  const badWords = (Object.keys(STYLE_WORDS) as (keyof typeof STYLE_WORDS)[]).flatMap(field => {
     const values = field === "font.face" ? styles.flatMap(t => property(t, "font").flatMap(f => property(f, "face")))
       : styles.flatMap(t => property(t, field));
     const bad = values.filter(t => t.flags & ts.TypeFlags.StringLike &&
@@ -382,6 +394,7 @@ function invalidStyleWords(c: ts.TypeChecker, node: ts.Node): string[] {
     const got = [...new Set(bad.map(t => t.isStringLiteral() ? JSON.stringify(t.value) : c.typeToString(t)))].join(" | ");
     return [`${field} needs ${allowed.slice(0, -1).join(", ")} or ${allowed.at(-1)}, but this is ${got === "string" ? "a string" : got}`];
   });
+  return [...[...unknownFields].sort().map(field => `unknown-style-field: ${field}`), ...badWords];
 }
 
 function applyEdits(p: Projected, edits: Edit[]): Pick<Projected, "code" | "lines"> {
