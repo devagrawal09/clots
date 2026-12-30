@@ -7,7 +7,7 @@ import { checkModules } from "#rx/src/check.ts";
 import { loadModules } from "#rx/src/modules.ts";
 import { PRELUDE, projectModules, type Projected } from "#rx/types/project.ts";
 import type { Decl, Expr, Markup, Program, Stmt } from "#rx/src/ast.ts";
-import type { Plan, Type } from "./schema.ts";
+import type { HostSignature, Plan, Type } from "./schema.ts";
 import { ProjectionMap, unwrap } from "./projection-map.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -343,6 +343,21 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
       for (const apply of map.effects.values()) if (hasOwnAwait(apply.body)) {
         unsupported.push(`${location(apply)}: unsupported await in effect`);
       }
+      // Check explicit stream syntax against the actual imported declaration
+      // before generic TS diagnostics can disguise plain-await-of-stream as
+      // a different missing-await message. A lexical shadow is not an import.
+      const imports = set.programs.get(name)!.decls.filter(d => d.k === "import" && d.declared && !d.resolved);
+      for (const [e, n] of map.expressions) {
+        if (e.k !== "await") continue;
+        const authored = e.e.k === "call" && e.e.f.k === "id" ? map.expressions.get(e.e.f) : undefined;
+        const symbol = authored && checker.getSymbolAtLocation(authored);
+        const direct = authored && ts.isIdentifier(authored) && symbol && !!(symbol.flags & ts.SymbolFlags.Alias) &&
+          imports.some(d => d.k === "import" && d.names.some(x => x.alias === authored.text));
+        const sigs = direct ? checker.getTypeAtLocation(authored!).getCallSignatures() : [];
+        const mode = sigs.length === 1 ? hostReturn(checker, sigs[0].getReturnType()).mode : undefined;
+        if (e.stream && mode !== "stream") unsupported.push(`${location(n)}: unsupported await-stream: requires a direct imported AsyncIterable`);
+        if (!e.stream && mode === "stream") unsupported.push(`${location(n)}: unsupported plain await of AsyncIterable; use standing await*`);
+      }
       for (const e of styleSites(map)) {
         const n = map.expressions.get(e)!;
         for (const message of invalidStyle(checker, n)) {
@@ -371,7 +386,7 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
     }).join("\n"));
     const types = new Map<object, Type>();
     const order = new Map<object, number>();
-    const hosts = new Map<Decl, Map<string, Type>>();
+    const hosts = new Map<Decl, Map<string, HostSignature>>();
     for (const [name, map] of maps) {
       for (const [key, n] of map.values) order.set(key, n.pos);
       const sf = program.getSourceFile(pathOf(`${name}.tsx`))!;
@@ -480,9 +495,21 @@ function isView(t: ts.Type): boolean {
     d.getSourceFile().fileName.endsWith("/__clots_prelude.d.ts"));
 }
 
+function hostReturn(c: ts.TypeChecker, returned: ts.Type): {mode: HostSignature["mode"]; wire: ts.Type; item?: ts.Type} {
+  const builtin = returned.getSymbol();
+  // Resolve the actual standard library symbol, not author spelling:
+  // an alias of the built-in AsyncIterable is valid, a lookalike is not.
+  const stream = builtin?.getName() === "AsyncIterable" &&
+    builtin.declarations?.some(x => /[/\\]lib\.es\d+\.asynciterable\.d\.ts$/.test(x.getSourceFile().fileName));
+  const item = stream ? c.getTypeArguments(returned as ts.TypeReference)[0] : undefined;
+  const awaited = c.getAwaitedType(returned);
+  return { mode: stream ? "stream" : awaited && awaited !== returned ? "promise" : "plain",
+    wire: item ?? awaited ?? returned, item };
+}
+
 function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
   comps: Map<ts.Symbol | undefined, { decl: Decl; fn: ts.FunctionDeclaration }>,
-  types: Map<object, Type>, imports: Decl[], source: ts.SourceFile, hosts: Map<Decl, Map<string, Type>>) {
+  types: Map<object, Type>, imports: Decl[], source: ts.SourceFile, hosts: Map<Decl, Map<string, HostSignature>>) {
   const active = new Set<ts.Type>();
   const cache = new Map<ts.Type, Type>();
   const at = (n: ts.Node) => c.getTypeAtLocation(n);
@@ -594,7 +621,7 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
     if (d.k !== "import") continue;
     const clauses = source.statements.flatMap(s => ts.isImportDeclaration(s) &&
       ts.isStringLiteral(s.moduleSpecifier) && s.moduleSpecifier.text === d.from && s.importClause ? [s.importClause] : []);
-    const entries = new Map<string, Type>();
+    const entries = new Map<string, HostSignature>();
     for (const { name, alias } of d.names) {
       const n = clauses.flatMap(clause => {
         if (name === "default") return clause.name?.text === alias ? [clause.name] : [];
@@ -606,8 +633,14 @@ function collectTypes(entry: string, map: ProjectionMap, c: ts.TypeChecker,
       if (symbol && !(symbol.flags & ts.SymbolFlags.Value)) continue;
       const s = at(n).getCallSignatures();
       if (s.length !== 1) throw new Error(`${entry}:${d.line}: invalid-host-signature: ${alias}`);
-      const sig = signature(s[0], n);
-      if (sig.kind !== "fn" || !sig.params.every(isData) || !isData(sig.result)) {
+      const {mode, wire, item} = hostReturn(c, s[0].getReturnType());
+      const sig: HostSignature = {
+        kind: "fn",
+        params: s[0].parameters.map(p => convert(c.getTypeOfSymbolAtLocation(p, n), n)),
+        result: convert(wire, n),
+        mode,
+      };
+      if (!sig.params.every(isData) || !isData(sig.result) || (mode === "stream" && (!item || sig.result.kind === "void"))) {
         throw new Error(`${entry}:${d.line}: invalid-host-wire-type: ${alias}`);
       }
       entries.set(alias, sig);
@@ -688,15 +721,21 @@ function validate(entry: string, p: Program) {
         expr(s.e); break;
     }
   });
-  const decls = (ds: Decl[]) => ds.forEach(d => {
+  const standing = (e: Expr, allowed: boolean) => {
+    if (e.k === "await" && e.stream) {
+      if (!allowed || e.init || e.e.k !== "call" || e.e.f.k !== "id") refuse("await-stream", "requires a standing direct imported AsyncIterable");
+      expr(e.e);
+    } else expr(e);
+  };
+  const decls = (ds: Decl[], owner = true) => ds.forEach(d => {
     line = d.line;
     switch (d.k) {
       case "typedecl": break;
-      case "source": expr(d.init); break;
-      case "eq": if (d.deferred) refuse("deferred-memo", d.name); expr(d.e); break;
+      case "source": standing(d.init, owner && !!d.question); break;
+      case "eq": if (d.deferred) refuse("deferred-memo", d.name); standing(d.e, owner); break;
       case "fn":
         if (d.params.some(p => p.ref)) refuse("ref-parameter", d.name);
-        decls(d.decls); expr(d.tail); break;
+        decls(d.decls, false); expr(d.tail); break;
       case "action": stmts(d.body); break;
       case "component": decls(d.decls); view(d.view); break;
       case "import":

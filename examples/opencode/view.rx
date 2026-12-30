@@ -1,0 +1,68 @@
+import {theme} from "clots"
+import {Session,Permission} from "./api"
+import {ClientMessage,ClientPart} from "./model.rx"
+export type Approval = {id:string;sessionID:string;action:string;resources:string[];message:string;replying:boolean}
+export type Snapshot = {revision:number;connection:string;sessions:Session[];selected:string;messages:ClientMessage[];approvals:Approval[];canSend:boolean;canStop:boolean;notice:string}
+
+component MessageCard(props:{message:ClientMessage}) {
+  parts key id = props.message.parts.map(p=>({...p}))
+  <box style={{gap:4,pad:8,bg:theme.surface,radius:5}}>
+    <text value={props.message.role} style={{font:{size:14,face:"bold"}}}/>
+    {for part in parts {
+      {if part.kind=="tool" {
+        <box style={{gap:2}}>
+          <text value={(part.name!=""?"Tool "+part.name:"Tool")+": "+part.state} style={{font:{face:"bold",size:12}}}/>
+          <text value={part.text}/>
+        </box>
+      } else {
+        <text value={part.text}/>
+      }}
+    }}
+  </box>
+}
+
+component ApprovalCard(props:{approval:Approval;reply:(sessionID:string,id:string,allow:boolean)=>void}) {
+  <box style={{gap:5,pad:8,borderWidth:1,border:theme.border}}>
+    <text value={"Permission: "+props.approval.action} style={{font:{face:"bold",size:14}}}/>
+    <text value={props.approval.message}/>
+    {for resource in props.approval.resources {<text value={resource}/>}}
+    <box style={{direction:"row",gap:8}}>
+      <button label="Allow once" disabled={props.approval.replying} onActivate={()=>{props.reply(props.approval.sessionID,props.approval.id,true)}}/>
+      <button label="Reject" disabled={props.approval.replying} onActivate={()=>{props.reply(props.approval.sessionID,props.approval.id,false)}}/>
+    </box>
+  </box>
+}
+
+export component OpenCodeView(props:{
+  snapshot:Snapshot;draft:string;
+  select:(id:string)=>void;
+  edit:(value:string)=>void;
+  send:()=>void;stop:()=>void;reconnect:()=>void;
+  reply:(sessionID:string,id:string,allow:boolean)=>void
+}) {
+  sessions key id = props.snapshot.sessions.map(s=>({...s}))
+  messages key id = props.snapshot.messages.map(m=>({...m}))
+  approvals key id = props.snapshot.approvals.map(a=>({...a}))
+  <box style={{direction:"row",gap:10,pad:10,h:"fill",w:"fill"}}>
+    <box label="Sessions" style={{w:210,h:"fill",gap:4,scroll:true}}>
+      <text value="Sessions" style={{font:{size:16,face:"bold"}}}/>
+      <text value={props.snapshot.connection}/>
+      <button label="Reconnect" onActivate={props.reconnect}/>
+      {for session in sessions {
+        <button label={(session.id==props.snapshot.selected ? "* " : "")+session.title+" ["+session.state+"]"} onActivate={()=>{props.select(session.id)}}/>
+      }}
+    </box>
+    <box style={{w:"fill",h:"fill",gap:8}}>
+      <box label="Transcript" style={{w:"fill",h:"fill",scroll:true,gap:5}}>
+        {for message in messages {<MessageCard message={message}/>} }
+      </box>
+      {for approval in approvals {<ApprovalCard approval={approval} reply={props.reply}/>} }
+      <text value={props.snapshot.notice}/>
+      <field label="Prompt" value={props.draft} multiline={true} onEdit={props.edit}/>
+      <box style={{direction:"row",gap:6}}>
+        <button label="Send" disabled={!props.snapshot.canSend || props.draft.trim()==""} onActivate={props.send}/>
+        <button label="Stop" disabled={!props.snapshot.canStop} onActivate={props.stop}/>
+      </box>
+    </box>
+  </box>
+}

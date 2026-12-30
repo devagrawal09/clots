@@ -49,7 +49,7 @@ const cases=[
   ['server-function','server fn read(): number {return 1}\n'+base('<text value="ok"/>'),{},null,'reader','unsupported server function: read'],
   ['anonymous-server',base('f=server fn() {return 1}\n<text value="ok"/>'),{},null,'reader','unsupported anonymous server function'],
   ['runtime-eval',base('n=eval("2")\n<text value={str(n)}/>'),{},'UNBOUND','reader','unsupported runtime-eval: eval'],
-  ['stream-await',imports+base('n=await* read()\n'+boundary('str(n)')),api('export pure fn read(): AsyncIterable<number>'),null,'reader','unsupported await-stream'],
+  ['stream-await-action',imports+base('source n := 0\naction run(){try {let x=await* read();n:=x} catch(e){}}\n<button label="Go" onActivate={()=>{run()}}/>'),api('export pure fn read(): AsyncIterable<number>'),null,'reader','unsupported await-stream'],
   ['await-local',base('fn one()=>1\nn=await one()\n'+boundary('str(n)')),{},null,'generator','await expects an imported host call'],
   ['effect-control',base('source n:=1\nsource m:=0\neffect(n){m:=$0}\n<text value={str(m)}/>'),{},null,'generate',[]],
   ['effect-await',imports+base('source n:=1\neffect(n){let x=await read()}\n<text value={str(n)}/>'),numberApi,null,'reader','unsupported await in effect'],

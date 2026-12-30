@@ -288,3 +288,78 @@ Subsequent implementation should establish the intended rule and a
 failing witness first, then change one general path and run the
 relevant actual native checks and the combined gate. Keep previous
 diagnostics and mutation evidence distinct from successful baselines.
+
+## Native standing-stream and OpenCode regression extension
+
+The previous exact published main `a6024fc2231dc9a70b9c6e0c457ebe984ef57605`
+(tree `5a8ccc149579c184de0a37b5fd043f134dcc065d`) passed the 48-command
+native gate. The additional standing-stream checks extend that inventory:
+these are focused results before the combined regression, not a claim
+that the enlarged gate has already passed.
+
+- Standing stream source admission uses the actual pinned RX checker and
+  generator: typed scalar/record/alias stream and ordinary Promise controls,
+  and nine named unsupported context/shape cases. The actual generated App
+  release proof (cc9f198) passed 36 ordered native Records checkpoints:
+  first and later data, ordinary command and local edit, key/retry,
+  clean and empty End, failure and recovery, owner removal/reentry,
+  old/wrong method/sequence rejection. Removing the exact sequence check
+  yields a concrete accepted duplicate (Data:99:bad and extra journal
+  entry), not a compile failure or timeout. It is not an exhaustive model
+  of stream/transaction interleavings.
+- The actual generated bounded worker (483ec63) passed baseline and
+  combined-input shutdown plus both exact compiled mutants. It witnesses
+  two independent producer lanes: a completed peer retains its item and
+  terminal until publication, ordinary Host reply commits while the feed
+  queue is full, replaced stream authority retires before fresh B, typed
+  End/Failure, and all real inputs close before shutdown waits. The
+  premature done-reap mutant loses the authoritative queued item/terminal;
+  omitting the combined ordinary input close leaves it open while all
+  stream inputs are closed (safe cleanup follows). One shared five-second
+  deadline is checked in source. Capacity saturation, stubborn worker
+  timeout, larger independent delivery schedules and actual OS WindowWake
+  remain unmeasured. No timing-only absence was taken as success.
+- The public stream CLI source gate checks the local and network
+  specialization, exact ordinary Todo source, explicit manifest and caller
+  flag, named malformed/unknown/duplicate/ordinary-network refusals, and
+  refusal without creating an output directory or needing Blood. Generated
+  signatures and wrong-sink refusal are checked separately. These source
+  results are distinct from a native public command build.
+- The native OpenCode 2.7 synthetic loopback application passed the
+  independent reducer trace (20 states, 19 transitions) and three native
+  replays: main 29 checkpoints/43 requests/4 POSTs, lost ACK 6
+  checkpoints/10 requests/one persisted POST, malformed event 2
+  checkpoints/3 requests/no POST. The runner uses the actual generated
+  App, native retained Records, network-enabled ordinary worker and
+  independent real typed producer. Positive checkpoints include stale
+  session snapshot exclusion, draft preservation, assistant partial text
+  with command ACK held, repeated event ID and canonical full text, tool
+  IDs/types, explicit permission allow-once/reject, stop, uncertain
+  command reconciliation, and reconnect with the ambiguous delta omitted
+  until durable full text. Actual old-stream output queued before fresh
+  reconnect is witnessed and the retired sentinel is absent in inspected
+  committed tapes. The independent wire fake rejects a wrong permission
+  decision and verifies lost command acknowledgment with one persisted
+  POST. That fake negative is not a production-code mutation. No real
+  user's OpenCode server, model service, credentials, TLS, pagination,
+  arbitrary network events, platform compositor or screen reader were
+  tested. No general exactly-once/replay claim is made.
+
+Actual public command smoke on combined `cd3e6a6374d4f9fad105af8c9e3f18e42d220f8e`
+(tree `1623bc299511ca026dd876691ccc23f9c073499c`) built the local-stream
+and explicit network OpenCode applications separately. Both actual
+binaries returned `check --help` with exit 0, exercising startup and
+combined drain without opening a window. The generated entry and package
+capabilities were checked in each mode. A separate preceding local public
+build succeeded but its `check settle tree` exited 1: "built without
+Wayland/XCB/xkbcommon headers; native window host unavailable" and
+"could not open offscreen surface". That is recorded as a platform limit,
+not a passed rendered-window test. The retained Records and loopback
+replay evidence is distinct; no claim about Linux OS window, compositor
+or real user server.
+
+The 14 additional registered commands bring the total to 62. They run
+source, native baselines and actual compiled mutants separately, including
+startup/combined shutdown, independent loopback application and both
+actual public builds/no-window startup checks. A terminal exit of every
+command is required for a new combined-gate checkpoint.

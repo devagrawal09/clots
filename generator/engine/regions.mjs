@@ -39,7 +39,7 @@ export function regions(plan) {
         const target = d.resolved && module(d.resolved);
         for (const {name,alias} of d.names) {
           if (d.from === 'clots' && name === 'theme') env.set(alias,{palette:true});
-          else if (plan.hosts.get(d)?.has(alias)) env.set(alias,{host:name});
+          else if (plan.hosts.get(d)?.has(alias)) env.set(alias,{host:name, mode:plan.hosts.get(d).get(alias).mode});
           else if (target?.has(name)) env.set(alias,target.get(name));
         }
       } else if (['component','fn','action'].includes(d.k)) env.set(d.name, {def:d, env});

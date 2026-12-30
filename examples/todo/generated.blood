@@ -578,13 +578,27 @@ priv fn question_inputs(mut h: Heap, target: Value) -> Option<u64> {
     }
     if changed { .Some(group) } else { .None }
 }
-priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>, group: u64) {
+// Standing one-shot and stream questions record the same actual inputs.
+priv fn capture_question_inputs(mut app: App, target: Value) {
     let reads = std.mem.replace(mut app.heap.reads, [])
     app.heap.objects[target.ref_id].inputs.clear()
     for r in reads {
         let read = input_value(mut app.heap, r.at, r.extent)
         app.heap.objects[target.ref_id].inputs.push(QuestionInput { at: r.at, read, extent: r.extent })
     }
+}
+priv fn question_wait(mut app: App, target: Value, group: u64) -> u64 {
+    let change = group
+    if fetch(mut app.heap, offset(target, 1), false).d != 0.0 { change = 0 }
+    let fallback = app.heap.objects[target.ref_id].loading
+    if fallback { change = 0 }
+    if change != 0 { app.heap.changes[change].waiting += 1 }
+    app.heap.objects[target.ref_id].waiting = change != 0
+    app.heap.objects[target.ref_id].loading = fallback || app.heap.objects[target.ref_id].fields[1].value.d > 0.0
+    change
+}
+priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>, group: u64) {
+    capture_question_inputs(mut app, target)
     // Superseding a request transfers its hold, not its right to answer.
     let change = group
     for i in 0..app.requests.len() {
@@ -594,21 +608,33 @@ priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>, gro
         app.requests[i].change = 0
         change = join_changes(mut app.heap, change, old)
     }
-    if fetch(mut app.heap, offset(target, 1), false).d != 0.0 { change = 0 }
-    let fallback = app.heap.objects[target.ref_id].loading
-    if fallback { change = 0 }
-    if change != 0 { app.heap.changes[change].waiting += 1 }
-    app.heap.objects[target.ref_id].waiting = change != 0
+    change = question_wait(mut app, target, change)
     app.serial += 1
     app.requests.push(Request { id: app.serial, method: method.clone(), args: move args, target, change })
     app.heap.objects[target.ref_id].ticket = app.serial
-    app.heap.objects[target.ref_id].loading = fallback || app.heap.objects[target.ref_id].fields[1].value.d > 0.0
 }
 priv fn suspend_action(mut app: App, site: u64, method: str, move args: Vec<Value>, move saved: Vec<Value>) {
     app.serial += 1
     let change = leader(app.heap, app.heap.current)
     app.heap.changes[change].waiting += 1
     app.requests.push(Request { id: app.serial, method: method.clone(), args: move args, saved: move saved, site, change })
+}
+priv fn land_question(mut app: App, target: Value, ok: bool, value: Value, mut t: clots.Tape) {
+    app.heap.objects[target.ref_id].waiting = false
+    app.heap.objects[target.ref_id].loading = false
+    let failure = if ok { Value {} } else { value }
+    app.heap.objects[target.ref_id].failure = failure
+    store(mut app.heap, offset(target, 2), failure)
+    if ok {
+        let key = app.heap.objects[target.ref_id].projection
+        let old = app.heap.objects[target.ref_id].fields[0].value
+        let answer = if key == 0 { value } else { project(mut app.heap, old, value, key) }
+        store(mut app.heap, offset(target, 0), answer)
+    }
+    store(mut app.heap, offset(target, 1), number(if ok { 0.0 } else { -1.0 }))
+    reconsider_1(mut app)
+    publish(mut app.heap)
+    render(mut app, mut t)
 }
 priv fn App.reply(mut app: App, id: u64, ok: bool, value: Value, mut t: clots.Tape) -> bool {
     for i in 0..app.requests.len() {
@@ -630,21 +656,7 @@ priv fn App.reply(mut app: App, id: u64, ok: bool, value: Value, mut t: clots.Ta
             let change = leader(app.heap, request.change)
             app.heap.changes[change].waiting -= 1
         }
-        app.heap.objects[target.ref_id].waiting = false
-        app.heap.objects[target.ref_id].loading = false
-        let failure = if ok { Value {} } else { value }
-        app.heap.objects[target.ref_id].failure = failure
-        store(mut app.heap, offset(target, 2), failure)
-        if ok {
-            let key = app.heap.objects[target.ref_id].projection
-            let old = app.heap.objects[target.ref_id].fields[0].value
-            let answer = if key == 0 { value } else { project(mut app.heap, old, value, key) }
-            store(mut app.heap, offset(target, 0), answer)
-        }
-        store(mut app.heap, offset(target, 1), number(if ok { 0.0 } else { -1.0 }))
-        reconsider_1(mut app)
-        publish(mut app.heap)
-        render(mut app, mut t)
+        land_question(mut app, target, ok, value, mut t)
         return true
     }
     false

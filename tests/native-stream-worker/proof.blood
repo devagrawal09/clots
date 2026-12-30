@@ -1,0 +1,184 @@
+namespace clots_app
+
+// Real worker and generated App/Records proof; no mutation of app authority.
+priv const EXPECT_REAP_MUTATION:bool = false
+priv const SHUTDOWN_CASE:u64 = 0
+
+priv fn string_at(r:clots.Records,id:clots.StringId)->str {
+    if id.slot==0 {return ""}
+    let s=r.strings[id.slot.to_u64()-1]
+    assert s.id==id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+priv fn find_under(r:clots.Records,id:clots.Handle,title:str)->Option<clots.Handle> {
+    let n=r.nodes[id.slot.to_u64()-1]
+    assert n.id==id
+    if string_at(r,n.access_name ?? n.text)==title {return .Some(id)}
+    let child=n.first
+    while child.slot!=0 {
+        if find_under(r,child,title) is .Some(found) {return .Some(found)}
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+priv fn named(r:clots.Records,title:str)->Option<clots.Handle> {
+    for id in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_under(r,id,title) is .Some(found) {return .Some(found)}
+    }
+    .None
+}
+priv fn emit_once(mut win:StreamWindow,mut w:clots.Loop,c:clots.Catalog)->bool needs {ui.WindowHost} {
+    let t=clots.Tape.new()
+    let did=win.emit_window(mut t)
+    if did {
+        assert t.sealed_revision()!=0
+        assert w.turn(c,t,clots.Constraints {width:900.0,height:1400.0,host:0},false) is .Ok
+    } else {assert t.sealed_revision()==0}
+    did
+}
+priv fn press(mut win:StreamWindow,mut w:clots.Loop,c:clots.Catalog,title:str) needs {ui.WindowHost} {
+    let .Some(id)=named(w.r,title) else {assert false;return}
+    let key=w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events=clots.Events {}
+    let event=ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_PRESS,
+        a:key.to_u32().to_i32(),b:(key>>32).to_u32().to_i32(),t_ns:w.revision}
+    assert w.event(c,0,event,mut events) is .Ok
+    let routed=false
+    for e in events.items {if win.route_window(w.r,e,events.bytes) {routed=true}}
+    assert routed
+    assert emit_once(mut win,mut w,c)
+}
+priv fn stream_id(app:App,method:str)->u64 {
+    for s in app.streams {if s.method==method {return s.id}}
+    assert false
+    0u64
+}
+priv fn slot_for(pool:u64,id:u64)->Option<u64> {
+    for i in 0..STREAM_SLOTS {
+        let ptr=pool_slot(pool,i)
+        if std.hot.with_box<StreamSlot,bool>(ptr,|s|{
+            if s.active is .Some(a) {return a.id==id}
+            false
+        }) {return .Some(ptr)}
+    }
+    .None
+}
+priv fn slot_sample(pool:u64,id:u64)->(u64,bool,bool) {
+    if slot_for(pool,id) is .Some(ptr) {
+        return std.hot.with_box<StreamSlot,(u64,bool,bool)>(ptr,|s|{
+            if s.active is .Some(a) {return (a.output.len(),s.done.len()!=0 || a.finished,a.retired)}
+            (0u64,false,false)
+        })
+    }
+    (0u64,false,false)
+}
+priv fn wait_signal(pool:u64,deadline:u64)->bool needs {std.sys.Clock} {
+    let now=std.sys.Clock.now()
+    if now>=deadline {return false}
+    std.hot.with_box<StreamPool,bool>(pool,|p|p.ready.recv_timeout(deadline-now) is .Ok)
+}
+// Wait for actual positive data/done and normal reply receipts; shared ready
+// is not a count, every iteration samples queues and uses a single deadline.
+priv fn wait_initial(win:StreamWindow,a:u64,b:u64) needs {std.sys.Clock} {
+    let deadline=std.sys.Clock.now()+5_000_000_000u64
+    loop {
+        let (an,ad,ar)=slot_sample(win.pool,a)
+        let (bn,bd,br)=slot_sample(win.pool,b)
+        if an==2 && bn==2 && bd && !ar && !br {return}
+        assert wait_signal(win.pool,deadline)
+    }
+}
+priv fn wait_command(win:StreamWindow) needs {std.sys.Clock} {
+    let deadline=std.sys.Clock.now()+5_000_000_000u64
+    loop {
+        if std.hot.with_box<HostLinks,bool>(win.links,|l|l.replies.len()!=0) {return}
+        assert wait_signal(win.pool,deadline)
+    }
+}
+priv fn drain(mut win:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs {ui.WindowHost,std.sys.Clock} {
+    let deadline=std.sys.Clock.now()+5_000_000_000u64
+    for _ in 0..128u64 {
+        if win.app.streams.is_empty() && !stream_window_ready(win) && !stream_window_pending(win) {return}
+        if !stream_window_ready(win) {assert wait_signal(win.pool,deadline)}
+        let _=emit_once(mut win,mut w,c)
+    }
+    assert false
+}
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemEnv,std.sys.SystemStdio,std.sys.SystemProcess,std.sys.Threads.Live,
+        std.sys.SystemFs,std.sys.Clock.Live,ui.WindowHost,clots.AppearanceHost,clots.WindowWakeHost} {
+        let pool=start_pool()?
+        let (links,thread)=try {start_mailbox(.Some(pool_ready(pool)))?} catch {err=>{drain_pool(pool);fail err}}
+        defer {drain_stream_runtime(pool,links,move thread)}
+        let win=StreamWindow {app:App.new(),links,pool}
+        let w=clots.Loop.new()
+        let c=app_catalog()
+        assert emit_once(mut win,mut w,c)
+        let a=stream_id(win.app,"feed")
+        let b=stream_id(win.app,"other")
+        assert a!=b
+        wait_initial(win,a,b)
+        if SHUTDOWN_CASE!=0 {
+            assert std.hot.with_box<HostLinks,bool>(links,|ports|!ports.jobs.is_closed())
+            for i in 0..STREAM_SLOTS {
+                assert std.hot.with_box<StreamSlot,bool>(pool_slot(pool,i),|slot|!slot.jobs.is_closed())
+            }
+            // This is the real production close phase while two actual
+            // generations still have output. No join/wait is allowed here.
+            close_runtime_inputs(pool,links)
+            for i in 0..STREAM_SLOTS {
+                assert std.hot.with_box<StreamSlot,bool>(pool_slot(pool,i),|slot|slot.jobs.is_closed() && slot.active is .None)
+            }
+            let ordinary_closed=std.hot.with_box<HostLinks,bool>(links,|ports|ports.jobs.is_closed())
+            if SHUTDOWN_CASE==2 {
+                assert !ordinary_closed
+                std.sys.Stdio.write_out("WRONG shutdown-close: every stream input closed but ordinary input remained open\n")?
+                // Only mutant cleanup; do not manufacture a timeout.
+                std.hot.with_box<HostLinks,()>(links,|ports|ports.jobs.close())
+            } else {
+                assert ordinary_closed
+                std.sys.Stdio.write_out("PASS combined close: all actual inputs closed before any shutdown wait\n")?
+            }
+            return 0
+        }
+        // Actual worker completion of peer, two accepted queued messages.
+        // Reaping done alone must preserve its authoritative terminal/data.
+        sync_stream_window(mut win)
+        let (bn,bd,br)=slot_sample(pool,b)
+        if EXPECT_REAP_MUTATION {
+            assert slot_for(pool,b) is .None
+            assert win.app.streams.len()==2
+            std.sys.Stdio.write_out("WRONG reap-done: authoritative peer queued item and terminal lost after observed worker done\n")?
+            return 0
+        }
+        assert bn==2 && bd && !br
+        std.sys.Stdio.write_out("PASS peer done with queued item+terminal retained, independent feed queue full\n")?
+        assert named(w.r,"First-loading") is .Some(_) && named(w.r,"Second-loading") is .Some(_)
+        press(mut win,mut w,c,"Ping")
+        wait_command(win)
+        win.prefer_host=true
+        assert emit_once(mut win,mut w,c)
+        assert named(w.r,"Command:71") is .Some(_)
+        let (an,ad,ar)=slot_sample(pool,a)
+        assert an==2 && !ar
+        std.sys.Stdio.write_out("PASS actual serial Host reply committed while independent stream output full\n")?
+        // Replace while old generation queues still held. The App owns the
+        // cancellation journal and the UI only follows that authority.
+        press(mut win,mut w,c,"Replace")
+        let a2=stream_id(win.app,"feed")
+        let b2=stream_id(win.app,"other")
+        assert a2>a && b2>b
+        if slot_for(pool,a) is .Some(_) {let (_,_,ar)=slot_sample(pool,a);assert ar}
+        if slot_for(pool,b) is .Some(_) {let (_,_,br)=slot_sample(pool,b);assert br}
+        drain(mut win,mut w,c)
+        assert named(w.r,"First:B:1") is .Some(_)
+        assert named(w.r,"Second-error:peer-B-failure") is .Some(_)
+        assert named(w.r,"Command:71") is .Some(_)
+        assert !stream_window_pending(win)
+        std.sys.Stdio.write_out("PASS replaced generation, actual typed End and Failure, fresh visible data; old A not published\n")?
+        press(mut win,mut w,c,"Hide")
+        assert named(w.r,"First:B:1") is .None && named(w.r,"Second-error:peer-B-failure") is .None
+        std.sys.Stdio.write_out("NATIVE_STREAM_WORKER_OK\n")?
+        0u8
+    }
+}

@@ -1,0 +1,34 @@
+import {Event,Message} from "./api"
+import {ClientMessage,snapshotMessage,updateMessage} from "./model.rx"
+export default component App(){
+  fn ev(kind:string,ordinal:number,partID:string,text:string,name:string):Event=>{seq:0,epoch:1,id:"fixture",kind,sessionID:"A",messageID:"M",ordinal,partID,text,name,state:"",permission:undefined}
+  source message:ClientMessage := snapshotMessage({id:"M",role:"Assistant",parts:[{id:"text:0",kind:"text",text:"prefix",state:"complete",ordinal:0}]})
+  source events:Event[] := [
+    ev("textDelta",0,"","-ambiguous",""),
+    ev("textEnd",0,"","canonical",""),
+    ev("textStart",1,"","",""),
+    ev("textDelta",1,"","a",""),
+    ev("textDelta",1,"","a",""),
+    ev("textEnd",1,"","aa!",""),
+    ev("reasoningStart",0,"","",""),
+    ev("reasoningDelta",0,"","why",""),
+    ev("reasoningEnd",0,"","why.",""),
+    ev("toolStart",0,"X","","shell"),
+    ev("toolDelta",0,"X","{",""),
+    ev("toolInputEnd",0,"X","{}",""),
+    ev("toolCalled",0,"X","run",""),
+    ev("toolProgress",0,"X","progress",""),
+    ev("toolSuccess",0,"X","output",""),
+    ev("toolDelta",0,"X","late",""),
+    ev("toolFailed",0,"X","late conflict",""),
+    ev("toolStart",0,"Y","","read"),
+    ev("toolFailed",0,"Y","denied","")
+  ]
+  source step:=0
+  selected=events.at(step)
+  <box>
+    <button label="Next" disabled={selected==undefined} onActivate={()=>{if(selected!=undefined){message:=m=>updateMessage(m,selected);step:=n=>n+1}}}/>
+    <text value={"Step:"+str(step)}/>
+    {for p in message.parts {<text value={p.id+"|"+p.state+"|"+p.text+"|"+p.name+"|"+str(p.anchored)}/>} }
+  </box>
+}

@@ -254,6 +254,74 @@ then keeps content on refresh. With `loading on(key)` a new run of the key expre
 unless an ordinary outside reader holds the change. The child keeps its state while out of view.
 Errors reach the nearest boundary with their frame and remain through retry until recovery.
 
+### Standing typed streams
+
+A standing imported `AsyncIterable<T>` can be consumed with `await*` in a source.
+This is a separate producer, not a long-running ordinary `Host` method:
+
+```rx
+export pure fn feed(key:string): AsyncIterable<{seq:number;text:string}>
+```
+
+Inspect the exact generated item and sink names using the normal build command
+with `--print`. The matching adapter has one method-specific producer:
+
+```blood
+pub fn produce_feed(key:str,mut out:FeedStreamSink,cancel:std.tasks.CancelSource)
+    -> Result<(),str> needs {clots.WindowWakeHost} {
+    if !cancel.is_cancelled() {
+        if !out.send(FeedStreamItem {seq:1.0,text:key.clone()}) { return .Ok(()) }
+    }
+    .Ok(())
+}
+```
+
+Use the generated types rather than redeclaring them. Return `.Ok(())` for clean
+end, or `.Err(message)` for failure. Observe cancellation in external blocking
+operations and stop when `out.send` returns false. The generated worker owns
+sequence numbers, terminal delivery, queues and window wake; the adapter cannot
+access UI state. A stream-only app has an automatically generated empty `Host`
+and should not declare another one. Ordinary `Promise<T>` methods are unchanged.
+
+The first item settles the standing wait; later accepted items are new turns.
+An empty clean end is an error; after data, clean end retains the last value.
+Refreshing/changing a question or retiring its owner invalidates that producer
+generation before requesting cancellation. Old queued values cannot change the
+current owner. Four bounded independent producer slots are available; each
+generation has a two-record queue, with backpressure outside the UI thread.
+Capacity exhaustion is an explicit typed failure. An open stream does not
+occupy the ordinary serial method worker. Closing a stream app closes every
+input, cancels active producers and shares the same total five-second shutdown
+deadline across stream and ordinary workers. In headless `check settle`, an open
+stream that has already delivered its first item is not a pending forever wait.
+
+Build a non-network stream app with the existing command:
+
+```sh
+node scripts/build-app.mjs tests/native-stream-worker/app.rx OUT
+```
+
+Network capability is opt-in, not implicit in `await*`. The app declares
+`{"network":true}` in `host-capabilities.json` next to its entry and the caller
+must explicitly pass `--network`. An absent flag refuses before build;
+unknown capability keys, unexpected flags and network flags on ordinary apps
+also refuse. This grants the pinned network providers/dependency to that
+stream app only; it does not supply credentials, choose an endpoint or
+authorize any outside operation. In a network adapter, shareable Net, Poll,
+Clock and HostLookup are wired at entry; the producer owns connection and
+cancellation logic. For example:
+
+```sh
+node scripts/build-app.mjs examples/opencode/app.rx --print --network
+node scripts/build-app.mjs examples/opencode/app.rx OUT --network
+OUT/app
+```
+
+Only checked standing imports returning typed `AsyncIterable<T>` are admitted.
+Imperative `await*`, arbitrary iterators or dynamic producer calls remain named
+refusals. Streaming does not imply automatic retry, replay or caching. A native
+adapter has to specify those policies and report transport failures itself.
+
 ### Host turns and action settlement
 
 These are the native question and action contracts; neither host method names nor row shapes affect scheduling.

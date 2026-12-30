@@ -1,0 +1,6 @@
+namespace clots_app
+pub struct Host { count:u64 = 0 }
+pub fn Host.ping(mut host:Host, n:f64) -> Result<f64,str> {
+    host.count += 1
+    .Ok(n*10.0+host.count.to_f64())
+}

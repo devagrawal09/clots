@@ -53,3 +53,20 @@ node tests/native-verify-retired-action/check.mjs
 node tests/native-verify-cross-cell/check.mjs baseline
 node tests/native-verify-cross-cell/check.mjs mutant
 node tests/native-stream-transport/check.mjs
+# Standing stream App semantics, typed worker and actual fault witnesses.
+node --conditions=browser tests/native-standing-stream/source.mjs
+node --conditions=browser tests/native-standing-stream/check.mjs baseline
+node --conditions=browser tests/native-standing-stream/check.mjs mutant
+node --conditions=browser tests/native-stream-worker/check.mjs baseline
+node --conditions=browser tests/native-stream-worker/check.mjs mutant
+node --conditions=browser tests/native-stream-worker/check.mjs shutdown
+node --conditions=browser tests/native-stream-worker/check.mjs shutdown-mutant
+# Public source entry and OpenCode 2.7 wire+native integration.
+node --conditions=browser tests/native-stream-cli/check.mjs --enabled
+node --conditions=browser examples/opencode/check-source.mjs
+node examples/opencode/check-fake.mjs
+node --conditions=browser examples/opencode/check-reducer.mjs
+node --conditions=browser examples/opencode/build-loopback.mjs all
+# Actual public native command in both capability modes; no window is opened.
+node tests/native-stream-cli/check-build.mjs local
+node tests/native-stream-cli/check-build.mjs network

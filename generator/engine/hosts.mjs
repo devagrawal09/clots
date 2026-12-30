@@ -1,4 +1,5 @@
 import {block, quote} from './expressions.mjs';
+import {HOST_NETWORK_NEEDS} from './stream-worker.mjs';
 
 const title = name => name[0].toUpperCase() + name.slice(1);
 const fail = detail => { throw new Error(`clots: host ABI ${detail}`); };
@@ -136,17 +137,19 @@ function codecs(emit) {
 
 const argument = (type, value) => type.owned ? `move ${value}` : value;
 
-export function hostPrelude(plan, emit) {
+export function hostPrelude(plan, emit, {network=false}={}) {
   const {make, types, funcs} = codecs(emit);
-  const methods = operations(plan).map(({name, variant, type}) => {
+  const all = operations(plan).map(({name, variant, type}) => {
     const params = type.params.map((t, i) => make(t, `${variant}Arg${i + 1}`, true));
-    const result = make(type.result, `${variant}Result`, false);
+    const result = make(type.result, `${variant}${type.mode === "stream" ? "StreamItem" : "Result"}`, false);
     const reply = `Result<${result.blood}, str>`;
     const args = params.map((_, i) => `a${i}`);
     const call = params.length ? `${variant}(${params.map(p => p.blood).join(', ')})` : variant;
     const pattern = params.length ? `.${variant}(${args.join(', ')})` : `.${variant}`;
-    return {name, variant, params, result, reply, args, call, pattern};
+    return {name, variant, mode:type.mode, params, result, reply, args, call, pattern};
   });
+  const methods = all.filter(m => m.mode !== "stream");
+  const streams = all.filter(m => m.mode === "stream");
   const declarations = [
     ...(!methods.length ? ['pub struct Host {}'] : []),
     ...types,
@@ -172,11 +175,33 @@ export function hostPrelude(plan, emit) {
     '.Err(error) => (false, string_value(mut h, error))',
   ])}`);
   const hosts = methods.map(({name, params, reply}) => ({name, params:params.map(p => p.blood), reply}));
+  const streamCode = streams.length ? [
+    `pub enum HostStreamCall ${block([...streams.map(m=>m.call), `${invalid}(str)`])}`,
+    "pub enum StreamPacket<T> { Item(T), End, Failure(str) }",
+    `pub enum HostStreamReply ${block([...streams.map(m=>`${m.variant}(StreamPacket<${m.result.blood}>)`), `${invalid}(str)`])}`,
+    `priv fn to_stream_call(mut h: Heap, stream: Stream) -> HostStreamCall ${block([
+      `match stream.method ${block([...streams.map(m=>`${quote(m.name)} => ${block([
+        `if stream.args.len() != ${m.params.length}u64 { return .${invalid}(${quote(`${m.name}: wrong number of arguments`)}) }`,
+        ...m.params.map((p,i)=>`let ${m.args[i]} = ${p.helper}(mut h, stream.args[${i}u64])`),
+        m.params.length ? `.${m.variant}(${m.params.map((p,i)=>argument(p,m.args[i])).join(', ')})` : `.${m.variant}`
+      ])}`), `_ => .${invalid}("unknown stream method")`])}`
+    ])}`,
+    `priv fn stream_reply_method(reply: HostStreamReply) -> str ${block([
+      `match reply ${block([...streams.map(m=>`.${m.variant}(_) => ${quote(m.name)}`), `.${invalid}(_) => ""`])}`
+    ])}`,
+    `priv fn from_stream_reply(mut h: Heap, move reply: HostStreamReply) -> StreamLanding ${block([
+      `match move reply ${block([...streams.map(m=>`.${m.variant}(packet) => match move packet ${block([
+        `.Item(item) => .Item(${m.result.helper}(mut h, item))`,
+        ".End => .End",
+        ".Failure(error) => .Failure(string_value(mut h, error))"
+      ])}`), `.${invalid}(error) => .Failure(string_value(mut h,error))`])}`
+    ])}`,
+  ].join("\n\n") : "";
   const code = [...declarations,
     `priv fn to_call(mut h: Heap, req: Request) -> HostCall ${block([
       `match req.method ${block([...toCall, `_ => .${invalid}("unknown host method \${req.method}")`])}`,
     ])}`,
-    `pub fn run_host(mut host: Host, move call: HostCall) -> HostReply needs { std.sys.Fs, std.sys.Clock } ${block([
+    `pub fn run_host(mut host: Host, move call: HostCall) -> HostReply needs { std.sys.Fs, std.sys.Clock${network?HOST_NETWORK_NEEDS:""} } ${block([
       `match move call ${block([...dispatch, `.${invalid}(error) => .${invalid}(move error)`])}`,
     ])}`,
     `priv fn host_failure(method: str, message: str) -> HostReply ${block([
@@ -189,5 +214,6 @@ export function hostPrelude(plan, emit) {
       `match move reply ${block([...fromReply, `.${invalid}(error) => (false, string_value(mut h, error))`])}`,
     ])}`,
   ].join('\n\n');
-  return {hosts, code};
+  return {hosts, streams:streams.map(({name,params,result})=>({name,params:params.map(p=>p.blood),item:result.blood})),
+    code: streamCode ? code + "\n\n" + streamCode : code};
 }

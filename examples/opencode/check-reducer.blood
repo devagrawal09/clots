@@ -1,0 +1,107 @@
+namespace clots_app
+
+priv fn string_at(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot == 0 { return "" }
+    let s = r.strings[id.slot.to_u64()-1]
+    assert s.id == id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+priv fn find_under(r: clots.Records, id: clots.Handle, title: str) -> Option<clots.Handle> {
+    let n = r.nodes[id.slot.to_u64()-1]
+    assert n.id == id
+    if string_at(r,n.access_name ?? n.text) == title { return .Some(id) }
+    let child = n.first
+    while child.slot != 0 {
+        if find_under(r,child,title) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+priv fn find(r: clots.Records, title: str) -> Option<clots.Handle> {
+    for id in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_under(r,id,title) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+priv fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) needs { ui.WindowHost } {
+    let limit = clots.Constraints { width:900.0,height:1400.0,host:0 }
+    for _ in 0..16u64 {
+        if t.sealed_revision() != 0 { assert w.turn(c,t,limit,false) is .Ok }
+        if !app.more() { assert w.ready(); return }
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+}
+priv fn press(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str) needs { ui.WindowHost } {
+    let .Some(id) = find(w.r,title) else { assert false; return }
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let event = ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_PRESS,
+        a:key.to_u32().to_i32(),b:(key>>32).to_u32().to_i32(),t_ns:w.revision}
+    assert w.event(c,0,event,mut events) is .Ok
+    let routed = false
+    for e in events.items { if app.route(w.r,e,events.bytes) { routed = true } }
+    assert routed
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    settle(mut app,mut w,c,mut t)
+}
+priv fn collect_text(r:clots.Records,id:clots.Handle,mut text:Vec<str>){
+    let n=r.nodes[id.slot.to_u64()-1]
+    assert n.id==id
+    if n.kind is .Text {text.push(string_at(r,n.text))}
+    let child=n.first
+    while child.slot!=0 {
+        collect_text(r,child,mut text)
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+}
+priv fn expected(step:u64)->Vec<str>{
+    match step {
+        0u64 => ["Step:0","text:0|complete|prefix||false"],
+        1u64 => ["Step:1","text:0|complete|prefix||false"],
+        2u64 => ["Step:2","text:0|complete|canonical||false"],
+        3u64 => ["Step:3","text:0|complete|canonical||false","text:1|streaming|||true"],
+        4u64 => ["Step:4","text:0|complete|canonical||false","text:1|streaming|a||true"],
+        5u64 => ["Step:5","text:0|complete|canonical||false","text:1|streaming|aa||true"],
+        6u64 => ["Step:6","text:0|complete|canonical||false","text:1|complete|aa!||false"],
+        7u64 => ["Step:7","text:0|complete|canonical||false","text:1|complete|aa!||false","reasoning:0|streaming|||true"],
+        8u64 => ["Step:8","text:0|complete|canonical||false","text:1|complete|aa!||false","reasoning:0|streaming|why||true"],
+        9u64 => ["Step:9","text:0|complete|canonical||false","text:1|complete|aa!||false","reasoning:0|complete|why.||false"],
+        10u64 => ["Step:10","text:0|complete|canonical||false","text:1|complete|aa!||false","reasoning:0|complete|why.||false","tool:X|streaming||shell|true"],
+        11u64 => ["Step:11","text:0|complete|canonical||false","text:1|complete|aa!||false","reasoning:0|complete|why.||false","tool:X|streaming|{|shell|true"],
+        12u64 => ["Step:12","text:0|complete|canonical||false","text:1|complete|aa!||false","reasoning:0|complete|why.||false","tool:X|streaming|{}|shell|true"],
+        13u64 => ["Step:13","text:0|complete|canonical||false","text:1|complete|aa!||false","reasoning:0|complete|why.||false","tool:X|running|run|shell|false"],
+        14u64 => ["Step:14","text:0|complete|canonical||false","text:1|complete|aa!||false","reasoning:0|complete|why.||false","tool:X|running|progress|shell|false"],
+        15u64 => ["Step:15","text:0|complete|canonical||false","text:1|complete|aa!||false","reasoning:0|complete|why.||false","tool:X|complete|output|shell|false"],
+        16u64 => ["Step:16","text:0|complete|canonical||false","text:1|complete|aa!||false","reasoning:0|complete|why.||false","tool:X|complete|output|shell|false"],
+        17u64 => ["Step:17","text:0|complete|canonical||false","text:1|complete|aa!||false","reasoning:0|complete|why.||false","tool:X|complete|output|shell|false"],
+        18u64 => ["Step:18","text:0|complete|canonical||false","text:1|complete|aa!||false","reasoning:0|complete|why.||false","tool:X|complete|output|shell|false","tool:Y|streaming||read|true"],
+        19u64 => ["Step:19","text:0|complete|canonical||false","text:1|complete|aa!||false","reasoning:0|complete|why.||false","tool:X|complete|output|shell|false","tool:Y|error|denied|read|false"],
+        _ => []
+    }
+}
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {ui.WindowHost,std.sys.SystemStdio} {
+        let app=App.new()
+        let w=clots.Loop.new()
+        let c=app_catalog()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        for i in 0..20u64 {
+            let got:Vec<str>=[]
+            for id in w.r.instances[w.r.root.slot.to_u64()-1].roots {collect_text(w.r,id,mut got)}
+            let want=expected(i)
+            assert got.len()==want.len()
+            for j in 0..want.len() {
+                std.sys.Stdio.write_out("MODEL step ${i} row ${j}: ${got[j]}\n")?
+                assert got[j]==want[j]
+            }
+            if i<19u64 {press(mut app,mut w,c,"Next")}
+        }
+        std.sys.Stdio.write_out("NATIVE_OPENCODE_REDUCER_OK\n")?
+        0u8
+    }
+}

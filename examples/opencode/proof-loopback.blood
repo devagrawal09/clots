@@ -1,0 +1,410 @@
+namespace clots_app
+
+// Uses the actual generated WindowApp/production mailbox. The replay's
+// only transport is the same host.blood worker connected to the fake server.
+priv fn replay_string(r:clots.Records,id:clots.StringId)->str {
+    if id.slot==0 {return ""}
+    let s=r.strings[id.slot.to_u64()-1]
+    assert s.id==id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+priv fn replay_find_under(r:clots.Records,id:clots.Handle,name:str)->Option<clots.Handle>{
+    let n=r.nodes[id.slot.to_u64()-1]
+    assert n.id==id
+    if replay_string(r,n.access_name??n.text)==name {return .Some(id)}
+    let child=n.first
+    while child.slot!=0 {
+        if replay_find_under(r,child,name) is .Some(hit) {return .Some(hit)}
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+priv fn replay_find(r:clots.Records,name:str)->Option<clots.Handle>{
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if replay_find_under(r,root,name) is .Some(hit) {return .Some(hit)}
+    }
+    .None
+}
+priv fn replay_count_under(r:clots.Records,id:clots.Handle,name:str)->u64 {
+    let n=r.nodes[id.slot.to_u64()-1]
+    assert n.id==id
+    let count=if n.kind is .Text && replay_string(r,n.text)==name {1u64}else{0u64}
+    let child=n.first
+    while child.slot!=0 {
+        count=count+replay_count_under(r,child,name)
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+    count
+}
+priv fn replay_count(r:clots.Records,name:str)->u64 {
+    let count=0u64
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        count=count+replay_count_under(r,root,name)
+    }
+    count
+}
+priv fn replay_node(r:clots.Records,name:str)->clots.Handle {
+    let .Some(id)=replay_find(r,name) else {assert false;return clots.Handle {}}
+    id
+}
+priv fn replay_text(r:clots.Records,name:str){
+    let id=replay_node(r,name)
+    assert replay_string(r,r.nodes[id.slot.to_u64()-1].text)==name
+}
+priv fn replay_absent(r:clots.Records,name:str){assert replay_find(r,name) is .None}
+priv fn replay_flag(r:clots.Records,name:str,disabled:bool){
+    let id=replay_node(r,name)
+    assert ((r.nodes[id.slot.to_u64()-1].flags & ui.DISABLED)!=0)==disabled
+}
+priv fn replay_value(r:clots.Records,name:str,want:str){
+    let id=replay_node(r,name)
+    assert replay_string(r,r.nodes[id.slot.to_u64()-1].value)==want
+}
+priv fn replay_dump_under(r:clots.Records,id:clots.Handle) needs {std.sys.Stdio} fails {std.sys.IoError}{
+    let n=r.nodes[id.slot.to_u64()-1]
+    assert n.id==id
+    let name=replay_string(r,n.access_name??n.text)
+    let value=replay_string(r,n.value)
+    if name!="" || value!="" {
+        let a=std.json.encode(name)
+        let b=std.json.encode(value)
+        std.sys.Stdio.write_out("NODE ${id.slot}:${id.generation} flags=${n.flags} label=${a} value=${b}\n")?
+    }
+    let child=n.first
+    while child.slot!=0 {
+        replay_dump_under(r,child)?
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+}
+priv fn replay_dump(w:clots.Loop) needs {std.sys.Stdio} fails {std.sys.IoError}{
+    std.sys.Stdio.write_out("FRAME revision=${w.revision}\n")?
+    for root in w.r.instances[w.r.root.slot.to_u64()-1].roots {replay_dump_under(w.r,root)?}
+}
+priv fn checkpoint(w:clots.Loop,label:str) needs {std.sys.Stdio} fails {std.sys.IoError}{
+    replay_dump(w)?
+    std.sys.Stdio.write_out("CHECKPOINT ${label}\n")?
+    // The Node supervisor controls the only byte; no sleeps or user input.
+    // Parent kills on a bounded failed barrier and retains this journal.
+    let ack=std.bytes.Bytes.new()
+    let n=std.sys.Stdio.read_in(mut ack)?
+    assert n==1u64 && ack.len()==1u64 && ack.view_of()[0]==49u8
+}
+priv fn replay_drain(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs {ui.WindowHost}{
+    let limits=clots.Constraints {width:1200.0,height:1600.0,host:0}
+    for _ in 0..128u64 {
+        let t=clots.Tape.new()
+        if app.emit_window(mut t) {
+            if t.sealed_revision()!=0 {assert w.turn(c,t,limits,false) is .Ok;assert replay_find(w.r,"live new-RETIRED-SENTINEL-") is .None}
+        }
+        let refs=w.take_ref_events()
+        for e in refs.items {let _=app.route_window(w.r,e,refs.bytes)}
+        if !app.more_window() && refs.items.is_empty() {assert w.ready();return}
+    }
+    assert false
+}
+// WindowApp.wait_window intentionally returns idle after first stream item.
+// This test waits on the actual producer/readiness latch while an open
+// stream can publish another item. No private mutation except consuming
+// the same test readiness signal used by native-stream-worker/proof.blood.
+priv fn replay_signal(app:StreamWindow,deadline:u64)->bool needs {std.sys.Clock} {
+    if stream_window_ready(app){return true}
+    let _=std.hot.with_box<StreamPool,bool>(app.pool,|p|p.ready.try_recv() is .Ok)
+    if stream_window_ready(app){return true}
+    let now=std.sys.Clock.now()
+    if now>=deadline{return false}
+    std.hot.with_box<StreamPool,bool>(app.pool,|p|p.ready.recv_timeout(deadline-now) is .Ok)
+}
+// Witness an actual old worker output packet without consuming it.
+priv fn replay_stream_id(app:App)->u64 {
+    for s in app.streams {if s.method=="events" {return s.id}}
+    assert false;0u64
+}
+priv fn replay_old_queued(win:StreamWindow,id:u64)->bool {
+    for i in 0..STREAM_SLOTS {
+        let ptr=pool_slot(win.pool,i)
+        if std.hot.with_box<StreamSlot,bool>(ptr,|s|{
+            if s.active is .Some(a) {return a.id==id && !a.retired && a.output.len()!=0}
+            false
+        }) {return true}
+    }
+    false
+}
+priv fn replay_wait_old_queued(win:StreamWindow,id:u64) needs {std.sys.Clock} {
+    let deadline=std.sys.Clock.now()+5_000_000_000u64
+    loop {
+        let _=std.hot.with_box<StreamPool,bool>(win.pool,|p|p.ready.try_recv() is .Ok)
+        if replay_old_queued(win,id){return}
+        let now=std.sys.Clock.now()
+        assert now<deadline
+        assert std.hot.with_box<StreamPool,bool>(win.pool,|p|p.ready.recv_timeout(deadline-now) is .Ok)
+    }
+}
+priv fn replay_wait(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,name:str) needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError}{
+    let deadline=std.sys.Clock.now()+5_000_000_000u64
+    for _ in 0..48u64 {
+        replay_drain(mut app,mut w,c)
+        if replay_find(w.r,name) is .Some(_) {return}
+        if !replay_signal(app,deadline) {
+            replay_dump(w)?
+            std.sys.Stdio.write_out("Missing committed label: ${name}\n")?
+            assert false;return
+        }
+    }
+    replay_dump(w)?
+    assert false
+}
+priv fn replay_wait_flag(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,name:str,disabled:bool) needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError}{
+    let deadline=std.sys.Clock.now()+5_000_000_000u64
+    for _ in 0..48u64 {
+        replay_drain(mut app,mut w,c)
+        if replay_find(w.r,name) is .Some(id) {
+            if ((w.r.nodes[id.slot.to_u64()-1].flags & ui.DISABLED)!=0)==disabled {return}
+        }
+        if !replay_signal(app,deadline) {replay_dump(w)?;assert false;return}
+    }
+    replay_dump(w)?
+    assert false
+}
+priv fn replay_press(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,name:str,allowed:bool=true) needs {ui.WindowHost}{
+    let id=replay_node(w.r,name)
+    let key=w.r.nodes[id.slot.to_u64()-1].key.bits
+    let out=clots.Events {}
+    let ev=ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_PRESS,
+        a:key.to_u32().to_i32(),b:(key>>32).to_u32().to_i32(),t_ns:w.revision}
+    assert w.event(c,0,ev,mut out) is .Ok
+    let routed=false
+    for e in out.items {if app.route_window(w.r,e,out.bytes){routed=true}}
+    assert routed==allowed
+    replay_drain(mut app,mut w,c)
+}
+priv fn replay_edit(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,name:str,content:str) needs {ui.WindowHost}{
+    let id=replay_node(w.r,name)
+    let key=w.r.nodes[id.slot.to_u64()-1].key.bits
+    let out=clots.Events {}
+    let ev=ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_FOCUS,
+        a:key.to_u32().to_i32(),b:(key>>32).to_u32().to_i32(),t_ns:w.revision}
+    assert w.event(c,0,ev,mut out) is .Ok
+    assert w.input.focus==id
+    assert w.editor.select(0,0,w.editor.field.value.len)
+    let commit=ui.engine.HostEvent {kind:ui.engine.EV_COMMIT,a:0,b:0,mods:0,t_ns:w.revision+1}
+    assert w.editor.ime(0,.None,commit,content,w.revision,mut out)
+    let routed=false
+    for item in out.items {if app.route_window(w.r,item,out.bytes){routed=true}}
+    assert routed
+    replay_drain(mut app,mut w,c)
+    replay_value(w.r,name,content)
+}
+
+// Direct pinned codec check in addition to actual network replay. The live
+// raw tool id must be prefixed exactly once by RX, matching history key.
+priv fn codec_identity(){
+    let raw="{\"id\":\"evt-tool\",\"type\":\"session.tool.input.started\",\"data\":{\"sessionID\":\"A\",\"assistantMessageID\":\"M\",\"id\":\"X\",\"name\":\"shell\"}}"
+    let event=try {decode_event(raw,1.0,1.0)?} catch {_=>{assert false;return}}
+    assert event.kind=="toolStart" && event.partID=="X" && event.name=="shell"
+    let history="{\"data\":[{\"id\":\"M\",\"type\":\"assistant\",\"content\":[{\"type\":\"tool\",\"id\":\"X\",\"name\":\"shell\"}]}],\"cursor\":{\"next\":null,\"previous\":null}}"
+    let (rows,next,previous)=try {decode_history(history)?} catch {_=>{assert false;return}}
+    assert rows.len()==1u64 && next=="" && previous==""
+    assert rows[0u64].role=="Assistant" && rows[0u64].parts.len()==1u64
+    assert rows[0u64].parts[0u64].id=="tool:X"
+    assert rows[0u64].parts[0u64].id=="tool:${event.partID}"
+}
+
+priv fn replay_main(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError}{
+    replay_press(mut app,mut w,c,"Session A [idle]")
+    replay_wait(mut app,mut w,c,"A history v1")?
+    replay_text(w.r,"A history v1")
+    replay_edit(mut app,mut w,c,"Prompt","first prompt")
+    checkpoint(w,"A_FIRST")?
+    replay_press(mut app,mut w,c,"Session B [idle]")
+    replay_wait(mut app,mut w,c,"* Session B [idle]")?
+    replay_absent(w.r,"A history v1")
+    replay_edit(mut app,mut w,c,"Prompt","B draft")
+    checkpoint(w,"B_SELECTED")?
+    // B request really entered and is held before Node releases this barrier.
+    replay_press(mut app,mut w,c,"Session A [idle]")
+    replay_wait(mut app,mut w,c,"* Session A [idle]")?
+    replay_value(w.r,"Prompt","first prompt")
+    checkpoint(w,"A_RESELECTED")?
+    replay_wait(mut app,mut w,c,"A history v2")?
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    replay_absent(w.r,"B history v1")
+    replay_absent(w.r,"A history v1")
+    checkpoint(w,"A_READY")?
+    replay_press(mut app,mut w,c,"Send")
+    checkpoint(w,"PROMPT_CLICK")?
+    replay_wait(mut app,mut w,c,"hé")?
+    replay_text(w.r,"hé")
+    replay_text(w.r,"Assistant")
+    replay_wait_flag(mut app,mut w,c,"Stop",false)?
+    replay_flag(w.r,"Send",true)
+    // Must be editable while finite prompt response and SSE tail are held.
+    replay_edit(mut app,mut w,c,"Prompt","fresh draft")
+    checkpoint(w,"PARTIAL")?
+    replay_wait(mut app,mut w,c,"Queued inbox-1: first prompt")?
+    replay_value(w.r,"Prompt","fresh draft")
+    checkpoint(w,"ACK")?
+    replay_wait(mut app,mut w,c,"héllo")?
+    replay_text(w.r,"héllo")
+    replay_absent(w.r,"hé-DUP-SENTINEL-llo")
+    checkpoint(w,"DUPLICATE")?
+    replay_wait(mut app,mut w,c,"Hello canonical!")?
+    replay_absent(w.r,"hélloHello canonical!")
+    checkpoint(w,"TEXT_END")?
+    replay_wait(mut app,mut w,c,"Tool shell: streaming")?
+    replay_wait(mut app,mut w,c,"{")?
+    checkpoint(w,"TOOL_STREAM")?
+    replay_wait(mut app,mut w,c,"Tool shell: running")?
+    checkpoint(w,"TOOL_RUNNING")?
+    replay_wait(mut app,mut w,c,"Permission A P")?
+    replay_text(w.r,"A-only-resource")
+    replay_absent(w.r,"B-only-resource")
+    replay_text(w.r,"Tool completed (result details not rendered)")
+    replay_absent(w.r,"LATE-TOOL")
+    replay_wait_flag(mut app,mut w,c,"Stop",false)?
+    replay_flag(w.r,"Send",true)
+    let live_tool=replay_node(w.r,"Tool shell: complete")
+    checkpoint(w,"PERMISSION")?
+    replay_press(mut app,mut w,c,"Allow once")
+    replay_wait_flag(mut app,mut w,c,"Allow once",true)?
+    checkpoint(w,"ALLOW_PENDING")?
+    replay_press(mut app,mut w,c,"Allow once",false)
+    checkpoint(w,"ALLOW_DISABLED")?
+    replay_wait(mut app,mut w,c,"Permission reply sent")?
+    replay_absent(w.r,"Permission A P")
+    checkpoint(w,"ALLOW_ACK")?
+    replay_press(mut app,mut w,c,"Stop")
+    checkpoint(w,"STOP_CLICK")?
+    replay_wait(mut app,mut w,c,"Interrupt accepted")?
+    replay_flag(w.r,"Stop",true)
+    replay_flag(w.r,"Send",true)
+    checkpoint(w,"STOP_ACK")?
+    replay_wait(mut app,mut w,c,"A final canonical")?
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    replay_flag(w.r,"Stop",true)
+    replay_absent(w.r,"Hello canonical!")
+    replay_text(w.r,"Tool shell (historical details not rendered)")
+    // Same message id and actual tool id, through stream to canonical history.
+    assert replay_node(w.r,"Tool: unavailable")==live_tool
+    replay_value(w.r,"Prompt","fresh draft")
+    checkpoint(w,"A_FINAL")?
+    replay_wait(mut app,mut w,c,"Session B [idle]")?
+    replay_press(mut app,mut w,c,"Session B [idle]")
+    replay_wait(mut app,mut w,c,"B history v1")?
+    replay_wait(mut app,mut w,c,"Permission B Q")?
+    replay_absent(w.r,"A final canonical")
+    replay_value(w.r,"Prompt","B draft")
+    replay_wait_flag(mut app,mut w,c,"Reject",false)?
+    checkpoint(w,"B_PERMISSION")?
+    replay_press(mut app,mut w,c,"Reject")
+    replay_wait(mut app,mut w,c,"Permission reply sent")?
+    // Notice may equal previous A reply, so require actual absent B control
+    // after a positive native enabled/disabled stage or actual new commit.
+    let deadline=std.sys.Clock.now()+5_000_000_000u64
+    for _ in 0..48u64 {
+        replay_drain(mut app,mut w,c)
+        if replay_find(w.r,"Permission B Q") is .None {break}
+        if !replay_signal(app,deadline){replay_dump(w)?;assert false;return}
+    }
+    replay_absent(w.r,"Permission B Q")
+    checkpoint(w,"REJECT_ACK")?
+    replay_wait(mut app,mut w,c,"Session A [idle]")?
+    replay_press(mut app,mut w,c,"Session A [idle]")
+    replay_wait(mut app,mut w,c,"A final canonical")?
+    replay_value(w.r,"Prompt","fresh draft")
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    checkpoint(w,"A_BACK")?
+    replay_wait(mut app,mut w,c,"ab")?
+    assert replay_count(w.r,"ab")==1u64
+    checkpoint(w,"LIVE_AB")?
+    replay_wait(mut app,mut w,c,"Disconnected")?
+    replay_flag(w.r,"Send",true)
+    replay_flag(w.r,"Stop",true)
+    replay_absent(w.r,"Allow once")
+    checkpoint(w,"DISCONNECTED")?
+    replay_press(mut app,mut w,c,"Connect")
+    replay_wait(mut app,mut w,c,"abcd")?
+    assert replay_count(w.r,"abcd")==1u64
+    replay_absent(w.r,"ab")
+    replay_wait(mut app,mut w,c,"Reconnect existing permission")?
+    replay_value(w.r,"Prompt","fresh draft")
+    replay_flag(w.r,"Send",true)
+    checkpoint(w,"RECONNECTED")?
+    replay_wait(mut app,mut w,c,"Ordered marker after ambiguous delta")?
+    replay_text(w.r,"abcd")
+    assert replay_count(w.r,"abcd")==1u64
+    replay_absent(w.r,"abcde")
+    replay_absent(w.r,"abcdee")
+    checkpoint(w,"AMBIGUOUS")?
+    replay_wait(mut app,mut w,c,"abcde")?
+    assert replay_count(w.r,"abcde")==1u64
+    replay_absent(w.r,"abcd")
+    replay_wait(mut app,mut w,c,"live new")?
+    replay_text(w.r,"live new")
+    replay_absent(w.r,"abcdeabcde")
+    checkpoint(w,"NEW_LIVE")?
+    let old=replay_stream_id(app.app)
+    replay_wait_old_queued(app,old)
+    assert replay_old_queued(app,old)
+    replay_absent(w.r,"live new-RETIRED-SENTINEL-")
+    checkpoint(w,"OLD_QUEUED")?
+    replay_press(mut app,mut w,c,"Connect")
+    assert replay_stream_id(app.app)>old
+    // Existing transcript labels alone may be retained across reconnect.
+    // Require a marker from the new history response before acknowledging.
+    replay_wait(mut app,mut w,c,"Fresh third history marker")?
+    replay_wait(mut app,mut w,c,"abcde")?
+    replay_wait(mut app,mut w,c,"Reconnect existing permission")?
+    assert replay_count(w.r,"abcde")==1u64
+    assert replay_count(w.r,"live new")==1u64
+    replay_absent(w.r,"live new-RETIRED-SENTINEL-")
+    checkpoint(w,"RETIRED_INERT")?
+}
+priv fn replay_loss(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError}{
+    replay_press(mut app,mut w,c,"Session A [idle]")
+    replay_wait(mut app,mut w,c,"A history v1")?
+    replay_edit(mut app,mut w,c,"Prompt","lost prompt")
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    checkpoint(w,"LOSS_READY")?
+    replay_press(mut app,mut w,c,"Send")
+    checkpoint(w,"LOSS_CLICK")?
+    replay_wait(mut app,mut w,c,"Uncertain send in A")?
+    replay_value(w.r,"Prompt","lost prompt")
+    replay_flag(w.r,"Send",true)
+    checkpoint(w,"LOSS_UNCERTAIN")?
+    replay_press(mut app,mut w,c,"Refresh history")
+    replay_wait(mut app,mut w,c,"lost prompt")?
+    replay_value(w.r,"Prompt","lost prompt")
+    replay_flag(w.r,"Send",true)
+    checkpoint(w,"LOSS_RECONCILED")?
+    replay_press(mut app,mut w,c,"I checked this session; allow another send")
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    replay_value(w.r,"Prompt","lost prompt")
+    checkpoint(w,"LOSS_CLEARED")?
+}
+priv fn replay_invalid(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError}{
+    replay_wait(mut app,mut w,c,"Disconnected")?
+    replay_text(w.r,"Invalid OpenCode event payload; reconnect")
+    replay_flag(w.r,"Send",true)
+    replay_flag(w.r,"Stop",true)
+    replay_absent(w.r,"Allow once")
+    checkpoint(w,"INVALID_DISCONNECTED")?
+}
+pub fn opencode_replay(move app:StreamWindow,move catalog:clots.Catalog)->u8
+    needs {std.sys.Env,std.sys.Stdio,ui.WindowHost,std.sys.Clock} fails {std.sys.IoError}{
+    codec_identity()
+    let .Some(base)=std.sys.Env.arg(0) else {assert false;return 2u8}
+    let .Some(mode)=std.sys.Env.arg(1) else {assert false;return 2u8}
+    let w=clots.Loop.new()
+    replay_drain(mut app,mut w,catalog)
+    replay_edit(mut app,mut w,catalog,"Local server",base)
+    replay_press(mut app,mut w,catalog,"Connect")
+    replay_wait(mut app,mut w,catalog,"Session A [idle]")?
+    replay_wait(mut app,mut w,catalog,"Session B [idle]")?
+    checkpoint(w,"LIST")?
+    if mode=="main" {replay_main(mut app,mut w,catalog)?}
+    else if mode=="loss" {replay_loss(mut app,mut w,catalog)?}
+    else if mode=="invalid" {replay_invalid(mut app,mut w,catalog)?}
+    else {assert false;return 2u8}
+    std.sys.Stdio.write_out("NATIVE_OPENCODE_LOOPBACK_OK\n")?
+    0u8
+}

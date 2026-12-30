@@ -1,0 +1,131 @@
+namespace clots_app
+
+// Subscription identity is separate from one-shot Request. An active
+// stream owns only its first pending wait and a monotonically ordered
+// wire sequence, not a continuation on the serial Host.
+priv struct StreamOwner {
+    owner: clots.Inst
+    target: Value
+}
+priv struct Stream {
+    id: u64
+    owner: clots.Inst
+    target: Value
+    method: str
+    args: Vec<Value>
+    change: u64 = 0
+    next: u64 = 1
+    yielded: bool = false
+}
+priv enum StreamLanding { Item(Value), End, Failure(Value) }
+
+priv fn register_stream(mut app: App, owner: clots.Inst, target: Value) {
+    app.stream_owners.push(StreamOwner {owner,target})
+}
+priv fn stream_owner(app: App, target: Value) -> Option<clots.Inst> {
+    for member in app.stream_owners {
+        if member.target.ref_id == target.ref_id { return .Some(member.owner) }
+    }
+    .None
+}
+priv fn ask_stream(mut app: App, target: Value, method: str, move args: Vec<Value>, group: u64) {
+    // A previously saved callback may refer to a retired source. Never
+    // recreate a subscription with an arena/owner that no longer lives.
+    let .Some(owner) = stream_owner(app,target) else { return }
+    capture_question_inputs(mut app,target)
+    let change = group
+    for i in 0..app.streams.len() {
+        if app.streams[i].target.ref_id != target.ref_id { continue }
+        let previous = app.streams.remove(i) catch { std.NotFound => { assert false; return } }
+        // Invalidate before requesting producer cancellation. Buffered old
+        // packets cannot reach the current target after this removal.
+        app.stream_cancels.push(previous.id)
+        if previous.change != 0 {
+            let old = leader(app.heap,previous.change)
+            app.heap.changes[old].waiting -= 1
+            change = join_changes(mut app.heap,change,old)
+        }
+        break
+    }
+    change = question_wait(mut app,target,change)
+    app.serial += 1
+    app.streams.push(Stream {id:app.serial,owner,target,method:method.clone(),args:move args,change})
+    app.heap.objects[target.ref_id].ticket = app.serial
+}
+priv fn rearm_stream_waits(mut app: App) {
+    for i in 0..app.streams.len() {
+        let target = app.streams[i].target
+        if app.streams[i].change == 0 || !rearmed(mut app,target) { continue }
+        let change = leader(app.heap,app.streams[i].change)
+        app.heap.changes[change].waiting -= 1
+        app.streams[i].change = 0
+        app.heap.objects[target.ref_id].waiting = false
+        app.heap.objects[target.ref_id].loading = true
+    }
+}
+priv fn retire_streams(mut app: App, owner: clots.Inst) {
+    // Actual region disposal, not visibility parking. Remove authority
+    // and roots before the owner slot can be reused with a new generation.
+    let i = 0u64
+    while i < app.streams.len() {
+        if app.streams[i].owner != owner { i += 1; continue }
+        let old = app.streams.remove(i) catch { std.NotFound => { assert false; return } }
+        app.stream_cancels.push(old.id)
+        if old.change != 0 {
+            let group = leader(app.heap,old.change)
+            app.heap.changes[group].waiting -= 1
+            // Disposal occurs in render, after publish. Let the next real
+            // emitted turn settle any truth made ready by first-wait release.
+            app.stream_release_due = true
+        }
+    }
+    i = 0u64
+    while i < app.stream_owners.len() {
+        if app.stream_owners[i].owner != owner { i += 1; continue }
+        let _ = app.stream_owners.remove(i) catch { std.NotFound => { assert false; return } }
+    }
+}
+
+pub fn App.accept_stream(mut app: App, id: u64, seq: u64, move reply: HostStreamReply, mut t: clots.Tape) -> bool {
+    for i in 0..app.streams.len() {
+        if app.streams[i].id != id { continue }
+        if app.streams[i].method != stream_reply_method(reply) { return false }
+        if app.streams[i].next != seq { return false }
+        let target = app.streams[i].target
+        if app.heap.objects[target.ref_id].ticket != id { return false }
+        if stream_owner(app,target) != .Some(app.streams[i].owner) { return false }
+        let landing = from_stream_reply(mut app.heap,move reply)
+        let change = app.streams[i].change
+        if change != 0 {
+            let group = leader(app.heap,change)
+            app.heap.changes[group].waiting -= 1
+            app.streams[i].change = 0
+        }
+        match landing {
+            .Item(value) => {
+                app.streams[i].next += 1
+                app.streams[i].yielded = true
+                land_question(mut app,target,true,value,mut t)
+            },
+            .End => {
+                let ended = app.streams.remove(i) catch { std.NotFound => { assert false; return false } }
+                if !ended.yielded {
+                    let failure = string_value(mut app.heap,"stream ended before first item")
+                    land_question(mut app,target,false,failure,mut t)
+                }
+            },
+            .Failure(error) => {
+                let _ = app.streams.remove(i) catch { std.NotFound => { assert false; return false } }
+                land_question(mut app,target,false,error,mut t)
+            },
+        }
+        return true
+    }
+    false
+}
+
+// The future producer owner consumes this exact cancellation journal.
+// No test-only mutation of active stream authority or request state.
+priv fn take_stream_cancels(mut app: App) -> Vec<u64> {
+    std.mem.replace(mut app.stream_cancels, [])
+}

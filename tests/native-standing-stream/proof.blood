@@ -1,0 +1,274 @@
+namespace clots_app
+
+// Independent expected visible checkpoint sequence (see README). Actual
+// producer packets go through the same generated typed accept seam that
+// the real mailbox will use. No test edits heap/source/owner or authority.
+priv const EXPECT_MUTATION:bool = false
+
+priv fn string_at(r:clots.Records,id:clots.StringId)->str {
+    if id.slot==0 {return ""}
+    let s=r.strings[id.slot.to_u64()-1]
+    assert s.id==id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+priv fn find_under(r:clots.Records,id:clots.Handle,title:str)->Option<clots.Handle> {
+    let n=r.nodes[id.slot.to_u64()-1]
+    assert n.id==id
+    if string_at(r,n.access_name ?? n.text)==title {return .Some(id)}
+    let child=n.first
+    while child.slot!=0 {
+        if find_under(r,child,title) is .Some(found) {return .Some(found)}
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+priv fn named(r:clots.Records,title:str)->Option<clots.Handle> {
+    for id in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_under(r,id,title) is .Some(found) {return .Some(found)}
+    }
+    .None
+}
+priv fn prefix_under(r:clots.Records,id:clots.Handle,prefix:str)->u64 {
+    let n=r.nodes[id.slot.to_u64()-1]
+    let count=if string_at(r,n.text).starts_with(prefix) {1u64} else {0u64}
+    let child=n.first
+    while child.slot!=0 {
+        count+=prefix_under(r,child,prefix)
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+    count
+}
+priv fn count_prefix(r:clots.Records,prefix:str)->u64 {
+    let count=0u64
+    for id in r.instances[r.root.slot.to_u64()-1].roots {count+=prefix_under(r,id,prefix)}
+    count
+}
+priv fn settle(mut app:App,mut w:clots.Loop,c:clots.Catalog,mut t:clots.Tape) needs {ui.WindowHost} {
+    let limit=clots.Constraints {width:900.0,height:1400.0,host:0}
+    for _ in 0..32u64 {
+        if t.sealed_revision()!=0 {assert w.turn(c,t,limit,false) is .Ok}
+        if !app.more() {assert w.ready();return}
+        t=clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+}
+priv fn press(mut app:App,mut w:clots.Loop,c:clots.Catalog,title:str) needs {ui.WindowHost} {
+    let .Some(id)=named(w.r,title) else {assert false;return}
+    let key=w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events=clots.Events {}
+    let event=ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_PRESS,
+        a:key.to_u32().to_i32(),b:(key>>32).to_u32().to_i32(),t_ns:w.revision}
+    assert w.event(c,0,event,mut events) is .Ok
+    let routed=false
+    for e in events.items {if app.route(w.r,e,events.bytes) {routed=true}}
+    assert routed
+    let t=clots.Tape.new()
+    assert app.emit(mut t)
+    settle(mut app,mut w,c,mut t)
+}
+priv fn view(w:clots.Loop,step:u64,key:str,journal:str,command:u64,edits:Option<u64>,shown:str)
+    needs {std.sys.Stdio} fails {std.sys.IoError} {
+    assert named(w.r,"Key:${key}") is .Some(_)
+    assert named(w.r,"Journal:${journal}") is .Some(_)
+    assert named(w.r,"Command:${command}") is .Some(_)
+    let loading=named(w.r,"Loading") is .Some(_)
+    let data=count_prefix(w.r,"Data:")
+    let error=count_prefix(w.r,"Error:")
+    let pending=count_prefix(w.r,"Pending:")
+    if shown=="hidden" {
+        assert !loading && data==0 && error==0 && pending==0
+        assert named(w.r,"Edit") is .None && named(w.r,"Refresh") is .None
+        assert count_prefix(w.r,"Edits:")==0 && edits is .None
+    } else {
+        assert named(w.r,shown) is .Some(_)
+        assert named(w.r,"Edit") is .Some(_) && named(w.r,"Refresh") is .Some(_)
+        let .Some(n)=edits else {assert false;return}
+        assert count_prefix(w.r,"Edits:")==1 && named(w.r,"Edits:${n}") is .Some(_)
+        assert loading==(shown=="Loading")
+        assert data==(if shown.starts_with("Data:") {1u64} else {0u64})
+        assert error==(if shown.starts_with("Error:") {1u64} else {0u64})
+        if data==1 {assert pending==1 && named(w.r,"Pending:no") is .Some(_)}
+        else {assert pending==0}
+    }
+    std.sys.Stdio.write_out("CHECKPOINT ${step} ${shown} key=${key} journal=${journal} command=${command}\n")?
+}
+priv fn launched(mut app:App,key:str,old:u64,owner:Option<clots.Inst>)->(u64,clots.Inst) {
+    assert app.streams.len()==1 && app.stream_owners.len()==1
+    let s=app.streams[0]
+    assert s.id>old && s.next==1 && !s.yielded && s.method=="feed"
+    assert app.stream_owners[0].owner==s.owner
+    assert app.stream_owners[0].target.ref_id==s.target.ref_id
+    if owner is .Some(expected) {assert s.owner==expected}
+    if to_stream_call(mut app.heap,s) is .Feed(actual) {assert actual==key}
+    else {assert false}
+    (s.id,s.owner)
+}
+priv fn canceled(mut app:App,expected:Option<u64>) {
+    let stops=take_stream_cancels(mut app)
+    if expected is .Some(id) {assert stops.len()==1 && stops[0]==id}
+    else {assert stops.is_empty()}
+}
+priv fn packet(seq:u64,text:str)->HostStreamReply {
+    .Feed(.Item(FeedStreamItem {seq:seq.to_f64(),text:text.clone()}))
+}
+priv fn receive(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:u64,seq:u64,move reply:HostStreamReply) needs {ui.WindowHost} {
+    let t=clots.Tape.new()
+    assert app.accept_stream(id,seq,move reply,mut t)
+    settle(mut app,mut w,c,mut t)
+}
+priv fn rejected(mut app:App,w:clots.Loop,id:u64,seq:u64,move reply:HostStreamReply) {
+    let before=app.revision
+    let t=clots.Tape.new()
+    assert !app.accept_stream(id,seq,move reply,mut t)
+    assert app.revision==before && w.revision==before && t.sealed_revision()==0 && !app.more()
+}
+priv fn ping(mut app:App,mut host:Host,mut w:clots.Loop,c:clots.Catalog,old:u64)->u64
+    needs {ui.WindowHost,std.sys.Fs,std.sys.Clock} {
+    assert app.requests.len()==1
+    let req=app.requests[0]
+    let id=req.id
+    assert id>old && req.method=="ping"
+    let call=to_call(mut app.heap,req)
+    if call is .Ping(n) {assert n==7.0} else {assert false}
+    let reply=run_host(mut host,move call)
+    let t=clots.Tape.new()
+    assert app.accept(id,move reply,mut t)
+    settle(mut app,mut w,c,mut t)
+    assert app.requests.is_empty()
+    id
+}
+
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemFs,std.sys.Clock.Live} {
+        let app=App.new()
+        let w=clots.Loop.new()
+        let c=app_catalog()
+        let host=Host {}
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let (g1,owner1)=launched(mut app,"A",0,.None)
+        canceled(mut app,.None)
+        view(w,0,"A","",0,.Some(0),"Loading")?
+        press(mut app,mut w,c,"Command")
+        view(w,1,"A","",0,.Some(0),"Loading")?
+        let p1=ping(mut app,mut host,mut w,c,g1)
+        view(w,2,"A","",71,.Some(0),"Loading")?
+        receive(mut app,mut w,c,g1,1,packet(1,"x"))
+        view(w,3,"A","/1:x",71,.Some(0),"Data:1:x")?
+        receive(mut app,mut w,c,g1,2,packet(2,"x"))
+        assert app.streams.len()==1 && app.streams[0].id==g1 && app.streams[0].yielded && app.streams[0].next==3
+        view(w,4,"A","/1:x/2:x",71,.Some(0),"Data:2:x")?
+        // Mutant must publish the specific wrong duplicate, not merely trap.
+        if EXPECT_MUTATION {
+            let bad=clots.Tape.new()
+            if !app.accept_stream(g1,2,packet(99,"bad"),mut bad) {return 1}
+            settle(mut app,mut w,c,mut bad)
+            if named(w.r,"Data:99:bad") is .Some(_) && named(w.r,"Journal:/1:x/2:x/99:bad") is .Some(_) {
+                std.sys.Stdio.write_out("WRONG stream duplicate: accepted Data:99:bad and journal entry\n")?
+                return 0
+            }
+            return 1
+        }
+        rejected(mut app,w,g1,2,packet(99,"bad"))
+        rejected(mut app,w,g1,4,packet(98,"gap"))
+        rejected(mut app,w,g1,3,.InvalidHostCall("wrong variant"))
+        view(w,5,"A","/1:x/2:x",71,.Some(0),"Data:2:x")?
+        press(mut app,mut w,c,"Edit")
+        view(w,6,"A","/1:x/2:x",71,.Some(1),"Data:2:x")?
+        press(mut app,mut w,c,"Command")
+        view(w,7,"A","/1:x/2:x",71,.Some(1),"Data:2:x")?
+        let p2=ping(mut app,mut host,mut w,c,p1)
+        assert app.streams.len()==1 && app.streams[0].id==g1
+        view(w,8,"A","/1:x/2:x",72,.Some(1),"Data:2:x")?
+        press(mut app,mut w,c,"Key B")
+        let (g2,_)=launched(mut app,"B",p2,.Some(owner1))
+        canceled(mut app,.Some(g1))
+        view(w,9,"B","/1:x/2:x",72,.Some(1),"Loading")?
+        rejected(mut app,w,g1,3,packet(91,"bad"))
+        view(w,10,"B","/1:x/2:x",72,.Some(1),"Loading")?
+        rejected(mut app,w,g1,3,.Feed(.Failure("stale-A")))
+        view(w,11,"B","/1:x/2:x",72,.Some(1),"Loading")?
+        receive(mut app,mut w,c,g2,1,packet(3,"y"))
+        view(w,12,"B","/1:x/2:x/3:y",72,.Some(1),"Data:3:y")?
+        press(mut app,mut w,c,"Refresh")
+        let (g3,_)=launched(mut app,"B",g2,.Some(owner1))
+        canceled(mut app,.Some(g2))
+        view(w,13,"B","/1:x/2:x/3:y",72,.Some(1),"Data:3:y")?
+        rejected(mut app,w,g2,2,packet(92,"bad"))
+        view(w,14,"B","/1:x/2:x/3:y",72,.Some(1),"Data:3:y")?
+        receive(mut app,mut w,c,g3,1,packet(4,"z"))
+        view(w,15,"B","/1:x/2:x/3:y/4:z",72,.Some(1),"Data:4:z")?
+        receive(mut app,mut w,c,g3,2,.Feed(.End))
+        assert app.streams.is_empty()
+        canceled(mut app,.None)
+        view(w,16,"B","/1:x/2:x/3:y/4:z",72,.Some(1),"Data:4:z")?
+        rejected(mut app,w,g3,2,packet(93,"bad"))
+        view(w,17,"B","/1:x/2:x/3:y/4:z",72,.Some(1),"Data:4:z")?
+        press(mut app,mut w,c,"Refresh")
+        let (g4,_)=launched(mut app,"B",g3,.Some(owner1))
+        canceled(mut app,.None)
+        view(w,18,"B","/1:x/2:x/3:y/4:z",72,.Some(1),"Data:4:z")?
+        receive(mut app,mut w,c,g4,1,packet(5,"q"))
+        let j5="/1:x/2:x/3:y/4:z/5:q"
+        view(w,19,"B",j5,72,.Some(1),"Data:5:q")?
+        receive(mut app,mut w,c,g4,2,.Feed(.Failure("network gone")))
+        assert app.streams.is_empty()
+        view(w,20,"B",j5,72,.Some(1),"Error:network gone")?
+        press(mut app,mut w,c,"Refresh")
+        let (g5,_)=launched(mut app,"B",g4,.Some(owner1))
+        canceled(mut app,.None)
+        view(w,21,"B",j5,72,.Some(1),"Error:network gone")?
+        press(mut app,mut w,c,"Hide")
+        assert app.streams.is_empty() && app.stream_owners.is_empty()
+        canceled(mut app,.Some(g5))
+        view(w,22,"B",j5,72,.None,"hidden")?
+        rejected(mut app,w,g5,1,packet(94,"bad"))
+        view(w,23,"B",j5,72,.None,"hidden")?
+        press(mut app,mut w,c,"Show")
+        let (g6,owner2)=launched(mut app,"B",g5,.None)
+        assert owner2!=owner1
+        canceled(mut app,.None)
+        view(w,24,"B",j5,72,.Some(0),"Loading")?
+        rejected(mut app,w,g5,1,.Feed(.End))
+        view(w,25,"B",j5,72,.Some(0),"Loading")?
+        receive(mut app,mut w,c,g6,1,.Feed(.End))
+        assert app.streams.is_empty()
+        view(w,26,"B",j5,72,.Some(0),"Error:stream ended before first item")?
+        press(mut app,mut w,c,"Refresh")
+        let (g7,_)=launched(mut app,"B",g6,.Some(owner2))
+        canceled(mut app,.None)
+        view(w,27,"B",j5,72,.Some(0),"Error:stream ended before first item")?
+        receive(mut app,mut w,c,g7,1,packet(6,"r"))
+        let j6="${j5}/6:r"
+        view(w,28,"B",j6,72,.Some(0),"Data:6:r")?
+        press(mut app,mut w,c,"Hide")
+        assert app.streams.is_empty() && app.stream_owners.is_empty()
+        canceled(mut app,.Some(g7))
+        view(w,29,"B",j6,72,.None,"hidden")?
+        press(mut app,mut w,c,"Show")
+        let (g8,owner3)=launched(mut app,"B",g7,.None)
+        assert owner3!=owner2 && owner3!=owner1
+        canceled(mut app,.None)
+        view(w,30,"B",j6,72,.Some(0),"Loading")?
+        rejected(mut app,w,g7,2,packet(95,"bad"))
+        view(w,31,"B",j6,72,.Some(0),"Loading")?
+        receive(mut app,mut w,c,g8,1,.Feed(.Failure("before first")))
+        assert app.streams.is_empty()
+        view(w,32,"B",j6,72,.Some(0),"Error:before first")?
+        press(mut app,mut w,c,"Refresh")
+        let (g9,_)=launched(mut app,"B",g8,.Some(owner3))
+        canceled(mut app,.None)
+        view(w,33,"B",j6,72,.Some(0),"Error:before first")?
+        receive(mut app,mut w,c,g9,1,packet(7,"s"))
+        let j7="${j6}/7:s"
+        view(w,34,"B",j7,72,.Some(0),"Data:7:s")?
+        receive(mut app,mut w,c,g9,2,.Feed(.End))
+        assert app.streams.is_empty() && app.requests.is_empty()
+        canceled(mut app,.None)
+        view(w,35,"B",j7,72,.Some(0),"Data:7:s")?
+        std.sys.Stdio.write_out("NATIVE_STANDING_STREAM_OK\n")?
+        0u8
+    }
+}

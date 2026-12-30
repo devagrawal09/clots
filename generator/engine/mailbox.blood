@@ -9,14 +9,17 @@ priv linear struct HostLinks {
 }
 priv linear struct HostWorker {
     home: Option<str>
+// @stream     ready: Option<std.sync.Sink<()>>
     jobs: std.sync.Receiver<HostJob>
     replies: std.sync.Sink<HostMessage>
     done: std.sync.Sink<()>
 }
 
 priv fn host_worker(move w: HostWorker) -> () needs { clots.WindowWakeHost, std.sys.Fs, std.sys.Clock } {
-    let HostWorker { jobs, replies, done, home } = move w
+// @ordinary     let HostWorker { jobs, replies, done, home } = move w
+// @stream     let HostWorker { jobs, replies, done, home, ready } = move w
     defer {
+// @stream         match move ready { .Some(signal) => signal.release(), .None => {} }
         jobs.release()
         replies.release()
         let _ = done.try_send(())
@@ -28,11 +31,13 @@ priv fn host_worker(move w: HostWorker) -> () needs { clots.WindowWakeHost, std.
         let HostJob { id, call, wake } = move job
         let answer = run_host(mut host, move call)
         if !(replies.try_send(HostMessage { id, reply: move answer }) is .Ok) { return }
+// @stream         if ready is .Some(signal) { let _ = signal.try_send(()) }
         if wake is .Some(token) { let _ = token.wake() }
     }
 }
 
-pub fn start_mailbox() -> (u64, std.sys.Thread<()>)
+// @ordinary pub fn start_mailbox() -> (u64, std.sys.Thread<()>)
+// @stream pub fn start_mailbox(move ready: Option<std.sync.Sink<()>> = .None) -> (u64, std.sys.Thread<()>)
     needs { std.sys.Env, std.sys.Threads, clots.WindowWakeHost, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let jobs = std.sync.Channel.unbounded<HostJob>()
     let replies = std.sync.Channel.unbounded<HostMessage>()
@@ -50,15 +55,19 @@ pub fn start_mailbox() -> (u64, std.sys.Thread<()>)
             rx.release()
             tx.release()
             end.release()
+// @stream             match move ready { .Some(signal) => signal.release(), .None => {} }
             assert false
             0u64
         }
     }
-    let worker = HostWorker { home: std.sys.home_dir(), jobs: move rx, replies: move tx, done: move end }
+// @ordinary     let worker = HostWorker { home: std.sys.home_dir(), jobs: move rx, replies: move tx, done: move end }
+// @stream     let worker = HostWorker { home: std.sys.home_dir(), ready: move ready, jobs: move rx, replies: move tx, done: move end }
     let thread = match std.sys.Thread.spawn(move worker, std.sys.Thread.Options {}, host_worker) {
         .Ok(thread) => move thread,
         .Err(failed) => {
-            let HostWorker { jobs, replies, done, home } = move failed.arg
+// @ordinary             let HostWorker { jobs, replies, done, home } = move failed.arg
+// @stream             let HostWorker { jobs, replies, done, home, ready } = move failed.arg
+// @stream             match move ready { .Some(signal) => signal.release(), .None => {} }
             jobs.release()
             replies.release()
             done.release()

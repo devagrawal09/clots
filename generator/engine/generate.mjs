@@ -2,6 +2,7 @@ import {readFileSync} from 'node:fs';
 import {block, emitter, quote} from './expressions.mjs';
 import {styleCode, stylePrelude} from './styles.mjs';
 import {hostPrelude} from './hosts.mjs';
+import {mailboxSource,streamWorkerSource} from './stream-worker.mjs';
 import {unicodeTables} from './unicode.mjs';
 import {prepareOwners, takeOwners} from './owners.mjs';
 import {regions} from './regions.mjs';
@@ -37,6 +38,7 @@ function emitCell(r, cell, emit) {
     body.push(`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`, `put(mut app.heap, ${source}, 0, Value {})`,
       `put(mut app.heap, ${source}, 0, number(1.0))`, `put(mut app.heap, ${source}, 0, Value {})`);
     if (key) body.push(`app.heap.objects[${source}.ref_id].projection = ${emit.key(key)}`);
+    if (e.stream) body.push(`register_stream(mut app, ${r.path}.id, ${source})`);
     emit.ask(e,env,source,body);
     return [`if fresh ${block(body)}`, `app.heap.roots.push(${source}.ref_id)`];
   }
@@ -81,7 +83,7 @@ function emitRows(p, hole) {
 
 // Check mounted standing questions before publishing their input writes.
 // This traversal never calls an action or creates a new region.
-function questions(r,emit) {
+function questions(r,emit,hasStreams) {
   const lines = [`if ${r.path}.id.slot == 0 { return }`];
   for (const {e,env,source} of r.cells) if (e.k === 'await') {
     const ask = [];
@@ -92,7 +94,7 @@ function questions(r,emit) {
     const scan = `reconsider_${child.id}(mut app${args(child)})`;
     lines.push(child.list ? `for ${child.indices.at(-1)} in 0..${child.base}.len() { ${scan} }` : scan);
   }
-  if (!r.parent) lines.push('if !app.heap.audience.is_empty() { rearm_waits(mut app) }');
+  if (!r.parent) lines.push(`if !app.heap.audience.is_empty() { rearm_waits(mut app)${hasStreams ? '; rearm_stream_waits(mut app)' : ''} }`);
   if (!r.parent && r.initialize) lines.push('let change = app.heap.current', 'app.heap.current = 0',
     'let failure = app.heap.failure', 'app.heap.failure = Value {}', 'prepare_1(mut app)',
     'app.heap.failure = failure', 'app.heap.current = change');
@@ -210,6 +212,7 @@ function emitRegion(r, emit) {
   return [`priv struct Region${id} ${block(['id: clots.Inst = clots.Inst {}', 'floor: u64 = 0', ...r.fields])}`,
     `priv fn draw_${id}(mut app: App, mut t: clots.Tape${params(r)}) ${block(update)}`,
     `priv fn release_${id}(mut app: App${params(r)}) ${block([...release,
+      ...(r.cells.some(c=>c.e.k==='await' && c.e.stream) ? [`retire_streams(mut app, ${path}.id)`] : []),
       `app.slots.retired.push(${path}.id.slot)`, `${path} = Region${id} {}`])}`].join('\n');
 }
 
@@ -228,24 +231,32 @@ function handler({r, env, event, node, eventKind}, index, emit) {
   return `${index + 1} => ${block(lines)}`;
 }
 
-export function generate(plan) {
+export function generate(plan, options={}) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
   const runtime = ['runtime.blood','effects.blood','styles.blood','questions.blood','changes.blood','latest.blood','values.blood','text.blood','numbers.blood','order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
   const styles = stylePrelude(emit);
-  const {hosts, code:hostCode} = hostPrelude(plan,emit);
-  const mailbox = hosts.length ? readFileSync(new URL('mailbox.blood',import.meta.url),'utf8').replace(/^namespace clots_app\n/, '') : '';
-  return {hosts, code: `namespace clots_app\n${runtime}
+  const {hosts, streams, code:hostCode} = hostPrelude(plan,emit,options);
+  const hasStreams = streams.length !== 0;
+  const streamRuntime = hasStreams ? readFileSync(new URL('stream.blood',import.meta.url),'utf8').replace(/^namespace clots_app\n/, '') : '';
+  const worker = hasStreams && options.streamWorker;
+  if(options.network && !worker) throw Error('networked host generation requires explicit standing stream worker');
+  const mailbox = hosts.length || worker ? mailboxSource({streamWorker:worker,network:options.network}) : '';
+  return {hosts, ...(hasStreams ? {streams} : {}), code: `namespace clots_app\n${runtime}${hasStreams ? '\n'+streamRuntime : ''}
 ${unicodeTables()}
 ${styles}
 ${hostCode}
-${mailbox}
+${mailbox}${worker ? "\n"+streamWorkerSource(streams,options) : ""}
 pub struct App {
     priv cutoff: Vec<u64> = []
     priv root: Region1 = Region1 {}
     priv effects: Vec<Effect> = []
     priv live: Vec<Effect> = []
     priv due: bool = false
-    priv requests: Vec<Request> = []
+    priv requests: Vec<Request> = []${hasStreams ? `
+    priv streams: Vec<Stream> = []
+    priv stream_owners: Vec<StreamOwner> = []
+    priv stream_cancels: Vec<u64> = []
+    priv stream_release_due: bool = false` : ''}
     priv serial: u64 = 0
     priv slots: Slots = Slots {}
     priv heap: Heap = Heap {}
@@ -253,10 +264,17 @@ pub struct App {
     revision: u64 = 0
 }
 pub fn App.new() -> App { App {} }
-pub fn App.more(app: App) -> bool { app.due }
+pub fn App.more(app: App) -> bool { app.due${hasStreams ? ' || app.stream_release_due' : ''} }
 pub fn App.emit(mut app: App, mut t: clots.Tape) -> bool {
     if app.revision == 0 { app.start(mut t); return true }
-    if app.pending.sealed_revision() == 0 {
+    if app.pending.sealed_revision() == 0 {${hasStreams ? `
+        if app.stream_release_due {
+            app.stream_release_due = false
+            reconsider_1(mut app)
+            publish(mut app.heap)
+            render(mut app, mut t)
+            return true
+        }` : ''}
         if app.due {
             run_effects(mut app, mut t)
             return true
@@ -274,7 +292,7 @@ pub fn App.route(mut app: App, records: clots.Records, event: clots.Routed, byte
 }
 pub fn app_catalog() -> clots.Catalog ${block(['let c = clots.Catalog {}', ...templates.map(template), 'move c'])}
 ${prepareOwners(templates,emit)}
-${templates.map(r => questions(r,emit)).join('\n')}
+${templates.map(r => questions(r,emit,hasStreams)).join('\n')}
 ${templates.map(r => emitRegion(r,emit)).join('\n\n')}
 ${templates.map(r => effectPlan(r,emit)).join('\n')}
 priv fn evaluate_latest(mut app: App, request: Callback) -> Value {
@@ -305,7 +323,11 @@ priv fn render(mut app: App, mut t: clots.Tape) {
         app.heap.roots.push(request.target.ref_id)
         for arg in request.args { app.heap.roots.push(arg.ref_id) }
         for local in request.saved { app.heap.roots.push(local.ref_id) }
-    }
+    }${hasStreams ? `
+    for stream in app.streams {
+        app.heap.roots.push(stream.target.ref_id)
+        for arg in stream.args { app.heap.roots.push(arg.ref_id) }
+    }` : ''}
     collect(mut app.heap)
     app.slots.free.append_move(std.mem.replace(mut app.slots.retired, []))
 }

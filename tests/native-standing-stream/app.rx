@@ -1,0 +1,34 @@
+import {Item,feed,ping} from "./api"
+export default component App(){
+  source key := "A"
+  source visible := true
+  source journal := ""
+  source command := 0
+  action run(){
+    try {let value=await ping(7);command:=value}
+    catch(error){command:=-1}
+  }
+  <box>
+    <button label="Key B" onActivate={()=>{key:="B"}}/>
+    <button label="Hide" onActivate={()=>{visible:=false}}/>
+    <button label="Show" onActivate={()=>{visible:=true}}/>
+    <button label="Command" onActivate={()=>{run()}}/>
+    <text value={"Key:"+key}/>
+    <text value={"Journal:"+journal}/>
+    <text value={"Command:"+str(command)}/>
+    {if visible {
+      source item:Item = await* feed(key)
+      source edits:=0
+      <button label="Refresh" onActivate={()=>{refresh item}}/>
+      <button label="Edit" onActivate={()=>{edits:=edits+1}}/>
+      <text value={"Edits:"+str(edits)}/>
+      {errored fallback(error){<text value={"Error:"+error.message}/>} {
+        {loading on(key) fallback {<text value="Loading"/>} {
+          effect (item.seq,item.text) {journal:=s=>s+"/"+str($0)+":"+ $1}
+          <text value={"Data:"+str(item.seq)+":"+item.text}/>
+          <text value={pending? item ? "Pending:yes" : "Pending:no"}/>
+        }}
+      }}
+    }}
+  </box>
+}

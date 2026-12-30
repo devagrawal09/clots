@@ -8,12 +8,15 @@ export type Type =
   | {kind: 'array' | 'optional'; item: Type}
   | {kind: 'fn'; params: Type[]; result: Type};
 
+// Host result mode is deliberately separate from local callable types.
+export type HostSignature = Extract<Type, {kind: 'fn'}> & {mode: 'plain' | 'promise' | 'stream'};
+
 export type Plan = {
   entry: string;
   modules: Map<string, Program>;
   types: Map<object, Type>;
   // Projected lexical declaration order already accounts for forward reads.
   order: Map<object, number>;
-  // .d.rx import declaration → local binding → call signature with awaited result.
-  hosts: Map<Decl, Map<string, Type>>;
+  // .d.rx import declaration → local binding → checked mode and wire signature.
+  hosts: Map<Decl, Map<string, HostSignature>>;
 };

@@ -1,0 +1,411 @@
+namespace clots_app
+
+priv const STREAM_SLOTS:u64 = 4
+priv const STREAM_QUEUE:u64 = 2
+priv struct StreamMessage { id:u64, seq:u64, reply:HostStreamReply }
+priv linear struct StreamOutput {
+    id:u64
+    seq:u64 = 1
+    wake:Option<clots.WindowWake>
+    port:std.sync.Sink<StreamMessage>
+    ready:std.sync.Sink<()>
+}
+
+// Typed method-specific sinks below call this function. The sequence advances
+// only for accepted writes; it is private to the producer, not the author.
+priv fn StreamOutput.send(mut out:StreamOutput, move reply:HostStreamReply)->bool needs {clots.WindowWakeHost} {
+    if !(out.port.send(StreamMessage {id:out.id,seq:out.seq,reply:move reply}) is .Ok) {return false}
+    out.seq+=1
+    let _=out.ready.try_send(())
+    if out.wake is .Some(token) {let _=token.wake()}
+    true
+}
+priv fn StreamOutput.release(move out:StreamOutput) {
+    let StreamOutput {port,ready,..}=move out
+    port.release()
+    ready.release()
+}
+priv linear struct StreamJob {
+    id:u64
+    call:HostStreamCall
+    output:std.sync.Sink<StreamMessage>
+    cancel:std.tasks.CancelSource
+    wake:Option<clots.WindowWake>
+}
+priv fn discard_stream_job(move job:StreamJob) {
+    let StreamJob {output,cancel,..}=move job
+    output.release()
+    cancel.close()
+}
+priv linear struct StreamWorker {
+    jobs:std.sync.Receiver<StreamJob>
+    done:std.sync.Sink<u64>
+    stopped:std.sync.Sink<()>
+    ready:std.sync.Sink<()>
+}
+priv fn stream_worker(move w:StreamWorker)->() needs {clots.WindowWakeHost, std.sys.Fs, std.sys.Clock} {
+    let StreamWorker {jobs,done,stopped,ready}=move w
+    defer {
+        jobs.release()
+        done.release()
+        ready.release()
+        let _=stopped.try_send(())
+        stopped.release()
+    }
+    loop {
+        let job=jobs.recv() catch {std.sync.ChannelClosed=>return}
+        let StreamJob {id,call,output,cancel,wake}=move job
+        let out=StreamOutput {id,wake,port:move output,ready:ready.share()}
+        // Closing a retired generation may race delivery of this launch.
+        // Never call the author for a job already known to be canceled.
+        if !cancel.is_cancelled() {
+            run_stream(move call,move out,cancel)
+        } else {out.release()}
+        cancel.close()
+        assert done.try_send(id) is .Ok
+        let _=ready.try_send(())
+        if wake is .Some(token) {let _=token.wake()}
+    }
+}
+priv linear struct StreamActive {
+    id:u64
+    output:std.sync.Channel<StreamMessage>
+    cancel:std.tasks.CancelSource
+    finished:bool=false
+    retired:bool=false
+}
+priv fn StreamActive.retire(mut a:StreamActive) {
+    a.retired=true
+    a.output.close()
+    a.cancel.cancel()
+}
+priv fn StreamActive.release(move a:StreamActive) {
+    let StreamActive {output,cancel,..}=move a
+    output.release()
+    cancel.close()
+}
+priv linear struct StreamSlot {
+    jobs:std.sync.Channel<StreamJob>
+    done:std.sync.Channel<u64>
+    stopped:std.sync.Channel<()>
+    thread:std.sys.Thread<()>
+    active:Option<StreamActive>=.None
+}
+
+priv fn open_stream_slot(ready:std.sync.Channel<()>)->u64
+    needs {std.sys.Threads,clots.WindowWakeHost,std.sys.Fs,std.sys.Clock} fails {std.sys.IoError} {
+    let jobs=std.sync.Channel.new<StreamJob>(1)
+    let done=std.sync.Channel.new<u64>(1)
+    let stopped=std.sync.Channel.new<()>(1)
+    let receiver=jobs.with_receiver(|r|r.share())
+    let worker=StreamWorker {jobs:move receiver,done:done.sink(),stopped:stopped.sink(),ready:ready.sink()}
+    let thread=match std.sys.Thread.spawn(move worker,std.sys.Thread.Options {},stream_worker) {
+        .Ok(th)=>move th,
+        .Err(failed)=>{
+            let StreamWorker {jobs:rx,done:tx,stopped:end,ready:signal}=move failed.arg
+            rx.release()
+            tx.release()
+            end.release()
+            signal.release()
+            jobs.close_drain(discard_stream_job)
+            done.release()
+            stopped.release()
+            fail failed.error
+        }
+    }
+    match std.hot.try_box_new<StreamSlot>(StreamSlot {jobs:move jobs,done:move done,stopped:move stopped,thread:move thread}) {
+        .Ok(ptr)=>ptr,
+        .Err(slot)=>{
+            // Explicit fatal allocation failure; no orphaned thread.
+            slot.jobs.close()
+            let StreamSlot {jobs,done,stopped,thread,active}=move slot
+            assert stopped.recv_timeout(5_000_000_000u64) is .Ok
+            std.sys.Thread.join(move thread)
+            jobs.close_drain(discard_stream_job)
+            done.release()
+            stopped.release()
+            match move active {.None=>{},.Some(a)=>a.release()}
+            assert false
+            0u64
+        }
+    }
+}
+priv linear struct StreamPool {
+    ready:std.sync.Channel<()>
+    slots:Vec<u64>
+}
+priv fn stop_stream_slot(ptr:u64) {
+    let slot=std.hot.box_take<StreamSlot>(ptr)
+    if std.mem.replace(mut slot.active,.None) is .Some(a) {
+        a.retire()
+        // Worker owns its own shares until done; UI no longer needs values.
+        a.release()
+    }
+    slot.jobs.close()
+    std.hot.box_put<StreamSlot>(ptr,move slot)
+}
+priv fn finish_stream_slot(ptr:u64,timeout:u64)->bool {
+    let ready=std.hot.with_box<StreamSlot,bool>(ptr,|slot|slot.stopped.recv_timeout(timeout) is .Ok)
+    if !ready {return false}
+    let StreamSlot {jobs,done,stopped,thread,active}=std.hot.box_into_inner<StreamSlot>(ptr)
+    match move active {.None=>{},.Some(a)=>{a.retire();a.release();assert false}}
+    std.sys.Thread.join(move thread)
+    jobs.close_drain(discard_stream_job)
+    done.release()
+    stopped.release()
+    true
+}
+priv fn pool_timeout() needs {std.sys.Stdio,std.sys.Process} {
+    let bytes=std.bytes.of_str("clots: stream worker did not stop within shutdown deadline\n")
+    let _=try {std.sys.Stdio.write_err_bytes(bytes.view_of())?;true} catch {_=>false}
+    std.sys.Process.exit(124u8)
+}
+priv fn remaining_shutdown(deadline:u64)->u64 needs {std.sys.Clock} {
+    let now=std.sys.Clock.now()
+    if now<deadline {deadline-now} else {0u64}
+}
+priv fn finish_pool_slots(slots:Vec<u64>,deadline:u64) needs {std.sys.Stdio,std.sys.Process,std.sys.Clock} {
+    for ptr in slots {
+        if !finish_stream_slot(ptr,remaining_shutdown(deadline)) {pool_timeout()}
+    }
+}
+// The ordinary worker does not exist during partial pool startup failure.
+priv fn close_pool_slots(slots:Vec<u64>) needs {std.sys.Stdio,std.sys.Process,std.sys.Clock} {
+    let deadline=std.sys.Clock.now()+5_000_000_000u64
+    for ptr in slots {stop_stream_slot(ptr)}
+    finish_pool_slots(slots,deadline)
+}
+priv fn start_pool()->u64 needs {std.sys.Threads,clots.WindowWakeHost,std.sys.Fs,std.sys.Clock,std.sys.Process,std.sys.Stdio}
+    fails {std.sys.IoError} {
+    let ready=std.sync.Channel.new<()>(1)
+    let slots:Vec<u64>=[]
+    for _ in 0..STREAM_SLOTS {
+        let ptr=try {open_stream_slot(ready)?} catch {
+            err=>{close_pool_slots(slots);ready.release();fail err}
+        }
+        slots.push(ptr)
+    }
+    match std.hot.try_box_new<StreamPool>(StreamPool {ready:move ready,slots:move slots}) {
+        .Ok(ptr)=>ptr,
+        .Err(pool)=>{
+            let StreamPool {ready,slots}=move pool
+            close_pool_slots(slots)
+            ready.release()
+            assert false
+            0u64
+        }
+    }
+}
+priv fn pool_ready(pool:u64)->std.sync.Sink<()> {
+    std.hot.with_box<StreamPool,std.sync.Sink<()>>(pool,|p|p.ready.sink())
+}
+pub fn drain_pool(pool:u64) needs {std.sys.Stdio,std.sys.Process,std.sys.Clock} {
+    let StreamPool {slots,ready}=std.hot.box_into_inner<StreamPool>(pool)
+    close_pool_slots(slots)
+    ready.release()
+}
+priv fn pool_slot(pool:u64,i:u64)->u64 {
+    std.hot.with_box<StreamPool,u64>(pool,|p|p.slots[i])
+}
+// No waits or joins here. Close every input before waiting for any worker.
+// The normal queue's close retains already accepted jobs, just as ordinary drain.
+priv fn close_runtime_inputs(pool:u64,links:u64) {
+    std.hot.with_box<HostLinks,()>(links,|ports|{
+        ports.jobs.close() // combined ordinary input
+    })
+    for i in 0..STREAM_SLOTS {stop_stream_slot(pool_slot(pool,i))}
+}
+pub fn drain_stream_runtime(pool:u64,links:u64,move thread:std.sys.Thread<()>)
+    needs {std.sys.Stdio,std.sys.Process,std.sys.Clock} {
+    let deadline=std.sys.Clock.now()+5_000_000_000u64
+    close_runtime_inputs(pool,links)
+    let StreamPool {slots,ready}=std.hot.box_into_inner<StreamPool>(pool)
+    finish_pool_slots(slots,deadline)
+    let finished=std.hot.with_box<HostLinks,bool>(links,|ports|{
+        ports.done.recv_timeout(remaining_shutdown(deadline)) is .Ok
+    })
+    if !finished {pool_timeout()}
+    std.sys.Thread.join(move thread)
+    close_mailbox(links)
+    ready.release()
+}
+priv fn pool_has_work(pool:u64)->bool {
+    for i in 0..STREAM_SLOTS {
+        if std.hot.with_box<StreamSlot,bool>(pool_slot(pool,i),|slot|{
+            if slot.done.len()!=0 {return true}
+            if slot.active is .Some(a) {return !a.retired && a.output.len()!=0}
+            false
+        }) {return true}
+    }
+    false
+}
+// Linear Option must be consumed even when its emptiness was checked earlier.
+priv fn put_active(mut slot:StreamSlot,move a:StreamActive) {
+    let old=std.mem.replace(mut slot.active,.Some(move a))
+    match move old {
+        .None=>{},
+        .Some(unexpected)=>{unexpected.retire();unexpected.release();assert false},
+    }
+}
+priv fn pool_cancel(pool:u64,id:u64) {
+    for i in 0..STREAM_SLOTS {
+        let ptr=pool_slot(pool,i)
+        let slot=std.hot.box_take<StreamSlot>(ptr)
+        if std.mem.replace(mut slot.active,.None) is .Some(a) {
+            if a.id==id {a.retire()}
+            put_active(mut slot,move a)
+        }
+        std.hot.box_put<StreamSlot>(ptr,move slot)
+    }
+}
+// done and output are independent channels. A producer can finish before UI
+// drains its terminal, so reap only when neither live authority nor data remain.
+priv fn pool_reap(pool:u64,app:App) {
+    for i in 0..STREAM_SLOTS {
+        let ptr=pool_slot(pool,i)
+        let slot=std.hot.box_take<StreamSlot>(ptr)
+        if std.mem.replace(mut slot.active,.None) is .Some(a) {
+            if slot.done.try_recv() is .Ok(id) {assert id==a.id; a.finished=true}
+            let live=false
+            for stream in app.streams {if stream.id==a.id {live=true;break}}
+            if !live && !a.retired {a.retire()}
+            if a.finished && a.retired {a.release()}
+            else {put_active(mut slot,move a)}
+        }
+        std.hot.box_put<StreamSlot>(ptr,move slot)
+    }
+}
+priv fn pool_free(pool:u64)->Option<u64> {
+    for i in 0..STREAM_SLOTS {
+        let ptr=pool_slot(pool,i)
+        if std.hot.with_box<StreamSlot,bool>(ptr,|slot|slot.active is .None) {return .Some(ptr)}
+    }
+    .None
+}
+priv fn pool_launch(ptr:u64,id:u64,move call:HostStreamCall,wake:Option<clots.WindowWake>)->bool {
+    let slot=std.hot.box_take<StreamSlot>(ptr)
+    assert slot.active is .None
+    let output=std.sync.Channel.new<StreamMessage>(STREAM_QUEUE)
+    let cancel=std.tasks.CancelSource.new()
+    let job=StreamJob {id,call:move call,output:output.sink(),cancel:cancel.share(),wake}
+    // Capacity one plus slot ownership means Full is an invariant failure, but
+    // still release the original job's linear handles on the failure path.
+    let ok=match move slot.jobs.try_send(move job) {
+        .Ok(_)=>true,
+        .Err(err)=>{
+            match move err {
+                .Full {item}=>{let StreamJob {output:sink,cancel:c,..}=move item;sink.release();c.close()},
+                .Closed {item}=>{let StreamJob {output:sink,cancel:c,..}=move item;sink.release();c.close()},
+            }
+            false
+        }
+    }
+    if ok {put_active(mut slot,StreamActive {id,output:move output,cancel:move cancel})}
+    else {output.release();cancel.close()}
+    std.hot.box_put<StreamSlot>(ptr,move slot)
+    ok
+}
+priv fn pool_poll(pool:u64,mut next:u64)->Option<StreamMessage> {
+    for _ in 0..STREAM_SLOTS {
+        let ptr=pool_slot(pool,next)
+        next=(next+1)%STREAM_SLOTS
+        let msg=std.hot.with_box<StreamSlot,Option<StreamMessage>>(ptr,|slot|{
+            if slot.active is .Some(a) {
+                if !a.retired {
+                    match a.output.try_recv() { .Ok(m)=>return .Some(move m),_=>{}}
+                }
+            }
+            .None
+        })
+        if msg is .Some(_) {return move msg}
+    }
+    .None
+}
+
+pub struct StreamWindow {
+    app:App
+    links:u64
+    pool:u64
+    wake:Option<clots.WindowWake>=.None
+    sent:u64=0
+    sent_stream:u64=0
+    next:u64=0
+    prefer_host:bool=true
+    failures:Vec<StreamMessage>=[]
+}
+priv fn sync_stream_window(mut win:StreamWindow) {
+    for id in take_stream_cancels(mut win.app) {pool_cancel(win.pool,id)}
+    pool_reap(win.pool,win.app)
+    submit_jobs(mut win.app,win.links,win.wake,mut win.sent)
+    for stream in win.app.streams {
+        if stream.id<=win.sent_stream {continue}
+        let id=stream.id
+        win.sent_stream=id
+        if pool_free(win.pool) is .Some(ptr) {
+            let call=to_stream_call(mut win.app.heap,stream)
+            if pool_launch(ptr,id,move call,win.wake) {continue}
+        }
+        // Defer to next emit: current App tape may already be sealed.
+        win.failures.push(StreamMessage {id,seq:1,reply:stream_failure(stream.method,"stream producer capacity exhausted")})
+    }
+}
+priv fn stream_window_pending(win:StreamWindow)->bool {
+    if !win.app.requests.is_empty() {return true}
+    for stream in win.app.streams {if !stream.yielded {return true}}
+    false
+}
+priv fn stream_window_ready(win:StreamWindow)->bool {
+    win.app.more() || !win.failures.is_empty() || pool_has_work(win.pool) ||
+        std.hot.with_box<HostLinks,bool>(win.links,|ports|ports.replies.len()!=0)
+}
+priv fn stream_next(mut win:StreamWindow)->Option<StreamMessage> {
+    if !win.failures.is_empty() {return .Some(win.failures.remove(0) catch {std.NotFound=>{assert false;return .None}})}
+    pool_poll(win.pool,mut win.next)
+}
+priv fn accept_stream_message(mut win:StreamWindow,move message:StreamMessage,mut t:clots.Tape)->bool {
+    let StreamMessage {id,seq,reply}=move message
+    App.accept_stream(mut win.app,id,seq,move reply,mut t)
+}
+priv fn accept_host_message(mut win:StreamWindow,move message:HostMessage,mut t:clots.Tape)->bool {
+    let HostMessage {id,reply}=move message
+    App.accept(mut win.app,id,move reply,mut t)
+}
+impl clots.WindowApp for StreamWindow {
+    fn wake_ready(mut win:StreamWindow,wake:clots.WindowWake) {win.wake=.Some(wake)}
+    fn more_window(win:StreamWindow)->bool {stream_window_ready(win)}
+    fn wait_window(mut win:StreamWindow)->Option<bool> {
+        if !stream_window_pending(win) && !stream_window_ready(win) {return .None}
+        // Clear stale latch before inspecting actual queues; enqueue happens
+        // before signal, so an intervening producer either appears or relatches.
+        let _=std.hot.with_box<StreamPool,bool>(win.pool,|p|p.ready.try_recv() is .Ok)
+        if stream_window_ready(win) {return .Some(true)}
+        if !stream_window_pending(win) {return .None}
+        .Some(std.hot.with_box<StreamPool,bool>(win.pool,|p|p.ready.recv_timeout(5_000_000_000u64) is .Ok))
+    }
+    fn emit_window(mut win:StreamWindow,mut t:clots.Tape)->bool {
+        if win.app.emit(mut t) {sync_stream_window(mut win);return true}
+        sync_stream_window(mut win)
+        // One bounded drain turn. Return true only for a sealed tape. Clean
+        // terminal after data and stale packets may consume work but no frame.
+        let before=t.sealed_revision()
+        for _ in 0..64u64 {
+            let found=false
+            let accepted=false
+            if win.prefer_host {
+                if poll_reply(win.links) is .Some(msg) {found=true;accepted=accept_host_message(mut win,move msg,mut t)}
+                else if stream_next(mut win) is .Some(msg) {found=true;accepted=accept_stream_message(mut win,move msg,mut t)}
+            } else {
+                if stream_next(mut win) is .Some(msg) {found=true;accepted=accept_stream_message(mut win,move msg,mut t)}
+                else if poll_reply(win.links) is .Some(msg) {found=true;accepted=accept_host_message(mut win,move msg,mut t)}
+            }
+            if !found {return false}
+            win.prefer_host=!win.prefer_host
+            if accepted {sync_stream_window(mut win)}
+            if t.sealed_revision()>before {return true}
+        }
+        false
+    }
+    fn route_window(mut win:StreamWindow,r:clots.Records,event:clots.Routed,bytes:Vec<u8>)->bool {
+        win.app.route(r,event,bytes)
+    }
+}

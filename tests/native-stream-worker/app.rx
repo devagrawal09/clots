@@ -1,0 +1,34 @@
+import {feed,other,ping,Item} from "./api"
+export default component App(){
+  source key:="A"
+  source visible:=true
+  source command:=0
+  action go(){try {let result=await ping(7);command:=result} catch(e){command:=-1}}
+  <box>
+    <button label="Ping" onActivate={()=>{go()}}/>
+    <button label="Replace" onActivate={()=>{key:="B"}}/>
+    <button label="Hide" onActivate={()=>{visible:=false}}/>
+    <text value={"Command:"+str(command)}/>
+    {if visible {<First name={key}/><Second name={key}/>}}
+  </box>
+}
+component First(props:{name:string}){
+  source item:Item = await* feed(props.name)
+  <box>
+    {errored fallback(e){<text value={"First-error:"+e.message}/>} {
+      {loading on(props.name) fallback {<text value="First-loading"/>} {
+        <text value={"First:"+item.text+":"+str(item.seq)}/>
+      }}
+    }}
+  </box>
+}
+component Second(props:{name:string}){
+  source item:Item = await* other(props.name)
+  <box>
+    {errored fallback(e){<text value={"Second-error:"+e.message}/>} {
+      {loading on(props.name) fallback {<text value="Second-loading"/>} {
+        <text value={"Second:"+item.text+":"+str(item.seq)}/>
+      }}
+    }}
+  </box>
+}

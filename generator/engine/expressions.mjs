@@ -311,8 +311,9 @@ export function emitter(plan) {
     return `Callback { site: ${site}, saved: [${[...saved.keys()].join(', ')}] }`;
   }
   function suspend(s, rest, env, out, active, tail, error) {
-    const call = s.e.e, host = call.k === 'call' && binding(call.f,env)?.host;
+    const call = s.e.e, target = call.k === 'call' && binding(call.f,env), host = target?.host;
     need(host, 'action await expects an imported host call');
+    need(!s.e.stream && target.mode !== 'stream', 'await-stream: action and plain await on AsyncIterable are unsupported');
     const args = call.args.map(a=>expr(a,env,out));
     const {saved,scope,frame} = captures();
     const yes = [], no = [], inner = new Map(scope(env));
@@ -386,11 +387,13 @@ export function emitter(plan) {
     }
   }
   function ask(e,env,target,out,change = 0) {
-    const call = e.e, host = call.k === 'call' && binding(call.f,env)?.host;
-    need(host, 'await expects an imported host call');
+    const call = e.e, producer = call.k === 'call' && binding(call.f,env), host = producer?.host;
+    need(host, e.stream ? 'await-stream requires a direct imported AsyncIterable' : 'await expects an imported host call');
+    need(e.stream ? producer.mode === 'stream' : producer.mode !== 'stream',
+      e.stream ? 'await-stream requires imported AsyncIterable' : 'plain await of AsyncIterable is unsupported; use standing await*');
     out.push('app.heap.tracking = true');
     const args = call.args.map(a=>expr(a,env,out,true));
-    out.push('app.heap.tracking = false', `ask(mut app, ${target}, ${quote(host)}, [${args.join(', ')}], ${change})`);
+    out.push('app.heap.tracking = false', `${e.stream ? 'ask_stream' : 'ask'}(mut app, ${target}, ${quote(host)}, [${args.join(', ')}], ${change})`);
   }
   return {expr, key, fields, ask, continuations, callback, jobs, memos, memo, invoke(e, env, out, kind) {
     const fn = binding(e, env);

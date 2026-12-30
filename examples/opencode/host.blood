@@ -1,0 +1,512 @@
+namespace clots_app
+
+pub struct Host {}
+priv struct WireError {reason:str}
+priv const BODY_MAX:u64 = 2_097_152
+priv const EVENT_MAX:u64 = 262_144
+priv const TEXT_MAX:u64 = 262_144
+priv const ID_MAX:u64 = 512
+priv const SAFE_INT:u64 = 9_007_199_254_740_991
+
+// Only a literal local origin, no path/userinfo/query/redirect/hostname.
+// Configuration is explicitly authored by the UI/user, no discovery or
+// secret reading. First version supports unauthenticated local server only.
+priv fn valid_base(base:str)->bool {
+    let prefix="http://127.0.0.1:"
+    if !base.starts_with(prefix) || base.len<=prefix.len || base.len>prefix.len+5 {return false}
+    let port=0u64
+    for i in prefix.len..base.len {
+        let digit=base.byte(i)
+        if digit<48u8 || digit>57u8 {return false}
+        port=port*10+(digit-48u8).to_u64()
+    }
+    port!=0 && port<=65535
+}
+priv fn checked_base(base:str) fails {WireError} {
+    if !valid_base(base) {fail WireError {reason:"Use http://127.0.0.1:<port> for this client"}}
+}
+priv fn id_text(id:str)->str fails {WireError} {
+    if id.len==0 || id.len>ID_MAX || id=="." || id==".." {
+        fail WireError {reason:"Invalid OpenCode identifier"}
+    }
+    id.clone()
+}
+priv fn segment(id:str)->str fails {WireError} {
+    let valid=id_text(id)?
+    let out=""
+    std.url.encode_component(mut out,valid)
+    out
+}
+priv fn bounded(text:str,limit:u64)->str fails {WireError} {
+    if text.len>limit {fail WireError {reason:"OpenCode field exceeds local limit"}}
+    text.clone()
+}
+priv fn media(header:Option<str>,want:str)->bool {
+    if header is .Some(value) {
+        value==want || value.starts_with("$want;")
+    } else {false}
+}
+priv fn finite_config()->http.StreamConfig {
+    http.StreamConfig {allow_http:true,allow_private_ips:true,
+        max_body_bytes:.Some(BODY_MAX)}
+}
+priv fn stream_config()->http.StreamConfig {
+    http.StreamConfig {allow_http:true,allow_private_ips:true}
+}
+priv fn rpc(base:str,path:str,method:http.Method,body:Option<str>,expected:u16)->str
+    needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} fails {WireError} {
+    checked_base(base)?
+    // All path fragments below are fixed literals plus encoded ID segments.
+    let req=http.ClientRequest {url:"$base$path",method}
+    if body is .Some(json) {req=req.with_json_body(json)}
+    let req=try {req.with_timeout(http.ClientTimeout {connect_ms:1500,headers_ms:3000,total_ms:5000,idle_ms:3000})
+        .with_header("Accept","application/json")?} catch {_=>fail WireError {reason:"Could not construct OpenCode request"}}
+    provide {http.TlsNone} {
+        let stream=try {http.HttpStream.open(req,finite_config())?} catch {
+            _=>fail WireError {reason:if method is .Post {"Request outcome unknown; reconcile before another attempt"} else {"Could not connect/read OpenCode"}},
+        }
+        defer http.HttpStream.close(move stream)
+        let status=stream.status()
+        if status!=expected {
+            if status==401u16 || status==403u16 {fail WireError {reason:"OpenCode authentication/authorization required; this client has no credential support"}}
+            if method is .Post {fail WireError {reason:"OpenCode did not acknowledge request (HTTP $status); reconcile before another attempt"}}
+            fail WireError {reason:"Unexpected OpenCode HTTP status $status"}
+        }
+        if expected==204u16 {return ""}
+        if !media(stream.header("Content-Type"),"application/json") {
+            fail WireError {reason:"Unexpected OpenCode response media type"}
+        }
+        // No response body is printed or included in the error. POST lost
+        // response is ambiguous; the reducer must preserve draft/selection.
+        try {stream.read_all_text()?} catch {
+            _=>fail WireError {reason:if method is .Post {"Request outcome unknown; reconcile before another attempt"} else {"Could not decode bounded OpenCode response"}},
+        }
+    }
+}
+// Confirm one full RFC8259 document, not prefix/trailing garbage. Cursor
+// returns owned strings for application data. No cursor escapes byte owner.
+priv fn document(src:[u8])->std.json.Cursor from {src} fails {std.json.Bad,WireError} {
+    let cursor=std.json.Cursor.new(src)
+    let .Some(_)=cursor.next_doc()? else {fail WireError {reason:"Missing OpenCode JSON document"}}
+    if cursor.next_doc()? is .Some(_) {fail WireError {reason:"Extra OpenCode JSON document"}}
+    // Return a fresh view directly of the caller-owned bytes, rather than
+    // a child borrowed from the local traversal cursor.
+    std.json.Cursor.new(src)
+}
+// Cursor.field has first-wins duplicates. Reject duplicate keys in every
+// consumed object instead of accidentally selecting attacker-controlled
+// conflicting known values. Full syntax validation occurs in document().
+priv fn object(c:std.json.Cursor) fails {std.json.Bad,WireError} {
+    let cursor=c
+    let keys:Vec<str>=[]
+    while cursor.next_field()? is .Some(field) {
+        let key=field.key_str()?
+        if keys.len()>=128 {fail WireError {reason:"OpenCode object too large"}}
+        for old in keys {if old==key {fail WireError {reason:"Duplicate OpenCode JSON key"}}}
+        keys.push(move key)
+    }
+}
+priv fn known_id(c:std.json.Cursor,key:str)->str fails {std.json.Bad,WireError} {
+    id_text(c.field(key)?.as_str()?)?
+}
+priv fn known_text(c:std.json.Cursor,key:str)->str fails {std.json.Bad,WireError} {
+    bounded(c.field(key)?.as_str()?,TEXT_MAX)?
+}
+priv fn optional_text(c:std.json.Cursor,key:str)->str fails {std.json.Bad,WireError} {
+    bounded(c.opt_str(key)? ?? "",TEXT_MAX)?
+}
+priv fn ordinal(c:std.json.Cursor)->f64 fails {std.json.Bad,WireError} {
+    let n=c.field("ordinal")?.as_u64()?
+    if n>SAFE_INT {fail WireError {reason:"OpenCode ordinal is not a safe integer"}}
+    n.to_f64()
+}
+priv fn cursor_pair(doc:std.json.Cursor)->(str,str) fails {std.json.Bad,WireError} {
+    let c=doc.field("cursor")?
+    object(c)?
+    (bounded(c.opt_str("next")? ?? "",ID_MAX)?,bounded(c.opt_str("previous")? ?? "",ID_MAX)?)
+}
+priv fn active_ids(text:str)->Vec<str> fails {std.json.Bad,WireError} {
+    let bytes=std.bytes.of_str(text)
+    let doc=document(bytes.view_of())?
+    object(doc)?
+    let data=doc.field("data")?
+    object(data)?
+    let entries=data
+    let out:Vec<str>=[]
+    while entries.next_field()? is .Some(entry) {
+        if out.len()>=1024 {fail WireError {reason:"Too many active OpenCode sessions"}}
+        object(entry.value)?
+        if entry.value.field("type")?.as_str()? != "running" {fail WireError {reason:"Unknown active session state"}}
+        out.push(id_text(entry.key_str()?)?)
+    }
+    out
+}
+priv fn decode_sessions(text:str)->Vec<ListSessionsResultItem> fails {std.json.Bad,WireError} {
+    let bytes=std.bytes.of_str(text)
+    let doc=document(bytes.view_of())?
+    object(doc)?
+    let data=doc.field("data")?
+    // Validate cursor even though the first slice renders newest page only.
+    let _=cursor_pair(doc)?
+    let out:Vec<ListSessionsResultItem>=[]
+    while data.next_elem()? is .Some(row) {
+        if out.len()>=50 {fail WireError {reason:"OpenCode session page exceeded limit"}}
+        object(row)?
+        let id=known_id(row,"id")?
+        for old in out {if old.id==id {fail WireError {reason:"Duplicate session ID in OpenCode page"}}}
+        let title=optional_text(row,"title")?
+        out.push(ListSessionsResultItem {id,title:if title=="" {"Untitled session"} else {title},state:"idle"})
+    }
+    out
+}
+priv struct WirePermission {id:str,sessionID:str,action:str,resources:Vec<str>,message:str}
+priv fn permission(c:std.json.Cursor)->WirePermission fails {std.json.Bad,WireError} {
+    object(c)?
+    let resources:Vec<str>=[]
+    let arr=c.field("resources")?
+    while arr.next_elem()? is .Some(value) {
+        if resources.len()>=128 {fail WireError {reason:"Too many OpenCode permission resources"}}
+        resources.push(bounded(value.as_str()?,4096u64)?)
+    }
+    WirePermission {id:known_id(c,"id")?,sessionID:known_id(c,"sessionID")?,
+        action:known_text(c,"action")?,resources:move resources,message:optional_text(c,"message")?}
+}
+priv fn decode_permissions(text:str,sessionID:str)->Vec<LoadHistoryResultPermissionsItem> fails {std.json.Bad,WireError} {
+    let bytes=std.bytes.of_str(text)
+    let doc=document(bytes.view_of())?
+    object(doc)?
+    let data=doc.field("data")?
+    let out:Vec<LoadHistoryResultPermissionsItem>=[]
+    while data.next_elem()? is .Some(item) {
+        if out.len()>=128 {fail WireError {reason:"Too many OpenCode permissions"}}
+        let p=permission(item)?
+        if p.sessionID!=sessionID {fail WireError {reason:"Permission session mismatch"}}
+        for old in out {if old.id==p.id {fail WireError {reason:"Duplicate OpenCode permission ID"}}}
+        out.push(LoadHistoryResultPermissionsItem {id:p.id,sessionID:p.sessionID,action:p.action,
+            resources:move p.resources,message:p.message})
+    }
+    out
+}
+priv fn decode_history(text:str)->(Vec<LoadHistoryResultMessagesItem>,str,str) fails {std.json.Bad,WireError} {
+    let bytes=std.bytes.of_str(text)
+    let doc=document(bytes.view_of())?
+    object(doc)?
+    let (next,previous)=cursor_pair(doc)?
+    let data=doc.field("data")?
+    let out:Vec<LoadHistoryResultMessagesItem>=[]
+    while data.next_elem()? is .Some(row) {
+        if out.len()>=50 {fail WireError {reason:"OpenCode message page exceeded limit"}}
+        object(row)?
+        let id=known_id(row,"id")?
+        for old in out {if old.id==id {fail WireError {reason:"Duplicate OpenCode message ID"}}}
+        let role=known_text(row,"type")?
+        let parts:Vec<LoadHistoryResultMessagesItemPartsItem>=[]
+        if role=="user" {
+            parts.push(LoadHistoryResultMessagesItemPartsItem {id:"text:0",kind:"text",
+                text:known_text(row,"text")?,state:"complete",ordinal:0.0})
+        } else if role=="assistant" {
+            let content=row.field("content")?
+            let texts=0u64
+            let reasons=0u64
+            while content.next_elem()? is .Some(part) {
+                if parts.len()>=1024 {fail WireError {reason:"Too many OpenCode message parts"}}
+                object(part)?
+                let kind=known_text(part,"type")?
+                if kind=="text" || kind=="reasoning" {
+                    let n=if kind=="text" {texts} else {reasons}
+                    if kind=="text" {texts+=1}else{reasons+=1}
+                    parts.push(LoadHistoryResultMessagesItemPartsItem {id:"$kind:$n",kind,text:known_text(part,"text")?,
+                        state:"complete",ordinal:n.to_f64()})
+                } else if kind=="tool" {
+                    let tool=known_id(part,"id")?
+                    let name=known_text(part,"name")?
+                    let part_id="tool:$tool"
+                    for old in parts {if old.id==part_id {fail WireError {reason:"Duplicate OpenCode tool part ID"}}}
+                    // Do not guess structured historical tool state/content.
+                    parts.push(LoadHistoryResultMessagesItemPartsItem {id:part_id,kind:"tool",
+                        text:"Tool $name (historical details not rendered)",state:"unavailable",ordinal:0.0})
+                } else {
+                    let n=parts.len()
+                    parts.push(LoadHistoryResultMessagesItemPartsItem {id:"unsupported:$n",kind:"unsupported",
+                        text:"Unsupported content type: $kind",state:"unavailable",ordinal:0.0})
+                }
+            }
+        } else {
+            parts.push(LoadHistoryResultMessagesItemPartsItem {id:"unsupported:0",kind:"unsupported",
+                text:"Unsupported message type: $role",state:"unavailable",ordinal:0.0})
+        }
+        let shown_role=if role=="user" {"User"} else if role=="assistant" {"Assistant"} else {role.clone()}
+        out.push(LoadHistoryResultMessagesItem {id,role:shown_role,parts:move parts})
+    }
+    // The pinned API returns newest first with order=desc; display
+    // chronological order without inventing time comparison.
+    let ordered:Vec<LoadHistoryResultMessagesItem>=[]
+    while !out.is_empty() {
+        let item=out.pop() catch {std.NotFound=>fail WireError {reason:"Unexpected empty OpenCode history"}}
+        ordered.push(move item)
+    }
+    (move ordered,next,previous)
+}
+pub fn Host.listSessions(mut host:Host,base:str)->Result<Vec<ListSessionsResultItem>,str>
+    needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} {
+    try {
+        let rows=decode_sessions(rpc(base,"/api/session?limit=50&order=desc",.Get,.None,200u16)?)?
+        let running=active_ids(rpc(base,"/api/session/active",.Get,.None,200u16)?)?
+        for i in 0..rows.len() {
+            for id in running {if rows[i].id==id {rows[i].state="running"}}
+        }
+        .Ok(move rows)
+    } catch {
+        WireError {reason}=>.Err(reason),
+        std.json.Bad {..}=>.Err("Invalid OpenCode session/active response"),
+    }
+}
+pub fn Host.loadHistory(mut host:Host,base:str,sessionID:str)->Result<LoadHistoryResult,str>
+    needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} {
+    try {
+        let id=segment(sessionID)?
+        let (messages,next,previous)=decode_history(rpc(base,"/api/session/$id/message?limit=50&order=desc",.Get,.None,200u16)?)?
+        let permissions=decode_permissions(rpc(base,"/api/session/$id/permission",.Get,.None,200u16)?,sessionID)?
+        let active=active_ids(rpc(base,"/api/session/active",.Get,.None,200u16)?)?
+        let running=false
+        for sid in active {if sid==sessionID {running=true}}
+        .Ok(LoadHistoryResult {messages:move messages,permissions:move permissions,running,next,previous})
+    } catch {
+        WireError {reason}=>.Err(reason),
+        std.json.Bad {..}=>.Err("Invalid OpenCode history/permission/active response"),
+    }
+}
+@derive(std.Json)
+priv struct PromptBody {text:str}
+@derive(std.Json)
+priv struct ReplyBody {decision:str}
+pub fn Host.sendPrompt(mut host:Host,base:str,sessionID:str,text:str)->Result<str,str>
+    needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} {
+    try {
+        if text.len==0 || text.len>65536 {fail WireError {reason:"Prompt must be between 1 and 65536 UTF-8 bytes"}}
+        let id=segment(sessionID)?
+        let body=std.json.encode(PromptBody {text:text.clone()})
+        let answer=rpc(base,"/api/session/$id/prompt",.Post,.Some(body),200u16)?
+        let bytes=std.bytes.of_str(answer)
+        let doc=document(bytes.view_of())?
+        object(doc)?
+        let data=doc.field("data")?
+        object(data)?
+        if data.field("type")?.as_str()? != "user" || data.field("sessionID")?.as_str()? != sessionID {
+            fail WireError {reason:"Prompt acknowledgement mismatch; reconcile before retry"}
+        }
+        // Acknowledged inbox ID means queued, not completion or idle.
+        .Ok(known_id(data,"id")?)
+    } catch {
+        WireError {reason}=>.Err(reason),
+        std.json.Bad {..}=>.Err("Prompt acknowledgement invalid; outcome unknown, reconcile before retry"),
+    }
+}
+pub fn Host.interrupt(mut host:Host,base:str,sessionID:str)->Result<bool,str>
+    needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} {
+    try {
+        let id=segment(sessionID)?
+        let answer=rpc(base,"/api/session/$id/interrupt?resume=false",.Post,.None,200u16)?
+        let bytes=std.bytes.of_str(answer)
+        let doc=document(bytes.view_of())?
+        object(doc)?
+        .Ok(doc.field("interrupted")?.as_bool()?)
+    } catch {
+        WireError {reason}=>.Err(reason),
+        std.json.Bad {..}=>.Err("Interrupt acknowledgement invalid; reconcile active session"),
+    }
+}
+pub fn Host.replyPermission(mut host:Host,base:str,sessionID:str,requestID:str,decision:str)->Result<(),str>
+    needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} {
+    // Called only by explicit RX row action after current identity check.
+    // Even an invalid direct host input cannot choose always/autoapprove.
+    if decision!="once" && decision!="reject" {return .Err("Unsupported permission decision")}
+    try {
+        let id=segment(sessionID)?
+        let req=segment(requestID)?
+        let body=std.json.encode(ReplyBody {decision:decision.clone()})
+        let _=rpc(base,"/api/session/$id/permission/$req/reply",.Post,.Some(body),204u16)?
+        .Ok(())
+    } catch {WireError {reason}=>.Err(reason)}
+}
+
+// One normalized copied event. Transport-generated seq is monotonic per
+// connection; id is actual wire event ID for application dedupe. Epoch
+// accompanies item as an additional reducer guard; runtime must still
+// reject obsolete subscription generation before publishing.
+priv fn blank_event(seq:f64,epoch:f64,id:str,kind:str)->EventsStreamItem {
+    EventsStreamItem {seq,epoch,id:id.clone(),kind:kind.clone(),sessionID:"",messageID:"",ordinal:0.0,
+        partID:"",text:"",name:"",state:"",permission:.None}
+}
+priv fn decode_event(text:str,seq:f64,epoch:f64)->EventsStreamItem fails {std.json.Bad,WireError} {
+    let bytes=std.bytes.of_str(text)
+    let doc=document(bytes.view_of())?
+    object(doc)?
+    let id=known_id(doc,"id")?
+    let typ=bounded(doc.field("type")?.as_str()?,128u64)?
+    let data=doc.field("data")?
+    object(data)?
+    let out=blank_event(seq,epoch,id,"unsupported")
+    if typ=="server.connected" {out.kind="connected";return out}
+    if typ=="session.created" || typ=="session.renamed" || typ=="session.deleted" ||
+        typ=="session.moved" || typ=="session.archived" || typ=="session.unarchived" || typ=="session.metadata.updated" {
+        out.kind="sessionsDirty";return out
+    }
+    if typ=="session.execution.started" || typ=="session.execution.succeeded" ||
+        typ=="session.execution.failed" || typ=="session.execution.interrupted" {
+        out.sessionID=known_id(data,"sessionID")?
+        out.kind=if typ=="session.execution.started" {"sessionRunning"} else {"sessionIdle"}
+        // Do not trust prompt ACK or step completion as final execution.
+        out.state=if typ=="session.execution.failed" {"failed"} else if typ=="session.execution.interrupted" {"interrupted"} else {""}
+        return out
+    }
+    if typ=="session.step.started" {
+        out.sessionID=known_id(data,"sessionID")?
+        out.messageID=known_id(data,"assistantMessageID")?
+        out.kind="assistantStart";return out
+    }
+    if typ=="session.step.ended" || typ=="session.inbox.delivered" {
+        out.sessionID=known_id(data,"sessionID")?
+        out.kind="messageDirty";return out
+    }
+    if typ=="session.text.started" || typ=="session.text.delta" || typ=="session.text.ended" ||
+        typ=="session.reasoning.started" || typ=="session.reasoning.delta" || typ=="session.reasoning.ended" {
+        out.sessionID=known_id(data,"sessionID")?
+        out.messageID=known_id(data,"assistantMessageID")?
+        let n=data.field("ordinal")?.as_u64()?
+        if n>SAFE_INT {fail WireError {reason:"OpenCode ordinal is not a safe integer"}}
+        out.ordinal=n.to_f64()
+        let reasoning=typ.starts_with("session.reasoning.")
+        let prefix=if reasoning {"reasoning"} else {"text"}
+        out.partID="$prefix:$n"
+        if typ.ends_with(".started") {
+            out.kind=if reasoning {"reasoningStart"} else {"textStart"}
+            out.state="streaming"
+        } else if typ.ends_with(".delta") {
+            out.kind=if reasoning {"reasoningDelta"} else {"textDelta"}
+            out.text=known_text(data,"delta")?
+            out.state="streaming"
+        } else {
+            out.kind=if reasoning {"reasoningEnd"} else {"textEnd"}
+            out.text=known_text(data,"text")?
+            out.state="complete"
+        }
+        return out
+    }
+    if typ=="session.tool.input.started" || typ=="session.tool.input.delta" || typ=="session.tool.input.ended" ||
+        typ=="session.tool.called" || typ=="session.tool.progress" || typ=="session.tool.success" || typ=="session.tool.failed" {
+        out.sessionID=known_id(data,"sessionID")?
+        out.messageID=known_id(data,"assistantMessageID")?
+        let tool=known_id(data,"id")?
+        out.partID=tool.clone()
+        if typ=="session.tool.input.started" {
+            out.kind="toolStart";out.name=known_text(data,"name")?;out.state="streaming"
+        } else if typ=="session.tool.input.delta" {
+            out.kind="toolDelta";out.text=known_text(data,"delta")?;out.state="streaming"
+        } else if typ=="session.tool.input.ended" {
+            out.kind="toolInputEnd";out.text=known_text(data,"text")?;out.state="streaming"
+        } else if typ=="session.tool.called" {
+            out.kind="toolCalled";out.state="running"
+        } else if typ=="session.tool.progress" {
+            out.kind="toolProgress";out.state="running"
+        } else if typ=="session.tool.success" {
+            out.kind="toolSuccess";out.state="complete";out.text="Tool completed (result details not rendered)"
+        } else {
+            out.kind="toolFailed";out.state="failed";out.text="Tool failed (details not rendered)"
+        }
+        return out
+    }
+    if typ=="permission.asked" {
+        let p=permission(data)?
+        out.kind="permissionAsked"
+        out.sessionID=p.sessionID.clone()
+        out.partID=p.id.clone()
+        out.permission=.Some(EventsStreamItemPermissionSome {id:p.id,sessionID:p.sessionID,action:p.action,
+            resources:move p.resources,message:p.message})
+        return out
+    }
+    if typ=="permission.replied" {
+        out.kind="permissionReplied"
+        out.sessionID=known_id(data,"sessionID")?
+        out.partID=known_id(data,"requestID")?
+        let reply=data.field("reply")?.as_str()?
+        if reply!="once" && reply!="always" && reply!="reject" {fail WireError {reason:"Unknown OpenCode permission reply"}}
+        out.state=reply
+        return out
+    }
+    // Unknown well-formed event: visible unsupported marker, never action.
+    out.name=typ
+    out
+}
+priv fn stream_disconnect(seq:u64,epoch:f64,reason:str,mut sink:EventsStreamSink) needs {clots.WindowWakeHost} {
+    let event=blank_event(seq.to_f64(),epoch,"clots-disconnect:$epoch","disconnected")
+    event.state=reason.clone()
+    let _=sink.send(move event)
+}
+// Actual typed method-specific producer signature, supplied by generated
+// independent worker. No UI model, arena, window or raw JSON crosses this seam.
+pub fn produce_events(base:str,epoch:f64,mut sink:EventsStreamSink,cancel:std.tasks.CancelSource)->Result<(),str>
+    needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup,clots.WindowWakeHost} {
+    if !valid_base(base) {stream_disconnect(1u64,epoch,"Invalid loopback origin",mut sink);return .Ok(())}
+    if !epoch.is_finite() || epoch<0.0 || epoch>SAFE_INT.to_f64() {return .Err("Invalid connection epoch")}
+    provide {std.tasks.Tasks.Deterministic,http.TlsNone} {
+        let tok=cancel.token()
+        let req=try {http.ClientRequest.get("$base/api/event")
+            .with_timeout(http.ClientTimeout {connect_ms:1500,headers_ms:3000,total_ms:0,idle_ms:60000})
+            .with_header("Accept","text/event-stream")?}
+            catch {_=>{stream_disconnect(1u64,epoch,"Could not construct event request",mut sink);return .Ok(())}}
+        let stream=try {http.HttpStream.open_with_cancel(req,stream_config(),tok)?} catch {
+            _=>{
+                if !cancel.is_cancelled() {stream_disconnect(1u64,epoch,"Could not connect to OpenCode events",mut sink)}
+                return .Ok(())
+            }
+        }
+        defer http.HttpStream.close(move stream)
+        if stream.status()!=200u16 || !media(stream.header("Content-Type"),"text/event-stream") {
+            stream_disconnect(1u64,epoch,"Invalid OpenCode event status/media type",mut sink)
+            return .Ok(())
+        }
+        let parser=http.SseParser.new()
+        let seq=1u64
+        loop {
+            let result:Result<Option<http.SseEvent>,http.ClientError>=
+                try {.Ok(stream.next_sse_with_cancel(mut parser,tok)?)} catch {err=>.Err(move err)}
+            match move result {
+                .Err(err)=>{
+                    if cancel.is_cancelled() || err is http.ClientError.Request {kind:http.RequestError.Cancelled,..} {return .Ok(())}
+                    if err is http.ClientError.Request {kind:http.RequestError.Timeout {phase:http.TimeoutPhase.Idle},..} {
+                        // 60s genuine idle is declared a detected disconnect
+                        // for this app; don't present a dead feed as live.
+                        stream_disconnect(seq,epoch,"OpenCode event stream idle; reconnect",mut sink)
+                        return .Ok(())
+                    }
+                    stream_disconnect(seq,epoch,"OpenCode event stream failed; reconnect",mut sink)
+                    return .Ok(())
+                },
+                .Ok(.None)=>{
+                    if !cancel.is_cancelled() {stream_disconnect(seq,epoch,"OpenCode event stream closed; reconnect",mut sink)}
+                    return .Ok(())
+                },
+                .Ok(.Some(sse))=>{
+                    if sse.data.len>EVENT_MAX {
+                        stream_disconnect(seq,epoch,"OpenCode event exceeds local limit; reconnect",mut sink)
+                        return .Ok(())
+                    }
+                    let event=try {decode_event(sse.data,seq.to_f64(),epoch)?} catch {
+                        _=>{stream_disconnect(seq,epoch,"Invalid OpenCode event payload; reconnect",mut sink);return .Ok(())}
+                    }
+                    if seq==1 && event.kind!="connected" {
+                        stream_disconnect(seq,epoch,"OpenCode event handshake missing; reconnect",mut sink)
+                        return .Ok(())
+                    }
+                    if cancel.is_cancelled() || !sink.send(move event) {return .Ok(())}
+                    if seq>=SAFE_INT-1 {
+                        stream_disconnect(SAFE_INT,epoch,"OpenCode stream sequence exhausted; reconnect",mut sink)
+                        return .Ok(())
+                    }
+                    seq+=1
+                }
+            }
+        }
+    }
+}

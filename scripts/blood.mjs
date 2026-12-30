@@ -19,9 +19,9 @@ export async function plan(entry) {
   return readPlan(resolve(entry), read);
 }
 
-export async function generate(entry) {
+export async function generate(entry, options={}) {
   const generator = await import('../generator/engine/generate.mjs');
-  return generator.generate(await plan(entry));
+  return generator.generate(await plan(entry),options);
 }
 
 /** The author supplies only ordinary, typed Host methods. Blood checks the

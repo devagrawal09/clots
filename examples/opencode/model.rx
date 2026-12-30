@@ -1,0 +1,17 @@
+import {Part,Message,Event} from "./api"
+export type ClientPart = {id:string;kind:string;text:string;state:string;ordinal:number;anchored:boolean;name:string}
+export type ClientMessage = {id:string;role:string;parts:ClientPart[]}
+export type Draft = {base:string;id:string;text:string}
+export type Intent = {id:number;sessionID:string;epoch:number;base:string;text:string;requestID:string;decision:string}
+
+export fn snapshotMessage(m:Message): ClientMessage => {id:m.id,role:m.role,parts:m.parts.map(p=>({...p,anchored:false,name:""}))}
+export fn partKind(e:Event):string => e.kind.startsWith("text") ? "text" : e.kind.startsWith("reasoning") ? "reasoning" : "tool"
+export fn partKey(e:Event):string => partKind(e)=="tool" ? "tool:"+e.partID : partKind(e)+":"+str(e.ordinal)
+export fn isStart(e:Event):boolean => e.kind=="textStart" || e.kind=="reasoningStart" || e.kind=="toolStart"
+export fn isDelta(e:Event):boolean => e.kind=="textDelta" || e.kind=="reasoningDelta" || e.kind=="toolDelta"
+export fn isEnding(e:Event):boolean => e.kind=="textEnd" || e.kind=="reasoningEnd" || e.kind=="toolSuccess" || e.kind=="toolFailed"
+export fn isPart(e:Event):boolean => isStart(e)||isDelta(e)||isEnding(e)||e.kind=="toolInputEnd"||e.kind=="toolCalled"||e.kind=="toolProgress"
+export fn initialPart(e:Event):ClientPart => {id:partKey(e),kind:partKind(e),text:"",state:"streaming",ordinal:e.ordinal,anchored:true,name:e.name}
+export fn updatePart(p:ClientPart,e:Event):ClientPart => isDelta(e) ? (p.anchored && p.state=="streaming" ? {...p,text:p.text+e.text} : p) : isEnding(e) ? (p.kind=="tool" && (p.state=="complete"||p.state=="error") ? p : {...p,text:e.text,state:e.kind=="toolFailed"?"error":"complete",anchored:false}) : e.kind=="toolInputEnd" && p.state=="streaming" ? {...p,text:e.text} : e.kind=="toolCalled" && (p.state=="streaming"||p.state=="unavailable") ? {...p,text:e.text,state:"running",anchored:false} : e.kind=="toolProgress" && p.state=="running" ? {...p,text:e.text} : p
+export fn updateMessage(m:ClientMessage,e:Event):ClientMessage => {...m,parts:isStart(e) ? (m.parts.some(p=>p.id==partKey(e)) ? m.parts : [...m.parts,initialPart(e)]) : m.parts.map(p=>p.id==partKey(e)?updatePart(p,e):p)}
+export fn updateDraft(drafts:Draft[],base:string,id:string,text:string):Draft[] => drafts.some(d=>d.id==id&&d.base==base) ? drafts.map(d=>d.id==id&&d.base==base?{...d,text:text}:d) : [...drafts,{base:base,id:id,text:text}]

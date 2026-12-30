@@ -1,0 +1,4 @@
+export type Item = {seq:number;text:string}
+export pure fn feed(key:string):AsyncIterable<Item>
+export pure fn other(key:string):AsyncIterable<Item>
+export fn ping(n:number):Promise<number>

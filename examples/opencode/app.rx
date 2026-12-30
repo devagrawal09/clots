@@ -1,0 +1,224 @@
+import {theme} from "clots"
+import {Session,History,Event,Permission,events,listSessions,loadHistory,sendPrompt,interrupt,replyPermission} from "./api"
+import {ClientMessage,Draft,Intent,snapshotMessage,partKey,isPart,isStart,partKind,updateMessage,updateDraft} from "./model.rx"
+import {OpenCodeView,Snapshot} from "./view.rx"
+export default component App(){
+  source address:="http://127.0.0.1:4096"
+  source base:="http://127.0.0.1:4096"
+  source enabled:=false
+  source epoch:=0
+  source sessions:Session[]:=[]
+  source selected:=""
+  source drafts:Draft[]:=[]
+  source messages:ClientMessage[]:=[]
+  source permissions:Permission[]:=[]
+  source connection:="Offline"
+  source notice:=""
+  source ready:=false
+  source running:=false
+  source listSerial:=0
+  source historySerial:=0
+  source historyDirty:=false
+  source seen:string[]:=[]
+  source lastSeq:=0
+  source serial:=0
+  source sending:Intent|undefined:=undefined
+  source stopping:Intent|undefined:=undefined
+  source replying:Intent|undefined:=undefined
+  source uncertain:Intent|undefined:=undefined
+  source nextPage:=""
+  draft = drafts.find(d=>d.id==selected && d.base==base)?.text??""
+  canSend = connection=="Live" && ready && selected!="" && !running && sending==undefined && uncertain==undefined
+  canStop = connection=="Live" && ready && selected!="" && running && stopping==undefined
+  view:Snapshot = {revision:historySerial,connection,sessions,selected,messages,approvals:ready && connection=="Live" ? permissions.map(p=>({...p,replying:replying!=undefined})) : [],canSend,canStop,notice:notice+(nextPage!=""?" / Earlier messages not loaded":"")}
+  action edit(value:string){drafts:=d=>updateDraft(d,base,selected,value)}
+  action connect(){
+    if (address!=""){
+      if(address!=base){sessions:=[];selected:="";messages:=[];permissions:=[];running:=false;nextPage:=""}
+      base:=address
+      enabled:=true
+      epoch:=e=>e+1
+      connection:="Connecting"
+      ready:=false
+      seen:=[]
+      lastSeq:=0
+      permissions:=[]
+      stopping:=undefined
+      if (sending!=undefined){uncertain:=sending}
+    }
+  }
+  action select(id:string){
+    if (id!=selected && sessions.some(s=>s.id==id)){
+      selected:=id
+      ready:=false
+      messages:=[]
+      permissions:=[]
+      running:=false
+      historyDirty:=false
+      historySerial:=n=>n+1
+      nextPage:=""
+    }
+  }
+  action resync(){
+    if (selected!=""){
+      if (ready){ready:=false;historyDirty:=false;historySerial:=n=>n+1}
+      else {historyDirty:=true}
+    }
+  }
+  action refreshHistory(){if(selected!="" && connection=="Live"){ready:=false;historyDirty:=false;historySerial:=n=>n+1}}
+  action getSessions(b:string,g:number,n:number){
+    try{
+      let rows=await listSessions(b)
+      if (g==epoch && n==listSerial && connection=="Live"){
+        sessions:=rows
+        if(selected!="" && !rows.some(s=>s.id==selected)){selected:="";messages:=[];permissions:=[];ready:=false;running:=false;nextPage:=""}
+      }
+    }catch(error){if(g==epoch && n==listSerial && connection=="Live"){notice:="Session list: "+error.message}}
+  }
+  action getHistory(b:string,id:string,g:number,n:number){
+    try{
+      let data=await loadHistory(b,id)
+      if (g==epoch && n==historySerial && id==selected && connection=="Live"){
+        if (historyDirty){historyDirty:=false;historySerial:=k=>k+1}
+        else{
+          messages:=data.messages.map(m=>snapshotMessage(m))
+          permissions:=data.permissions
+          running:=data.running
+          nextPage:=data.next
+          ready:=true
+        }
+      }
+    }catch(error){historyFailed(id,g,n,error.message)}
+  }
+  action historyFailed(id:string,g:number,n:number,message:string){
+    if(g==epoch && n==historySerial && id==selected && connection=="Live"){notice:="History: "+message;ready:=false}
+  }
+  effect (base,epoch,listSerial,connection) {
+    if ($3=="Live"){getSessions($0,$1,$2)}
+  }
+  effect (base,selected,epoch,historySerial,connection) {
+    if ($4=="Live" && $1!=""){getHistory($0,$1,$2,$3)}
+  }
+  action deliver(e:Event){
+    if (e.epoch!=epoch || e.seq<=lastSeq){return}
+    if (e.seq!=lastSeq+1 || e.id==""){connection:="Desynchronized";ready:=false;permissions:=[];notice:="Event sequence gap; reconnect";return}
+    if (connection=="Desynchronized"){return}
+    lastSeq:=e.seq
+    if (seen.includes(e.id)){return}
+    if (seen.length>=100000){connection:="Desynchronized";ready:=false;permissions:=[];notice:="Event identity budget exhausted; reconnect";return}
+    seen:=ids=>[...ids,e.id]
+    if(e.kind=="connected"){
+      connection:="Live"
+      notice:=""
+      ready:=false
+      historyDirty:=false
+      listSerial:=n=>n+1
+      historySerial:=n=>n+1
+    }else if(e.kind=="disconnected"){
+      connection:="Disconnected"
+      ready:=false
+      permissions:=[]
+      notice:=e.text!=""?e.text:e.state
+      if(sending!=undefined){uncertain:=sending}
+    }else if(e.kind=="sessionsDirty"){
+      listSerial:=n=>n+1
+    }else if(e.kind=="sessionRunning"||e.kind=="sessionIdle"){
+      sessions:=rows=>rows.map(s=>s.id==e.sessionID?{...s,state:e.kind=="sessionRunning"?"running":"idle"}:s)
+      listSerial:=n=>n+1
+      if(e.kind=="sessionIdle" && stopping?.sessionID==e.sessionID && stopping?.base==base && stopping?.epoch==epoch){stopping:=undefined}
+      if(e.sessionID==selected){running:=e.kind=="sessionRunning";if(!ready){historyDirty:=true}else if(e.kind=="sessionIdle"){resync()}}
+    }else if(e.sessionID==selected){
+      if(!ready){
+        if(e.kind=="messageDirty"||e.kind=="permissionAsked"||e.kind=="permissionReplied"||e.kind=="assistantStart"||e.kind=="textEnd"||e.kind=="reasoningEnd"||e.kind=="toolSuccess"||e.kind=="toolFailed"){historyDirty:=true}
+      }else if(e.kind=="messageDirty"){
+        notice:="Transcript will reconcile on completion"
+      }else if(e.kind=="assistantStart"){
+        if(!messages.some(m=>m.id==e.messageID)){messages:=rows=>[...rows,{id:e.messageID,role:"Assistant",parts:[]}]}
+      }else if(isPart(e)){
+        let m=messages.find(row=>row.id==e.messageID)
+        if(m==undefined){resync()}
+        else{
+          let p=m.parts.find(row=>row.id==partKey(e))
+          if(isStart(e)){
+            if(p==undefined && partKind(e)!="tool" && m.parts.filter(part=>part.kind==partKind(e)).length!=e.ordinal){resync()}
+            else{messages:=rows=>rows.map(row=>row.id==e.messageID?updateMessage(row,e):row)}
+          }else if(p==undefined){resync()}
+          else{messages:=rows=>rows.map(row=>row.id==e.messageID?updateMessage(row,e):row)}
+        }
+      }else if(e.kind=="permissionAsked"){
+        let p=e.permission
+        if(p!=undefined && p.sessionID==selected && !permissions.some(row=>row.id==p.id)){permissions:=rows=>[...rows,p]}
+      }else if(e.kind=="permissionReplied"){
+        permissions:=rows=>rows.filter(p=>p.id!=e.partID)
+      }
+    }
+  }
+  action send(){
+    if(canSend && draft.trim()!=""){
+      sending:={id:serial+1,sessionID:selected,epoch,base,text:draft,requestID:"",decision:""}
+      serial:=n=>n+1
+    }
+  }
+  action doSend(i:Intent){
+    if(i.epoch!=epoch){sendFailed(i,"Connection changed before dispatch");return}
+    try{
+      let id=await sendPrompt(i.base,i.sessionID,i.text)
+      if(sending?.id==i.id){
+        if(i.epoch==epoch){
+          drafts:=rows=>rows.map(d=>d.id==i.sessionID && d.base==i.base && d.text==i.text?{...d,text:""}:d)
+          notice:="Queued "+id+": "+i.text
+        }else{uncertain:=i;notice:="Send accepted on earlier connection"}
+        sending:=undefined
+      }
+    }catch(error){sendFailed(i,error.message)}
+  }
+  action sendFailed(i:Intent,message:string){if(sending?.id==i.id){sending:=undefined;uncertain:=i;notice:="Send outcome uncertain: "+message}}
+  effect (sending){if($0!=undefined){doSend($0)}}
+  action stop(){if(canStop){stopping:={id:serial+1,sessionID:selected,epoch,base,text:"",requestID:"",decision:""};serial:=n=>n+1}}
+  action doStop(i:Intent){
+    if(i.epoch!=epoch){stopFailed(i,"Connection changed before dispatch");return}
+    try{
+      let did=await interrupt(i.base,i.sessionID)
+      if(stopping?.id==i.id){notice:=did?"Interrupt accepted":"No active execution";if(!did){stopping:=undefined;if(i.epoch==epoch && selected==i.sessionID){resync()}}}
+    }catch(error){stopFailed(i,error.message)}
+  }
+  action stopFailed(i:Intent,message:string){if(stopping?.id==i.id){stopping:=undefined;notice:="Interrupt uncertain: "+message;if(i.epoch==epoch && selected==i.sessionID){resync()}}}
+  effect (stopping){if($0!=undefined){doStop($0)}}
+  action reply(id:string,req:string,allow:boolean){
+    if(connection=="Live" && ready && replying==undefined && selected==id && permissions.some(p=>p.id==req && p.sessionID==id)){
+      replying:={id:serial+1,sessionID:id,epoch,base,text:"",requestID:req,decision:allow?"once":"reject"}
+      serial:=n=>n+1
+    }
+  }
+  action doReply(i:Intent){
+    if(i.epoch!=epoch || selected!=i.sessionID || connection!="Live" || !ready || !permissions.some(p=>p.id==i.requestID && p.sessionID==i.sessionID)){replyFailed(i,"Request no longer current");return}
+    try{
+      await replyPermission(i.base,i.sessionID,i.requestID,i.decision)
+      if(replying?.id==i.id){
+        if(i.epoch==epoch && i.sessionID==selected){permissions:=rows=>rows.filter(p=>p.id!=i.requestID)}
+        notice:="Permission reply sent"
+        replying:=undefined
+      }
+    }catch(error){replyFailed(i,error.message)}
+  }
+  action replyFailed(i:Intent,message:string){if(replying?.id==i.id){replying:=undefined;notice:="Permission reply uncertain: "+message;if(i.epoch==epoch && i.sessionID==selected){resync()}}}
+  effect (replying){if($0!=undefined){doReply($0)}}
+  <box style={{h:"fill",w:"fill",gap:5,pad:8}}>
+    <box style={{direction:"row",gap:8}}>
+      <field label="Local server" value={address} onEdit={v=>{address:=v}}/>
+      <button label="Connect" onActivate={()=>{connect()}}/>
+      <text value={connection}/>
+      <button label="Refresh history" disabled={selected=="" || connection!="Live"} onActivate={()=>{refreshHistory()}}/>
+    </box>
+    {if enabled{
+      source wire:Event = await* events(base,epoch)
+      {errored fallback(error){<text value={"Connection failed: "+error.message}/>}{
+        {loading on(epoch) fallback{<text value="Connecting to event stream"/>}{
+          effect (wire) {deliver($0)}
+          <OpenCodeView snapshot={view} draft={draft} select={select} edit={edit} send={send} stop={stop} reconnect={connect} reply={reply}/>
+          {if uncertain!=undefined{<text value={"Uncertain send in "+uncertain.sessionID}/><button label="I checked this session; allow another send" disabled={uncertain.base!=base || uncertain.sessionID!=selected || !ready || connection!="Live"} onActivate={()=>{uncertain:=undefined}}/>}}
+        }}
+      }}
+    }}
+  </box>
+}
