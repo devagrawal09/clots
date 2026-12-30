@@ -21,20 +21,20 @@ component MessageCard(props:{message:ClientMessage}) {
   </box>
 }
 
-component ApprovalCard(props:{approval:Approval;reply:(sessionID:string,id:string,allow:boolean)=>void}) {
+component ApprovalCard(props:{approval:Approval;connecting:boolean;reply:(sessionID:string,id:string,allow:boolean)=>void}) {
   <box style={{gap:5,pad:8,borderWidth:1,border:theme.border}}>
     <text value={"Permission: "+props.approval.action} style={{font:{face:"bold",size:14}}}/>
     <text value={props.approval.message}/>
     {for resource in props.approval.resources {<text value={resource}/>}}
     <box style={{direction:"row",gap:8}}>
-      <button label="Allow once" disabled={props.approval.replying} onActivate={()=>{props.reply(props.approval.sessionID,props.approval.id,true)}}/>
-      <button label="Reject" disabled={props.approval.replying} onActivate={()=>{props.reply(props.approval.sessionID,props.approval.id,false)}}/>
+      <button label="Allow once" disabled={props.connecting || props.approval.replying} onActivate={()=>{props.reply(props.approval.sessionID,props.approval.id,true)}}/>
+      <button label="Reject" disabled={props.connecting || props.approval.replying} onActivate={()=>{props.reply(props.approval.sessionID,props.approval.id,false)}}/>
     </box>
   </box>
 }
 
 export component OpenCodeView(props:{
-  snapshot:Snapshot;draft:string;
+  snapshot:Snapshot;draft:string;connecting:boolean;
   select:(id:string)=>void;
   edit:(value:string)=>void;
   send:()=>void;stop:()=>void;reconnect:()=>void;
@@ -57,7 +57,7 @@ export component OpenCodeView(props:{
       <box label="Transcript" style={{w:"fill",h:"fill",scroll:true,gap:5}}>
         {for message in messages {<MessageCard message={message}/>} }
       </box>
-      {for approval in approvals {<ApprovalCard approval={approval} reply={props.reply}/>} }
+      {for approval in approvals {<ApprovalCard approval={approval} connecting={props.connecting} reply={props.reply}/>} }
       <text value={props.snapshot.notice}/>
       {if selectedSession!=undefined{
         <text value={"Workspace: "+selectedSession.directory}/>
@@ -65,8 +65,8 @@ export component OpenCodeView(props:{
       }else{<text value={props.snapshot.selected==""?"No session selected":"Session identity unavailable; reconnect"}/>}}
       <field label="Prompt" value={props.draft} multiline={true} onEdit={props.edit}/>
       <box style={{direction:"row",gap:6}}>
-        <button label="Send" disabled={!props.snapshot.canSend || props.draft.trim()==""} onActivate={props.send}/>
-        <button label="Stop" disabled={!props.snapshot.canStop} onActivate={props.stop}/>
+        <button label="Send" disabled={props.connecting || !props.snapshot.canSend || props.draft.trim()==""} onActivate={props.send}/>
+        <button label="Stop" disabled={props.connecting || !props.snapshot.canStop} onActivate={props.stop}/>
       </box>
     </box>
   </box>

@@ -26,6 +26,7 @@ export default component App(){
   source stopping:Intent|undefined:=undefined
   source replying:Intent|undefined:=undefined
   source unclearSends:Intent[]:=[]
+  connecting = (latest epoch)!=epoch
   selectedInfo = sessions.find(s=>s.id==selected)
   uncertain = unclearSends.find(i=>i.base==base && i.sessionID==selected)
   draft = drafts.find(d=>d.id==selected && d.base==base)?.text??""
@@ -158,7 +159,7 @@ export default component App(){
     }
   }
   action send(){
-    if(canSend && draft.trim()!=""){
+    if((latest epoch)==epoch && canSend && draft.trim()!=""){
       sending:={id:serial+1,sessionID:selected,epoch,base,text:draft,requestID:"",decision:""}
       serial:=n=>n+1
     }
@@ -191,12 +192,12 @@ export default component App(){
   }
   action acknowledgeUncertain(){
     let attempt=uncertain
-    if(attempt!=undefined && canAcknowledge){
+    if((latest epoch)==epoch && attempt!=undefined && canAcknowledge){
       unclearSends:=rows=>clearUncertain(rows,attempt)
     }
   }
   effect (sending){if($0!=undefined){doSend($0)}}
-  action stop(){if(canStop){stopping:={id:serial+1,sessionID:selected,epoch,base,text:"",requestID:"",decision:""};serial:=n=>n+1}}
+  action stop(){if((latest epoch)==epoch && canStop){stopping:={id:serial+1,sessionID:selected,epoch,base,text:"",requestID:"",decision:""};serial:=n=>n+1}}
   action doStop(i:Intent){
     if(i.epoch!=epoch){stopFailed(i,"Connection changed before dispatch");return}
     try{
@@ -207,7 +208,7 @@ export default component App(){
   action stopFailed(i:Intent,message:string){if(stopping?.id==i.id){stopping:=undefined;notice:="Interrupt uncertain: "+message;if(i.epoch==epoch && selected==i.sessionID){resync()}}}
   effect (stopping){if($0!=undefined){doStop($0)}}
   action reply(id:string,req:string,allow:boolean){
-    if(connection=="Live" && ready && selectedInfo!=undefined && replying==undefined && selected==id && permissions.some(p=>p.id==req && p.sessionID==id)){
+    if((latest epoch)==epoch && connection=="Live" && ready && selectedInfo!=undefined && replying==undefined && selected==id && permissions.some(p=>p.id==req && p.sessionID==id)){
       replying:={id:serial+1,sessionID:id,epoch,base,text:"",requestID:req,decision:allow?"once":"reject"}
       serial:=n=>n+1
     }
@@ -230,6 +231,8 @@ export default component App(){
       <field label="Local server" value={address} onEdit={v=>{address:=v}}/>
       <button label="Connect" onActivate={()=>{connect()}}/>
       <text value={connection}/>
+      {if enabled{<text value={"Committed origin: "+base}/>}}
+      {if (latest epoch)!=epoch{<text value={"Connecting to: "+(latest base)}/>}}
       <button label="Refresh history" disabled={selected=="" || connection!="Live"} onActivate={()=>{refreshHistory()}}/>
     </box>
     {if enabled{
@@ -238,8 +241,8 @@ export default component App(){
         {loading on(epoch) fallback{<text value="Connecting to event stream"/>}{
           effect (wire) {deliver($0)}
           {if ready && selected!=""{<text value="History request: up to 50 newest messages; older availability not checked."/>}}
-          <OpenCodeView snapshot={view} draft={draft} select={select} edit={edit} send={send} stop={stop} reconnect={connect} reply={reply}/>
-          {if uncertain!=undefined{<text value={"Uncertain send in "+uncertain.sessionID}/><button label="I checked this session; allow another send" disabled={!canAcknowledge} onActivate={()=>{acknowledgeUncertain()}}/>}}
+          <OpenCodeView snapshot={view} connecting={(latest epoch)!=epoch} draft={draft} select={select} edit={edit} send={send} stop={stop} reconnect={connect} reply={reply}/>
+          {if uncertain!=undefined{<text value={"Uncertain send in "+uncertain.sessionID}/><button label="I checked this session; allow another send" disabled={connecting || !canAcknowledge} onActivate={()=>{acknowledgeUncertain()}}/>}}
         }}
       }}
     }}

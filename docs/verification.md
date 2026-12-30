@@ -380,3 +380,18 @@ original drafts retained through scoped user acknowledgment. The
 independent canonical alias control and earlier four native loopback modes
 also passed. This is bounded synthetic loopback and attached native records,
 not arbitrary interleavings, a real OpenCode service or OS window.
+
+### OpenCode pending origin authority
+
+Actual send/control arms gate the new SSE after headers and before the
+first semantic item. Baseline 0f79ddc reached seven checkpoints per arm:
+old command controls were enabled/routed and explicit origin labels absent;
+the protocol still observed zero old-origin or premature new-origin POSTs.
+Fixed e86c400 passes both 7/7, with explicit committed versus requested
+origin, retained history/draft, disabled/not-routed old commands, and
+fresh explicit new prompt after release. Each arm sees six old requests
+(zero POST) and seven new requests (one POST), both sockets closed.
+This demonstrates the interaction and display authority correction, not
+an earlier actual wrong dispatch or exhaustive scheduling proof. One
+independent command extends the focused OpenCode regression inventory
+from 64 to 65. The combined gate remains a separate milestone.

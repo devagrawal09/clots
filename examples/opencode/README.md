@@ -166,3 +166,39 @@ fixed both orders and alias
 `cbeee23e805358a769c9e00426c6ecbdf31836f408d31b041f23d85032a444ec`;
 four-mode regression
 `a7e63c443170bde72f839114d71c72ecad3e07f70f35d19c3d42c8e02c578068`.
+
+### Pending origin authority
+
+Editing the address alone does not connect. The visible committed origin
+remains explicit until the new requested connection is published; while
+that request is held the UI separately identifies the requested origin.
+Send, Stop, permission reply and uncertain-send acknowledgment entry
+guards require the latest requested epoch to equal the committed epoch.
+The old retained controls must not route a command while connection
+authority is pending.
+
+The two independent actual native arms gate the new SSE before its
+first semantic item, once with an idle old session and a draft, once
+with a running old session and a permission. On test-only 0f79ddc all
+seven checkpoints in each arm were reached, but the explicit origin
+labels were absent, old Send was enabled/routed in the send arm, and old
+Stop, Allow once and Reject were enabled/routed in the controls arm.
+There was **no old-origin or premature new-origin POST**: only the later
+explicit new prompt POST was observed in each baseline. This is a real
+misleading interaction/authority defect, not witnessed wrong wire dispatch.
+
+On fixed e86c400 both actual arms passed 7/7: explicit committed/requested
+labels during the hold, old retained history/draft, old command controls
+disabled and not routed when present, absent permission controls not
+synthetically pressed, fresh selected history after release, one explicit
+new prompt and zero old/premature POSTs. Each arm saw six old-origin
+requests (zero POST), seven new-origin requests (one POST), both real
+SSE streams closed and exit 0. Run
+`node --conditions=browser examples/opencode/build-pending-origin.mjs all`.
+No actual user server, OS surface, arbitrary interleaving or repeated
+pending Connect schedule is claimed; no production mutant was run.
+
+Raw SHA-256: baseline
+`a3d57866cdcfbc35072e7713500659b846330ca1277ff8652f9f23c566e5a277`;
+fixed
+`879a8513e3f202c639c32398d4bac3eb8fc352b8e521ca34e02daf46ee708cd2`.

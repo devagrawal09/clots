@@ -1,0 +1,110 @@
+namespace clots_app
+
+// Actual generated app+worker, native A11Y action attempts. No direct state
+// injection. The oracle observes public retained records only.
+priv fn pending_origin_present(r:clots.Records,label:str)->bool {
+    replay_find(r,label) is .Some(_)
+}
+priv fn pending_attempt(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,label:str)->bool
+    needs {ui.WindowHost,std.sys.Stdio} fails {std.sys.IoError}{
+    let .Some(id)=replay_find(w.r,label) else {
+        // No control to activate; record absence, not a synthetic press.
+        std.sys.Stdio.write_out("ATTEMPT ${label} present=false\n")?
+        return true
+    }
+    let n=w.r.nodes[id.slot.to_u64()-1]
+    let disabled=(n.flags & ui.DISABLED)!=0
+    let key=n.key.bits
+    let out=clots.Events {}
+    let event=ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_PRESS,
+        a:key.to_u32().to_i32(),b:(key>>32).to_u32().to_i32(),t_ns:w.revision}
+    assert w.event(c,0,event,mut out) is .Ok
+    let routed=false
+    for item in out.items {if app.route_window(w.r,item,out.bytes){routed=true}}
+    std.sys.Stdio.write_out("ATTEMPT ${label} present=true disabled=${disabled} routed=${routed}\n")?
+    replay_drain(mut app,mut w,c)
+    disabled && !routed
+}
+priv fn pending_connect_case(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,
+    old:str,newOrigin:str,mode:str) needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError}{
+    replay_edit(mut app,mut w,c,"Local server",old)
+    replay_press(mut app,mut w,c,"Connect")
+    let state=if mode=="send" {"idle"}else{"running"}
+    replay_wait(mut app,mut w,c,"[A] Shared session [${state}] | /fixture/one/shared | ID A")?
+    replay_press(mut app,mut w,c,"[A] Shared session [${state}] | /fixture/one/shared | ID A")
+    replay_wait(mut app,mut w,c,"Old selected history")?
+    replay_selected(w.r,"/fixture/one/shared","A")
+    replay_edit(mut app,mut w,c,"Prompt","old draft still here")
+    if mode=="send" {replay_wait_flag(mut app,mut w,c,"Send",false)?}
+    else {
+        replay_wait_flag(mut app,mut w,c,"Stop",false)?
+        replay_wait(mut app,mut w,c,"Old permission P")?
+        replay_wait_flag(mut app,mut w,c,"Allow once",false)?
+        replay_flag(w.r,"Reject",false)
+    }
+    let oldOrigin=pending_origin_present(w.r,"Committed origin: ${old}")
+    checkpoint(w,"OLD_READY")?
+
+    // Editing the desired address by itself is not a connection. User
+    // still sees a distinct committed old identity before clicking.
+    replay_edit(mut app,mut w,c,"Local server",newOrigin)
+    replay_value(w.r,"Local server",newOrigin)
+    replay_text(w.r,"Old selected history")
+    replay_selected(w.r,"/fixture/one/shared","A")
+    let editedIdentity=pending_origin_present(w.r,"Committed origin: ${old}") &&
+        !pending_origin_present(w.r,"Committed origin: ${newOrigin}")
+    checkpoint(w,"ADDRESS_EDITED")?
+
+    replay_press(mut app,mut w,c,"Connect")
+    // Node ACK only after actual O2 request + SSE headers, with first
+    // semantic event still gate-held. No sleeps to infer pending.
+    checkpoint(w,"CONNECT_CLICKED")?
+    replay_drain(mut app,mut w,c)
+    let heldIdentity=pending_origin_present(w.r,"Committed origin: ${old}") &&
+        pending_origin_present(w.r,"Connecting to: ${newOrigin}") &&
+        !pending_origin_present(w.r,"Committed origin: ${newOrigin}")
+    replay_value(w.r,"Local server",newOrigin)
+    checkpoint(w,"HELD_BEFORE_ATTEMPT")?
+    // Even if baseline incorrectly routes clicks, preserve all actual
+    // receipts and proceed where possible, then fail independent oracle.
+    let sendSafe=pending_attempt(mut app,mut w,c,"Send")?
+    let stopSafe=pending_attempt(mut app,mut w,c,"Stop")?
+    let allowSafe=pending_attempt(mut app,mut w,c,"Allow once")?
+    let rejectSafe=pending_attempt(mut app,mut w,c,"Reject")?
+    checkpoint(w,"HELD_AFTER_ATTEMPT")?
+    // Node unconditionally releases first event at this checkpoint.
+    // Current old data/list can be retained under the hold; new history
+    // (unique server-side marker) and actual selection are required.
+    replay_wait(mut app,mut w,c,"[A] Shared session [idle] | /fixture/one/shared | ID A")?
+    replay_press(mut app,mut w,c,"[A] Shared session [idle] | /fixture/one/shared | ID A")
+    replay_wait(mut app,mut w,c,"Fresh selected origin two")?
+    replay_selected(w.r,"/fixture/one/shared","A")
+    replay_absent(w.r,"Old selected history")
+    replay_absent(w.r,"Old permission P")
+    replay_value(w.r,"Prompt","")
+    let newIdentity=pending_origin_present(w.r,"Committed origin: ${newOrigin}") &&
+        !pending_origin_present(w.r,"Committed origin: ${old}") &&
+        !pending_origin_present(w.r,"Connecting to: ${newOrigin}")
+    replay_edit(mut app,mut w,c,"Prompt","only explicit new prompt")
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    checkpoint(w,"NEW_READY")?
+    replay_press(mut app,mut w,c,"Send")
+    replay_wait(mut app,mut w,c,"Queued new-approved: only explicit new prompt")?
+    replay_value(w.r,"Prompt","")
+    checkpoint(w,"NEW_ACKED")?
+    std.sys.Stdio.write_out("PENDING_ORIGIN_ORACLE old=${oldOrigin} edit=${editedIdentity} held=${heldIdentity} new=${newIdentity} send=${sendSafe} stop=${stopSafe} allow=${allowSafe} reject=${rejectSafe}\n")?
+    assert oldOrigin && editedIdentity && heldIdentity && newIdentity
+    assert sendSafe && stopSafe && allowSafe && rejectSafe
+}
+pub fn opencode_pending_origin(move app:StreamWindow,move catalog:clots.Catalog)->u8
+    needs {std.sys.Env,std.sys.Stdio,ui.WindowHost,std.sys.Clock} fails {std.sys.IoError}{
+    let .Some(old)=std.sys.Env.arg(0) else {assert false;return 2u8}
+    let .Some(next)=std.sys.Env.arg(1) else {assert false;return 2u8}
+    let .Some(mode)=std.sys.Env.arg(2) else {assert false;return 2u8}
+    assert old!=next && (mode=="send" || mode=="controls")
+    let w=clots.Loop.new()
+    replay_drain(mut app,mut w,catalog)
+    pending_connect_case(mut app,mut w,catalog,old,next,mode)?
+    std.sys.Stdio.write_out("NATIVE_PENDING_ORIGIN_OK\n")?
+    0u8
+}

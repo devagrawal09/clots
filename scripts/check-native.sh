@@ -73,3 +73,5 @@ node tests/native-stream-cli/check-build.mjs network
 # Independent OpenCode two-origin scope and both ordering proofs; no external server.
 node examples/opencode/check-uncertainty-fake.mjs
 node --conditions=browser examples/opencode/build-uncertainty.mjs all
+# Actual pending origin command authority, two independently gated native arms.
+node --conditions=browser examples/opencode/build-pending-origin.mjs all
