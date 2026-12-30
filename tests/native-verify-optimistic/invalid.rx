@@ -1,0 +1,4 @@
+export default component App() {
+  source n := 1
+  <button label="Wrong" onActivate={() => { optimistic n := x => x + 1 }} />
+}

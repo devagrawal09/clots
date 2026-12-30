@@ -37,3 +37,4 @@ node --conditions=browser tests/native-verify-app-roots/check.mjs
 node tests/native-verify-writes/check.mjs
 node tests/native-verify/check-histories.mjs
 node tests/ui/check-embedded.mjs
+node tests/native-verify-optimistic/check.mjs

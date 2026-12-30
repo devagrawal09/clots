@@ -1,0 +1,284 @@
+namespace clots_app
+
+// Independent finite protocol: two distinct row edits share one held change,
+// accumulating guesses on displayed rows and truth deltas on settlement.
+// One optional deletion while both saves await, plus one unrelated turn.
+@derive(Copy, Eq, Hash)
+priv struct GuessWorld {
+    started:u8=0
+    waiting:u8=0
+    visible_a:u8=10
+    visible_b:u8=20
+    count:u8=2
+    published:u8=0
+    latest:u8=0
+    removed:bool=false
+    latest_removed:bool=false
+    other:u8=0
+    invalid_wire:bool=false
+}
+@derive(Copy,Eq,Hash)
+priv enum GuessAct {
+    Start {side:u8},
+    Reply {side:u8,success:bool},
+    Delete,
+    Unrelated,
+}
+priv struct GuessModel {}
+priv fn bit(side:u8)->u8 {1u8 << side}
+impl verify.Model<GuessWorld,GuessAct> for GuessModel {
+    fn init(m:Self,mut out:Vec<GuessWorld>) {out.push(GuessWorld {})}
+    fn actions(m:Self,s:GuessWorld,mut out:Vec<GuessAct>) {
+        if s.waiting==3 && !s.latest_removed {out.push(.Delete)}
+        if s.other==0 {out.push(.Unrelated)}
+        for side:u8 in 0u8..2u8 {
+            if (s.started & bit(side))==0 {out.push(.Start {side})}
+            else {
+                out.push(.Reply {side,success:true})
+                out.push(.Reply {side,success:false})
+            }
+        }
+    }
+    fn step(m:Self,s:GuessWorld,a:GuessAct)->Option<GuessWorld> {
+        let next=s
+        match a {
+            .Start {side}=>{
+                let mask=bit(side)
+                if (s.started & mask)!=0 {return .None}
+                next.started=s.started | mask
+                next.waiting=s.waiting | mask
+                next.latest+=side+1u8
+                if side==0 {next.visible_a+=100} else {next.visible_b+=100}
+            },
+            .Reply {side,success}=>{
+                let mask=bit(side)
+                if (s.waiting & mask)==0 {return .None}
+                next.waiting=s.waiting & (255u8-mask)
+                next.latest+=(side+1u8)*(if success {10u8} else {30u8})
+                if next.waiting==0 {
+                    next.published=next.latest
+                    // The public ledger's truth includes both launch units and
+                    // the distinct A (10/30) and B (20/60) result deltas.
+                    // Recover each result algebraically; no hidden heap reads.
+                    let initial=(if (next.started & 1u8)!=0 {1u8} else {0u8}) +
+                                (if (next.started & 2u8)!=0 {2u8} else {0u8})
+                    let delta=next.latest-initial
+                    let b_delta=if next.started==3 {if delta>=70 {60u8} else {20u8}}
+                                else if next.started==2 {delta} else {0u8}
+                    let a_delta=delta-b_delta
+                    next.removed=next.latest_removed
+                    next.visible_a=if next.removed {0u8} else {10u8+a_delta}
+                    next.visible_b=20u8+b_delta
+                    next.count=if next.removed {1u8} else {2u8}
+                }
+            },
+            .Delete=>{
+                // Scope restriction, not a claim that other deletion points
+                // are illegal in the engine. No deletion outside the both-
+                // waiting interval is offered by this finite model.
+                if s.waiting!=3 || s.latest_removed {return .None}
+                next.latest_removed=true
+            },
+            .Unrelated=>{
+                if s.other!=0 {return .None}
+                next.other=1
+            },
+        }
+        .Some(next)
+    }
+    fn check(m:Self,s:GuessWorld,mut bad:Vec<verify.FailureId>) {
+        if (s.waiting & s.started)!=s.waiting || s.latest<s.published ||
+           (s.waiting==0 && (s.latest!=s.published || s.removed!=s.latest_removed)) ||
+           (s.removed && (s.visible_a!=0 || s.count!=1)) ||
+           (!s.removed && (s.visible_a==0 || s.count!=2)) {
+            bad.push(verify.FailureId.invariant("guess-settlement",.Custom("invalid-visible-or-held-state")))
+        }
+        if s.waiting!=0 && s.published==s.latest {
+            bad.push(verify.FailureId.invariant("held-ledger",.Custom("early-ordinary-publication")))
+        }
+    }
+}
+impl verify.Named<GuessAct> for GuessModel {
+    fn action_name(m:Self,a:GuessAct)->str {
+        match a {
+            .Start {side}=>"start ${side}",
+            .Reply {side,success}=>"reply ${side} ${success}",
+            .Delete=>"delete A",
+            .Unrelated=>"unrelated",
+        }
+    }
+}
+priv struct GuessSut {
+    app:App=App.new()
+    records:clots.Records=clots.Records.new()
+    catalog:clots.Catalog=app_catalog()
+    id_a:u64=0
+    id_b:u64=0
+    invalid_wire:bool=false
+}
+priv fn remember(mut sut:GuessSut) {
+    for req in sut.app.requests {
+        if req.method!="save" || req.args.len()!=1 {sut.invalid_wire=true;continue}
+        let amount=req.args[0].d
+        if amount==1.0 {
+            if sut.id_a!=0 && sut.id_a!=req.id {sut.invalid_wire=true}
+            sut.id_a=req.id
+        } else if amount==2.0 {
+            if sut.id_b!=0 && sut.id_b!=req.id {sut.invalid_wire=true}
+            sut.id_b=req.id
+        } else {sut.invalid_wire=true}
+    }
+    if sut.id_a!=0 && sut.id_a==sut.id_b {sut.invalid_wire=true}
+}
+priv fn frame(mut sut:GuessSut,tape:clots.Tape) {
+    if tape.sealed_revision()!=0 {
+        let changes=clots.Changes {}
+        assert sut.records.apply(sut.catalog,tape,mut changes) is .Ok
+    }
+    remember(mut sut)
+}
+priv fn find(r:clots.Records,at:clots.Handle,title:str)->Option<clots.Handle> {
+    let n=r.nodes[at.slot.to_u64()-1u64]
+    let sid=n.access_name ?? n.text
+    if sid.slot!=0 {
+        let text=std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1u64].bytes.view_of())
+        if text==title {return .Some(at)}
+    }
+    let child=n.first
+    while child.slot!=0 {
+        if find(r,child,title) is .Some(found) {return .Some(found)}
+        child=r.nodes[child.slot.to_u64()-1u64].next
+    }
+    .None
+}
+priv fn named(r:clots.Records,title:str)->Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1u64].roots {
+        if find(r,root,title) is .Some(found) {return .Some(found)}
+    }
+    .None
+}
+// Read actual attached text. A missing, duplicate, invalid or out-of-range
+// scalar becomes a distinct observable drift, never a default value.
+priv fn scan_scalar(r:clots.Records,at:clots.Handle,prefix:str,mut seen:u64,mut value:u8) {
+    let n=r.nodes[at.slot.to_u64()-1u64]
+    if n.text.slot!=0 {
+        let bytes=r.strings[n.text.slot.to_u64()-1u64].bytes.view_of()
+        let text=std.text.from_utf8_lossy(bytes)
+        if text.starts_with(prefix) {
+            seen+=1
+            let end=prefix.len()
+            if end > bytes.len { value=255; return }
+            let parsed=std.bytes.parse_u64(bytes,10u8,mut end) catch {_=>255u64}
+            value=if end==bytes.len && parsed<255 {parsed.to_u8()} else {255u8}
+        }
+    }
+    let child=n.first
+    while child.slot!=0 {
+        scan_scalar(r,child,prefix,mut seen,mut value)
+        child=r.nodes[child.slot.to_u64()-1u64].next
+    }
+}
+priv fn observed_scalar(r:clots.Records,prefix:str)->u8 {
+    let seen=0u64
+    let value=255u8
+    for root in r.instances[r.root.slot.to_u64()-1u64].roots {
+        scan_scalar(r,root,prefix,mut seen,mut value)
+    }
+    if seen==1 {value} else {255u8}
+}
+impl verify.Sut<GuessWorld,GuessAct> for GuessSut {
+    fn reset(mut sut:Self) {
+        sut.app=App.new()
+        sut.records=clots.Records.new()
+        sut.catalog=app_catalog()
+        sut.id_a=0
+        sut.id_b=0
+        sut.invalid_wire=false
+        let tape=clots.Tape.new()
+        sut.app.start(mut tape)
+        frame(mut sut,tape)
+    }
+    fn apply(mut sut:Self,act:GuessAct) fails {verify.Refused} {
+        let tape=clots.Tape.new()
+        match act {
+            .Start {side} => {
+                let label=if side==0 {"Start A"} else {"Start B"}
+                let .Some(target)=named(sut.records,label) else {fail verify.Refused {}}
+                if !sut.app.click(sut.records,target,mut tape) {fail verify.Refused {}}
+            },
+            .Delete => {
+                let .Some(target)=named(sut.records,"Delete A") else {fail verify.Refused {}}
+                if !sut.app.click(sut.records,target,mut tape) {fail verify.Refused {}}
+            },
+            .Unrelated => {
+                let .Some(target)=named(sut.records,"Unrelated") else {fail verify.Refused {}}
+                if !sut.app.click(sut.records,target,mut tape) {fail verify.Refused {}}
+            },
+            .Reply {side,success} => {
+                let id=if side==0 {sut.id_a} else {sut.id_b}
+                let answer:Result<f64,str> = if success {.Ok((side+1u8).to_f64()*10.0)} else {.Err("synthetic rejection")}
+                if !sut.app.accept(id,.Save(move answer),mut tape) {
+                    if tape.sealed_revision()!=0 {sut.invalid_wire=true;frame(mut sut,tape)}
+                    fail verify.Refused {}
+                }
+            },
+        }
+        frame(mut sut,tape)
+    }
+    fn observe(sut:Self)->GuessWorld {
+        let started=(if sut.id_a!=0 {1u8} else {0u8}) | (if sut.id_b!=0 {2u8} else {0u8})
+        let waiting=0u8
+        for req in sut.app.requests {
+            if req.id==sut.id_a && sut.id_a!=0 {waiting=waiting | 1u8}
+            if req.id==sut.id_b && sut.id_b!=0 {waiting=waiting | 2u8}
+        }
+        let removed=named(sut.records,"Removed:yes") is .Some(_)
+        let not_removed=named(sut.records,"Removed:no") is .Some(_)
+        let latest_removed=named(sut.records,"LatestRemoved:yes") is .Some(_)
+        let latest_not_removed=named(sut.records,"LatestRemoved:no") is .Some(_)
+        GuessWorld {started,waiting,
+            visible_a:observed_scalar(sut.records,"A:"),visible_b:observed_scalar(sut.records,"B:"),
+            count:observed_scalar(sut.records,"Count:"),published:observed_scalar(sut.records,"Published:"),
+            latest:observed_scalar(sut.records,"Latest:"),other:observed_scalar(sut.records,"Other:"),
+            removed,latest_removed,
+            invalid_wire:sut.invalid_wire || removed==not_removed || latest_removed==latest_not_removed}
+    }
+}
+priv const EXPECT_MUTATION:bool = false
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemStdio} {
+        let sp=verify.spec<GuessModel,GuessWorld,GuessAct>(GuessModel {})
+        let found=sp.try_explore(.{name:"native-optimistic",max_states:.Some(1024u64)})
+        if found.verdict is verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}} {
+            std.sys.Stdio.write_out("MODEL Proved: ${states} states, ${edges} legal edges, depth ${depth}\n")?
+        } else {std.sys.Stdio.write_out("MODEL not Proved\n")?;return 1}
+        let offered:Vec<GuessAct> = []
+        let refused=0u64
+        let legal=0u64
+        for i in 0..found.space.states_len() {
+            let .Some(state)=found.space.get_cloned(i) else {return 1}
+            offered.clear()
+            verify.Model.actions(GuessModel {},state,mut offered)
+            for act in offered {
+                if verify.Model.step(GuessModel {},state,act) is .None {refused+=1}
+                else {legal+=1}
+            }
+        }
+        assert legal==found.space.generated_edges()
+        std.sys.Stdio.write_out("MODEL offered: ${legal} legal, ${refused} refused edges\n")?
+        let sut=GuessSut {}
+        let outcome=sp.try_conform(found.space,mut sut,.{name:"native-optimistic"})
+        match outcome {
+            verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}} => {
+                std.sys.Stdio.write_out("CONFORM Proved: ${states} states, ${edges} checked edges, depth ${depth}\n")?
+                if EXPECT_MUTATION {1} else {0}
+            },
+            verify.Proof.Violated {id,detail,witness:verify.Witness.Edge {steps,..},..} => {
+                std.sys.Stdio.write_out("CONFORM Violated: ${id.text()} ${detail}\n")?
+                for step in steps {std.sys.Stdio.write_out("  ${verify.Named.action_name(GuessModel {},step)}\n")?}
+                if EXPECT_MUTATION && id.kind is verify.FailureKind.ConformDrift {0} else {1}
+            },
+            _=>{std.sys.Stdio.write_out("CONFORM not Proved\n")?;1},
+        }
+    }
+}

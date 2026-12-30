@@ -1,0 +1,36 @@
+import { save } from "./api"
+
+export default component App() {
+  source rows = [{id: 1, value: 10}, {id: 2, value: 20}]
+  source ledger := 0
+  source other := 0
+  source removed := false
+
+  action change(id: number) {
+    ledger := n => n + id
+    optimistic rows := old => old.map(row => row.id == id ? {...row, value: row.value + 100} : row)
+    try {
+      let answer = await save(id)
+      rows := old => old.map(row => row.id == id ? {...row, value: row.value + answer} : row)
+      ledger := n => n + answer
+    } catch (error) {
+      rows := old => old.map(row => row.id == id ? {...row, value: row.value + id * 30} : row)
+      ledger := n => n + id * 30
+    }
+  }
+
+  <box>
+    <button label="Start A" onActivate={() => { change(1) }} />
+    <button label="Start B" onActivate={() => { change(2) }} />
+    <button label="Delete A" onActivate={() => { rows := old => old.filter(row => row.id != 1); removed := true }} />
+    <button label="Unrelated" onActivate={() => { other := other + 1 }} />
+    <text value={"Published:" + str(ledger)} />
+    <text value={"Latest:" + str(latest ledger)} />
+    <text value={"Other:" + str(other)} />
+    <text value={"A:" + str(rows.find(row => row.id == 1)?.value ?? 0)} />
+    <text value={"B:" + str(rows.find(row => row.id == 2)?.value ?? 0)} />
+    <text value={"Count:" + str(rows.length)} />
+    <text value={removed ? "Removed:yes" : "Removed:no"} />
+    <text value={(latest removed) ? "LatestRemoved:yes" : "LatestRemoved:no"} />
+  </box>
+}
