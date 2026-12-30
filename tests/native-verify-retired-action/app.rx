@@ -1,0 +1,46 @@
+import { save } from "./api"
+
+component Child(props: {onProgress: (value: number) => void, onResult: (value: number) => void}) {
+  source local := 7
+  action run(seed: number) {
+    props.onProgress(seed)
+    try {
+      let first = await save(seed)
+      props.onProgress(seed + first)
+      try {
+        let second = await save(seed + first)
+        local := 50 + seed
+        props.onResult(seed + first + second)
+      } catch (error) {
+        local := 60 + seed
+        props.onResult(80 + seed + first)
+      }
+    } catch (error) {
+      local := 70 + seed
+      props.onResult(100 + seed)
+    }
+  }
+
+  <box>
+    <button label="Edit" onActivate={() => { local := local + 2 }} />
+    <button label="Run" onActivate={() => { run(local) }} />
+    <text value={"Local:" + str(local)} />
+  </box>
+}
+
+export default component App() {
+  source shown := true
+  source result := 0
+  source done := 0
+
+  <box>
+    <button label="Hide" onActivate={() => { shown := false }} />
+    <button label="Show" onActivate={() => { shown := true }} />
+    <text value={"Result:" + str(result)} />
+    <text value={"Done:" + str(done)} />
+    <text value={"Truth:" + str(latest result)} />
+    {if shown {
+      <Child onProgress={value => { result := value }} onResult={value => { result := value; done := n => n + 1 }} />
+    }}
+  </box>
+}

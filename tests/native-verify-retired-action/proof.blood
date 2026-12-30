@@ -1,0 +1,272 @@
+namespace clots_app
+
+// One child-owned lexical action, one prelaunch draft edit, up to two
+// real requests. Retire once, optionally re-enter. Model only contracts
+// visible after each turn; it never reads private engine continuation cells.
+@derive(Copy,Eq,Hash)
+priv struct OwnerWorld {
+    owner:u8=1 // 0 absent, 1 original, 2 remounted
+    local:u8=7
+    launched:u8=0
+    waiting:u8=0
+    result:u8=0
+    truth:u8=0
+    done:u8=0
+    invalid:bool=false
+}
+@derive(Copy,Eq,Hash)
+priv enum OwnerAct { Edit,Run,Hide,Show,Reply {generation:u8,success:bool} }
+priv struct OwnerModel {}
+impl verify.Model<OwnerWorld,OwnerAct> for OwnerModel {
+    fn init(m:Self,mut out:Vec<OwnerWorld>) {out.push(OwnerWorld {})}
+    fn actions(m:Self,s:OwnerWorld,mut out:Vec<OwnerAct>) {
+        if s.owner==1 && s.launched==0 {
+            if s.local==7 {out.push(.Edit)}
+            if s.local==9 {out.push(.Run)}
+        }
+        if s.owner==1 && s.waiting!=0 {out.push(.Hide)}
+        if s.owner==0 {out.push(.Show)}
+        for generation:u8 in 1u8..s.launched+1u8 {
+            out.push(.Reply {generation,success:true})
+            out.push(.Reply {generation,success:false})
+        }
+    }
+    fn step(m:Self,s:OwnerWorld,a:OwnerAct)->Option<OwnerWorld> {
+        let next=s
+        match a {
+            .Edit=>{
+                if s.owner!=1 || s.launched!=0 || s.local!=7 {return .None}
+                next.local=9
+            },
+            .Run=>{
+                if s.owner!=1 || s.launched!=0 || s.local!=9 {return .None}
+                next.launched=1
+                next.waiting=1
+                next.truth=9
+            },
+            .Hide=>{
+                if s.owner!=1 || s.waiting==0 {return .None}
+                next.owner=0
+                next.local=0
+            },
+            .Show=>{
+                if s.owner!=0 {return .None}
+                next.owner=2
+                next.local=7
+            },
+            .Reply {generation,success}=>{
+                if s.waiting==0 || generation!=s.waiting {return .None}
+                if generation==1 && success {
+                    next.launched=2
+                    next.waiting=2
+                    next.truth=19 // captured seed 9 + first answer 10
+                } else {
+                    next.waiting=0
+                    next.done=1
+                    next.result=if generation==1 {109u8} else if success {39u8} else {99u8}
+                    next.truth=next.result
+                    if s.owner==1 {
+                        next.local=if generation==1 {79u8} else if success {59u8} else {69u8}
+                    }
+                }
+            },
+        }
+        .Some(next)
+    }
+    fn check(m:Self,s:OwnerWorld,mut bad:Vec<verify.FailureId>) {
+        if (s.owner==0 && s.local!=0) || (s.owner==2 && s.local!=7) ||
+           s.done>1 || (s.waiting!=0 && (s.result!=0 || s.done!=0)) ||
+           (s.waiting==0 && s.result!=s.truth) || s.launched>2 || s.waiting>s.launched {
+            bad.push(verify.FailureId.invariant("retired-action",.Custom("invalid-owner-or-settlement")))
+        }
+    }
+}
+impl verify.Named<OwnerAct> for OwnerModel {
+    fn action_name(m:Self,a:OwnerAct)->str {
+        match a {
+            .Edit=>"edit",.Run=>"run",.Hide=>"hide",.Show=>"show",
+            .Reply {generation,success}=>"reply ${generation} ${success}",
+        }
+    }
+}
+
+priv struct OwnerSut {
+    app:App=App.new()
+    records:clots.Records=clots.Records.new()
+    catalog:clots.Catalog=app_catalog()
+    owner:clots.Handle=clots.Handle {}
+    new_owner:clots.Handle=clots.Handle {}
+    retired:bool=false
+    ids:Vec<u64>=[]
+    invalid:bool=false
+}
+priv fn frame(mut sut:OwnerSut,tape:clots.Tape) {
+    if tape.sealed_revision()!=0 {
+        let changes=clots.Changes {}
+        assert sut.records.apply(sut.catalog,tape,mut changes) is .Ok
+    }
+    for req in sut.app.requests {
+        if req.method!="save" || req.args.len()!=1 {sut.invalid=true;continue}
+        let known=false
+        for id in sut.ids {if id==req.id {known=true}}
+        if !known {
+            let expected=if sut.ids.len()==0 {9.0} else {19.0}
+            if sut.ids.len()>=2 || req.args[0].d!=expected {sut.invalid=true}
+            sut.ids.push(req.id)
+        }
+    }
+    if named(sut.records,"Run") is .Some(node) {
+        if sut.owner.slot==0 {sut.owner=node}
+        else if sut.retired {
+            if sut.new_owner.slot==0 {sut.new_owner=node}
+            if node==sut.owner || node!=sut.new_owner {sut.invalid=true}
+        } else if node!=sut.owner {sut.invalid=true}
+    } else {
+        if sut.owner.slot==0 {sut.invalid=true}
+        sut.retired=true
+    }
+}
+priv fn find(r:clots.Records,at:clots.Handle,title:str)->Option<clots.Handle> {
+    let n=r.nodes[at.slot.to_u64()-1u64]
+    let sid=n.access_name ?? n.text
+    if sid.slot!=0 {
+        let text=std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1u64].bytes.view_of())
+        if text==title {return .Some(at)}
+    }
+    let child=n.first
+    while child.slot!=0 {
+        if find(r,child,title) is .Some(found) {return .Some(found)}
+        child=r.nodes[child.slot.to_u64()-1u64].next
+    }
+    .None
+}
+priv fn named(r:clots.Records,title:str)->Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1u64].roots {
+        if find(r,root,title) is .Some(found) {return .Some(found)}
+    }
+    .None
+}
+// Read actual attached text. A missing, duplicate, invalid or out-of-range
+// scalar becomes a distinct observable drift, never a default value.
+priv fn scan_scalar(r:clots.Records,at:clots.Handle,prefix:str,mut seen:u64,mut value:u8) {
+    let n=r.nodes[at.slot.to_u64()-1u64]
+    if n.text.slot!=0 {
+        let bytes=r.strings[n.text.slot.to_u64()-1u64].bytes.view_of()
+        let text=std.text.from_utf8_lossy(bytes)
+        if text.starts_with(prefix) {
+            seen+=1
+            let end=prefix.len()
+            if end > bytes.len { value=255; return }
+            let parsed=std.bytes.parse_u64(bytes,10u8,mut end) catch {_=>255u64}
+            value=if end==bytes.len && parsed<255 {parsed.to_u8()} else {255u8}
+        }
+    }
+    let child=n.first
+    while child.slot!=0 {
+        scan_scalar(r,child,prefix,mut seen,mut value)
+        child=r.nodes[child.slot.to_u64()-1u64].next
+    }
+}
+priv fn observed_scalar(r:clots.Records,prefix:str)->u8 {
+    let seen=0u64
+    let value=255u8
+    for root in r.instances[r.root.slot.to_u64()-1u64].roots {
+        scan_scalar(r,root,prefix,mut seen,mut value)
+    }
+    if seen==1 {value} else {255u8}
+}
+impl verify.Sut<OwnerWorld,OwnerAct> for OwnerSut {
+    fn reset(mut sut:Self) {
+        sut.app=App.new()
+        sut.records=clots.Records.new()
+        sut.catalog=app_catalog()
+        sut.owner=clots.Handle {}
+        sut.new_owner=clots.Handle {}
+        sut.retired=false
+        sut.ids.clear()
+        sut.invalid=false
+        let tape=clots.Tape.new()
+        sut.app.start(mut tape)
+        frame(mut sut,tape)
+    }
+    fn apply(mut sut:Self,a:OwnerAct) fails {verify.Refused} {
+        let tape=clots.Tape.new()
+        match a {
+            .Reply {generation,success}=>{
+                if generation==0 || generation.to_u64()>sut.ids.len() {fail verify.Refused {}}
+                let id=sut.ids[generation.to_u64()-1u64]
+                let answer:Result<f64,str> = if success {.Ok(generation.to_f64()*10.0)} else {.Err("synthetic failure")}
+                if !sut.app.accept(id,.Save(move answer),mut tape) {
+                    if tape.sealed_revision()!=0 {sut.invalid=true;frame(mut sut,tape)}
+                    fail verify.Refused {}
+                }
+            },
+            _=>{
+                let label=match a {.Edit=>"Edit",.Run=>"Run",.Hide=>"Hide",.Show=>"Show",_=>""}
+                let .Some(node)=named(sut.records,label) else {fail verify.Refused {}}
+                if !sut.app.click(sut.records,node,mut tape) {fail verify.Refused {}}
+            },
+        }
+        frame(mut sut,tape)
+    }
+    fn observe(sut:Self)->OwnerWorld {
+        let owner=0u8
+        if named(sut.records,"Run") is .Some(node) {
+            if node==sut.owner {owner=1}
+            else if node==sut.new_owner {owner=2}
+            else {owner=255}
+        }
+        let local=observed_scalar(sut.records,"Local:")
+        let waiting=0u8
+        for req in sut.app.requests {
+            for i in 0..sut.ids.len() {
+                if req.id==sut.ids[i] {waiting=i.to_u8()+1u8}
+            }
+        }
+        OwnerWorld {
+            owner,local:if owner==0 {0u8} else {local},
+            launched:if sut.ids.len()<=2 {sut.ids.len().to_u8()} else {255u8},
+            waiting,result:observed_scalar(sut.records,"Result:"),
+            truth:observed_scalar(sut.records,"Truth:"),done:observed_scalar(sut.records,"Done:"),
+            invalid:sut.invalid || sut.app.requests.len()>1 || (owner==0 && local!=255),
+        }
+    }
+}
+priv const EXPECT_MUTATION:bool = false
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemStdio} {
+        let sp=verify.spec<OwnerModel,OwnerWorld,OwnerAct>(OwnerModel {})
+        let found=sp.try_explore(.{name:"native-retired-action",max_states:.Some(1024u64)})
+        if found.verdict is verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}} {
+            std.sys.Stdio.write_out("MODEL Proved: ${states} states, ${edges} legal edges, depth ${depth}\n")?
+        } else {std.sys.Stdio.write_out("MODEL not Proved\n")?;return 1}
+        let offered:Vec<OwnerAct> = []
+        let refused=0u64
+        let legal=0u64
+        for i in 0..found.space.states_len() {
+            let .Some(state)=found.space.get_cloned(i) else {return 1}
+            offered.clear()
+            verify.Model.actions(OwnerModel {},state,mut offered)
+            for act in offered {
+                if verify.Model.step(OwnerModel {},state,act) is .None {refused+=1}
+                else {legal+=1}
+            }
+        }
+        assert legal==found.space.generated_edges()
+        std.sys.Stdio.write_out("MODEL offered: ${legal} legal, ${refused} refused edges\n")?
+        let sut=OwnerSut {}
+        let outcome=sp.try_conform(found.space,mut sut,.{name:"native-retired-action"})
+        match outcome {
+            verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}} => {
+                std.sys.Stdio.write_out("CONFORM Proved: ${states} states, ${edges} checked edges, depth ${depth}\n")?
+                if EXPECT_MUTATION {1} else {0}
+            },
+            verify.Proof.Violated {id,detail,witness:verify.Witness.Edge {steps,..},..} => {
+                std.sys.Stdio.write_out("CONFORM Violated: ${id.text()} ${detail}\n")?
+                for step in steps {std.sys.Stdio.write_out("  ${verify.Named.action_name(OwnerModel {},step)}\n")?}
+                if EXPECT_MUTATION && id.kind is verify.FailureKind.ConformDrift {0} else {1}
+            },
+            _=>{std.sys.Stdio.write_out("CONFORM not Proved\n")?;1},
+        }
+    }
+}
