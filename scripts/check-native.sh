@@ -70,3 +70,6 @@ node --conditions=browser examples/opencode/build-loopback.mjs all
 # Actual public native command in both capability modes; no window is opened.
 node tests/native-stream-cli/check-build.mjs local
 node tests/native-stream-cli/check-build.mjs network
+# Native Notes and ordinary public hosted startup, isolated homes.
+node --conditions=browser examples/notes/check.mjs
+node tests/native-stream-cli/check-build.mjs notes

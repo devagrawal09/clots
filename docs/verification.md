@@ -363,3 +363,16 @@ source, native baselines and actual compiled mutants separately, including
 startup/combined shutdown, independent loopback application and both
 actual public builds/no-window startup checks. A terminal exit of every
 command is required for a new combined-gate checkpoint.
+
+### Native Notebook example
+
+Actual direct native Notes workflow uses the existing generated App,
+Loop, routed editor and typed storage host in isolated temporary homes.
+The held save captures the original title/body; while held the newer
+edit survives selection away and back, the first accepted save persists
+only its captured text, and the later explicit save persists the newer
+draft. Pin/create/delete/cancel/save failure, retry, process reopen and
+separate corrupt-load retry all passed with final exact bytes and counters.
+The ordinary public build and no-window `check --help` startup passed;
+this does not measure OS surface, crash safety or arbitrary concurrent
+writes.

@@ -1,0 +1,328 @@
+namespace clots_app
+
+fn name_of(r: clots.Records, id: clots.Handle) -> str {
+    let n = r.nodes[id.slot.to_u64()-1]
+    let sid = n.access_name ?? n.text
+    if sid.slot == 0 { return "" }
+    std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1].bytes.view_of())
+}
+
+fn find_named(r: clots.Records, at: clots.Handle, title: str) -> Option<clots.Handle> {
+    if name_of(r, at) == title { return .Some(at) }
+    let child = r.nodes[at.slot.to_u64()-1].first
+    while child.slot != 0 {
+        if find_named(r, child, title) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+
+fn notes_find(r: clots.Records, title: str) -> Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_named(r, root, title) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+fn notes_node(r: clots.Records, title: str) -> clots.Handle {
+    let .Some(found) = notes_find(r, title) else { assert false; return clots.Handle {} }
+    found
+}
+
+fn notes_order(r: clots.Records, at: clots.Handle, mut labels: Vec<str>) {
+    labels.push(name_of(r, at))
+    let child = r.nodes[at.slot.to_u64()-1].first
+    while child.slot != 0 {
+        notes_order(r, child, mut labels)
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+}
+
+fn notes_before(r: clots.Records, first: str, second: str) -> bool {
+    let labels: Vec<str> = []
+    for root in r.instances[r.root.slot.to_u64()-1].roots { notes_order(r, root, mut labels) }
+    let seen = false
+    for label in labels {
+        if label == first { seen = true }
+        if label == second { return seen }
+    }
+    false
+}
+
+fn notes_settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) needs { ui.WindowHost } {
+    let limits = clots.Constraints { width: 1200.0, height: 1600.0, host: 0 }
+    for _ in 0..32u64 {
+        if t.sealed_revision() != 0 { assert w.turn(c, t, limits, false) is .Ok }
+        if !app.more() { assert w.ready(); return }
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+}
+
+fn notes_press(mut app: App, mut w: clots.Loop, c: clots.Catalog, label: str) needs { ui.WindowHost, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("press: $label")
+    let at = notes_node(w.r, label)
+    let key = w.r.nodes[at.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_PRESS,
+        a: key.to_u32().to_i32(), b: (key >> 32).to_u32().to_i32(), t_ns: w.revision }
+    assert w.event(c, 0, ev, mut events) is .Ok
+    let routed = false
+    for event in events.items { if app.route(w.r, event, events.bytes) { routed = true } }
+    assert routed
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    notes_settle(mut app, mut w, c, mut t)
+}
+
+fn notes_edit(mut app: App, mut w: clots.Loop, c: clots.Catalog, name: str, value: str) needs { ui.WindowHost, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("edit: $name")
+    let field = notes_node(w.r, name)
+    let key = w.r.nodes[field.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let focus = ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_FOCUS,
+        a: key.to_u32().to_i32(), b: (key >> 32).to_u32().to_i32(), t_ns: w.revision }
+    assert w.event(c, 0, focus, mut events) is .Ok
+    assert w.input.focus == field
+    assert w.editor.select(0, 0, w.editor.field.value.len)
+    // An empty replacement is a normal controlled edit. Delete the
+    // selection using the native editor's key route instead of synthesizing
+    // an empty IME commit for which the host emits no input.
+    if value.is_empty() {
+        let erase = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: ui.engine.HOST_KEY_BACKSPACE,
+            b: 0, mods: 0, t_ns: w.revision+1 }
+        assert w.event(c, 0, erase, mut events) is .Ok
+    } else {
+        let commit = ui.engine.HostEvent { kind: ui.engine.EV_COMMIT, a: 0, b: 0, mods: 0, t_ns: w.revision+1 }
+        assert w.editor.ime(0, .None, commit, value, w.revision, mut events)
+    }
+    let accepted = false
+    for event in events.items { if app.route(w.r, event, events.bytes) { accepted = true } }
+    assert accepted
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    notes_settle(mut app, mut w, c, mut t)
+}
+
+fn value_of(r: clots.Records, id: clots.Handle) -> str {
+    let n = r.nodes[id.slot.to_u64()-1]
+    let sid = n.value
+    if sid.slot == 0 { return "" }
+    std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1].bytes.view_of())
+}
+
+fn field_value(w: clots.Loop, label: str) -> str {
+    value_of(w.r, notes_node(w.r,label))
+}
+
+fn disabled(w: clots.Loop, label: str) -> bool {
+    let id = notes_node(w.r,label)
+    (w.r.nodes[id.slot.to_u64()-1].flags & ui.DISABLED) != 0
+}
+
+fn request(mut app: App) -> (u64, HostCall) {
+    assert app.requests.len() == 1
+    let req = app.requests[0]
+    (req.id, to_call(mut app.heap,req))
+}
+
+fn deliver(mut app: App, mut host: Host, mut w: clots.Loop, c: clots.Catalog, id: u64, move call: HostCall, failure: bool = false)
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock } {
+    let answer = run_host(mut host,move call)
+    let failed = match answer {
+        .SaveNote(.Err(_)) | .LoadNotebook(.Err(_)) | .PinNote(.Err(_)) | .DeleteNote(.Err(_))
+          | .CreateFolder(.Err(_)) | .CreateNote(.Err(_)) => true,
+        .InvalidHostCall(_) => { assert false; true },
+        _ => false,
+    }
+    assert failed == failure
+    let t = clots.Tape.new()
+    assert app.accept(id,move answer,mut t)
+    notes_settle(mut app,mut w,c,mut t)
+    assert app.requests.is_empty()
+}
+
+fn load_book(mut app: App, mut host: Host, mut w: clots.Loop, c: clots.Catalog, fail: bool = false)
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock } {
+    let (id, call) = request(mut app)
+    assert call is .LoadNotebook
+    deliver(mut app,mut host,mut w,c,id,move call,fail)
+}
+
+fn save_book(mut app: App, mut host: Host, mut w: clots.Loop, c: clots.Catalog, note: f64, title: str, body: str, fail: bool = false)
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock } {
+    let (id, call) = request(mut app)
+    if call is .SaveNote(actual,actual_title,actual_body) {
+        assert actual == note && actual_title == title && actual_body == body
+    } else { assert false }
+    deliver(mut app,mut host,mut w,c,id,move call,fail)
+}
+
+fn workflow(mut app: App, mut host: Host, mut w: clots.Loop, c: clots.Catalog, home: str)
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    load_book(mut app,mut host,mut w,c)
+    let _ = notes_node(w.r,"Notebook")
+    let _ = notes_node(w.r,"Inbox (3)")
+    let _ = notes_node(w.r,"Ideas (2)")
+    assert notes_before(w.r,"Weekend plans","Packing list")
+    notes_press(mut app,mut w,c,"Packing list")
+    assert field_value(w,"Note title") == "Packing list"
+    assert field_value(w,"Note body") == "Notebook, charger, and a warm layer."
+    assert disabled(w,"Save")
+    notes_edit(mut app,mut w,c,"Search notes","WATER")
+    let _ = notes_node(w.r,"House plants")
+    assert notes_find(w.r,"Packing list") is .None
+    notes_edit(mut app,mut w,c,"Search notes","")
+    notes_press(mut app,mut w,c,"Ideas (2)")
+    let _ = notes_node(w.r,"Garden ideas")
+    let _ = notes_node(w.r,"Reading corner")
+    notes_press(mut app,mut w,c,"Inbox (3)")
+    notes_press(mut app,mut w,c,"Packing list")
+    notes_edit(mut app,mut w,c,"Note title","Draft title")
+    notes_edit(mut app,mut w,c,"Note body","Line 1\nLine 2")
+    notes_press(mut app,mut w,c,"House plants")
+    notes_press(mut app,mut w,c,"Packing list")
+    assert field_value(w,"Note title") == "Draft title"
+    assert field_value(w,"Note body") == "Line 1\nLine 2"
+    assert app.requests.is_empty()
+    notes_press(mut app,mut w,c,"Save")
+    assert app.requests.len() == 1 && disabled(w,"Save")
+    let _ = notes_node(w.r,"Draft title")
+    assert notes_find(w.r,"Packing list") is .None
+    assert notes_find(w.r,"Next draft") is .None
+    let (held_id, held_call) = request(mut app)
+    if held_call is .SaveNote(actual,title,body) {
+        assert actual == 11.0 && title == "Draft title" && body == "Line 1\nLine 2"
+    } else { assert false }
+    // Editor drafts remain independent of a submitted, optimistic preview.
+    notes_edit(mut app,mut w,c,"Note title","Next draft")
+    assert field_value(w,"Note title") == "Next draft"
+    assert app.requests.len() == 1 && disabled(w,"Save")
+    let _ = notes_node(w.r,"Saving note…")
+    let _ = notes_node(w.r,"Draft title")
+    assert notes_find(w.r,"Next draft") is .None
+    // Selecting another note changes only the editor selection. Returning
+    // to the submitted preview must show the newer local draft, not its
+    // captured request or another note's state.
+    notes_press(mut app,mut w,c,"House plants")
+    assert field_value(w,"Note title") == "House plants"
+    assert field_value(w,"Note body") == "Water the fern on Friday."
+    notes_press(mut app,mut w,c,"Draft title")
+    assert field_value(w,"Note title") == "Next draft"
+    assert field_value(w,"Note body") == "Line 1\nLine 2"
+    assert app.requests.len() == 1 && app.requests[0].id == held_id
+    save_book(mut app,mut host,mut w,c,11.0,"Draft title","Line 1\nLine 2")
+    let path = std.path.join(home,"Library/Application Support/Clots Notes/notes.json")
+    let first_saved = std.sys.Fs.read_text(path)?
+    assert first_saved.contains("Draft title") && !first_saved.contains("Next draft")
+    let _ = notes_node(w.r,"Draft title")
+    let _ = notes_node(w.r,"Unsaved changes")
+    assert field_value(w,"Note title") == "Next draft"
+    notes_press(mut app,mut w,c,"Save")
+    save_book(mut app,mut host,mut w,c,11.0,"Next draft","Line 1\nLine 2")
+    let _ = notes_node(w.r,"Saved")
+    assert disabled(w,"Save")
+    notes_press(mut app,mut w,c,"Pin Next draft")
+    let (pin_id,pin_call) = request(mut app)
+    if pin_call is .PinNote(id,pinned) { assert id == 11.0 && pinned } else { assert false }
+    deliver(mut app,mut host,mut w,c,pin_id,move pin_call)
+    let pin = notes_node(w.r,"Pin Next draft")
+    assert (w.r.nodes[pin.slot.to_u64()-1].flags & ui.CHECKED) != 0
+    assert notes_before(w.r,"Next draft","Weekend plans")
+    notes_edit(mut app,mut w,c,"Folder name"," Projects ")
+    notes_press(mut app,mut w,c,"Add folder")
+    let (folder_id,folder_call) = request(mut app)
+    if folder_call is .CreateFolder(name) { assert name == "Projects" } else { assert false }
+    deliver(mut app,mut host,mut w,c,folder_id,move folder_call)
+    let _ = notes_node(w.r,"Projects (0)")
+    let _ = notes_node(w.r,"This folder is empty.")
+    notes_press(mut app,mut w,c,"New note")
+    let (new_id,new_call) = request(mut app)
+    if new_call is .CreateNote(id) { assert id == 3.0 } else { assert false }
+    deliver(mut app,mut host,mut w,c,new_id,move new_call)
+    assert field_value(w,"Note title") == ""
+    notes_edit(mut app,mut w,c,"Note title","Project one")
+    notes_edit(mut app,mut w,c,"Note body","Local notes")
+    notes_press(mut app,mut w,c,"Save")
+    save_book(mut app,mut host,mut w,c,23.0,"Project one","Local notes")
+    notes_press(mut app,mut w,c,"New note")
+    let (another_id,another_call) = request(mut app)
+    if another_call is .CreateNote(id) { assert id == 3.0 } else { assert false }
+    deliver(mut app,mut host,mut w,c,another_id,move another_call)
+    notes_press(mut app,mut w,c,"Delete")
+    let _ = notes_node(w.r,"Delete this note?")
+    notes_press(mut app,mut w,c,"Cancel")
+    assert notes_find(w.r,"Delete this note?") is .None
+    assert app.requests.is_empty()
+    notes_press(mut app,mut w,c,"Delete")
+    notes_press(mut app,mut w,c,"Confirm delete")
+    let (delete_id,delete_call) = request(mut app)
+    if delete_call is .DeleteNote(id) { assert id == 24.0 } else { assert false }
+    deliver(mut app,mut host,mut w,c,delete_id,move delete_call)
+    let _ = notes_node(w.r,"Project one")
+    assert notes_find(w.r,"Untitled") is .None
+    // Damage only the isolated test home. A failed save must preserve the
+    // draft and damaged bytes; it must not silently replace stored notes.
+    notes_press(mut app,mut w,c,"Inbox (3)")
+    notes_press(mut app,mut w,c,"Next draft")
+    let before = std.sys.Fs.read_text(path)?
+    std.sys.Fs.write(path,std.bytes.of_str("{invalid"))?
+    notes_edit(mut app,mut w,c,"Note title","Recovered title")
+    notes_press(mut app,mut w,c,"Save")
+    save_book(mut app,mut host,mut w,c,11.0,"Recovered title","Line 1\nLine 2",true)
+    let _ = notes_node(w.r,"Could not save. Your draft is still here.")
+    let _ = notes_node(w.r,"Next draft")
+    assert field_value(w,"Note title") == "Recovered title"
+    assert !disabled(w,"Save")
+    assert std.sys.Fs.read_text(path)? == "{invalid"
+    std.sys.Fs.write(path,std.bytes.of_str(before))?
+    notes_press(mut app,mut w,c,"Save")
+    save_book(mut app,mut host,mut w,c,11.0,"Recovered title","Line 1\nLine 2")
+    let _ = notes_node(w.r,"Saved")
+    assert disabled(w,"Save")
+}
+
+fn reopen(mut app: App, mut host: Host, mut w: clots.Loop, c: clots.Catalog)
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    load_book(mut app,mut host,mut w,c)
+    notes_press(mut app,mut w,c,"Recovered title")
+    assert field_value(w,"Note title") == "Recovered title"
+    assert field_value(w,"Note body") == "Line 1\nLine 2"
+    let pin = notes_node(w.r,"Pin Recovered title")
+    assert (w.r.nodes[pin.slot.to_u64()-1].flags & ui.CHECKED) != 0
+    notes_press(mut app,mut w,c,"Projects (1)")
+    notes_press(mut app,mut w,c,"Project one")
+    assert field_value(w,"Note body") == "Local notes"
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { ui.WindowHost, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio, std.sys.SystemEnv } {
+        let .Some(home) = std.sys.Env.arg(0) else { assert false; return 1u8 }
+        let .Some(mode) = std.sys.Env.arg(1) else { assert false; return 1u8 }
+        assert std.sys.Fs.read_text(std.path.join(home,".clots-notes-test"))? == "isolated native app test"
+        let app = App.new()
+        let host = Host.open(.Some(home.clone()))
+        let c = app_catalog()
+        let w = clots.Loop.new()
+        let t = clots.Tape.new()
+        app.start(mut t)
+        notes_settle(mut app,mut w,c,mut t)
+        let _ = notes_node(w.r,"Loading notes…")
+        if mode == "workflow" { workflow(mut app,mut host,mut w,c,home)? }
+        else if mode == "reopen" { reopen(mut app,mut host,mut w,c) }
+        else {
+            assert mode == "load-retry"
+            load_book(mut app,mut host,mut w,c,true)
+            let _ = notes_node(w.r,"Could not load notes.")
+            let .Some(valid) = std.sys.Env.arg(2) else { assert false; return 1u8 }
+            let path = std.path.join(home,"Library/Application Support/Clots Notes/notes.json")
+            std.sys.Fs.write(path,std.bytes.of_str(valid))?
+            notes_press(mut app,mut w,c,"Retry")
+            load_book(mut app,mut host,mut w,c)
+            let _ = notes_node(w.r,"Recovered title")
+        }
+        std.sys.Stdio.eprintln("native Notes $mode passed")
+        0u8
+    }
+}
