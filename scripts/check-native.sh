@@ -52,3 +52,4 @@ node tests/native-verify-frame/check.mjs mutant
 node tests/native-verify-retired-action/check.mjs
 node tests/native-verify-cross-cell/check.mjs baseline
 node tests/native-verify-cross-cell/check.mjs mutant
+node tests/native-stream-transport/check.mjs

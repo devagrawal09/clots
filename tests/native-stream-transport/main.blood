@@ -1,0 +1,261 @@
+namespace stream_probe
+
+priv enum Message {
+    Item { serial:u64, id:str, text:str },
+    End,
+    Failure(str),
+}
+priv linear struct Reader {
+    url:str,
+    mode:str,
+    output:std.sync.Sink<Message>,
+    ready:std.sync.Sink<()>,
+    progress:std.sync.Sink<u64>,
+    done:std.sync.Sink<()>,
+    cancel:std.tasks.CancelSource,
+}
+priv fn config()->http.StreamConfig {
+    // Actual transport consumes one byte per read, even if TCP coalesces the
+    // synthetic server's individual writes. Loopback HTTP only.
+    http.StreamConfig {allow_http:true,allow_private_ips:true,read_chunk_bytes:1}
+}
+priv fn timeout()->http.ClientTimeout {
+    http.ClientTimeout {connect_ms:1500,headers_ms:1500,total_ms:0,idle_ms:500}
+}
+priv fn mark(progress:std.sync.Sink<u64>, code:u64) {
+    assert progress.try_send(code) is .Ok
+}
+// Observer on real public Poll service only for the final, intentionally idle
+// read. It forwards all operations. A real wait returning zero is positive
+// evidence that the socket remained unreadable through one actual wait;
+// it does not prove the next syscall had begun when cancellation was issued.
+priv layer ObservePoll(progress:std.sync.Sink<u64>):std.sys.Poll needs {std.sys.Poll} {
+    fn wait(mut p:std.sys.Poller,mut out:Vec<std.sys.PollEvent>,timeout_ns:Option<u64>)->u64 fails {std.sys.IoError} {
+        let count=std.sys.Poll.wait(mut p,mut out,timeout_ns)?
+        if count==0 { let _=progress.try_send(900u64) }
+        count
+    }
+    ..
+}
+priv fn signal(ready:std.sync.Sink<()>) {
+    // Payload has already entered its queue. Full means readiness already
+    // latched, not a lost payload. No blocking here.
+    let _=ready.try_send(())
+}
+priv fn deliver(output:std.sync.Sink<Message>,ready:std.sync.Sink<()>,progress:std.sync.Sink<u64>,move item:Message)->bool {
+    match move output.try_send(move item) {
+        .Ok(_) => {signal(ready);true},
+        .Err(.Full {item:back}) => {
+            // An actual full result with original value returned, not
+            // pending inferred from elapsed time.
+            match back { .Item {serial,..} => mark(progress,200u64+serial), _ => assert false }
+            match move output.send(move back) {
+                .Ok(_) => {signal(ready);true},
+                .Err(.Closed {item:returned}) => {
+                    match returned {.Item {serial,..}=>mark(progress,400u64+serial),_=>assert false}
+                    false
+                },
+                .Err(_) => {assert false;false},
+            }
+        },
+        .Err(.Closed {item:returned})=>{
+            match returned {.Item {serial,..}=>mark(progress,400u64+serial),_=>assert false}
+            false
+        }
+    }
+}
+priv fn reader(move args:Reader)->u8 needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} {
+    let Reader {url,mode,output,ready,progress,done,cancel}=move args
+    defer {
+        output.release()
+        ready.release()
+        progress.release()
+        cancel.close()
+        let _=done.try_send(())
+        done.release()
+    }
+    // Shareable entry-wired Net/Poll/Clock/HostLookup travel with the
+    // worker. Tasks and TlsNone are local; CancelSource owns the cross-thread hub.
+    provide {std.tasks.Tasks.Deterministic,http.TlsNone} {
+        let tok=cancel.token()
+        let req=try {
+            http.ClientRequest.get(url).with_timeout(timeout()).with_header("Accept","text/event-stream")?
+        } catch {_=>return 90u8}
+        let stream=try {http.HttpStream.open_with_cancel(req,config(),tok)?} catch {_=>return 91u8}
+        defer http.HttpStream.close(move stream)
+        if stream.status()!=200u16 || stream.header("Content-Type")!=.Some("text/event-stream") {return 92u8}
+        let parser=http.SseParser.new()
+        let seq=1u64
+        loop {
+            let result:Result<Option<http.SseEvent>,http.ClientError> = if mode=="read" && seq==5 {
+                provide {ObservePoll(progress)} {
+                    try {.Ok(stream.next_sse_with_cancel(mut parser,tok)?)} catch {err=>.Err(move err)}
+                }
+            } else {
+                try {.Ok(stream.next_sse_with_cancel(mut parser,tok)?)} catch {err=>.Err(move err)}
+            }
+            match move result {
+                .Err(err) => {
+                    if err is http.ClientError.Request {kind:http.RequestError.Timeout {phase:http.TimeoutPhase.Idle},..} {
+                        // Genuine idle timeout is nonterminal and preserves
+                        // caller-owned parser state. No reconnect or polling
+                        // request; retry only the same socket read.
+                        assert !stream.is_closed() && !stream.is_done()
+                        continue
+                    }
+                    if err is http.ClientError.Request {kind:http.RequestError.Cancelled,..} {
+                        assert stream.is_closed() && stream.is_done()
+                        return 21u8
+                    }
+                    return 93u8
+                },
+                .Ok(.None) => {
+                    assert stream.is_closed() && stream.is_done()
+                    if !deliver(output,ready,progress,.End) {return 22u8}
+                    return 0u8
+                },
+                .Ok(.Some(ev)) => {
+                    // Typed adapter boundary rejects invalid kind and app
+                    // size before copying any payload into data queue.
+                    if ev.event!="delta" {
+                        if !deliver(output,ready,progress,.Failure("invalid-kind")) {return 22u8}
+                        return 31u8
+                    }
+                    if ev.data.len>32u64 {
+                        if !deliver(output,ready,progress,.Failure("too-large")) {return 22u8}
+                        return 32u8
+                    }
+                    if !deliver(output,ready,progress,.Item {serial:seq,id:ev.id.clone(),text:ev.data.clone()}) {return 22u8}
+                    mark(progress,100u64+seq)
+                    seq+=1
+                }
+            }
+        }
+    }
+}
+priv fn wait_mark(progress:std.sync.Channel<u64>,want:u64) {
+    for _ in 0..32u64 {
+        let .Ok(got)=progress.recv_timeout(3_000_000_000u64) else {assert false;return}
+        if got==want {return}
+    }
+    assert false
+}
+priv fn wait_ready(ready:std.sync.Channel<()>) {
+    assert ready.recv_timeout(3_000_000_000u64) is .Ok
+}
+priv fn item(output:std.sync.Channel<Message>,serial:u64,id:str,text:str) {
+    let .Ok(msg)=output.recv_timeout(3_000_000_000u64) else {assert false;return}
+    match msg {
+        .Item {serial:s,id:i,text:t}=>{assert s==serial && i==id && t==text},
+        _=>assert false,
+    }
+}
+priv fn terminal(output:std.sync.Channel<Message>,expected:str) {
+    let .Ok(msg)=output.recv_timeout(3_000_000_000u64) else {assert false;return}
+    if expected=="end" {assert msg is .End}
+    else {match msg {.Failure(reason)=>assert reason==expected,_=>assert false}}
+}
+// A real finite request on independent connection. It runs concurrently with
+// the reader OS thread; this is NOT yet the actual generated Clots Host worker.
+priv fn command(url:str)->bool needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} {
+    provide {http.TlsNone} {
+        let req=http.ClientRequest.post(url).with_text_body("ping").with_timeout(
+            http.ClientTimeout {connect_ms:1500,headers_ms:1500,total_ms:2500,idle_ms:1500})
+        let s=try {http.HttpStream.open(req,config())?} catch {_=>return false}
+        defer http.HttpStream.close(move s)
+        if s.status()!=200u16 {return false}
+        let text=try {s.read_all_text()?} catch {_=>return false}
+        text=="ok"
+    }
+}
+priv fn report(message:str) needs {std.sys.Stdio} {
+    try {std.sys.Stdio.write_out(message)?} catch {_=>assert false}
+}
+priv fn run_case(base:str,mode:str)->() needs {std.sys.Threads,std.sys.Stdio,std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} fails {std.sys.IoError} {
+    let output=std.sync.Channel.new<Message>(2)
+    let ready=std.sync.Channel.new<()>(1)
+    let progress=std.sync.Channel.new<u64>(64)
+    let done=std.sync.Channel.new<()>(1)
+    let cancel=std.tasks.CancelSource.new()
+    defer {cancel.close();output.release();ready.release();progress.release();done.release()}
+    let worker=Reader {url:"$base/stream?case=$mode",mode:mode.clone(),output:output.sink(),ready:ready.sink(),
+        progress:progress.sink(),done:done.sink(),cancel:cancel.share()}
+    let thread=match std.sys.Thread.spawn(move worker,std.sys.Thread.Options {},reader) {
+        .Ok(th)=>move th,
+        .Err(failed)=>{
+            let Reader {output:out,ready:wake,progress:marks,done:end,cancel:stop,..}=move failed.arg
+            out.release();wake.release();marks.release();end.release();stop.close()
+            fail failed.error
+        }
+    }
+    wait_ready(ready)
+    item(output,1u64,"1","café 🦀\nsecond")
+    wait_mark(progress,101u64)
+    report("OBSERVED $mode first UTF8 multiline event before terminal\n")
+    let expected=0u8
+    if mode=="read" || mode=="full" {
+        assert command("$base/command?case=$mode")
+        report("OBSERVED $mode independent HTTP POST success while SSE open\n")
+        // Server releases events 2/3/4 only on that POST.
+        wait_mark(progress,204u64)
+        assert output.len()==2u64 && ready.len()==1u64
+        report("OBSERVED $mode actual Full at item 4; two queued, one readiness token\n")
+        // Capacity-one readiness is already latched. One wake covers both
+        // accepted messages. Inspect actual values, not a notification count.
+        wait_ready(ready)
+        if mode=="read" {
+            item(output,2u64,"2","two")
+            item(output,3u64,"3","three")
+            item(output,4u64,"4","four")
+            wait_mark(progress,104u64)
+            // The real forwarding Poll observer records a zero-return wait
+            // on final still-open socket read. No timing-only pending claim.
+            wait_mark(progress,900u64)
+            cancel.cancel()
+            expected=21u8
+            report("OBSERVED read drained all ordered items, real idle poll witnessed, cancellation requested\n")
+        } else {
+            output.close()
+            cancel.cancel()
+            wait_mark(progress,404u64)
+            item(output,2u64,"2","two")
+            item(output,3u64,"3","three")
+            expected=22u8
+            report("OBSERVED full close returned original rejected item 4, retained accepted items 2/3\n")
+        }
+    } else if mode=="clean" {
+        terminal(output,"end")
+        expected=0u8
+    } else if mode=="invalid" {
+        terminal(output,"invalid-kind")
+        expected=31u8
+    } else if mode=="oversize" {
+        terminal(output,"too-large")
+        expected=32u8
+    } else {assert false}
+    assert done.recv_timeout(3_000_000_000u64) is .Ok
+    let actual=std.sys.Thread.join(move thread)
+    assert actual==expected
+    assert output.try_recv() is .Err(_)
+    report("PASS $mode terminal=$actual joined reader; no extra item\n")
+}
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemEnv,std.sys.SystemStdio,std.sys.Threads.Live,std.sys.Net.Live,std.sys.Poll.Live,std.sys.Clock.Live,http.LiteralLookup} {
+        let .Some(base)=std.sys.Env.arg(0) else {return 1}
+        // Test helper provides numeric loopback URL. Refuse any other host;
+        // no external target reachable even with arbitrary CLI input.
+        let prefix="http://127.0.0.1:"
+        if !base.starts_with(prefix) || base.len<=prefix.len || base.len>prefix.len+5 {return 1}
+        let port=0u64
+        for i in prefix.len..base.len {
+            let digit=base.byte(i)
+            if digit<48u8 || digit>57u8 {return 1}
+            port=port*10+(digit-48u8).to_u64()
+        }
+        if port==0 || port>65535 {return 1}
+        for mode in ["read","full","clean","invalid","oversize"] {
+            run_case(base,mode)?
+        }
+        0u8
+    }
+}
