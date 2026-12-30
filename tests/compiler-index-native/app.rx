@@ -1,0 +1,77 @@
+export default component App() {
+  source values: number[] := [10,20]
+  source word: string := "ab"
+  source record := {quantity:7, label:"hello", enabled:true}
+  source index := 1
+  source key: string := "quantity"
+  source mode := ""
+  source savedNumber: number := 0
+  source savedString: string := ""
+
+  listAnswer: number = values[index]
+  stringAnswer: string = word[index]
+  recordAnswer: number = record[key]
+  optionalList: number | undefined = values.at(index)
+  optionalString: string | undefined = word.at(index)
+  guardedList: number = optionalList ?? -9
+  guardedString: string = optionalString ?? "none"
+  guardedRecord: number = key == "quantity" ? record.quantity : -9
+
+  fn minus(value:number): number => value-1
+  fn plusThree(value:number): number => value+3
+  fn upper(value:string): string => value.toUpperCase()
+  fn trimmed(value:string): string => value.trim()
+
+  <box>
+    <button label="Out of range" onActivate={()=>{index:=99}}/>
+    <button label="In range" onActivate={()=>{index:=1}}/>
+    <button label="Absent key" onActivate={()=>{key:="absent"}}/>
+    <button label="Number key" onActivate={()=>{key:="quantity"}}/>
+    <button label="String key" onActivate={()=>{key:="label"}}/>
+    <button label="Boolean key" onActivate={()=>{key:="enabled"}}/>
+    <button label="Compute list" onActivate={()=>{mode:="list"}}/>
+    <button label="Compute record" onActivate={()=>{mode:="record"}}/>
+    <button label="Compute upper" onActivate={()=>{mode:="upper"}}/>
+    <button label="Compute trim" onActivate={()=>{mode:="trim"}}/>
+    <button label="Store list" onActivate={()=>{savedNumber:=listAnswer}}/>
+    <button label="Store record" onActivate={()=>{savedNumber:=recordAnswer}}/>
+    <button label="Store string" onActivate={()=>{savedString:=stringAnswer}}/>
+    <text value={"List:"+str(listAnswer)}/>
+    <text value={"String:"+stringAnswer}/>
+    <box label="Raw string"><text value={stringAnswer}/></box>
+    <text value={"Record:"+str(recordAnswer)}/>
+    <text value={"Optional list:"+str(optionalList)}/>
+    <text value={"Optional string:"+str(optionalString)}/>
+    <text value={"Guard list:"+str(guardedList)}/>
+    <text value={"Guard string:"+guardedString}/>
+    <text value={"Guard record:"+str(guardedRecord)}/>
+    <text value={"Stored number:"+str(savedNumber)}/>
+    <text value={"Stored string:"+savedString}/>
+    {if mode=="list" {
+      minusResult: number = minus(listAnswer)
+      plusResult: number = plusThree(listAnswer)
+      <text value={"Minus:"+str(minusResult)}/>
+      <text value={"Minus display:"+(""+minusResult)}/>
+      <text value={"Plus:"+str(plusResult)}/>
+      <text value={"Plus display:"+(""+plusResult)}/>
+      <text value={"Reflexive:"+str(minusResult==minusResult)}/>
+    }}
+    {if mode=="record" {
+      minusResult: number = minus(recordAnswer)
+      plusResult: number = plusThree(recordAnswer)
+      <text value={"Minus:"+str(minusResult)}/>
+      <text value={"Minus display:"+(""+minusResult)}/>
+      <text value={"Plus:"+str(plusResult)}/>
+      <text value={"Plus display:"+(""+plusResult)}/>
+      <text value={"Reflexive:"+str(minusResult==minusResult)}/>
+    }}
+    {if mode=="upper" {
+      result: string = upper(stringAnswer)
+      <text value={"Upper:"+result}/>
+    }}
+    {if mode=="trim" {
+      result: string = trimmed(stringAnswer)
+      <text value={"Trim:"+result}/>
+    }}
+  </box>
+}

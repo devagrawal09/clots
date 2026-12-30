@@ -1,0 +1,170 @@
+namespace clots_app
+
+priv fn string_at(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot == 0 { return "" }
+    let s = r.strings[id.slot.to_u64()-1]
+    assert s.id == id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+priv fn find_under(r: clots.Records, id: clots.Handle, title: str) -> Option<clots.Handle> {
+    let n = r.nodes[id.slot.to_u64()-1]
+    assert n.id == id
+    if string_at(r,n.access_name ?? n.text) == title { return .Some(id) }
+    let child = n.first
+    while child.slot != 0 {
+        if find_under(r,child,title) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+priv fn find(r: clots.Records, title: str) -> Option<clots.Handle> {
+    for id in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_under(r,id,title) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+priv fn text_under(r: clots.Records, id: clots.Handle, prefix: str) -> Option<str> {
+    let n = r.nodes[id.slot.to_u64()-1]
+    let txt = string_at(r,n.text)
+    if txt.starts_with(prefix) { return .Some(move txt) }
+    let child = n.first
+    while child.slot != 0 {
+        let result = text_under(r,child,prefix)
+        if result is .Some(_) { return move result }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+priv fn text_prefix(r: clots.Records, prefix: str) -> str {
+    for id in r.instances[r.root.slot.to_u64()-1].roots {
+        let result = text_under(r,id,prefix)
+        if result is .Some(txt) { return txt.clone() }
+    }
+    "<not-present>"
+}
+priv fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) needs { ui.WindowHost } {
+    let limit = clots.Constraints { width:900.0,height:1400.0,host:0 }
+    for _ in 0..16u64 {
+        if t.sealed_revision() != 0 { assert w.turn(c,t,limit,false) is .Ok }
+        if !app.more() { assert w.ready(); return }
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+}
+priv fn press(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str) needs { ui.WindowHost } {
+    let .Some(id) = find(w.r,title) else { assert false; return }
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let event = ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_PRESS,
+        a:key.to_u32().to_i32(),b:(key>>32).to_u32().to_i32(),t_ns:w.revision}
+    assert w.event(c,0,event,mut events) is .Ok
+    let routed = false
+    for e in events.items { if app.route(w.r,e,events.bytes) { routed = true } }
+    assert routed
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    settle(mut app,mut w,c,mut t)
+}
+priv fn tag_name(v: Value) -> str {
+    match v.tag {
+        .Missing => "Missing"
+        .Null => "Null"
+        .Number => if v.d.is_nan() { "Number(NaN)" } else { "Number" }
+        .String => "String"
+        .Flag => "Flag"
+        .Record => "Record"
+        .List => "List"
+        .Theme => "Theme"
+    }
+}
+priv fn raw(app: App, name: str, source: Value) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if source.ref_id == 0 { return }
+    // Diagnostic only, no mutations or fake value replacement.
+    let v = app.heap.objects[source.ref_id].fields[0].value
+    let shown = std.json.encode(display(app.heap,v))
+    std.sys.Stdio.write_out("RAW ${name} ${tag_name(v)} ${shown}\n")?
+}
+priv fn observe(app: App, w: clots.Loop, phase: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("PHASE ${phase} revision=${w.revision}\n")?
+    for prefix in ["List:","String:","Record:","Optional list:","Optional string:","Guard list:","Guard string:","Guard record:",
+        "Stored number:","Stored string:","Minus:","Minus display:","Plus:","Plus display:","Reflexive:","Upper:","Trim:"] {
+        let txt = std.json.encode(text_prefix(w.r,prefix))
+        std.sys.Stdio.write_out("SCREEN ${prefix} ${txt}\n")?
+    }
+    let .Some(group) = find(w.r,"Raw string") else { assert false; return }
+    let direct = w.r.nodes[group.slot.to_u64()-1].first
+    assert direct.slot != 0
+    let n = w.r.nodes[direct.slot.to_u64()-1]
+    let direct_text = std.json.encode(string_at(w.r,n.text))
+    std.sys.Stdio.write_out("DIRECT native text-slot=${n.text.slot} ${direct_text}\n")?
+    // Actual checked declaration/region mapping emitted below by check.mjs.
+    source_reads(app)?
+}
+priv fn need_text(w: clots.Loop, s: str) { assert find(w.r,s) is .Some(_) }
+priv fn run_case(mode: str) needs { ui.WindowHost,std.sys.Stdio } fails { std.sys.IoError } {
+    let app = App.new()
+    let w = clots.Loop.new()
+    let c = app_catalog()
+    let t = clots.Tape.new()
+    app.start(mut t)
+    settle(mut app,mut w,c,mut t)
+    observe(app,w,"initial")?
+    need_text(w,"List:20")
+    need_text(w,"String:b")
+    need_text(w,"Record:7")
+    need_text(w,"Optional list:20")
+    need_text(w,"Optional string:b")
+    need_text(w,"Guard list:20")
+    need_text(w,"Guard string:b")
+    need_text(w,"Guard record:7")
+
+    if mode == "list-out" || mode == "string-out-upper" || mode == "string-out-trim" {
+        press(mut app,mut w,c,"Out of range")
+    } else if mode == "record-missing" { press(mut app,mut w,c,"Absent key") }
+    else if mode == "record-string" { press(mut app,mut w,c,"String key") }
+    else if mode == "record-bool" { press(mut app,mut w,c,"Boolean key") }
+    observe(app,w,"selected-direct")?
+    // Known, intended optional and guarded controls only.
+    if mode == "list-out" || mode == "string-out-upper" || mode == "string-out-trim" {
+        need_text(w,"Optional list:undefined")
+        need_text(w,"Optional string:undefined")
+        need_text(w,"Guard list:-9")
+        need_text(w,"Guard string:none")
+    }
+    if mode == "record-missing" || mode == "record-string" || mode == "record-bool" { need_text(w,"Guard record:-9") }
+
+    if mode.starts_with("list-") { press(mut app,mut w,c,"Store list") }
+    else if mode.starts_with("string-") { press(mut app,mut w,c,"Store string") }
+    else { press(mut app,mut w,c,"Store record") }
+    observe(app,w,"typed-store")?
+    if mode == "list-in" { need_text(w,"Stored number:20") }
+    if mode == "string-in-upper" || mode == "string-in-trim" { need_text(w,"Stored string:b") }
+    if mode == "record-number" { need_text(w,"Stored number:7") }
+
+    if mode.starts_with("list-") { press(mut app,mut w,c,"Compute list") }
+    else if mode.starts_with("record-") { press(mut app,mut w,c,"Compute record") }
+    else if mode.ends_with("upper") { press(mut app,mut w,c,"Compute upper") }
+    else { press(mut app,mut w,c,"Compute trim") }
+    observe(app,w,"typed-call")?
+    if mode == "list-in" {
+        need_text(w,"Minus:19")
+        need_text(w,"Plus:23")
+        need_text(w,"Reflexive:true")
+    }
+    if mode == "record-number" {
+        need_text(w,"Minus:6")
+        need_text(w,"Plus:10")
+        need_text(w,"Reflexive:true")
+    }
+    if mode == "string-in-upper" { need_text(w,"Upper:B") }
+    if mode == "string-in-trim" { need_text(w,"Trim:b") }
+    std.sys.Stdio.write_out("NATIVE_DIAGNOSTIC_TERMINAL ${mode}\n")?
+}
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv } {
+        let .Some(mode) = std.sys.Env.arg(0) else { assert false; return 2u8 }
+        run_case(mode)?
+        0u8
+    }
+}
