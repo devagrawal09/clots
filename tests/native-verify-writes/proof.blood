@@ -1,0 +1,178 @@
+namespace clots_app
+
+// Observable specification, independent of actual heap/draft implementation.
+@derive(Copy,Eq,Hash)
+priv struct WriteWorld {
+    n:u8=3
+    a:u8=2
+    b:u8=9
+    length:u8=1
+    end:u8=0
+    turns:u8=0
+}
+@derive(Copy,Eq,Hash)
+priv enum WriteAct { PlainTwice, FunctionalThenPlain, PlainThenFunctional, FieldWrites, ListWrites }
+priv struct WriteModel {}
+impl verify.Model<WriteWorld,WriteAct> for WriteModel {
+    fn init(m:Self,mut out:Vec<WriteWorld>) {out.push(WriteWorld {})}
+    fn actions(m:Self,s:WriteWorld,mut out:Vec<WriteAct>) {
+        out.push(.PlainTwice);out.push(.FunctionalThenPlain);out.push(.PlainThenFunctional)
+        out.push(.FieldWrites);out.push(.ListWrites)
+    }
+    fn step(m:Self,s:WriteWorld,a:WriteAct)->Option<WriteWorld> {
+        if s.turns==2 {return .None}
+        let next=s
+        next.turns+=1
+        match a {
+            .PlainTwice|.FunctionalThenPlain=>{next.n=s.n+3},
+            .PlainThenFunctional=>{next.n=2u8*s.n+2},
+            .FieldWrites=>{next.a=2u8*s.a+2},
+            .ListWrites=>{
+                // First append reaches index two; its inserted value is
+                // the committed length (1), not the draft length (2).
+                if s.length==1 {next.end=1}
+                next.length+=2
+            },
+        }
+        .Some(next)
+    }
+    fn check(m:Self,s:WriteWorld,mut bad:Vec<verify.FailureId>) {
+        if s.turns>2 || s.b!=9 || s.n<3 || s.a<2 ||
+           !(s.length==1 || s.length==3 || s.length==5) ||
+           s.end!=(if s.length==1 {0u8} else {1u8}) {
+            bad.push(verify.FailureId.invariant("committed-observation",.Custom("wrong-settled-values")))
+        }
+    }
+}
+impl verify.Named<WriteAct> for WriteModel {
+    fn action_name(m:Self,a:WriteAct)->str {
+        match a {
+            .PlainTwice=>"Plain twice",.FunctionalThenPlain=>"Functional then plain",
+            .PlainThenFunctional=>"Plain then functional",.FieldWrites=>"Field writes",.ListWrites=>"List writes",
+        }
+    }
+}
+
+priv struct WriteSut {
+    app:App=App.new()
+    records:clots.Records=clots.Records.new()
+    catalog:clots.Catalog=app_catalog()
+}
+priv fn find_row_text(r:clots.Records,at:clots.Handle,title:str)->Option<clots.Handle> {
+    let n=r.nodes[at.slot.to_u64()-1u64]
+    let sid=n.access_name ?? n.text
+    if sid.slot!=0 {
+        let text=std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1u64].bytes.view_of())
+        if text==title {return .Some(at)}
+    }
+    let child=n.first
+    while child.slot!=0 {
+        if find_row_text(r,child,title) is .Some(found) {return .Some(found)}
+        child=r.nodes[child.slot.to_u64()-1u64].next
+    }
+    .None
+}
+priv fn row_named(r:clots.Records,title:str)->Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1u64].roots {
+        if find_row_text(r,root,title) is .Some(found) {return .Some(found)}
+    }
+    .None
+}
+priv fn scan_row_scalar(r:clots.Records,at:clots.Handle,prefix:str,mut seen:u64,mut value:u8) {
+    let n=r.nodes[at.slot.to_u64()-1u64]
+    if n.text.slot!=0 {
+        let bytes=r.strings[n.text.slot.to_u64()-1u64].bytes.view_of()
+        let text=std.text.from_utf8_lossy(bytes)
+        if text.starts_with(prefix) {
+            seen+=1
+            let end=prefix.len()
+            if end>bytes.len {value=255;return}
+            let parsed=std.bytes.parse_u64(bytes,10u8,mut end) catch {_=>255u64}
+            value=if end==bytes.len && parsed<255 {parsed.to_u8()} else {255u8}
+        }
+    }
+    let child=n.first
+    while child.slot!=0 {
+        scan_row_scalar(r,child,prefix,mut seen,mut value)
+        child=r.nodes[child.slot.to_u64()-1u64].next
+    }
+}
+priv fn row_scalar(r:clots.Records,prefix:str)->u8 {
+    let seen=0u64
+    let value=255u8
+    for root in r.instances[r.root.slot.to_u64()-1u64].roots {
+        scan_row_scalar(r,root,prefix,mut seen,mut value)
+    }
+    if seen==1 {value} else {255u8}
+}
+priv fn write_frame(mut sut:WriteSut,tape:clots.Tape) {
+    if tape.sealed_revision()!=0 {
+        let changes=clots.Changes {}
+        assert sut.records.apply(sut.catalog,tape,mut changes) is .Ok
+    }
+}
+impl verify.Sut<WriteWorld,WriteAct> for WriteSut {
+    fn reset(mut sut:Self) {
+        sut.app=App.new()
+        sut.records=clots.Records.new()
+        sut.catalog=app_catalog()
+        let tape=clots.Tape.new()
+        sut.app.start(mut tape)
+        write_frame(mut sut,tape)
+    }
+    fn apply(mut sut:Self,a:WriteAct) fails {verify.Refused} {
+        let label=verify.Named.action_name(WriteModel {},a)
+        let .Some(target)=row_named(sut.records,label) else {fail verify.Refused {}}
+        let tape=clots.Tape.new()
+        if !sut.app.click(sut.records,target,mut tape) {
+            write_frame(mut sut,tape)
+            fail verify.Refused {}
+        }
+        write_frame(mut sut,tape)
+    }
+    fn observe(sut:Self)->WriteWorld {
+        WriteWorld {
+            n:row_scalar(sut.records,"N:"),a:row_scalar(sut.records,"A:"),b:row_scalar(sut.records,"B:"),
+            length:row_scalar(sut.records,"Length:"),end:row_scalar(sut.records,"End:"),
+            turns:row_scalar(sut.records,"Turns:"),
+        }
+    }
+}
+priv const EXPECT_MUTATION: u8 = 0
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemStdio} {
+        let sp=verify.spec<WriteModel,WriteWorld,WriteAct>(WriteModel {})
+        let found=sp.try_explore(.{name:"native-writes",max_states:.Some(4096u64)})
+        if found.verdict is verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}} {
+            std.sys.Stdio.write_out("MODEL Proved: ${states} states, ${edges} legal edges, depth ${depth}\n")?
+        } else {std.sys.Stdio.write_out("MODEL not Proved\n")?;return 1}
+        let offered:Vec<WriteAct> = []
+        let refused=0u64
+        let legal=0u64
+        for i in 0..found.space.states_len() {
+            let .Some(state)=found.space.get_cloned(i) else {return 1}
+            offered.clear()
+            verify.Model.actions(WriteModel {},state,mut offered)
+            for act in offered {
+                if verify.Model.step(WriteModel {},state,act) is .None {refused+=1}
+                else {legal+=1}
+            }
+        }
+        assert legal==found.space.generated_edges()
+        std.sys.Stdio.write_out("MODEL offered: ${legal} legal, ${refused} refused edges\n")?
+        let sut=WriteSut {}
+        let outcome=sp.try_conform(found.space,mut sut,.{name:"native-writes"})
+        match outcome {
+            verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}}=>{
+                std.sys.Stdio.write_out("CONFORM Proved: ${states} states, ${edges} checked edges, depth ${depth}\n")?
+                if EXPECT_MUTATION==0 {0} else {1}
+            },
+            verify.Proof.Violated {id,detail,witness:verify.Witness.Edge {steps,..},..}=>{
+                std.sys.Stdio.write_out("CONFORM Violated: ${id.text()} ${detail}\n")?
+                for step in steps {std.sys.Stdio.write_out("  ${verify.Named.action_name(WriteModel {},step)}\n")?}
+                if EXPECT_MUTATION!=0 && id.kind is verify.FailureKind.ConformDrift {0} else {1}
+            },
+            _=>{std.sys.Stdio.write_out("CONFORM not Proved\n")?;1},
+        }
+    }
+}

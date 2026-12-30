@@ -1,0 +1,47 @@
+export default component App() {
+  source n := 3
+  source rec := {a: 2, b: 9}
+  source items := [5]
+  source turns := 0
+
+  a = rec.a
+  b = rec.b
+  length = items.length
+  end = items.at(2) ?? 0
+
+  <box>
+    <button label="Plain twice" disabled={turns == 2} onActivate={() => {
+      let prior = n
+      n := prior + 2
+      n := prior + 3
+      turns := turns + 1
+    }} />
+    <button label="Functional then plain" disabled={turns == 2} onActivate={() => {
+      let prior = n
+      n := x => x + 2
+      n := prior + 3
+      turns := turns + 1
+    }} />
+    <button label="Plain then functional" disabled={turns == 2} onActivate={() => {
+      n := n + 2
+      n := x => x + n
+      turns := turns + 1
+    }} />
+    <button label="Field writes" disabled={turns == 2} onActivate={() => {
+      rec.a := rec.a + 2
+      rec.a := x => x + rec.a
+      turns := turns + 1
+    }} />
+    <button label="List writes" disabled={turns == 2} onActivate={() => {
+      items := [...items, 7]
+      items := xs => [...xs, length]
+      turns := turns + 1
+    }} />
+    <text value={"N:" + str(n)} />
+    <text value={"A:" + str(a)} />
+    <text value={"B:" + str(b)} />
+    <text value={"Length:" + str(length)} />
+    <text value={"End:" + str(end)} />
+    <text value={"Turns:" + str(turns)} />
+  </box>
+}
