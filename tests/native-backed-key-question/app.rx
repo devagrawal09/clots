@@ -1,0 +1,24 @@
+import {readAnswer} from "./api"
+type Row={id:number;title:string}
+component Card(props:{row:Row}){
+ source expanded:=false
+ source answer:number = await readAnswer(props.row.title)
+ <box label="Card">
+   <text value={"Title "+props.row.title}/>
+   <button label="Toggle" onActivate={()=>{expanded:=!expanded}}/>
+   {if expanded{<text value="Expanded"/>}}
+   <button label="Refresh" onActivate={()=>{refresh answer}}/>
+   {errored fallback(err){<text value={"Error "+err.message}/>}{
+     {loading fallback{<text value="Reading"/>}{<text value={"Answer "+str(answer)}/>}}
+   }}
+ </box>
+}
+export default component App(){
+ source rows:Row[]:=[{id:1,title:"A"}]
+ visible key id=rows.filter(row=>row.title!="")
+ <box>
+   <button label="Replace" onActivate={()=>{rows:=old=>old.map(row=>({...row,title:"B"}))}}/>
+   <text value={"Requested "+((latest rows).at(0)?.title??"none")}/>
+   {for row in visible {<Card row={row}/>}}
+ </box>
+}

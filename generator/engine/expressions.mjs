@@ -288,8 +288,8 @@ export function emitter(plan) {
   }
   // Capture values, including handles to sources, never row indices or
   // pointers into the current render. Closure environments may be cyclic.
-  function captures() {
-    const saved = new Map(), scopes = new Map();
+  function captures(snapshotRows) {
+    const saved = new Map(), scopes = new Map(), rows = new Map();
     const save = value => {
       if (!saved.has(value)) saved.set(value, saved.size);
       return `request.saved[${saved.get(value)}]`;
@@ -301,7 +301,16 @@ export function emitter(plan) {
       for (const [name,x] of env) {
         const copy = {};
         for (const k of Object.keys(x)) {
-          if (k === 'source' || k === 'value') Object.defineProperty(copy,k,{enumerable:true,get:()=>save(x[k])});
+          if (k === 'source' && x.rowItem && snapshotRows) {
+            // A suspended action or owned effect captures the current row
+            // value, just as an unkeyed loop does. Only retained memo
+            // callbacks keep the generator-owned item source handle.
+            Object.defineProperty(copy,'value',{enumerable:true,get:()=>{
+              if (!rows.has(x.source)) rows.set(x.source,letVar(snapshotRows,`fetch(mut app.heap, offset(${x.source}, 0), false)`));
+              return save(rows.get(x.source));
+            }});
+          } else if (k === 'rowItem' && snapshotRows) continue;
+          else if (k === 'source' || k === 'value') Object.defineProperty(copy,k,{enumerable:true,get:()=>save(x[k])});
           else if (k === 'props' || k === 'env') copy[k] = scope(x[k]);
           else if (k === 'question' && x[k]) copy[k] = {...x[k],env:scope(x[k].env)};
           else copy[k] = x[k];
@@ -314,12 +323,13 @@ export function emitter(plan) {
     return {saved,scope,frame};
   }
   function callback(def, env) {
-    const {saved,scope} = captures(), body = [];
+    const before = [], {saved,scope} = captures(before), body = [];
     const inner = scope(env);
     if (def.k === 'effect') steps(def.body, inner, body, new Set(), 'cleanup');
     else apply({def,env:inner}, [], body, false, new Set());
     const site = jobs.push(`${jobs.length+1} => ${block(body)}`);
-    return `Callback { site: ${site}, saved: [${[...saved.keys()].join(', ')}] }`;
+    const code = `Callback { site: ${site}, saved: [${[...saved.keys()].join(', ')}] }`;
+    return before.length ? block([...before,code]) : code;
   }
   function memo(e, env) {
     const {saved,scope} = captures(), body = [];
@@ -332,7 +342,7 @@ export function emitter(plan) {
     need(host, 'action await expects an imported host call');
     need(!s.e.stream && target.mode !== 'stream', 'await-stream: action and plain await on AsyncIterable are unsupported');
     const args = call.args.map(a=>expr(a,env,out));
-    const {saved,scope,frame} = captures();
+    const {saved,scope,frame} = captures(out);
     const yes = [], no = [], inner = new Map(scope(env));
     if (s.k === 'let') inner.set(s.name, {value:'answer'});
     else need(s.k === 'expr', `await in ${syntax(s)}`);

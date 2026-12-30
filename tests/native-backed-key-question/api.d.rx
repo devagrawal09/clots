@@ -1,0 +1,1 @@
+export pure fn readAnswer(label:string): Promise<number>

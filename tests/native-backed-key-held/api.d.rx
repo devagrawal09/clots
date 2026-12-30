@@ -1,0 +1,1 @@
+export pure fn finish(): Promise<number>

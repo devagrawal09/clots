@@ -1,0 +1,71 @@
+namespace clots_app
+
+// Row authority follows the checked key within its own parent, not a
+// source-backed record's ref. Save the key at publication/preparation;
+// rereading a mutated old record would silently retarget a live owner.
+@derive(Copy)
+priv struct RowIdentity { key: Value = Value {}, index: u64 = 0, record: bool = false }
+
+priv fn row_identity(h: Heap, row: Value, key: u64, index: u64) -> RowIdentity {
+    if !(row.tag is .Record) { return RowIdentity { key: committed(row), index } }
+    let at = member(h, row, key)
+    if at.index >= size(h, row) { return RowIdentity { index, record:true } }
+    let cell = h.objects[at.owner].fields[at.index]
+    RowIdentity { key: committed(if row.draft { cell.next } else { cell.value }), index, record:true }
+}
+
+// Each old occurrence may be consumed once. Missing keys match the same
+// position only, and pending owners compete only for unclaimed rows.
+priv fn match_keyed_rows(h: Heap, old: Vec<RowIdentity>, xs: Value, key: u64,
+    claimed: Vec<u64> = [], missing: u64 = 0) -> Vec<u64> {
+    let count = size(h, xs)
+    let result = Vec.filled<u64>(count, old.len())
+    let used = Vec.filled<bool>(old.len(), false)
+    for i in 0..count {
+        if !claimed.is_empty() && claimed[i] != missing { continue }
+        let cell = h.objects[xs.ref_id].fields[i]
+        let row = if xs.draft { Value { draft:true, ..cell.next } } else { cell.value }
+        let next = row_identity(h, row, key, i)
+        for j in 0..old.len() {
+            if used[j] { continue }
+            let prior = old[j]
+            if prior.record != next.record { continue }
+            if next.record && next.key.tag is .Missing && prior.index != i { continue }
+            if unchanged(h, prior.key, next.key) {
+                result[i] = j
+                used[j] = true
+                break
+            }
+        }
+    }
+    move result
+}
+
+// A retained row's authored reads subscribe to its current item. Rebind
+// the slot on a fresh same-key record without touching the old alias.
+priv fn row_source(mut h: Heap, source: Value, item: Value) -> Value {
+    let out = source
+    if out.ref_id == 0 {
+        out = allocate(mut h, .Record)
+        h.objects[out.ref_id].signal = true
+        put(mut h, out, 0, committed(item))
+    } else if !unchanged(h, h.objects[out.ref_id].fields[0].value, item) {
+        store(mut h, offset(out, 0), committed(item))
+    }
+    // An unchanged published row can still own a staged new record.
+    // Do not net away that slot's held input during ordinary drawing.
+    h.roots.push(out.ref_id)
+    out
+}
+
+// A forecast of a source-backed row already names the authoritative new
+// record. Stage that retained owner's item before testing its standing
+// question inputs. A fresh unbacked projection may instead reconcile
+// into its previous object when it publishes; do not stage that raw
+// forecast reference as if it were the actual projected identity.
+priv fn stage_backed_row(mut h: Heap, source: Value, item: Value) {
+    if source.ref_id == 0 || !(item.tag is .Record) || !h.objects[item.ref_id].backed { return }
+    let old = h.objects[source.ref_id].fields[0].next
+    if unchanged(h, old, item) { return }
+    stage(mut h, offset(source, 0), committed(item), false)
+}

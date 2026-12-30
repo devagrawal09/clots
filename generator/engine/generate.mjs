@@ -63,26 +63,31 @@ function emitCell(r, cell, emit) {
     `app.heap.roots.push(${source}.ref_id)`, ...(memo ? [`watch(mut app.heap, ${source})`, `observe_memo(mut app.heap, ${source}, ${r.path}.floor)`] : [])];
 }
 
-function emitRows(p, hole) {
+function emitRows(p, hole, emit) {
   const c = p.child, i = c.indices.at(-1), base = c.base, item = `Region${c.id} {}`;
+  const key = c.rowKey && emit.key(c.rowKey);
   return [
     `let input = fetch(mut app.heap, offset(${p.each.source}, 0), false)`,
     `let xs = text_items(mut app.heap, input, false)`, `app.heap.roots.push(xs.ref_id)`,
-    'let old: Vec<clots.Inst> = []', 'let values: Vec<Value> = []',
-    `for row in ${base} { old.push(row.id); values.push(row.item) }`,
-    'let positions = matches(app.heap, values, xs)', `let rows: Vec<Region${c.id}> = []`,
+    'let old: Vec<clots.Inst> = []', key ? 'let values: Vec<RowIdentity> = []' : 'let values: Vec<Value> = []',
+    `for row in ${base} { old.push(row.id); values.push(row.${key?'identity':'item'}) }`,
+    key ? `let positions = match_keyed_rows(app.heap, values, xs, ${key})` : 'let positions = matches(app.heap, values, xs)', `let rows: Vec<Region${c.id}> = []`,
     `for j in positions ${block([`if j == old.len() { rows.push(${item}) }`,
       `else { rows.push(std.mem.replace(mut ${base}[j], ${item})) }`])}`,
-    ...(c.initialize ? takeOwners(c) : []),
+    ...(c.initialize ? takeOwners(c, key) : []),
     `for ${i} in 0..${base}.len() { if ${c.path}.id.slot != 0 { ${detach(c)} } }`,
     `${base} = move rows`, 'let next: Vec<clots.Inst> = []',
     `for ${i} in 0..${base}.len() ${block([`${c.path}.item = fetch(mut app.heap, offset(xs, ${i}), false)`,`${c.path}.floor = app.heap.objects[${p.each.source}.ref_id].observer.height + 1`,
+      ...(key ? [`${c.path}.identity = row_identity(app.heap, ${c.path}.item, ${key}, ${i})`,
+        `app.heap.roots.push(${c.path}.identity.key.ref_id)`,
+        `${c.path}.item_source = row_source(mut app.heap, ${c.path}.item_source, ${c.path}.item)`] : []),
       draw(c),`next.push(${c.path}.id)`])}`,
     `reconcile(mut t, ${hole}, old, next)`];
 }
 
 // Check mounted standing questions before publishing their input writes.
 // This traversal never calls an action or creates a new region.
+const containsQuestion = r => r.cells.some(c=>c.e.k === 'await') || r.ports.some(p=>p.child && containsQuestion(p.child));
 function questions(r,emit,hasStreams) {
   const lines = [`if ${r.path}.id.slot == 0 { return }`];
   for (const {e,env,source} of r.cells) if (e.k === 'await') {
@@ -90,8 +95,28 @@ function questions(r,emit,hasStreams) {
     emit.ask(e,env,source,ask,'group');
     lines.push(`if question_inputs(mut app.heap, ${source}) is .Some(group) ${block(ask)}`);
   }
-  for (const {child} of r.ports) if (child) {
+  for (const {child,each} of r.ports) if (child) {
     const scan = `reconsider_${child.id}(mut app${args(child)})`;
+    if (child.rowKey && containsQuestion(child)) {
+      const i = child.indices.at(-1), key = emit.key(child.rowKey);
+      // Rebind the retained owner's checked input before asking its
+      // standing questions. Inspect the forecast without adopting every
+      // unrelated held source that the root happens to traverse.
+      lines.push(`if !${child.base}.is_empty() ${block([
+        `let (future, _) = latest_value(mut app, ${each.source})`,
+        'let xs = text_items(mut app.heap, future, false)',
+        'let old: Vec<RowIdentity> = []',
+        `for row in ${child.base} { old.push(row.identity) }`,
+        `let positions = match_keyed_rows(app.heap, old, xs, ${key})`,
+        `for j in 0..positions.len() ${block([
+          `let ${i} = positions[j]`,
+          `if ${i} < ${child.base}.len() ${block([
+            'let item = fetch(mut app.heap, offset(xs, j), true)',
+            `stage_backed_row(mut app.heap, ${child.path}.item_source, item)`
+          ])}`
+        ])}`
+      ])}`);
+    }
     lines.push(child.list ? `for ${child.indices.at(-1)} in 0..${child.base}.len() { ${scan} }` : scan);
   }
   if (!r.parent) lines.push(`if !app.heap.audience.is_empty() { rearm_waits(mut app)${hasStreams ? '; rearm_stream_waits(mut app)' : ''} }`);
@@ -206,7 +231,7 @@ function emitRegion(r, emit) {
     }
     if (p.type === 'Rows') {
       release.push(`for ${c.indices.at(-1)} in 0..${c.base}.len() { ${detach(c)} }`);
-      update.push(...emitRows(p, hole));
+      update.push(...emitRows(p, hole, emit));
     }
   }
   return [`priv struct Region${id} ${block(['id: clots.Inst = clots.Inst {}', 'floor: u64 = 0', ...r.fields])}`,
@@ -233,7 +258,7 @@ function handler({r, env, event, node, eventKind}, index, emit) {
 
 export function generate(plan, options={}) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
-  const runtime = ['runtime.blood','effects.blood','styles.blood','questions.blood','changes.blood','latest.blood','values.blood','text.blood','numbers.blood','order.blood'].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
+  const runtime = ['runtime.blood','effects.blood','styles.blood','questions.blood','changes.blood','latest.blood','values.blood','text.blood','numbers.blood','order.blood', ...(templates.some(r=>r.rowKey) ? ['row_keys.blood'] : [])].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
   const styles = stylePrelude(emit);
   const {hosts, streams, code:hostCode} = hostPrelude(plan,emit,options);
   const hasStreams = streams.length !== 0;

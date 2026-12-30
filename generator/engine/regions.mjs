@@ -20,7 +20,7 @@ export function regions(plan) {
     const id = r.cells.length + 1, source = `${r.path}.s${id}`;
     r.cells.push({id, source, env, e, memo, key});
     r.fields.push(`s${id}: Value = Value {}`);
-    return {source, question:e.k === 'await' ? {e,env} : undefined};
+    return {source, projectionKey:key, question:e.k === 'await' ? {e,env} : undefined};
   }
   const modules = new Map();
   function module(name) {
@@ -93,7 +93,15 @@ export function regions(plan) {
         for (const [body, decls, invert] of arms) {
           if (!body.length && !decls.length) continue;
           const child = region(r, list), inner = new Map(env);
-          if (list) inner.set(v.name, {value:`${child.path}.item`});
+          if (list) {
+            // Explicit checked declaration key, including a passed prop that
+            // resolves to that declaration; no inference from arbitrary IDs.
+            child.rowKey = binding(v.xs,env)?.projectionKey;
+            if (child.rowKey) {
+              child.fields.push('identity: RowIdentity = RowIdentity {}', 'item_source: Value = Value {}');
+              inner.set(v.name, {source:`${child.path}.item_source`, rowItem:true});
+            } else inner.set(v.name, {value:`${child.path}.item`});
+          }
           walk(child, 1, body, declare(child, inner, decls), stack);
           port(list ? 'Rows' : 'Show', parent, {child, each, test:v.c, invert, after:r.nodes.length});
         }

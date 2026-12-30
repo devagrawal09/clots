@@ -1,0 +1,35 @@
+import {finish} from "./api"
+type Row={id:string;title:string}
+component Card(props:{row:Row;seed:number}){
+ source birth:=peek(props.seed)
+ source clicks:=0
+ title=props.row.title
+ <box label="Card">
+   <text value={"Title "+title}/>
+   <text value={"Birth "+str(birth)}/>
+   <text value={"Clicks "+str(clicks)}/>
+   <button label={"Mark "+title} onActivate={()=>{clicks:=n=>n+1}}/>
+ </box>
+}
+export default component App(){
+ source rows:Row[]:=[]
+ source seed:=1
+ source pulse:=0
+ source result:=0
+ visible key id=rows.filter(row=>row.title!="")
+ action start(){
+   rows:=[{id:"new string key",title:"First"}]
+   try{let value=await finish();result:=value}catch(error){result:=-1}
+ }
+ <box>
+   <button label="Start" onActivate={()=>{start()}}/>
+   <button label="Change seed" onActivate={()=>{seed:=n=>n+1}}/>
+   <button label="Edit held" onActivate={()=>{rows:=old=>old.map(row=>({...row,title:"Second"}))}}/>
+   <button label="Pulse" onActivate={()=>{pulse:=n=>n+1}}/>
+   <text value={"Seed "+str(seed)}/>
+   <text value={"Pulse "+str(pulse)}/>
+   <text value={"Result "+str(result)}/>
+   <text value={"Requested "+((latest rows).at(0)?.title??"none")}/>
+   {for row in visible{<Card row={row} seed={seed}/>}}
+ </box>
+}

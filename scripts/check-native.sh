@@ -82,3 +82,10 @@ node --conditions=browser examples/notes/check.mjs
 node tests/native-stream-cli/check-build.mjs notes
 # Actual pending origin command authority, two independently gated native arms.
 node --conditions=browser examples/opencode/build-pending-origin.mjs all
+# Explicit checked keyed owner reconciliation, backed-input rearm and actual faults.
+node --conditions=browser tests/native-backed-key/check.mjs all
+node --conditions=browser tests/native-backed-key-question/check.mjs
+node --conditions=browser tests/native-backed-key/mutants.mjs owner
+node --conditions=browser tests/native-backed-key/mutants.mjs question
+node --conditions=browser tests/native-backed-key-held/check.mjs
+node --conditions=browser examples/kanban/check.mjs
