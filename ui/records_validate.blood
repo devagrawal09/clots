@@ -94,9 +94,15 @@ priv fn preview_check_template(mut p: RecordPreview, catalog: Catalog, template:
             if at.to_u64() + cols.to_u64() > catalog.tracks.len() { return false }
         }
         if s.checkbox && (!(s.kind is .Button) || !(s.action is .Scope | .Press)) { return false }
+        if !(s.drag is .Ordinary) && (!(s.kind is .Text) || !(s.action is .Scope)
+            || s.checkbox || s.tab_stop == .Some(true)) { return false }
     }
     for h in t.holes {
         if h.node == 0 || h.node.to_u64() > t.nodes.len() { return false }
+        let drag = t.nodes[h.node.to_u64()-1].drag
+        if h.port is .DragPayload && !(drag is .Source) { return false }
+        if !(drag is .Ordinary) && (h.port is .Field | .Checked | .Selected
+            || (h.port is .Bind && drag is .Source)) { return false }
         if h.port is .Rows || h.port is .Show {
             if !preview_container(t.nodes[h.node.to_u64() - 1].kind) { return false }
             if h.before_local != 0 && (h.before_local.to_u64() > t.nodes.len()
@@ -301,6 +307,11 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
             .Text { hole, bytes } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
                 if !(h.port is .Text) || !record_span_valid(tape.bytes.view_of(), bytes) { return .None }
+            }
+            .DragPayload { hole, bytes } => {
+                let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                if !(h.port is .DragPayload) || bytes.at > tape.bytes.len()
+                    || bytes.len > tape.bytes.len()-bytes.at || bytes.len % 2 != 0 { return .None }
             }
             .Present { hole, index } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }

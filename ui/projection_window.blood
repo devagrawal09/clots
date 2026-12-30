@@ -715,15 +715,19 @@ fn project_build_hits(mut p: Projection, r: Records) {
         p.visible.push(entry.id)
         if !(frame.pose.alpha > 0.0) { continue }
         let control = project_control(n)
+        let drag_surface = !(n.drag is .Ordinary)
         let scroll = project_scroll_ix(p, n.id)
-        if !control && scroll == 0 && !frame.blocker { continue }
+        if !control && !drag_surface && scroll == 0 && !frame.blocker { continue }
         let at = project_visible_area(frame)
         if !project_clip_has_area(at) { continue }
         if frame.blocker {
             p.backdrop.push(p.hits.len().to_u32())
             p.hits.push(ProjectHit { at, clip: frame.clip, lane: .Control, pick: .None, sequence: i, blocker: n.id })
         }
-        if !frame.disabled && (control || scroll > 0) {
+        // Explicit disabled drag/drop surfaces still stop the current
+        // hit. Pick liveness rejects them, without falling through to a
+        // lower overlapping target or ordinary control.
+        if drag_surface || (!frame.disabled && (control || scroll > 0)) {
             p.hits.push(ProjectHit {
                 pick: .Some(project_pick(n)), at, clip: frame.clip, scroll,
                 lane: if scroll > 0 { .Scroll } else { .Control }, sequence: i
@@ -870,6 +874,7 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
     // Epochs avoid a dense reset on the next unrelated, sparse turn.
     if p.turn_stamp == std.u64.MAX { return .Rebuild }
     p.turn_stamp += 1
+    project_check_drag(mut input,r)
     p.content_only = false
     p.changed.clear()
     p.nodes_projected = 0

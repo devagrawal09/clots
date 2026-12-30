@@ -548,3 +548,44 @@ one-time public build/no-window help
 `72011d31a43e53829be7a0f19dfe2b724349819961d0b7413d0b334b61bba1a2`.
 This is inline authored native controls, not a modal, focus trap,
 OS window or persistence proof. Full combined 77 regression pending.
+
+## Dedicated native drag and Kanban (focused native)
+
+The test-first checked source 98f624e names both previously unsupported
+dedicated leaves. The implemented contract uses checked exact string
+payload and an explicit target callback, never a general pointer
+event or keyboard activation. Actual compiled release tests on
+311e9f5 (tree 2b149cfb) pass all eight independent arms on first run:
+ordinary single release, retained reorder, cancellation, target
+replacement, clipped geometry, stale authority, malformed payload tape,
+and explicit overlapping/inherited-disabled native hit controls.
+Raw SHA-256
+`a1165d3b75fd676ca79ff425342da3f146a5c3b0da81eb017005d1c6274978e0`.
+The existing UI targeted regressions also passed. Exact UTF-16,
+including empty/unmatched surrogate, is independent of visible name.
+Tests re-stamp actual retired events only to stress generation checks;
+they do not prove rejection of a fabricated all-matching current
+authority or cryptographic gesture authentication.
+
+The existing Kanban check now also exercises an authored card-ID
+drag: native Down/Move no model change; one release reorders two keyed
+same-parent rows and retains expansion/owners. Cross-column append
+gives a new generation-bearing owner, resets only local expansion,
+retains selected root data and unaffected peer handles. Repeated
+release and release on an ordinary button do not act. Existing
+keyboard and click sequence, plus a subsequent native Enter move,
+remain valid. Actual b78f856 native pass, raw SHA-256
+`2d41ef8ca0fa09ca5f803b6ead48be32b508042cf227639c4043370b0cd451ad`.
+
+The existing 77 gate commands are preserved (Kanban's existing command
+now runs the additional actual workflow). Two commands are appended,
+drag all and the compiled consume-on-release fault, for 79 total.
+The exact compiled consume-on-release fault emits one actual second Drop
+after the first exact A payload, then the unchanged count oracle traps101
+and the mutation runner exits0; raw SHA-256
+`2289af8727e9c4b5e20ea598f415636d90f4e55928854629c30009ceba2a0e4c`.
+The final b78f856 eight-arm rerun, isolated actual public Kanban build
+and binary `check --help` all exit0 (one-time raw SHA-256
+`c644de3e3212470619c5870a68eac903e6ce30ec3e6ee04e6fc594386fae4bea`).
+Full combined regression requires its own terminal receipt. No general OS drag, arbitrary payload or
+paint/real window claim.

@@ -150,6 +150,7 @@ events. Typed asynchronous host methods run on a worker; local list actions need
 - [Todo](examples/todo/todo.rx): native list and toggle.
 - [Tracker](examples/tracker/README.md): native search, filters, list actions and assignment host.
 - [Notes](examples/notes/README.md): native controlled editor, search, folders, drafts and typed persistent storage.
+- [Kanban](examples/kanban/README.md): native dedicated drag/drop and keyboard alternatives with keyed row state.
 
 Run the native checks (no browser, no window) after setup:
 

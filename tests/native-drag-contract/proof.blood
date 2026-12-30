@@ -1,0 +1,487 @@
+namespace clots_app
+
+fn string_at(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot == 0 { return "" }
+    let s = r.strings[id.slot.to_u64()-1]
+    assert s.id == id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+
+fn find_node(r: clots.Records, id: clots.Handle, text: str) -> Option<clots.Handle> {
+    let n = r.nodes[id.slot.to_u64()-1]
+    assert n.id == id
+    if string_at(r, n.access_name ?? n.text) == text { return .Some(id) }
+    let child = n.first
+    while child.slot != 0 {
+        if find_node(r, child, text) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+
+fn find(r: clots.Records, text: str) -> Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_node(r, root, text) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+fn node(r: clots.Records, text: str) -> clots.Handle {
+    let .Some(found) = find(r, text) else { assert false; return clots.Handle {} }
+    found
+}
+
+fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) needs { ui.WindowHost } {
+    let limit = clots.Constraints { width: 1000.0, height: 1000.0, host: 0 }
+    for _ in 0..32u64 {
+        if t.sealed_revision() != 0 { assert w.turn(c,t,limit,false) is .Ok }
+        if !app.more() { assert w.ready(); return }
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+}
+
+fn press(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str, key_code: i32 = 0) needs { ui.WindowHost } {
+    let id = node(w.r,title)
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let a = key.to_u32().to_i32()
+    let b = (key >> 32).to_u32().to_i32()
+    if key_code != 0 {
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_FOCUS, a, b, t_ns:w.revision },mut events) is .Ok
+        assert w.input.focus == id
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_KEY, a:key_code, b:0, mods:0, t_ns:w.revision+1 },mut events) is .Ok
+    } else {
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_PRESS, a, b, t_ns:w.revision },mut events) is .Ok
+    }
+    let routed = false
+    for e in events.items {
+        if app.route(w.r,e,events.bytes) { routed = true }
+    }
+    assert routed
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    settle(mut app,mut w,c,mut t)
+}
+
+// Planned actual generated App/Loop test, not a simulated browser or
+// a second implementation. Uses the proposed EventKind.Drop only; the
+// source/target record fields remain private to the product contract.
+fn spot(w:clots.Loop,label:str)->(f32,f32){
+    let .Some((pose,clip))=w.p.resolve_geometry(w.r,w.layout,node(w.r,label)) else {assert false;return (0.0,0.0)}
+    let at=ui.engine.clip_to(clip.rect,pose.presented)
+    assert at.w>1.0 && at.h>1.0
+    (at.x+at.w*0.5,at.y+at.h*0.5)
+}
+
+fn raw(mut w:clots.Loop,c:clots.Catalog,kind:u32,x:f32,y:f32,tick:u64)->clots.Events needs {ui.WindowHost}{
+    let out=clots.Events {}
+    let ev=ui.engine.HostEvent {kind,a:(x*16.0).to_i32(),b:(y*16.0).to_i32(),mods:0,t_ns:tick}
+    assert w.event(c,0,ev,mut out) is .Ok
+    move out
+}
+
+fn apply(mut app:App,mut w:clots.Loop,c:clots.Catalog,events:clots.Events,expected:u64) needs {ui.WindowHost}{
+    let emitted=0u64
+    let accepted=0u64
+    let routed=false
+    let before=app.revision
+    for event in events.items{
+        let drop=event.kind is .Drop
+        if drop {emitted+=1}
+        assert !(event.kind is .Activate)
+        if app.route(w.r,event,events.bytes){
+            routed=true
+            assert drop
+            accepted+=1
+        }
+    }
+    assert emitted==expected && accepted==expected
+    if routed {
+        let t=clots.Tape.new()
+        assert app.emit(mut t)
+        settle(mut app,mut w,c,mut t)
+    }else{
+        assert app.revision==before
+        assert w.refresh(c,clots.Constraints {width:1000.0,height:1000.0,host:0}) is .Ok
+    }
+}
+
+fn send(mut app:App,mut w:clots.Loop,c:clots.Catalog,kind:u32,x:f32,y:f32,tick:u64,expected:u64)
+    needs {ui.WindowHost}{
+    let events=raw(mut w,c,kind,x,y,tick)
+    apply(mut app,mut w,c,events,expected)
+}
+
+fn start_drag(mut app:App,mut w:clots.Loop,c:clots.Catalog,title:str,tick:u64) needs {ui.WindowHost}{
+    let (x,y)=spot(w,title)
+    send(mut app,mut w,c,ui.engine.EV_DOWN,x,y,tick,0)
+}
+fn end_drag(mut app:App,mut w:clots.Loop,c:clots.Catalog,target:str,tick:u64,expected:u64)
+    needs {ui.WindowHost}{
+    let (x,y)=spot(w,target)
+    send(mut app,mut w,c,ui.engine.EV_MOVE,x,y,tick,0)
+    send(mut app,mut w,c,ui.engine.EV_UP,x,y,tick+1000,expected)
+}
+fn gesture(mut app:App,mut w:clots.Loop,c:clots.Catalog,source:str,target:str,tick:u64,expected:u64)
+    needs {ui.WindowHost}{
+    start_drag(mut app,mut w,c,source,tick)
+    end_drag(mut app,mut w,c,target,tick+1000,expected)
+}
+fn result(r:clots.Records,count:str,last:str,ordinary:str){
+    let _=node(r,"Drops $count")
+    let _=node(r,"Last $last")
+    let _=node(r,"Ordinary $ordinary")
+}
+fn attempt_focus(mut app:App,mut w:clots.Loop,c:clots.Catalog,label:str) needs {ui.WindowHost}{
+    let id=node(w.r,label)
+    let bits=w.r.nodes[id.slot.to_u64()-1].key.bits
+    for action in [ui.engine.A11Y_ACT_FOCUS,ui.engine.A11Y_ACT_PRESS]{
+        let out=clots.Events {}
+        assert w.event(c,0,ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:action,a:bits.to_u32().to_i32(),b:(bits>>32).to_u32().to_i32(),t_ns:w.revision},mut out) is .Ok
+        apply(mut app,mut w,c,out,0)
+        assert w.input.focus!=id
+    }
+}
+fn stale_drop(mut app:App,w:clots.Loop,mut events:clots.Events,restamp:bool){
+    let count=0u64
+    for i in 0..events.items.len(){
+        if !(events.items[i].kind is .Drop){continue}
+        count+=1
+        // Deliberately re-stamp an actual formerly routed message only
+        // for authority-negative testing. It must still not authorize a
+        // retired source/target merely because the revision was changed.
+        if restamp {events.items[i].revision=w.revision}
+        assert !app.route(w.r,events.items[i],events.bytes)
+    }
+    assert count==1
+}
+
+// Invalid tapes have a valid visible prefix plus a valid payload change
+// before the malformed record. Rejection must be atomic, including the
+// string arena and source capability, not merely the displayed counter.
+fn drag_hole(r:clots.Records,c:clots.Catalog,id:clots.Handle,for_payload:bool)->clots.Hole{
+    let n=r.nodes[id.slot.to_u64()-1]
+    let inst=r.instances[n.instance.slot.to_u64()-1]
+    let template=c.templates[inst.template.to_u64()-1]
+    for i in 0..template.holes.len(){
+        let h=template.holes[i]
+        if h.node==n.local && (if for_payload{h.port is .DragPayload}else{h.port is .Text}){
+            return clots.Hole {instance:n.instance,local:i.to_u32()+1}
+        }
+    }
+    assert false
+    clots.Hole {instance:clots.Inst {},local:0}
+}
+
+fn malformed_drag(mut app:App,mut w:clots.Loop,c:clots.Catalog) needs {ui.WindowHost}{
+    let src=node(w.r,"Drag A")
+    let b=node(w.r,"Drag B")
+    let count=node(w.r,"Drops 0")
+    let text=drag_hole(w.r,c,count,false)
+    let payload=drag_hole(w.r,c,src,true)
+    let old=w.r.nodes[src.slot.to_u64()-1].drag_payload
+    let other=w.r.nodes[b.slot.to_u64()-1].drag_payload
+    let text_id=w.r.nodes[count.slot.to_u64()-1].text
+    assert old.slot!=0 && other.slot!=0 && old!=other
+    let before=w.revision
+    let strings=w.r.strings.len()
+    // Independent known code units from fixture's A α payload.
+    let expected:Vec<u8>=[65,0,32,0,177,3]
+    assert std.bytes.eq(w.r.strings[old.slot.to_u64()-1].bytes.view_of(),expected.view_of())
+    for bad in 0..3u64{
+        let t=clots.Tape.new()
+        t.begin(before+1)
+        t.text(text,"must not apply")
+        t.drag_payload(payload,[90u16])
+        let at=t.bytes.len()
+        t.drag_payload(payload,[91u16])
+        let last=t.calls.len()-1
+        if bad==0{t.calls[last]=.DragPayload {hole:payload,bytes:clots.Span {at,len:1}}}
+        if bad==1{t.calls[last]=.DragPayload {hole:payload,bytes:clots.Span {at:t.bytes.len(),len:2}}}
+        if bad==2{t.calls[last]=.DragPayload {hole:text,bytes:clots.Span {at,len:2}}}
+        t.commit()
+        assert w.turn(c,t,clots.Constraints {width:1000.0,height:1000.0,host:0},false) is .Invalid
+        assert w.ready() && w.revision==before && w.r.revision==before && app.revision==before
+        assert w.r.strings.len()==strings && node(w.r,"Drops 0")==count && node(w.r,"Drag A")==src
+        assert w.r.nodes[count.slot.to_u64()-1].text==text_id
+        assert w.r.nodes[src.slot.to_u64()-1].drag_payload==old
+        assert w.r.strings[old.slot.to_u64()-1].id==old
+        assert std.bytes.eq(w.r.strings[old.slot.to_u64()-1].bytes.view_of(),expected.view_of())
+        assert w.r.nodes[b.slot.to_u64()-1].drag_payload==other
+    }
+    start_drag(mut app,mut w,c,"Drag A",1000000)
+    let (x,y)=spot(w,"Target X")
+    let out=raw(mut w,c,ui.engine.EV_UP,x,y,2000000)
+    let seen=0u64
+    for event in out.items{
+        if !(event.kind is .Drop){continue}
+        seen+=1
+        let .Some(source)=event.drag_source else{assert false;return}
+        assert source.pick.id==src && source.payload==old
+        // Other id is live and generation-valid but belongs to B, not A.
+        let forged=clots.Routed {drag_source:.Some(clots.DragSource {pick:source.pick,payload:other}),..event}
+        assert !w.p.admits(w.r,forged) && w.p.drop_payload(w.r,forged) is .None
+        assert !app.route(w.r,forged,out.bytes) && app.revision==before
+        let t=clots.Tape.new()
+        assert !app.emit(mut t) && t.sealed_revision()==0
+    }
+    assert seen==1
+    apply(mut app,mut w,c,out,1)
+    result(w.r,"1","A α → X","0")
+}
+
+// Authored low-level catalog/geometry fixture: RX has no arbitrary overlap
+// layout property. Supply fixed overlapping sibling geometry to the real
+// Projection builder, not a patched hit table, and route real HostEvents.
+fn overlap_drag() {
+    let c=clots.Catalog {templates:[clots.Template {bytes:[114,115,103,108,104,112],nodes:[
+        clots.Spec {kind:.Col(.Start),name:clots.Span {at:0,len:1}},
+        clots.Spec {parent_local:1,kind:.Col(.Start),name:clots.Span {at:5,len:1}},
+        clots.Spec {parent_local:2,kind:.Text,drag:.Source,name:clots.Span {at:1,len:1}},
+        clots.Spec {parent_local:1,kind:.Col(.Start),name:clots.Span {at:2,len:1}},
+        clots.Spec {parent_local:4,kind:.Text,drag:.Target,name:clots.Span {at:3,len:1}},
+        clots.Spec {parent_local:4,kind:.Text,drag:.Target,name:clots.Span {at:4,len:1},z:1}
+    ],holes:[
+        clots.HoleSpec {node:3,port:.DragPayload},
+        clots.HoleSpec {node:5,port:.Bind},
+        clots.HoleSpec {node:6,port:.Bind},
+        clots.HoleSpec {node:6,port:.Disabled},
+        clots.HoleSpec {node:4,port:.Disabled},
+        clots.HoleSpec {node:2,port:.Disabled}
+    ]}]}
+    let root=clots.Inst {slot:1,generation:1}
+    for arm in 0..4u64{
+        let r=clots.Records.new()
+        let t=clots.Tape.new()
+        t.begin(1)
+        t.mount(root,1,1,ui.key("drag-overlap"))
+        t.drag_payload(clots.Hole {instance:root,local:1},[42u16])
+        t.bind(clots.Hole {instance:root,local:2},1,1)
+        t.bind(clots.Hole {instance:root,local:3},2,2)
+        t.state(clots.Hole {instance:root,local:4},arm==1)
+        t.state(clots.Hole {instance:root,local:5},arm==2)
+        t.state(clots.Hole {instance:root,local:6},arm==3)
+        t.commit()
+        let changes=clots.Changes {}
+        assert r.apply(c,t,mut changes) is .Ok
+        let source=r.instances[root.slot.to_u64()-1].nodes[2]
+        let low=r.instances[root.slot.to_u64()-1].nodes[4]
+        let high=r.instances[root.slot.to_u64()-1].nodes[5]
+        let layout=clots.Layout.new()
+        let empty=ui.Size {w:0.0,h:0.0}
+        for n in r.nodes{
+            let at=if n.local==1 {ui.Rect.new(0.0,0.0,300.0,200.0)}
+                else if n.local==2 {ui.Rect.new(0.0,0.0,80.0,80.0)}
+                else if n.local==3 {ui.Rect.new(10.0,10.0,40.0,40.0)}
+                else if n.local==4 {ui.Rect.new(100.0,0.0,100.0,100.0)}
+                else if n.local==5 {ui.Rect.new(0.0,0.0,80.0,80.0)}
+                else {ui.Rect.new(20.0,20.0,40.0,40.0)}
+            layout.boxes.push(clots.Placed {id:n.id,local:at,natural:empty,baseline:0.0,content:empty,viewport:empty,max_scroll:0.0})
+        }
+        let p=clots.Projection {}
+        let input=clots.Interaction {}
+        assert p.project(r,c,layout,clots.Changes {revision:1,full:true},mut input) is .Ok
+        let .Some((lp,lc))=p.resolve_geometry(r,layout,low) else{assert false;return}
+        let .Some((hp,hc))=p.resolve_geometry(r,layout,high) else{assert false;return}
+        let overlap=ui.engine.clip_to(ui.engine.clip_to(lc.rect,lp.presented),ui.engine.clip_to(hc.rect,hp.presented))
+        assert overlap.w>1.0 && overlap.h>1.0
+        let x=overlap.x+overlap.w*0.5
+        let y=overlap.y+overlap.h*0.5
+        if arm==3{assert p.pick(r,.Control,20.0,20.0) is .None}
+        else{
+            let .Some(src)=p.pick(r,.Control,20.0,20.0) else{assert false;return}
+            assert src.id==source
+        }
+        if arm==0 || arm==3{
+            let .Some(pick)=p.pick(r,.Control,x,y) else{assert false;return}
+            assert pick.id==high
+        }else{
+            assert p.pick(r,.Control,x,y) is .None
+        }
+        // Lower target is still genuinely hittable outside overlap unless
+        // its own ancestor is disabled. No hidden lower fallback at overlap.
+        if arm!=2{
+            let .Some(pick)=p.pick(r,.Control,110.0,10.0) else{assert false;return}
+            assert pick.id==low
+        }else{assert p.pick(r,.Control,110.0,10.0) is .None}
+        let out=clots.Events {}
+        assert p.route_layout(r,layout,mut input,ui.engine.HostEvent {kind:ui.engine.EV_DOWN,a:320,b:320,mods:0,t_ns:1000000},mut out) is .Ok
+        assert out.items.len()==0
+        assert p.route_layout(r,layout,mut input,ui.engine.HostEvent {kind:ui.engine.EV_UP,a:(x*16.0).to_i32(),b:(y*16.0).to_i32(),mods:0,t_ns:2000000},mut out) is .Ok
+        assert out.items.len()==(if arm==0{1u64}else{0u64})
+        if arm==0{
+            let event=out.items[0]
+            assert event.kind is .Drop && event.target.id==high && p.admits(r,event)
+            let .Some(units)=p.drop_payload(r,event) else{assert false;return}
+            assert units.len()==1 && units[0]==42u16
+        }
+    }
+}
+
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemEnv,std.sys.SystemStdio}{
+        let .Some(mode)=std.sys.Env.arg(0) else {assert false;return 1u8}
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        result(w.r,"0","","0")
+        let source=node(w.r,"Drag A")
+        let target=node(w.r,"Target X")
+        if mode=="ordinary"{
+            attempt_focus(mut app,mut w,c,"Drag A")
+            attempt_focus(mut app,mut w,c,"Target X")
+            gesture(mut app,mut w,c,"Drag A","Target X",1000000,1)
+            result(w.r,"1","A α → X","0")
+            let (x,y)=spot(w,"Target X")
+            let duplicate=raw(mut w,c,ui.engine.EV_UP,x,y,2000000)
+            let repeat_count=0u64
+            for event in duplicate.items {if event.kind is .Drop {repeat_count+=1}}
+            // Exact semantic witness for the compiled consume-on-release fault.
+            if repeat_count!=0{
+                std.sys.Stdio.eprintln("WRONG repeated Up emitted $repeat_count Drop after first accepted exact A payload")
+            }
+            apply(mut app,mut w,c,duplicate,0)
+            gesture(mut app,mut w,c,"Drag A","Drag A",3000000,0)
+            gesture(mut app,mut w,c,"Drag A","Ordinary",4000000,0)
+            gesture(mut app,mut w,c,"Ordinary","Target X",5000000,0)
+            result(w.r,"1","A α → X","0")
+            press(mut app,mut w,c,"Ordinary")
+            let button=node(w.r,"Keyboard A to X")
+            let bits=w.r.nodes[button.slot.to_u64()-1].key.bits
+            let out=clots.Events {}
+            assert w.event(c,0,ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_FOCUS,a:bits.to_u32().to_i32(),b:(bits>>32).to_u32().to_i32(),t_ns:w.revision},mut out) is .Ok
+            apply(mut app,mut w,c,out,0)
+            assert w.input.focus==button
+            let keys=clots.Events {}
+            assert w.event(c,0,ui.engine.HostEvent {kind:ui.engine.EV_KEY,a:ui.engine.HOST_KEY_ENTER,b:0,mods:0,t_ns:w.revision+1},mut keys) is .Ok
+            let count=0u64
+            for event in keys.items{if app.route(w.r,event,keys.bytes){assert event.kind is .Activate;count+=1}}
+            assert count==1
+            let tape=clots.Tape.new()
+            assert app.emit(mut tape)
+            settle(mut app,mut w,c,mut tape)
+            result(w.r,"2","A α → X","1")
+        }else if mode=="retained"{
+            press(mut app,mut w,c,"Mark A")
+            let _=node(w.r,"Marked A")
+            let (x0,y0)=spot(w,"Drag A")
+            start_drag(mut app,mut w,c,"Drag A",1000000)
+            press(mut app,mut w,c,"Reorder sources")
+            assert node(w.r,"Drag A")==source
+            let _=node(w.r,"Marked A")
+            let (x1,y1)=spot(w,"Drag A")
+            assert x0!=x1 || y0!=y1
+            end_drag(mut app,mut w,c,"Target Y",2000000,1)
+            result(w.r,"1","A α → Y","0")
+            let _=node(w.r,"Marked A")
+        }else if mode=="canceled"{
+            start_drag(mut app,mut w,c,"Drag A",1000000)
+            press(mut app,mut w,c,"Disable source")
+            press(mut app,mut w,c,"Enable source")
+            assert node(w.r,"Drag A")==source
+            end_drag(mut app,mut w,c,"Target X",2000000,0)
+            start_drag(mut app,mut w,c,"Drag A",3000000)
+            press(mut app,mut w,c,"Change A payload")
+            assert node(w.r,"Drag A")==source
+            press(mut app,mut w,c,"Restore A payload")
+            assert node(w.r,"Drag A")==source
+            end_drag(mut app,mut w,c,"Target X",4000000,0)
+            start_drag(mut app,mut w,c,"Drag A",5000000)
+            press(mut app,mut w,c,"Retire A")
+            assert find(w.r,"Drag A") is .None
+            press(mut app,mut w,c,"Restore A")
+            assert node(w.r,"Drag A")!=source
+            end_drag(mut app,mut w,c,"Target Y",6000000,0)
+            start_drag(mut app,mut w,c,"Drag A",7000000)
+            send(mut app,mut w,c,ui.engine.EV_BLUR,0.0,0.0,8000000,0)
+            end_drag(mut app,mut w,c,"Target X",9000000,0)
+            start_drag(mut app,mut w,c,"Drag A",10000000)
+            send(mut app,mut w,c,ui.engine.EV_UP,999.0,999.0,11000000,0)
+            press(mut app,mut w,c,"Disable source")
+            gesture(mut app,mut w,c,"Drag A","Target X",11100000,0)
+            press(mut app,mut w,c,"Enable source")
+            start_drag(mut app,mut w,c,"Drag A",11200000)
+            let escape=clots.Events {}
+            assert w.event(c,0,ui.engine.HostEvent {kind:ui.engine.EV_KEY,a:ui.engine.HOST_KEY_ESCAPE,b:0,mods:0,t_ns:11300000},mut escape) is .Ok
+            apply(mut app,mut w,c,escape,0)
+            end_drag(mut app,mut w,c,"Target X",11400000,0)
+            result(w.r,"0","","0")
+            press(mut app,mut w,c,"Empty A payload")
+            gesture(mut app,mut w,c,"Drag A","Target X",12000000,1)
+            result(w.r,"1"," → X","0")
+            press(mut app,mut w,c,"Unpaired A payload")
+            gesture(mut app,mut w,c,"Drag A","Target X",13000000,1)
+            let _=node(w.r,"Drops 2")
+            let _=node(w.r,"Exact code unit yes")
+            let _=node(w.r,"Ordinary 0")
+        }else if mode=="target"{
+            press(mut app,mut w,c,"Disable X")
+            gesture(mut app,mut w,c,"Drag A","Target X",1000000,0)
+            press(mut app,mut w,c,"Enable X")
+            start_drag(mut app,mut w,c,"Drag A",2000000)
+            press(mut app,mut w,c,"Hide X")
+            assert find(w.r,"Target X") is .None
+            press(mut app,mut w,c,"Show X")
+            assert node(w.r,"Target X")!=target
+            // Target is acquired at Up, so the currently valid target is
+            // legitimate even when an earlier X had been retired.
+            end_drag(mut app,mut w,c,"Target X",3000000,1)
+            result(w.r,"1","A α → X","0")
+        }else if mode=="clip"{
+            let .Some((pose,clip))=w.p.resolve_geometry(w.r,w.layout,node(w.r,"Clipped target")) else{assert false;return 2u8}
+            let area=ui.engine.clip_to(clip.rect,pose.presented)
+            assert area.w<=1.0 || area.h<=1.0
+            let x=pose.presented.x+pose.presented.w*0.5
+            let y=pose.presented.y+pose.presented.h*0.5
+            assert x>=0.0 && x<1000.0 && y>=0.0 && y<1000.0
+            start_drag(mut app,mut w,c,"Drag A",1000000)
+            send(mut app,mut w,c,ui.engine.EV_UP,x,y,2000000,0)
+            result(w.r,"0","","0")
+            let (u,v)=spot(w,"Clipped lane")
+            send(mut app,mut w,c,ui.engine.EV_MOVE,u,v,3000000,0)
+            let events=clots.Events {}
+            assert w.event(c,0,ui.engine.HostEvent {kind:ui.engine.EV_SCROLL,a:0,b:-2400,mods:0,t_ns:4000000},mut events) is .Ok
+            apply(mut app,mut w,c,events,0)
+            // Positive area after a genuine native scroll before release.
+            let _=spot(w,"Clipped target")
+            gesture(mut app,mut w,c,"Drag A","Clipped target",5000000,1)
+            result(w.r,"1","A α → Clipped","0")
+        }else if mode=="malformed"{
+            malformed_drag(mut app,mut w,c)
+        }else if mode=="overlap"{
+            overlap_drag()
+        }else{
+            assert mode=="stale"
+            start_drag(mut app,mut w,c,"Drag A",1000000)
+            let (x,y)=spot(w,"Target X")
+            let events=raw(mut w,c,ui.engine.EV_UP,x,y,2000000)
+            // Actual routed drop is withheld from App; publish unrelated
+            // target-preserving state, then the obsolete event is refused.
+            press(mut app,mut w,c,"Ordinary")
+            stale_drop(mut app,w,mut events,false)
+            result(w.r,"0","","1")
+            start_drag(mut app,mut w,c,"Drag A",3000000)
+            let (x,y)=spot(w,"Target X")
+            let from_old_source=raw(mut w,c,ui.engine.EV_UP,x,y,4000000)
+            press(mut app,mut w,c,"Retire A")
+            press(mut app,mut w,c,"Restore A")
+            stale_drop(mut app,w,mut from_old_source,true)
+            start_drag(mut app,mut w,c,"Drag A",5000000)
+            let (x,y)=spot(w,"Target X")
+            let to_old_target=raw(mut w,c,ui.engine.EV_UP,x,y,6000000)
+            press(mut app,mut w,c,"Hide X")
+            press(mut app,mut w,c,"Show X")
+            stale_drop(mut app,w,mut to_old_target,true)
+            result(w.r,"0","","1")
+            gesture(mut app,mut w,c,"Drag A","Target X",7000000,1)
+            result(w.r,"1","A α → X","1")
+        }
+        std.sys.Stdio.eprintln("PASS native drag contract $mode")
+    }
+    0u8
+}

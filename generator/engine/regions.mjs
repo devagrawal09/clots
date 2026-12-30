@@ -66,6 +66,7 @@ export function regions(plan) {
       if (type === 'Field') r.fields.push(`seen${node}: u64 = 0`, `edited${node}: bool = false`);
       if (type === 'AccessName') r.fields.push(`last${local}: Option<str> = .None`);
       if (['Text','Field'].includes(type)) r.fields.push(`last${local}: str = ""`);
+      if (type === 'DragPayload') r.fields.push(`last${local}: Vec<u16> = []`);
     };
     for (const v of views) {
       if (v.k === 'loading' || v.k === 'errored') {
@@ -137,10 +138,13 @@ export function regions(plan) {
           walk(r,node,v.children,env,stack);
         } else if (v.tag === 'text') {
           port('Text',node,{e:attrs.value});
+        } else if (v.tag === 'dragHandle') {
+          port('Text',node,{e:attrs.label});
+          port('DragPayload',node,{e:attrs.payload});
         } else {
-          const eventKind = v.tag === 'button' ? 'Activate' : v.tag === 'field' ? 'Field' : 'Checked';
-          const event = attrs[{Activate:'onActivate',Field:'onEdit',Checked:'onToggle'}[eventKind]];
-          if (v.tag === 'button') port('Text',node,{e:attrs.label});
+          const eventKind = v.tag === 'dropTarget' ? 'Drop' : v.tag === 'button' ? 'Activate' : v.tag === 'field' ? 'Field' : 'Checked';
+          const event = attrs[{Activate:'onActivate',Field:'onEdit',Checked:'onToggle',Drop:'onDrop'}[eventKind]];
+          if (v.tag === 'button' || v.tag === 'dropTarget') port('Text',node,{e:attrs.label});
           else port('AccessName',node,{e:attrs.label});
           if (v.tag === 'field') port('Field',node,{e:attrs.value});
           if (v.tag === 'toggle') port('Checked',node,{e:attrs.checked});

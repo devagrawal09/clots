@@ -1,8 +1,8 @@
 # Native Kanban board
 
-A two-column example, with real native controls rather than an app-level
-pointer or drag event. The selected item's title lives in root domain
-state. Each card owns its own Details visibility. Button move/reorder
+A two-column example, with real native button controls and dedicated
+string-payload drag/drop leaves, not general app pointer events. The selected item's title lives in root domain
+state. Each card owns its own Details visibility. Button and drag move/reorder
 actions alter only card lane/rank and preserve its logical ID.
 
 Build after the pinned toolchain setup:
@@ -40,11 +40,34 @@ column/row labels and exact handles, not calculated by the app's rule:
    no routed activation and unchanged board. A subsequent valid click
    still routes one move; this is not a drag capability.
 
+7. Select and expand Review in Doing, then drag its dedicated source
+   with ID payload onto Drop before Build. Down and Move have no model
+   revision. One actual release changes [Build, Review] to [Review,
+   Build]; both row handles, Review expansion and drag handle survive.
+8. A repeated Up, and a fresh drag released over the ordinary Move Build
+   button, produce zero Drop/Activate, no revision and unchanged board.
+9. Drag Review onto the visible Todo lane append target. The root
+   selected Review remains; Review starts a genuinely new owner with
+   local expansion collapsed. Plan and Build handles remain. Another
+   Up does nothing; native Enter on Review's ordinary Move button
+   provides the independent keyboard alternative and moves it back.
+
 The fixture is hostless. Source admission explicitly refuses authored
-pointer, drag, drop, shortcut, canvas and positional style inputs by
-name; ordinary native button activation is admitted. There is no
-author-level drag feature, fake browser event or DOM API here.
-Actual native release and isolated public build + `check --help` passed.
+generic pointer/drag/drop callbacks, shortcut, canvas and positional style
+inputs by name; ordinary native button activation and the dedicated
+dragHandle/dropTarget leaves are admitted. No DOM API or operating-system
+drag protocol is involved. The payload is the exact card ID string,
+not the visible title. The drop action checks source ID, target/lane and
+self-target, and reorders domain data instead of moving native owners.
+The historical button-only native release and isolated public build +
+`check --help` passed. The newly authored drag workflow has passed actual
+source generation and the actual native release workflow (b78f856,
+raw SHA-256
+`2d41ef8ca0fa09ca5f803b6ead48be32b508042cf227639c4043370b0cd451ad`).
+The actual drag version also builds through the public command and
+starts through no-window `check --help` (both exit0). Raw SHA-256
+`c644de3e3212470619c5870a68eac903e6ce30ec3e6ee04e6fc594386fae4bea`.
+No OS window or platform presentation measured.
 The first compiled proof on the previous generator failed after correct
 same-parent order: both card instances changed and local expansion was
 lost (actual Plan handle 9:1/owner1 to 41:1/owner7, Build 16:1/owner2 to
@@ -56,8 +79,8 @@ returned 8:2/2:2/owner1 with Details 0. The test now requires the full
 instance generation and Handle to differ and both older actual captured
 activations to refuse, rather than demanding a never-reused slot index.
 The actual clipped-geometry cross-target pointer negative and following
-valid click then also passed. No authored drag feature, OS window,
-platform presentation or paint was measured.
+valid click then also passed. That historical receipt has no authored
+drag, OS window, platform presentation or paint measurement.
 
 Raw SHA-256 receipts: compile-only harness ownership refusal
 `927e5723e05474d0047cf7478610dbe8550429e15e310205b8cf18d826ea5d8d`;

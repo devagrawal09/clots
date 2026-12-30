@@ -426,7 +426,8 @@ export function emitter(plan) {
     const fn = binding(e, env);
     need(fn?.def, 'expected native event callback');
     const args = kind === 'Field' ? [letVar(out, 'string_value(mut app.heap, std.text.from_utf8_lossy(bytes.view_of()[event.value.at..event.value.at+event.value.len]))')]
-      : kind === 'Checked' ? ['flag(event.checked)'] : [];
+      : kind === 'Checked' ? ['flag(event.checked)']
+      : kind === 'Drop' ? [letVar(out, 'unit_string(mut app.heap, move payload)')] : [];
     apply(fn, args, out, false, new Set());
   }};
 }

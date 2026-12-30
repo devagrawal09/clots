@@ -18,6 +18,8 @@ function template(r) {
       Check: 'kind: .Button, checkbox: true, box: ui.Box.fixed(20.0, 20.0)',
       Field: 'kind: .Button, role: .Some(.TextField), action: .Field, box: ui.Box.fixed(180.0, 32.0)',
       Button: 'kind: .Button, role: .Some(.Button), action: .Press, box: ui.Box.fixed(180.0, 32.0)',
+      DragHandle: 'kind: .Text, role: .Some(.Label), box: ui.Box.fixed(180.0, 32.0), drag: .Source',
+      DropTarget: 'kind: .Text, role: .Some(.Label), box: ui.Box.fixed(180.0, 32.0), drag: .Target',
     }[n.kind];
     lines.push(`let name = name_span(mut t, "n${i + 1}")`,
       `t.nodes.push(clots.Spec { name, parent_local: ${n.parent}, ${shape}${n.multiline ? ', multiline: true' : ''} })`);
@@ -178,6 +180,15 @@ function emitRegion(r, emit) {
       update.push(`let state = truth(app.heap, ${value})`,
         `if fresh || state != ${last} { t.state(${hole}, state); ${last} = state }`);
     }
+    if (p.type === 'DragPayload') {
+      const body = [], item = emit.expr(p.e,p.env,body), last = `${path}.last${p.local}`;
+      body.push(`assert ${item}.tag is .String`, 'let units: Vec<u16> = []',
+        `for unit in app.heap.objects[${item}.ref_id].units { units.push(unit) }`, 'move units');
+      update.push(`let value: Vec<u16> = ${block(body)}`,
+        `let changed = fresh || value.len() != ${last}.len()`,
+        `if !changed { for i in 0..value.len() { if value[i] != ${last}[i] { changed = true; break } } }`,
+        `if changed { t.drag_payload(${hole}, value.view_of()); ${last} = move value }`);
+    }
     if (['Text','Field','AccessName'].includes(p.type)) {
       const body = [], value = emit.expr(p.e,p.env,body), last = `${path}.last${p.local}`;
       if (p.type === 'AccessName') body.push(p.optional
@@ -251,6 +262,7 @@ function handler({r, env, event, node, eventKind}, index, emit) {
   lines.push(`if ${r.path}.id != n.instance { return false }`);
   if (eventKind === 'Field') lines.push(`if event.field_revision <= ${r.path}.seen${node} { return false }`,
     `${r.path}.seen${node} = event.field_revision`, `${r.path}.edited${node} = true`);
+  if (eventKind === 'Drop') lines.push('let .Some(payload) = projection.drop_payload(records,event) else { return false }');
   lines.push('begin_change(mut app.heap)');
   emit.invoke(event,env,lines,eventKind);
   return `${index + 1} => ${block(lines)}`;

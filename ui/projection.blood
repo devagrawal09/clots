@@ -104,6 +104,7 @@ pub struct Interaction {
     focused: Option<Pick> = .None
     focus_path: Vec<ProjectOwner> = []
     hit_tests: u64 = 0
+    drag: Option<DragSource> = .None
 }
 
 @derive(Copy, Eq)
@@ -113,7 +114,10 @@ struct ProjectOwner { key: u64, role: u32 }
 pub struct Pick { id: Handle, key: u64, action: u32, binding: Binding }
 
 @derive(Copy)
-pub enum EventKind { Activate, Field, Scroll, Focus, Blur, Checked, Shortcut }
+pub struct DragSource { pick: Pick, payload: StringId }
+
+@derive(Copy)
+pub enum EventKind { Activate, Field, Scroll, Focus, Blur, Checked, Shortcut, Drop }
 
 pub struct Routed {
     revision: u64
@@ -126,6 +130,7 @@ pub struct Routed {
     checked: bool = false
     key: Option<ui.KeyIn> = .None
     mods: ui.Mods = ui.Mods {}
+    drag_source: Option<DragSource> = .None
 }
 
 pub struct Events { items: Vec<Routed> = [], bytes: Vec<u8> = [] }
@@ -262,9 +267,13 @@ fn project_control(n: Node) -> bool {
 
 // Keep the stock Action numbers available to callers of Pick.
 const CHECKBOX_ACTION: u32 = 5
+const DRAG_SOURCE_ACTION: u32 = 6
+const DROP_TARGET_ACTION: u32 = 7
 
 fn project_action(n: Node) -> u32 {
-    if n.checkbox { CHECKBOX_ACTION }
+    if n.drag is .Source { DRAG_SOURCE_ACTION }
+    else if n.drag is .Target { DROP_TARGET_ACTION }
+    else if n.checkbox { CHECKBOX_ACTION }
     else if project_scroll(n) { 3 }
     else if n.action is .Field || (n.action is .Scope && n.kind is .Button) { 2 }
     else { 1 }
@@ -293,7 +302,15 @@ fn project_binding_live(r: Records, target: Pick) -> bool {
 fn project_pick_live(r: Records, target: Pick) -> bool {
     if !project_binding_live(r, target) { return false }
     let n = r.nodes[target.id.slot.to_u64()-1]
-    project_scroll(n) || project_control(n)
+    project_scroll(n) || project_control(n) || !(n.drag is .Ordinary)
+}
+
+// Drag uses exact current generation and a separately retained payload.
+// Unlike clicks, it never adopts a compatible replacement on the same key.
+fn project_drag_source_live(r: Records, source: DragSource) -> bool {
+    if source.pick.action != DRAG_SOURCE_ACTION || !project_pick_live(r, source.pick) { return false }
+    let n = r.nodes[source.pick.id.slot.to_u64()-1]
+    n.drag is .Source && n.drag_payload == source.payload && record_string_live(r, source.payload)
 }
 
 fn project_shortcut_target(r: Records) -> Option<Pick> {
@@ -324,7 +341,24 @@ pub fn Projection.admits(p: Projection, r: Records, event: Routed) -> bool {
         .Checked => t.action == CHECKBOX_ACTION && t.binding.site != 0
             && event.checked == ((r.nodes[t.id.slot.to_u64()-1].flags & ui.CHECKED) == 0)
         .Shortcut => false
+        .Drop => t.action == DROP_TARGET_ACTION && t.binding.site != 0
+            && event.drag_source is .Some(source) && project_drag_source_live(r, source)
     }
+}
+
+/// Return the exact current source value only after both displayed
+/// authorities and the routed revision were revalidated. No caller byte
+/// span supplies a Drop payload, including the explicit empty string.
+pub fn Projection.drop_payload(p: Projection, r: Records, event: Routed) -> Option<Vec<u16>> {
+    if !(event.kind is .Drop) || !p.admits(r,event) { return .None }
+    let .Some(source) = event.drag_source else { return .None }
+    let bytes = r.strings[source.payload.slot.to_u64()-1].bytes.view_of()
+    if bytes.len % 2 != 0 { return .None }
+    let units: Vec<u16> = []
+    for i in 0..bytes.len/2 {
+        units.push(bytes[i*2].to_u16() | (bytes[i*2+1].to_u16() << 8))
+    }
+    .Some(move units)
 }
 
 fn project_child_of(r: Records, id: Handle, owner: Handle) -> bool {

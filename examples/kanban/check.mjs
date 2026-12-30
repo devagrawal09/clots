@@ -9,7 +9,15 @@ import './admission.mjs';
 const {code,hosts,streams}=await generate(join(import.meta.dirname,'app.rx'));
 assert.deepEqual(hosts,[]);assert.equal(streams,undefined);
 console.log('PASS checked Kanban source, no host or stream',code.length,createHash('sha256').update(code).digest('hex'));
-if(!process.argv.includes('--source-only')){
+const dragMarkers=['drag: .Source','drag: .Target','event.kind is .Drop','projection.drop_payload(records,event)'];
+if(process.argv.includes('--red')){
+ for(const marker of dragMarkers)assert.ok(!code.includes(marker),marker);
+ console.log('PASS historical Kanban has no authored native drag surfaces (not drag support)');
+}else{
+ for(const marker of dragMarkers)assert.ok(code.includes(marker),marker);
+ console.log('PASS actual checked Kanban drag surface source');
+}
+if(!process.argv.includes('--source-only')&&!process.argv.includes('--red')){
  checkSetup();
  const out=mkdtempSync(join(tmpdir(),'clots-native-kanban-'));
  try{
@@ -22,6 +30,6 @@ if(!process.argv.includes('--source-only')){
   build(out,'clots_app',binary);
   const r=spawnSync(binary,[],{stdio:'inherit',timeout:30000});
   assert.ifError(r.error);assert.equal(r.status,0);
-  console.log('PASS actual native Kanban: keyed local owner retain/rebuild, controlled title, Tab/Enter, pointer same-target and cross-target refusal');
+  console.log('PASS actual native Kanban: keyed local owner retain/rebuild, controlled title, Tab/Enter, pointer same-target and cross-target refusal, native drag workflow');
  }finally{rmSync(out,{recursive:true,force:true})}
 }

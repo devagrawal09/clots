@@ -387,7 +387,7 @@ priv fn record_mount(mut r: Records, catalog: Catalog, mut changes: Changes, id:
             tab_stop: s.tab_stop ?? (s.checkbox || s.action is .Press || s.action is .Field),
             inherit_hover: s.inherit_hover, blocks_input: s.blocks_input, tier: s.tier, z: s.z,
             clip_children: clips, transition: s.transition, fade_exit: s.fade_exit, payload: s.payload,
-            checkbox: s.checkbox
+            checkbox: s.checkbox, drag: s.drag
         })
         let indexed = key_insert(mut r.keys, node_key.bits)
         record_key_work(mut r, indexed)
@@ -697,6 +697,8 @@ priv fn record_retire(mut r: Records, mut changes: Changes, child: Inst) {
             if record_theme_token(r, r.nodes[idx].style_token) { record_theme_unlink(mut r, n) }
             r.release(text)
             r.release(value)
+            let drag_payload = r.nodes[idx].drag_payload
+            r.release(drag_payload)
             if r.nodes[idx].access_name is .Some(name) {
                 r.release(name)
                 r.nodes[idx].access_name = .None
@@ -1092,6 +1094,18 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
             .AccessName { hole, bytes } => {
                 let (id, _) = record_target(mut r, catalog, hole)
                 record_write_access_name(mut r, mut changes, id, tape.bytes.view_of(), bytes)
+            }
+            .DragPayload { hole, bytes } => {
+                let (id, spec) = record_target(mut r, catalog, hole)
+                let i = ni(id)
+                let before = r.nodes[i].drag_payload
+                let value = tape.bytes.view_of()[bytes.at..(bytes.at + bytes.len)]
+                if !(record_string_live(r, before) && record_same_bytes(r, before, value)) {
+                    r.release(before)
+                    // An explicit empty payload still owns a generation.
+                    r.nodes[i].drag_payload = record_put_string(mut r, value)
+                    record_mark(mut r, mut changes, id, ROUTES | spec.extra_dirty)
+                }
             }
             .RefAction { request } => { changes.ref_actions.push(request) }
             .Style { hole, token } => {

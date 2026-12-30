@@ -1,0 +1,67 @@
+type Item={id:string;title:string;payload:string}
+component SourceRow(props:{item:Item;disabled:boolean}){
+ source marked:=false
+ <box label={"Row "+props.item.title} style={{gap:4}}>
+   <dragHandle label={"Drag "+props.item.title} payload={props.item.payload} disabled={props.disabled} style={{w:120,h:32}}/>
+   <button label={"Mark "+props.item.title} onActivate={()=>{marked:=!marked}}/>
+   {if marked{<text value={"Marked "+props.item.title}/>}}
+ </box>
+}
+export default component App(){
+ source items:Item[]:=[{id:"a",title:"A",payload:"A α"},{id:"b",title:"B",payload:"B β"}]
+ source sourceDisabled:=false
+ source targetDisabled:=false
+ source targetShown:=true
+ source drops:=0
+ source last:=""
+ source ordinary:=0
+ source exact:=false
+ rows key id=items.filter(item=>item.title!="")
+ action accept(payload:string,target:string){
+   drops:=n=>n+1
+   last:=payload+" → "+target
+   exact:=payload==("😀"[0]??"")
+ }
+ <box style={{w:"fill",h:"fill",gap:6,pad:6}}>
+   <box style={{direction:"row",gap:6}}>
+     <box label="Sources" style={{w:200,gap:4}}>
+       {for item in rows{<SourceRow item={item} disabled={sourceDisabled}/>}}
+     </box>
+     <box label="Targets" style={{w:200,gap:4}}>
+       {if targetShown{
+         <dropTarget label="Target X" disabled={targetDisabled} onDrop={payload=>{accept(payload,"X")}} style={{w:120,h:36}}/>
+       }}
+       <dropTarget label="Target Y" onDrop={payload=>{accept(payload,"Y")}} style={{w:120,h:36}}/>
+       <button label="Ordinary" onActivate={()=>{ordinary:=n=>n+1}}/>
+       <box label="Clipped lane" style={{w:180,h:60,scroll:true}}>
+         <box style={{w:"fill",h:130}}/>
+         <dropTarget label="Clipped target" onDrop={payload=>{accept(payload,"Clipped")}} style={{w:120,h:36}}/>
+       </box>
+     </box>
+   </box>
+   <box style={{gap:4}}>
+     <button label="Reorder sources" onActivate={()=>{items:=old=>old.toReversed()}}/>
+     <button label="Retire A" onActivate={()=>{items:=old=>old.filter(item=>item.title!="A")}}/>
+     <button label="Restore A" onActivate={()=>{items:=old=>[...old,{id:"a",title:"A",payload:"A α"}]}}/>
+     <button label="Change A payload" onActivate={()=>{items:=old=>old.map(item=>item.title=="A"?{...item,payload:"A changed"}:item)}}/>
+     <button label="Restore A payload" onActivate={()=>{items:=old=>old.map(item=>item.title=="A"?{...item,payload:"A α"}:item)}}/>
+     <button label="Empty A payload" onActivate={()=>{items:=old=>old.map(item=>item.title=="A"?{...item,payload:""}:item)}}/>
+     <button label="Unpaired A payload" onActivate={()=>{items:=old=>old.map(item=>item.title=="A"?{...item,payload:("😀"[0]??"")}:item)}}/>
+   </box>
+   <box style={{direction:"row",gap:4}}>
+     <button label="Disable source" onActivate={()=>{sourceDisabled:=true}}/>
+     <button label="Enable source" onActivate={()=>{sourceDisabled:=false}}/>
+     <button label="Disable X" onActivate={()=>{targetDisabled:=true}}/>
+     <button label="Enable X" onActivate={()=>{targetDisabled:=false}}/>
+   </box>
+   <box style={{direction:"row",gap:4}}>
+     <button label="Hide X" onActivate={()=>{targetShown:=false}}/>
+     <button label="Show X" onActivate={()=>{targetShown:=true}}/>
+     <button label="Keyboard A to X" onActivate={()=>{accept("A α","X")}}/>
+   </box>
+   <text value={"Drops "+str(drops)}/>
+   <text value={"Last "+last}/>
+   <text value={"Ordinary "+str(ordinary)}/>
+   <text value={exact?"Exact code unit yes":"Exact code unit no"}/>
+ </box>
+}

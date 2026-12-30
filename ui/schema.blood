@@ -9,7 +9,10 @@ pub struct Handle { slot: u32 = 0, generation: u32 = 0 }
 pub struct StringId { slot: u32 = 0, generation: u32 = 0 }
 
 @derive(Copy)
-pub enum Port { Text, Style, Presentation, Bind, Field, Disabled, Checked, Selected, Show, Rows, Scroll, AccessName }
+pub enum Port { Text, Style, Presentation, Bind, Field, Disabled, Checked, Selected, Show, Rows, Scroll, AccessName, DragPayload }
+
+@derive(Copy)
+pub enum DragKind { Ordinary, Source, Target }
 
 @derive(Copy)
 pub struct HoleSpec {
@@ -46,6 +49,7 @@ pub struct Spec {
     payload: u32 = 0
     /// A Button with a Switch role. Port.Checked controls its value.
     checkbox: bool = false
+    drag: DragKind = .Ordinary
 }
 
 pub struct Template {
@@ -111,6 +115,8 @@ pub struct Node {
     order: u32 = 0
     dirty: u32 = 0
     checkbox: bool = false
+    drag: DragKind = .Ordinary
+    drag_payload: StringId = StringId {}
 }
 
 pub struct Instance {

@@ -91,3 +91,7 @@ node --conditions=browser tests/native-backed-key-held/check.mjs
 node --conditions=browser examples/kanban/check.mjs
 # Native inline preferences validation and retired-control checks.
 node --conditions=browser examples/settings/check.mjs
+
+# Dedicated native drag authority and compiled gesture-consumption fault.
+node --conditions=browser tests/native-drag-contract/check.mjs all
+node --conditions=browser tests/native-drag-contract/mutants.mjs

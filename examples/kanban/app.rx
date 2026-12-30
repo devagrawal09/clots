@@ -1,5 +1,5 @@
 type Card={id:number;title:string;lane:string;rank:number}
-component CardRow(props:{card:Card;select:(id:number)=>void;move:(id:number,lane:string)=>void;swap:(id:number,step:number)=>void}){
+component CardRow(props:{card:Card;select:(id:number)=>void;move:(id:number,lane:string)=>void;swap:(id:number,step:number)=>void;drop:(payload:string,lane:string,before:number)=>void}){
  source expanded:=false
  <box label={"Card "+str(props.card.id)} style={{gap:4,pad:6,borderWidth:1}}>
   <button label={props.card.title} onActivate={()=>{props.select(props.card.id)}}/>
@@ -8,6 +8,8 @@ component CardRow(props:{card:Card;select:(id:number)=>void;move:(id:number,lane
   <button label={"Earlier "+props.card.title} onActivate={()=>{props.swap(props.card.id,-1)}}/>
   <button label={"Later "+props.card.title} onActivate={()=>{props.swap(props.card.id,1)}}/>
   <button label={"Move "+props.card.title+" to "+(props.card.lane=="Todo"?"Doing":"Todo")} onActivate={()=>{props.move(props.card.id,props.card.lane=="Todo"?"Doing":"Todo")}}/>
+  <dragHandle label={"Drag "+props.card.title} payload={str(props.card.id)} style={{w:"fill",h:28}}/>
+  <dropTarget label={"Drop before "+props.card.title} onDrop={payload=>{props.drop(payload,props.card.lane,props.card.id)}} style={{w:"fill",h:28}}/>
  </box>
 }
 export default component Board(){
@@ -30,10 +32,22 @@ export default component Board(){
    }
   }
  }
+ // Move the identified card before an existing card or to the end of a
+ // lane. Re-rank one ordered domain list; never move a UI owner manually.
+ action place(payload:string,lane:string,before:number){
+  let card=cards.find(c=>str(c.id)==payload)
+  let target=cards.find(c=>c.id==before && c.lane==lane)
+  if(card!=undefined && (lane=="Todo" || lane=="Doing") && (before==0 || target!=undefined) && card.id!=before){
+   let rest=cards.filter(c=>c.id!=card.id).toSorted((a,b)=>a.rank-b.rank)
+   let moved={...card,lane}
+   let next=before==0?[...rest,moved]:rest.flatMap(c=>c.id==before?[moved,c]:[c])
+   cards:=next.map((c,i)=>({...c,rank:i+1}))
+  }
+ }
  <box style={{gap:8}}>
  <box style={{direction:"row",gap:12}}>
- <box label="Todo column" style={{gap:4,w:220}}><text value="Todo"/>{for card in todo {<CardRow card={card} select={choose} move={move} swap={swap}/>}}</box>
- <box label="Doing column" style={{gap:4,w:220}}><text value="Doing"/>{for card in doing {<CardRow card={card} select={choose} move={move} swap={swap}/>}}</box>
+ <box label="Todo column" style={{gap:4,w:220}}><text value="Todo"/>{for card in todo {<CardRow card={card} select={choose} move={move} swap={swap} drop={place}/>}}<dropTarget label="Drop in Todo" onDrop={payload=>{place(payload,"Todo",0)}} style={{w:"fill",h:32}}/></box>
+ <box label="Doing column" style={{gap:4,w:220}}><text value="Doing"/>{for card in doing {<CardRow card={card} select={choose} move={move} swap={swap} drop={place}/>}}<dropTarget label="Drop in Doing" onDrop={payload=>{place(payload,"Doing",0)}} style={{w:"fill",h:32}}/></box>
  </box>
  {if current!=undefined {<field label="Selected title" value={current.title} onEdit={rename}/>}}
  </box>

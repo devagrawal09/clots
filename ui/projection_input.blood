@@ -258,6 +258,12 @@ fn project_pointer(p: Projection, r: Records, mut i: Interaction, x: f32, y: f32
     .None
 }
 
+// Apply on every published turn, including otherwise content-only
+// turns, so enable/change-back cannot resurrect a canceled gesture.
+fn project_check_drag(mut i: Interaction, r: Records) {
+    if i.drag is .Some(source) && !project_drag_source_live(r,source) { i.drag = .None }
+}
+
 fn project_drop_grip(mut i: Interaction) {
     i.grip = .None
     i.grip_path.clear()
@@ -306,7 +312,7 @@ pub fn Projection.activate(p: Projection, r: Records, id: Handle) -> Option<Rout
     if !project_live(r, id) { return .None }
     let node = r.nodes[id.slot.to_u64()-1]
     let target = project_pick(node)
-    if !project_pick_live(r, target) { return .None }
+    if !project_control(node) || !project_pick_live(r, target) { return .None }
     if target.binding.site == 0 { return .None }
     if target.action == CHECKBOX_ACTION {
         .Some(Routed { revision: p.revision, target, kind: .Checked, checked: (node.flags & ui.CHECKED) == 0 })
@@ -437,17 +443,34 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
         .Down { x, y } => {
             if (event.mods & ui.engine.BUTTON_MASK) != 0 { return .Ok }
             let pick = project_pointer(p, r, mut input, x, y)
-            let id = if pick is .Some(h) { h.id } else { Handle {} }
-            input.grip = pick
-            project_owner_path(r, id, mut input.grip_path)
-            input.capture = id
-            project_press(mut input, id)
-            project_pointer_focus(p, r, mut input, mut out, pick)
+            input.drag = .None
+            if pick is .Some(h) && (h.action == DRAG_SOURCE_ACTION || h.action == DROP_TARGET_ACTION) {
+                project_drop_grip(mut input)
+                if h.action == DRAG_SOURCE_ACTION {
+                    let source = DragSource { pick: h, payload: r.nodes[h.id.slot.to_u64()-1].drag_payload }
+                    if project_drag_source_live(r,source) { input.drag = .Some(source) }
+                }
+                project_pointer_focus(p, r, mut input, mut out, .None)
+            } else {
+                let id = if pick is .Some(h) { h.id } else { Handle {} }
+                input.grip = pick
+                project_owner_path(r, id, mut input.grip_path)
+                input.capture = id
+                project_press(mut input, id)
+                project_pointer_focus(p, r, mut input, mut out, pick)
+            }
         }
         .Up { x, y } => {
             if (event.mods & ui.engine.BUTTON_MASK) != 0 { return .Ok }
             let pick = project_pointer(p, r, mut input, x, y)
-            if input.grip is .Some(down) && pick is .Some(up) && input.capture == down.id
+            let drag = input.drag
+            input.drag = .None
+            if drag is .Some(source) {
+                if pick is .Some(up) && up.action == DROP_TARGET_ACTION && up.id != source.pick.id
+                    && up.binding.site != 0 && project_drag_source_live(r,source) {
+                    out.items.push(Routed { revision: p.revision, target: up, kind: .Drop, drag_source: .Some(source) })
+                }
+            } else if input.grip is .Some(down) && pick is .Some(up) && input.capture == down.id
                 && down.id == up.id && down.key == up.key && down.action == up.action
                 && project_bound(r, down.binding, up.binding) {
                 project_activate(p, r, mut out, up)
@@ -455,11 +478,13 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
             project_drop_grip(mut input)
         }
         .Cancel => {
+            input.drag = .None
             project_drop_grip(mut input)
             project_hover(mut input, r, .None)
         }
         .Wheel { x, y, dy, .. } => { return project_wheel(p, r, mut input, mut out, x, y, dy) }
         .Key { key, mods } => {
+            if key is .Escape && input.drag is .Some(_) { input.drag = .None; return .Ok }
             if input.focus.slot != 0 && !input.focus_visible {
                 input.focus_visible = true
                 project_dirty(mut input, input.focus)
@@ -490,7 +515,8 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
         }
         .Focus { id } => {
             if id.is_none() { project_focus(p, r, mut input, mut out, .None, false) }
-            else if project_displayed_layout(p, r, l, id.bits) is .Some(shown) {
+            else if project_displayed_layout(p, r, l, id.bits) is .Some(shown)
+                && project_control(r.nodes[shown.id.slot.to_u64()-1]) {
                 project_focus(p, r, mut input, mut out, .Some(shown), true)
                 project_reveal_focus(p, r, l, mut input, mut out, shown.id)
             }

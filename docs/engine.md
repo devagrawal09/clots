@@ -92,6 +92,8 @@ to the control that consumes them.
 | `button` | label: string, onActivate: () => void | style, disabled |
 | `field` | label: string, value: string, onEdit: (value: string) => void | style, disabled, multiline (boolean literal) |
 | `toggle` | label: string, checked: boolean, onToggle: (checked: boolean) => void | style, disabled |
+| `dragHandle` | label: string, payload: string | style, disabled |
+| `dropTarget` | label: string, onDrop: (payload: string) => void | style, disabled |
 
 ```rx
 source title := "Draft"
@@ -113,6 +115,18 @@ control suppresses activation through native routing. Enter and Space activate a
 or toggle; single-line Enter has no implicit action on another control, while multiline Enter edits
 text. There is no implicit form submission, event
 target, DOM ref, ARIA role/relationship inference, global name lookup or HTML content normalization.
+Drag handles and drop targets are dedicated native, nonfocusable leaves; neither is an ordinary
+button or a generic pointer event. A primary pointer down captures the exact live source and its
+string payload; move publishes no application action. A primary release over the current visible
+native drop target delivers the payload once, with both live authority checks. A retained same-key
+row can move without losing the source. Retired, detached, rebound, disabled or payload-changed
+sources cancel the gesture even if later restored; Escape and blur cancel too. A disabled explicit
+target does not fall through to a lower overlapping target. The hit model is native clipped
+interaction geometry, not arbitrary paint occlusion. A current target may be acquired at release
+after an earlier target was retired. Write domain data in the callback and author ordinary
+keyboard move controls separately. No external/OS drag, arbitrary payload, movement callback,
+automatic scroll or browser compatibility is provided.
+
 The leaf primitives cannot have children. Native view children can still be components, slots,
 conditional regions and lists.
 

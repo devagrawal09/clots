@@ -37,6 +37,7 @@ number of the hole:
 | `text`, `style`, `field`, `state` | set a text, a style, a text field's value, or an on/off state |
 | `access_name` | set or clear the native accessible name, without changing what is drawn |
 | `bind` | say which handler an element reports to |
+| `drag_payload` | set a drag source's exact private UTF-16 string value |
 | `insert`, `moveBefore`, `remove` | change the rows of a list |
 | `show` | switch a conditional part, or park it outside the visible tree while retaining its instance and bindings |
 | `scroll`, `theme` | scroll a container, or switch between light and dark |
@@ -58,6 +59,17 @@ or button action.
 
 `Tape.state` with `Port.Disabled` (or the initial `ui.DISABLED` flag) dims the element and its
 descendants and removes them from focus and input routing while preserving their accessibility nodes.
+
+Dedicated drag leaves use `Spec.drag` on a nonfocusable Text node. `Port.DragPayload` belongs
+only to the source; its retained generation-bearing byte slot holds exact UTF-16 units, including
+empty and unmatched surrogate strings. The target uses `Port.Bind`, emits only `.Drop`, and receives
+no implicit pointer or keyboard activation. Native projection captures one actual source Pick and
+payload identity at primary Down, validates it on every publication, and consumes the gesture before
+emitting a Drop at primary Up to the current frontmost clipped target. Disabled explicit surfaces
+block lower native hits. Source and target revisions, handles, instance/binding and source payload
+identity are rechecked during generated dispatch; payload bytes are read from matching Records,
+not supplied by a caller or inferred from the accessible name. Ordinary control capture is unchanged.
+This is current retained authority validation, not cryptographic gesture authentication.
 
 Explicit native focus requests use `Tape.ref_action(bind_hole, .Focus | .Blur | .Select)`. The Bind
 hole names the live control even without a handler. Requests resolve after layout,

@@ -204,6 +204,89 @@ fn click(mut app:App,mut w:clots.Loop,c:clots.Catalog,title:str,tick:u64) needs 
     assert pointer(mut app,mut w,c,ui.engine.EV_UP,x,y,tick+1000)==1
 }
 
+// Counts actual emitted and accepted Drop events, independently of app
+// rank calculation. A drag starts no model transaction and only release
+// may deliver an authored action.
+fn drag_pointer(mut app:App,mut w:clots.Loop,c:clots.Catalog,kind:u32,x:f32,y:f32,tick:u64,expected:u64) needs {ui.WindowHost}{
+    let out=clots.Events {}
+    let before=app.revision
+    assert w.event(c,0,ui.engine.HostEvent {kind,a:(x*16.0).to_i32(),b:(y*16.0).to_i32(),mods:0,t_ns:tick},mut out) is .Ok
+    let emitted=0u64
+    let accepted=0u64
+    for event in out.items{
+        assert !(event.kind is .Activate)
+        if event.kind is .Drop{emitted+=1}
+        if app.route(w.r,event,out.bytes){assert event.kind is .Drop;accepted+=1}
+    }
+    assert emitted==expected && accepted==expected
+    if accepted>0{
+        let t=clots.Tape.new()
+        assert app.emit(mut t)
+        settle(mut app,mut w,c,mut t)
+    }else{
+        assert app.revision==before
+        assert w.refresh(c,clots.Constraints {width:1000.0,height:1000.0,host:0}) is .Ok
+    }
+}
+
+fn drag_workflow(mut app:App,mut w:clots.Loop,c:clots.Catalog) needs {ui.WindowHost}{
+    // End of the independent existing keyboard/click workflow:
+    // Todo [Plan corrected], Doing [Build, Review]. Expand/move Review.
+    press(mut app,mut w,c,"Review")
+    press(mut app,mut w,c,"Details Review")
+    let a=node(w.r,"Card 3")
+    let b=node(w.r,"Card 2")
+    let plan=node(w.r,"Card 1")
+    let inst=w.r.nodes[a.slot.to_u64()-1].instance
+    let grip=node(w.r,"Drag Review")
+    let (x,y)=spot(w,"Drag Review")
+    let (u,v)=spot(w,"Drop before Build")
+    let before=app.revision
+    drag_pointer(mut app,mut w,c,ui.engine.EV_DOWN,x,y,4000000000,0)
+    board(w.r,["Card 1"],["Card 2","Card 3"],"Review")
+    drag_pointer(mut app,mut w,c,ui.engine.EV_MOVE,u,v,4000001000,0)
+    assert app.revision==before && count_named(w.r,"Details 3")==1
+    board(w.r,["Card 1"],["Card 2","Card 3"],"Review")
+    drag_pointer(mut app,mut w,c,ui.engine.EV_UP,u,v,4000002000,1)
+    board(w.r,["Card 1"],["Card 3","Card 2"],"Review")
+    assert node(w.r,"Card 3")==a && node(w.r,"Card 2")==b
+    assert node(w.r,"Drag Review")==grip && count_named(w.r,"Details 3")==1
+    // Acquire the currently presented Build target coordinates after reorder.
+    let (u,v)=spot(w,"Drop before Build")
+    let after=app.revision
+    drag_pointer(mut app,mut w,c,ui.engine.EV_UP,u,v,4000003000,0)
+    assert app.revision==after
+    // Wrong target is an ordinary button; never activate that button.
+    let (x,y)=spot(w,"Drag Review")
+    let (u,v)=spot(w,"Move Build to Todo")
+    drag_pointer(mut app,mut w,c,ui.engine.EV_DOWN,x,y,4010000000,0)
+    drag_pointer(mut app,mut w,c,ui.engine.EV_MOVE,u,v,4010001000,0)
+    drag_pointer(mut app,mut w,c,ui.engine.EV_UP,u,v,4010002000,0)
+    board(w.r,["Card 1"],["Card 3","Card 2"],"Review")
+    assert app.revision==after && node(w.r,"Card 3")==a
+    // Cross-parent new owner; persistent selected ID and other owners survive.
+    let (x,y)=spot(w,"Drag Review")
+    let (u,v)=spot(w,"Drop in Todo")
+    drag_pointer(mut app,mut w,c,ui.engine.EV_DOWN,x,y,4020000000,0)
+    drag_pointer(mut app,mut w,c,ui.engine.EV_MOVE,u,v,4020001000,0)
+    board(w.r,["Card 1"],["Card 3","Card 2"],"Review")
+    drag_pointer(mut app,mut w,c,ui.engine.EV_UP,u,v,4020002000,1)
+    board(w.r,["Card 1","Card 3"],["Card 2"],"Review")
+    let moved=node(w.r,"Card 3")
+    assert moved!=a && w.r.nodes[moved.slot.to_u64()-1].instance!=inst
+    assert node(w.r,"Card 1")==plan && node(w.r,"Card 2")==b
+    assert count_named(w.r,"Details 3")==0 && count_named(w.r,"Details Review")==1
+    let after=app.revision
+    let (u,v)=spot(w,"Drop in Todo")
+    drag_pointer(mut app,mut w,c,ui.engine.EV_UP,u,v,4020003000,0)
+    assert app.revision==after
+    // Native keyboard alternative remains available after a drag.
+    focus_control(mut app,mut w,c,"Move Review to Doing")
+    assert key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER)==1
+    board(w.r,["Card 1"],["Card 2","Card 3"],"Review")
+    assert node(w.r,"Card 3")!=moved && count_named(w.r,"Details 3")==0
+}
+
 pub fn main()->u8 {
     provide {ui.WindowHost, std.sys.SystemStdio}{
         let app=App.new()
@@ -299,6 +382,8 @@ pub fn main()->u8 {
         // the native click capture broken.
         click(mut app,mut w,c,"Move Build to Doing",3000000000)
         board(w.r,["Card 1"],["Card 2","Card 3"],"Plan corrected")
+        drag_workflow(mut app,mut w,c)
+        std.sys.Stdio.eprintln("PASS Kanban authored native drag workflow")
     }
     0u8
 }
