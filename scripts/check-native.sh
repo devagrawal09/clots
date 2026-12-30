@@ -35,3 +35,4 @@ node tests/native-verify-owners/check.mjs
 node tests/native-verify-effects/check.mjs
 node --conditions=browser tests/native-verify-app-roots/check.mjs
 node tests/native-verify-writes/check.mjs
+node tests/native-verify/check-histories.mjs

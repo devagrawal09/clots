@@ -1,0 +1,183 @@
+namespace clots_app
+
+// A bounded history proof without a concrete heap clone. The already-tested
+// QuestionModel and QuestionSut above supply both independent expectations
+// and actual app transitions. We reset and replay each distinct maximal
+// event history, retaining no abstract-state deduplication.
+priv struct HistoryFailure {
+    trace:Vec<QuestionAct>
+    at:u64
+    refusal_at:Option<u64>
+    expected:QuestionWorld
+    actual:QuestionWorld
+    expected_accepted:bool
+    actual_accepted:bool
+}
+priv struct HistoryStats {
+    traces:u64=0
+    legal_steps:u64=0
+    refused_steps:u64=0
+    terminal_worlds:Vec<QuestionWorld> = []
+    failure:Option<HistoryFailure> = .None
+    bounded:bool=false
+}
+priv const MAX_HISTORIES:u64=100000u64
+priv const MAX_LEGAL_DEPTH:u64=6u64
+priv const EXPECT_POISON:bool=false
+priv fn history_apply(mut sut:QuestionSut,a:QuestionAct)->bool {
+    try {verify.Sut.apply(mut sut,a)?;true} catch {verify.Refused {}=>false}
+}
+priv fn world_line(s:QuestionWorld)->str {
+    "A(${s.a.launched},${s.a.waiting},${s.a.shown}) B(${s.b.launched},${s.b.waiting},${s.b.shown}) accepted=${s.last_accepted} tape=${s.last_published}"
+}
+priv fn record_terminal(mut stats:HistoryStats,s:QuestionWorld) {
+    for old in stats.terminal_worlds {if old==s {return}}
+    stats.terminal_worlds.push(s)
+}
+priv fn history_replay(mut stats:HistoryStats,trace:Vec<QuestionAct>,refusal_at:Option<u64>) {
+    if stats.traces>=MAX_HISTORIES {stats.bounded=true;return}
+    let sut=QuestionSut {}
+    verify.Sut.reset(mut sut)
+    let expected=QuestionWorld {}
+    let initial=verify.Sut.observe(sut)
+    if initial!=expected {
+        stats.failure=.Some(HistoryFailure {trace:trace.clone(),at:0u64,refusal_at,
+            expected,actual:initial,expected_accepted:false,actual_accepted:false})
+        return
+    }
+    for i in 0..trace.len() {
+        let a=trace[i]
+        let next=verify.Model.step(QuestionModel {},expected,a)
+        let legal=next is .Some(_)
+        if legal {stats.legal_steps+=1}
+        else {stats.refused_steps+=1}
+        let accepted=history_apply(mut sut,a)
+        let actual=verify.Sut.observe(sut)
+        if next is .Some(want) {expected=want}
+        if legal!=accepted || actual!=expected {
+            stats.failure=.Some(HistoryFailure {trace:trace.clone(),at:i,refusal_at,
+                expected,actual,expected_accepted:legal,actual_accepted:accepted})
+            return
+        }
+    }
+    // Every trace is a full termination of the bounded two-refresh model,
+    // even when it contains an additional refusal.
+    assert expected.a.launched==2 && expected.b.launched==2
+    assert expected.a.waiting==0 && expected.b.waiting==0
+    stats.traces+=1
+    record_terminal(mut stats,expected)
+}
+priv fn augmented(path:Vec<QuestionAct>,at:u64,extra:QuestionAct)->Vec<QuestionAct> {
+    let out:Vec<QuestionAct> = []
+    for i in 0..path.len() {
+        if i==at {out.push(extra)}
+        out.push(path[i])
+    }
+    if at==path.len() {out.push(extra)}
+    move out
+}
+// refusal_depth=None means the unique legal trace itself. Otherwise offer
+// EVERY illegal action at exactly that prefix, insert it once and replay
+// the entire legal suffix. No repeated legal representative is counted as
+// a new history; counts are complete distinct maximal event sequences.
+priv fn history_leaf(mut stats:HistoryStats,path:Vec<QuestionAct>,refusal_depth:Option<u64>) {
+    if refusal_depth is .Some(at) {
+        assert at<=path.len()
+        let state=QuestionWorld {}
+        for i in 0..at {
+            let .Some(next)=verify.Model.step(QuestionModel {},state,path[i]) else {assert false;return}
+            state=next
+        }
+        let offered:Vec<QuestionAct> = []
+        verify.Model.actions(QuestionModel {},state,mut offered)
+        for a in offered {
+            if stats.bounded || stats.failure is .Some(_) {return}
+            if verify.Model.step(QuestionModel {},state,a) is .None {
+                let trace=augmented(path,at,a)
+                history_replay(mut stats,trace,.Some(at))
+            }
+        }
+    } else {history_replay(mut stats,path,.None)}
+}
+priv fn history_walk(mut stats:HistoryStats,s:QuestionWorld,mut path:Vec<QuestionAct>,refusal_depth:Option<u64>) {
+    if stats.bounded || stats.failure is .Some(_) {return}
+    let offered:Vec<QuestionAct> = []
+    verify.Model.actions(QuestionModel {},s,mut offered)
+    let children=0u64
+    for a in offered {
+        if stats.bounded || stats.failure is .Some(_) {return}
+        if verify.Model.step(QuestionModel {},s,a) is .Some(next) {
+            children+=1
+            if path.len()>=MAX_LEGAL_DEPTH {stats.bounded=true;return}
+            path.push(a)
+            history_walk(mut stats,next,mut path,refusal_depth)
+            let _=path.try_pop()
+        }
+    }
+    if children==0 {
+        // This fixture has exactly six legal events in every complete trace:
+        // refresh A/B and consume each generation of each question.
+        if path.len()!=MAX_LEGAL_DEPTH {stats.bounded=true;return}
+        history_leaf(mut stats,path,refusal_depth)
+    }
+}
+priv fn history_stage(refusal_depth:Option<u64>)->HistoryStats {
+    let stats=HistoryStats {}
+    let path:Vec<QuestionAct> = []
+    history_walk(mut stats,QuestionWorld {},mut path,refusal_depth)
+    move stats
+}
+priv fn print_stage(s:HistoryStats,label:str) needs {std.sys.Stdio} fails {std.sys.IoError} {
+    std.sys.Stdio.write_out("HISTORIES ${label}: ${s.traces} complete traces, ${s.terminal_worlds.len()} terminal worlds, ${s.legal_steps} legal replay steps, ${s.refused_steps} refusal replay steps\n")?
+}
+priv fn print_failure(f:HistoryFailure) needs {std.sys.Stdio} fails {std.sys.IoError} {
+    std.sys.Stdio.write_out("HISTORY Violated at index ${f.at}; expected accepted=${f.expected_accepted}, actual accepted=${f.actual_accepted}\n")?
+    std.sys.Stdio.write_out("  expected ${world_line(f.expected)}\n  actual   ${world_line(f.actual)}\n")?
+    for i in 0..f.trace.len() {
+        if i>f.at {break}
+        let refusal=if f.refusal_at==.Some(i) {" [inserted refusal]"} else {""}
+        std.sys.Stdio.write_out("  ${verify.Named.action_name(QuestionModel {},f.trace[i])}${refusal}\n")?
+    }
+}
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemStdio} {
+        let sp=verify.spec<QuestionModel,QuestionWorld,QuestionAct>(QuestionModel {})
+        let found=sp.try_explore(.{name:"question-histories",max_states:.Some(4096u64)})
+        if !(found.verdict is verify.Proof.Proved {..}) {
+            std.sys.Stdio.write_out("MODEL not Proved\n")?
+            return 1
+        }
+        // Deliberately run representative conformance as a control. The
+        // refusal-poison mutation should survive it because refusal leaves
+        // the public state unchanged and later legal edges reset the SUT.
+        let sut=QuestionSut {}
+        let representative=sp.try_conform(found.space,mut sut,.{name:"history-representative-control"})
+        if !(representative is verify.Proof.Proved {..}) {
+            std.sys.Stdio.write_out("REPRESENTATIVE not Proved\n")?
+            return 1
+        }
+        std.sys.Stdio.write_out("REPRESENTATIVE Proved\n")?
+        let legal=history_stage(.None)
+        print_stage(legal,"legal max traces")?
+        if legal.bounded {std.sys.Stdio.write_out("HISTORY Bounded\n")?;return 1}
+        if legal.failure is .Some(f) {print_failure(f)?;return 1}
+        // One offered refusal at every one of these prefix depths, followed
+        // by every legal suffix. The separate stage limits give an honest
+        // completed count even if execution later stops.
+        for at in 0..3u64 {
+            let stats=history_stage(.Some(at))
+            print_stage(stats,"one refusal at legal depth ${at}")?
+            if stats.bounded {std.sys.Stdio.write_out("HISTORY Bounded\n")?;return 1}
+            if stats.failure is .Some(f) {
+                print_failure(f)?
+                // Mutation earns a catch only after the refused operation
+                // appeared to preserve public state, on a later legal step.
+                if EXPECT_POISON && f.refusal_at==.Some(at) && f.at>at {return 0}
+                return 1
+            }
+        }
+        if EXPECT_POISON {std.sys.Stdio.write_out("HISTORY mutation survived\n")?;return 1}
+        std.sys.Stdio.write_out("HISTORY complete finite event sequences\n")?
+        0
+    }
+}
