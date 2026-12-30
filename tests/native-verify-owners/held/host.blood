@@ -1,0 +1,6 @@
+namespace clots_app
+pub struct Host { reject:bool=false }
+pub fn Host.gate(mut host:Host,tag:f64)->Result<f64,str> {
+    assert tag==7.0
+    if host.reject {.Err("gate denied")} else {.Ok(10.0)}
+}

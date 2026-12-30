@@ -1,0 +1,6 @@
+namespace clots_app
+pub struct Host { reject_old:bool=false }
+pub fn Host.read(mut host:Host,token:f64)->Result<f64,str> {
+    assert token==11.0 || token==21.0
+    if token==11.0 && host.reject_old {.Err("retired failure")}else{.Ok(token*10.0)}
+}

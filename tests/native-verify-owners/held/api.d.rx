@@ -1,0 +1,1 @@
+export fn gate(tag: number): Promise<number>

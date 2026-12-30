@@ -1,0 +1,40 @@
+import { gate } from "./api"
+
+export default component App() {
+  source seed := 10
+  source outside := 1
+  source shown := false
+  source items: number[] := []
+
+  action createHeld() {
+    seed := 20
+    shown := true
+    items := [1,2]
+    try {
+      let answer = await gate(7)
+      seed := 20 + answer
+    } catch (error) {
+      seed := 40
+    }
+  }
+
+  <box>
+    <button label="Create held" onActivate={() => { createHeld() }} />
+    <button label="Advance outside" onActivate={() => { outside := outside + 1 }} />
+    <button label="Reverse" onActivate={() => { items := items.toReversed() }} />
+    <button label="Retire" onActivate={() => { shown := false; items := [] }} />
+    <button label="Recreate" onActivate={() => { shown := true; items := [1,2] }} />
+    <text value={"Seed:" + str(seed)} />
+    <text value={"Truth:" + str(latest seed)} />
+    <text value={"Outside:" + str(outside)} />
+    {if shown {
+      source initial := peek(seed + outside * 100)
+      <text value={"Branch:" + str(initial)} />
+      <text value={"Branch current:" + str(seed + outside * 100)} />
+    }}
+    {for item in items {
+      source initial := peek(seed + outside * 100 + item)
+      <button label={"Row " + str(item) + ":" + str(initial)} onActivate={() => { initial := initial + 1 }} />
+    }}
+  </box>
+}

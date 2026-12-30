@@ -1,0 +1,53 @@
+namespace clots_app
+fn owner_find(r:clots.Records,at:clots.Handle,title:str)->Option<clots.Handle> {
+    let n=r.nodes[at.slot.to_u64()-1]
+    let sid=n.access_name ?? n.text
+    if sid.slot!=0 && std.bytes.eq(r.strings[sid.slot.to_u64()-1].bytes.view_of(),title) {return .Some(at)}
+    let child=n.first
+    while child.slot!=0 {
+        if owner_find(r,child,title) is .Some(found) {return .Some(found)}
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+fn owner_named(r:clots.Records,title:str)->Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if owner_find(r,root,title) is .Some(found) {return .Some(found)}
+    }
+    .None
+}
+fn owner_node(r:clots.Records,title:str)->clots.Handle {
+    let .Some(id)=owner_named(r,title) else {assert false;return clots.Handle {}}
+    id
+}
+fn owner_live(r:clots.Records,id:clots.Handle)->bool {
+    id.slot!=0 && id.slot.to_u64()<=r.nodes.len() && r.nodes[id.slot.to_u64()-1].id==id
+}
+fn owner_frame(mut r:clots.Records,c:clots.Catalog,t:clots.Tape) {
+    assert t.sealed_revision()!=0
+    let d=clots.Changes {}
+    assert r.apply(c,t,mut d) is .Ok
+}
+fn owner_click(mut app:App,mut r:clots.Records,c:clots.Catalog,label:str) {
+    let t=clots.Tape.new()
+    assert app.click(r,owner_node(r,label),mut t)
+    owner_frame(mut r,c,t)
+}
+
+fn owner_prefix_at(r:clots.Records,at:clots.Handle,prefix:str)->bool {
+    let n=r.nodes[at.slot.to_u64()-1]
+    let sid=n.access_name ?? n.text
+    if sid.slot!=0 && std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1].bytes.view_of()).starts_with(prefix) {return true}
+    let child=n.first
+    while child.slot!=0 {
+        if owner_prefix_at(r,child,prefix) {return true}
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+    false
+}
+fn owner_prefix(r:clots.Records,prefix:str)->bool {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if owner_prefix_at(r,root,prefix) {return true}
+    }
+    false
+}

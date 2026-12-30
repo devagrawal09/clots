@@ -1,0 +1,20 @@
+import { read } from "./api"
+
+export default component App() {
+  source birth := 1
+  source items: number[] := [1]
+  <box>
+    <button label="Remove row" onActivate={() => { items := [] }} />
+    <button label="Restore row" onActivate={() => { birth := birth + 1; items := [1] }} />
+    {for item in items {
+      source local := 0
+      answer = await read(item + birth * 10)
+      <button label={"Counter:" + str(local)} onActivate={() => { local := local + 1 }} />
+      {errored fallback(error) { <text value={"Error:" + error.message} /> } {
+        {loading fallback { <text value="Loading answer" /> } {
+          <text value={"Answer:" + str(answer)} />
+        }}
+      }}
+    }}
+  </box>
+}

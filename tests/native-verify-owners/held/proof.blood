@@ -1,0 +1,69 @@
+fn held_case(reject:bool,advance:bool) needs {std.sys.Fs,std.sys.Clock,std.sys.Stdio} fails {std.sys.IoError} {
+    let app=App.new()
+    let r=clots.Records.new()
+    let c=app_catalog()
+    let t=clots.Tape.new()
+    app.start(mut t)
+    owner_frame(mut r,c,t)
+    let _=owner_node(r,"Seed:10")
+    let _=owner_node(r,"Outside:1")
+    assert !owner_prefix(r,"Branch") && !owner_prefix(r,"Row ")
+    owner_click(mut app,mut r,c,"Create held")
+    let _=owner_node(r,"Seed:10")
+    let _=owner_node(r,"Truth:20")
+    assert !owner_prefix(r,"Branch") && !owner_prefix(r,"Row ")
+    assert app.requests.len()==1
+    let req=app.requests[0]
+    let id=req.id
+    let call=to_call(mut app.heap,req)
+    if call is .Gate(tag){assert tag==7.0}else{assert false}
+    if advance {
+        owner_click(mut app,mut r,c,"Advance outside")
+        let _=owner_node(r,"Outside:2")
+        let _=owner_node(r,"Seed:10")
+        let _=owner_node(r,"Truth:20")
+        assert !owner_prefix(r,"Branch") && !owner_prefix(r,"Row ")
+        assert app.requests.len()==1 && app.requests[0].id==id
+    }
+    let host=Host {reject}
+    let answer=run_host(mut host,move call)
+    let t=clots.Tape.new()
+    assert app.accept(id,move answer,mut t)
+    owner_frame(mut r,c,t)
+    assert app.requests.is_empty()
+    let final_seed=if reject {40u64}else{30u64}
+    let outside=if advance {2u64}else{1u64}
+    let _=owner_node(r,"Seed:$final_seed")
+    let _=owner_node(r,"Truth:$final_seed")
+    let branch=owner_node(r,"Branch:120")
+    let current=final_seed+outside*100
+    let _=owner_node(r,"Branch current:$current")
+    let one=owner_node(r,"Row 1:121")
+    let two=owner_node(r,"Row 2:122")
+    owner_click(mut app,mut r,c,"Row 1:121")
+    assert owner_node(r,"Row 1:122")==one
+    owner_click(mut app,mut r,c,"Reverse")
+    assert owner_node(r,"Row 1:122")==one && owner_node(r,"Row 2:122")==two
+    // Assert actual sibling order by finding row instance roots and next.
+    let n1=r.nodes[one.slot.to_u64()-1]
+    let n2=r.nodes[two.slot.to_u64()-1]
+    let row1=r.instances[n1.instance.slot.to_u64()-1].roots[0]
+    let row2=r.instances[n2.instance.slot.to_u64()-1].roots[0]
+    assert r.nodes[row2.slot.to_u64()-1].next==row1
+    owner_click(mut app,mut r,c,"Retire")
+    assert !owner_live(r,branch) && !owner_live(r,one) && !owner_live(r,two)
+    owner_click(mut app,mut r,c,"Recreate")
+    let again=owner_node(r,"Branch:$current")
+    assert again!=branch
+    let first=current+1
+    let second=current+2
+    assert owner_node(r,"Row 1:$first")!=one && owner_node(r,"Row 2:$second")!=two
+    assert app.requests.is_empty()
+    std.sys.Stdio.write_out("PASS held owner reject=$reject advance=$advance creation sample retained, fresh reentry\n")?
+}
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemFs,std.sys.Clock.Live,std.sys.SystemStdio} {
+        for reject in [false,true]{for advance in [false,true]{held_case(reject,advance)?}}
+        0u8
+    }
+}

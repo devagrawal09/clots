@@ -1,0 +1,103 @@
+struct OwnerGate { id:u64, call:HostCall }
+fn owner_gate(mut app:App,want:f64)->OwnerGate {
+    let count=0u64
+    for req in app.requests {
+        let call=to_call(mut app.heap,req)
+        if call is .Read(token) && token==want {count+=1}
+    }
+    assert count==1
+    for req in app.requests {
+        let call=to_call(mut app.heap,req)
+        if call is .Read(token) && token==want {return OwnerGate {id:req.id,call:move call}}
+    }
+    assert false
+    OwnerGate {id:0,call:.Read(0.0)}
+}
+fn owner_waiting(app:App,id:u64)->bool {
+    for req in app.requests{if req.id==id{return true}}
+    false
+}
+fn refuse_old_event(mut app:App,r:clots.Records,target:clots.Pick,revision:u64) {
+    let before=app.revision
+    let pending=app.requests.len()
+    let event=clots.Routed {revision,target,kind:.Activate}
+    assert !app.route(r,event,[])
+    assert app.revision==before && app.requests.len()==pending
+    let t=clots.Tape.new()
+    assert !app.emit(mut t) && t.sealed_revision()==0
+}
+fn owner_deliver(mut app:App,mut r:clots.Records,c:clots.Catalog,mut host:Host,move gate:OwnerGate,required:bool)
+    -> bool needs {std.sys.Fs,std.sys.Clock,std.sys.Stdio} fails {std.sys.IoError} {
+    let answer=run_host(mut host,move gate.call)
+    let t=clots.Tape.new()
+    let accepted=app.accept(gate.id,move answer,mut t)
+    let sealed=t.sealed_revision()
+    if required{assert accepted}
+    if accepted {assert sealed!=0;owner_frame(mut r,c,t)}
+    else {assert sealed==0}
+    assert !owner_waiting(app,gate.id)
+    std.sys.Stdio.write_out("reply id ${gate.id} accepted=$accepted sealed=$sealed\n")?
+    accepted
+}
+fn retired_case(old_first:bool,reject_old:bool) needs {std.sys.Fs,std.sys.Clock,std.sys.Stdio} fails {std.sys.IoError} {
+    let app=App.new()
+    let r=clots.Records.new()
+    let c=app_catalog()
+    let t=clots.Tape.new()
+    app.start(mut t)
+    owner_frame(mut r,c,t)
+    let _=owner_node(r,"Loading answer")
+    let old=owner_node(r,"Counter:0")
+    assert app.requests.len()==1
+    let original=owner_gate(mut app,11.0)
+    let old_id=original.id
+    let p=clots.Projection {revision:r.revision}
+    let .Some(stale)=p.activate(r,old) else {assert false;return}
+    let old_pick=stale.target
+    let old_rev=stale.revision
+
+    owner_click(mut app,mut r,c,"Remove row")
+    assert !owner_live(r,old)
+    assert owner_named(r,"Counter:0") is .None && owner_named(r,"Loading answer") is .None
+    refuse_old_event(mut app,r,old_pick,old_rev)
+    owner_click(mut app,mut r,c,"Restore row")
+    let fresh=owner_node(r,"Counter:0")
+    assert fresh!=old && !owner_live(r,old)
+    let _=owner_node(r,"Loading answer")
+    // Genuine newly launched request; do not assert cancellation of old.
+    let replacement=owner_gate(mut app,21.0)
+    let new_id=replacement.id
+    assert new_id!=old_id && owner_waiting(app,new_id)
+    let still_old=owner_waiting(app,old_id)
+    std.sys.Stdio.write_out("old owner retired, request retained=$still_old, old=$old_id new=$new_id\n")?
+    refuse_old_event(mut app,r,old_pick,r.revision)
+    owner_click(mut app,mut r,c,"Counter:0")
+    assert owner_node(r,"Counter:1")==fresh
+
+    let host=Host {reject_old}
+    if old_first {
+        let _=owner_deliver(mut app,mut r,c,mut host,move original,false)?
+        assert owner_waiting(app,new_id)
+        let _=owner_node(r,"Loading answer")
+        assert owner_named(r,"Answer:110") is .None && owner_named(r,"Error:retired failure") is .None
+        assert owner_node(r,"Counter:1")==fresh
+        let _=owner_deliver(mut app,mut r,c,mut host,move replacement,true)?
+    }else{
+        let _=owner_deliver(mut app,mut r,c,mut host,move replacement,true)?
+        let _=owner_node(r,"Answer:210")
+        assert owner_node(r,"Counter:1")==fresh
+        let _=owner_deliver(mut app,mut r,c,mut host,move original,false)?
+    }
+    let _=owner_node(r,"Answer:210")
+    assert owner_named(r,"Answer:110") is .None && owner_named(r,"Error:retired failure") is .None
+    assert owner_named(r,"Loading answer") is .None
+    assert owner_node(r,"Counter:1")==fresh && !owner_live(r,old)
+    assert app.requests.is_empty()
+    std.sys.Stdio.write_out("PASS retired row old-first=$old_first reject-old=$reject_old fresh identity/result unchanged\n")?
+}
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemFs,std.sys.Clock.Live,std.sys.SystemStdio} {
+        for old_first in [false,true]{for reject_old in [false,true]{retired_case(old_first,reject_old)?}}
+        0u8
+    }
+}
