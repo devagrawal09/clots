@@ -1,0 +1,304 @@
+namespace clots_app
+
+fn string_at(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot == 0 { return "" }
+    let s = r.strings[id.slot.to_u64()-1]
+    assert s.id == id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+
+fn find_node(r: clots.Records, id: clots.Handle, text: str) -> Option<clots.Handle> {
+    let n = r.nodes[id.slot.to_u64()-1]
+    assert n.id == id
+    if string_at(r, n.access_name ?? n.text) == text { return .Some(id) }
+    let child = n.first
+    while child.slot != 0 {
+        if find_node(r, child, text) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+
+fn find(r: clots.Records, text: str) -> Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_node(r, root, text) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+fn node(r: clots.Records, text: str) -> clots.Handle {
+    let .Some(found) = find(r, text) else { assert false; return clots.Handle {} }
+    found
+}
+
+fn labels(r: clots.Records, id: clots.Handle, mut out: Vec<str>) {
+    let n = r.nodes[id.slot.to_u64()-1]
+    out.push(string_at(r, n.access_name ?? n.text))
+    let child = n.first
+    while child.slot != 0 {
+        labels(r, child, mut out)
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+}
+
+fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) needs { ui.WindowHost } {
+    let limit = clots.Constraints { width: 1000.0, height: 1000.0, host: 0 }
+    for _ in 0..32u64 {
+        if t.sealed_revision() != 0 { assert w.turn(c,t,limit,false) is .Ok }
+        if !app.more() { assert w.ready(); return }
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+}
+
+fn press(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str, key_code: i32 = 0) needs { ui.WindowHost } {
+    let id = node(w.r,title)
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let a = key.to_u32().to_i32()
+    let b = (key >> 32).to_u32().to_i32()
+    if key_code != 0 {
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_FOCUS, a, b, t_ns:w.revision },mut events) is .Ok
+        assert w.input.focus == id
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_KEY, a:key_code, b:0, mods:0, t_ns:w.revision+1 },mut events) is .Ok
+    } else {
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_PRESS, a, b, t_ns:w.revision },mut events) is .Ok
+    }
+    let routed = false
+    for e in events.items {
+        if app.route(w.r,e,events.bytes) { routed = true }
+    }
+    assert routed
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    settle(mut app,mut w,c,mut t)
+}
+
+fn edit(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str, text: str) needs { ui.WindowHost } {
+    let id = node(w.r,title)
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let ev = ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_FOCUS,
+        a:key.to_u32().to_i32(), b:(key >> 32).to_u32().to_i32(), t_ns:w.revision }
+    assert w.event(c,0,ev,mut events) is .Ok
+    assert w.input.focus == id
+    assert w.editor.select(0,0,w.editor.field.value.len)
+    if text.is_empty() {
+        // Empty IME commit is not a deletion; use a native Backspace
+        // against the selected text to clear the editor.
+        let back = ui.engine.HostEvent { kind:ui.engine.EV_KEY, a:ui.engine.HOST_KEY_BACKSPACE, b:0, mods:0, t_ns:w.revision+1 }
+        assert w.event(c,0,back,mut events) is .Ok
+    } else {
+        let commit = ui.engine.HostEvent { kind:ui.engine.EV_COMMIT, a:0, b:0, mods:0, t_ns:w.revision+1 }
+        assert w.editor.ime(0,.None,commit,text,w.revision,mut events)
+    }
+    let accepted = false
+    for event in events.items { if app.route(w.r,event,events.bytes) { accepted = true } }
+    assert accepted
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    settle(mut app,mut w,c,mut t)
+}
+
+fn occurrences(r:clots.Records,at:clots.Handle,title:str)->u64 {
+    let n=r.nodes[at.slot.to_u64()-1]
+    assert n.id==at
+    let count=if string_at(r,n.access_name ?? n.text)==title {1u64}else{0u64}
+    let child=n.first
+    while child.slot!=0 {
+        count+=occurrences(r,child,title)
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+    count
+}
+
+fn count_named(r:clots.Records,title:str)->u64 {
+    let count=0u64
+    for root in r.instances[r.root.slot.to_u64()-1].roots {count+=occurrences(r,root,title)}
+    count
+}
+
+fn rows_in(r:clots.Records,lane:str,wanted:Vec<str>){
+    let order:Vec<str>=[]
+    labels(r,node(r,lane),mut order)
+    let actual:Vec<str>=[]
+    for name in order {
+        if name=="Card 1" || name=="Card 2" || name=="Card 3" {actual.push(name.clone())}
+    }
+    assert actual.len()==wanted.len()
+    for i in 0..wanted.len(){assert actual[i]==wanted[i]}
+}
+
+fn board(r:clots.Records,todo:Vec<str>,doing:Vec<str>,title:str){
+    rows_in(r,"Todo column",todo)
+    rows_in(r,"Doing column",doing)
+    for label in ["Card 1","Card 2","Card 3"] {assert count_named(r,label)==1}
+    assert string_at(r,r.nodes[node(r,"Selected title").slot.to_u64()-1].value)==title
+    assert count_named(r,"Build")==1 && count_named(r,"Review")==1
+    assert count_named(r,title)==1
+}
+
+fn owner(r:clots.Records,handle:clots.Handle)->u64 {
+    let n=r.nodes[handle.slot.to_u64()-1]
+    assert n.id==handle
+    let i=r.instances[n.instance.slot.to_u64()-1]
+    assert i.id==n.instance
+    i.owner
+}
+
+fn route_events(mut app:App,mut w:clots.Loop,c:clots.Catalog,events:clots.Events)->u64 needs {ui.WindowHost}{
+    let activations=0u64
+    let routed=false
+    for event in events.items{
+        if app.route(w.r,event,events.bytes){
+            routed=true
+            if event.kind is .Activate {activations+=1}
+        }
+    }
+    if routed {
+        let t=clots.Tape.new()
+        assert app.emit(mut t)
+        settle(mut app,mut w,c,mut t)
+    }else {
+        assert w.refresh(c,clots.Constraints {width:1000.0,height:1000.0,host:0}) is .Ok
+    }
+    activations
+}
+
+fn focus_control(mut app:App,mut w:clots.Loop,c:clots.Catalog,title:str) needs {ui.WindowHost}{
+    let id=node(w.r,title)
+    let key=w.r.nodes[id.slot.to_u64()-1].key.bits
+    let ev=ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_FOCUS,a:key.to_u32().to_i32(),b:(key>>32).to_u32().to_i32(),t_ns:w.revision}
+    let out=clots.Events {}
+    assert w.event(c,0,ev,mut out) is .Ok
+    assert route_events(mut app,mut w,c,out)==0
+    assert w.input.focus==id
+}
+
+fn key(mut app:App,mut w:clots.Loop,c:clots.Catalog,code:i32)->u64 needs {ui.WindowHost}{
+    let out=clots.Events {}
+    assert w.event(c,0,ui.engine.HostEvent {kind:ui.engine.EV_KEY,a:code,b:0,mods:0,t_ns:w.revision+1},mut out) is .Ok
+    route_events(mut app,mut w,c,out)
+}
+
+// Use actual current native geometry, clipping, and the native input/capture
+// route. Never equate a hard-coded screen coordinate with a logical card.
+fn spot(w:clots.Loop,label:str)->(f32,f32){
+    let .Some((pose,clip))=w.p.resolve_geometry(w.r,w.layout,node(w.r,label)) else {assert false;return (0.0,0.0)}
+    let at=ui.engine.clip_to(clip.rect,pose.presented)
+    assert at.w>1.0 && at.h>1.0
+    (at.x+at.w*0.5,at.y+at.h*0.5)
+}
+fn pointer(mut app:App,mut w:clots.Loop,c:clots.Catalog,kind:u32,x:f32,y:f32,tick:u64)->u64 needs {ui.WindowHost}{
+    let out=clots.Events {}
+    let ev=ui.engine.HostEvent {kind,a:(x*16.0).to_i32(),b:(y*16.0).to_i32(),mods:0,t_ns:tick}
+    assert w.event(c,0,ev,mut out) is .Ok
+    route_events(mut app,mut w,c,out)
+}
+fn click(mut app:App,mut w:clots.Loop,c:clots.Catalog,title:str,tick:u64) needs {ui.WindowHost}{
+    let (x,y)=spot(w,title)
+    let id=node(w.r,title)
+    assert pointer(mut app,mut w,c,ui.engine.EV_DOWN,x,y,tick)==0
+    assert w.input.capture==id
+    assert pointer(mut app,mut w,c,ui.engine.EV_UP,x,y,tick+1000)==1
+}
+
+pub fn main()->u8 {
+    provide {ui.WindowHost, std.sys.SystemStdio}{
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        board(w.r,["Card 1","Card 2"],["Card 3"],"Plan")
+        let plan=node(w.r,"Card 1")
+        let build=node(w.r,"Card 2")
+        let review=node(w.r,"Card 3")
+        let plan_button=node(w.r,"Plan")
+        let plan_inst=w.r.nodes[plan.slot.to_u64()-1].instance
+        let plan_owner=owner(w.r,plan)
+        let build_owner=owner(w.r,build)
+        let review_owner=owner(w.r,review)
+        press(mut app,mut w,c,"Details Plan")
+        assert count_named(w.r,"Details 1")==1
+        // Initial focus deliberately set via native A11Y action. The
+        // remaining sequence is genuine Tab routing, not focus injection.
+        focus_control(mut app,mut w,c,"Plan")
+        for title in ["Hide details Plan","Earlier Plan","Later Plan","Move Plan to Doing","Build","Details Build","Earlier Build"]{
+            assert key(mut app,mut w,c,ui.engine.HOST_KEY_TAB)==0
+            assert w.input.focus==node(w.r,title)
+        }
+        assert key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER)==1
+        board(w.r,["Card 2","Card 1"],["Card 3"],"Plan")
+        let after_plan = node(w.r,"Card 1")
+        let after_build = node(w.r,"Card 2")
+        std.sys.Stdio.eprintln("KEY_REORDER before plan=${plan.slot}:${plan.generation} owner=${plan_owner}; build=${build.slot}:${build.generation} owner=${build_owner}")
+        std.sys.Stdio.eprintln("KEY_REORDER after plan=${after_plan.slot}:${after_plan.generation} owner=${owner(w.r,after_plan)}; build=${after_build.slot}:${after_build.generation} owner=${owner(w.r,after_build)} details=${count_named(w.r,"Details 1")}")
+        assert node(w.r,"Card 1")==plan && owner(w.r,plan)==plan_owner
+        assert node(w.r,"Card 2")==build && owner(w.r,build)==build_owner
+        assert node(w.r,"Plan")==plan_button && count_named(w.r,"Details 1")==1
+        edit(mut app,mut w,c,"Selected title","Plan corrected")
+        board(w.r,["Card 2","Card 1"],["Card 3"],"Plan corrected")
+        assert node(w.r,"Card 1")==plan && node(w.r,"Plan corrected")==plan_button
+        assert count_named(w.r,"Details 1")==1
+        // Capture an actual routed activation while old row is current,
+        // then deliberately delay delivery until its owner retires.
+        let old_key=w.r.nodes[node(w.r,"Earlier Plan corrected").slot.to_u64()-1].key.bits
+        let old_events=clots.Events {}
+        assert w.event(c,0,ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_PRESS,a:old_key.to_u32().to_i32(),b:(old_key>>32).to_u32().to_i32(),t_ns:w.revision},mut old_events) is .Ok
+        let old_activations=0u64
+        for event in old_events.items {if event.kind is .Activate {old_activations+=1}}
+        assert old_activations==1
+        click(mut app,mut w,c,"Move Plan corrected to Doing",1000000000)
+        board(w.r,["Card 2"],["Card 1","Card 3"],"Plan corrected")
+        let moved=node(w.r,"Card 1")
+        let moved_inst=w.r.nodes[moved.slot.to_u64()-1].instance
+        let moved_owner=owner(w.r,moved)
+        assert moved!=plan && moved_owner!=plan_owner
+        assert node(w.r,"Card 2")==build && owner(w.r,build)==build_owner
+        assert node(w.r,"Card 3")==review && owner(w.r,review)==review_owner
+        assert count_named(w.r,"Details 1")==0 && count_named(w.r,"Details Plan corrected")==1
+        for event in old_events.items {if event.kind is .Activate {assert !app.route(w.r,event,old_events.bytes)}}
+        let moved_key=w.r.nodes[node(w.r,"Earlier Plan corrected").slot.to_u64()-1].key.bits
+        let moved_events=clots.Events {}
+        assert w.event(c,0,ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_PRESS,a:moved_key.to_u32().to_i32(),b:(moved_key>>32).to_u32().to_i32(),t_ns:w.revision},mut moved_events) is .Ok
+        let moved_activations=0u64
+        for event in moved_events.items {if event.kind is .Activate {moved_activations+=1}}
+        assert moved_activations==1
+        press(mut app,mut w,c,"Move Plan corrected to Todo")
+        board(w.r,["Card 2","Card 1"],["Card 3"],"Plan corrected")
+        let returned=node(w.r,"Card 1")
+        let returned_inst=w.r.nodes[returned.slot.to_u64()-1].instance
+        let returned_owner=owner(w.r,returned)
+        std.sys.Stdio.eprintln("KEY_LIFETIME original=${plan.slot}:${plan.generation} instance=${plan_inst.slot}:${plan_inst.generation} owner=${plan_owner}")
+        std.sys.Stdio.eprintln("KEY_LIFETIME moved=${moved.slot}:${moved.generation} instance=${moved_inst.slot}:${moved_inst.generation} owner=${moved_owner}")
+        std.sys.Stdio.eprintln("KEY_LIFETIME returned=${returned.slot}:${returned.generation} instance=${returned_inst.slot}:${returned_inst.generation} owner=${returned_owner} details=${count_named(w.r,"Details 1")}")
+        // owner is the reusable instance-slot index, not a lifetime.
+        // Require full generation-bearing native identity and reject actual
+        // old activations even if this new lifetime reused either slot.
+        assert returned!=plan && returned!=moved && returned_inst!=plan_inst && returned_inst!=moved_inst
+        for event in old_events.items {if event.kind is .Activate {assert !app.route(w.r,event,old_events.bytes)}}
+        for event in moved_events.items {if event.kind is .Activate {assert !app.route(w.r,event,moved_events.bytes)}}
+        assert count_named(w.r,"Details 1")==0
+        press(mut app,mut w,c,"Earlier Build")
+        press(mut app,mut w,c,"Later Plan corrected")
+        board(w.r,["Card 2","Card 1"],["Card 3"],"Plan corrected")
+        // Ordinary click capture is NOT drag-and-drop: a down on A and
+        // release over B must activate neither current move action.
+        let (x,y)=spot(w,"Move Build to Doing")
+        let (u,v)=spot(w,"Move Plan corrected to Doing")
+        assert pointer(mut app,mut w,c,ui.engine.EV_DOWN,x,y,2000000000)==0
+        assert w.input.capture==node(w.r,"Move Build to Doing")
+        assert pointer(mut app,mut w,c,ui.engine.EV_MOVE,u,v,2000001000)==0
+        assert pointer(mut app,mut w,c,ui.engine.EV_UP,u,v,2000002000)==0
+        board(w.r,["Card 2","Card 1"],["Card 3"],"Plan corrected")
+        assert node(w.r,"Card 1")==returned && node(w.r,"Card 2")==build
+        // Positive next gesture demonstrates the negative did not leave
+        // the native click capture broken.
+        click(mut app,mut w,c,"Move Build to Doing",3000000000)
+        board(w.r,["Card 1"],["Card 2","Card 3"],"Plan corrected")
+    }
+    0u8
+}

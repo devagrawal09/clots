@@ -1,0 +1,257 @@
+namespace clots_app
+
+fn string_at(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot == 0 { return "" }
+    let s = r.strings[id.slot.to_u64()-1]
+    assert s.id == id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+
+fn find_node(r: clots.Records, id: clots.Handle, text: str) -> Option<clots.Handle> {
+    let n = r.nodes[id.slot.to_u64()-1]
+    assert n.id == id
+    if string_at(r, n.access_name ?? n.text) == text { return .Some(id) }
+    let child = n.first
+    while child.slot != 0 {
+        if find_node(r, child, text) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+
+fn find(r: clots.Records, text: str) -> Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_node(r, root, text) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+fn node(r: clots.Records, text: str) -> clots.Handle {
+    let .Some(found) = find(r, text) else { assert false; return clots.Handle {} }
+    found
+}
+
+fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) needs { ui.WindowHost } {
+    let limit = clots.Constraints { width: 1000.0, height: 1000.0, host: 0 }
+    for _ in 0..32u64 {
+        if t.sealed_revision() != 0 { assert w.turn(c,t,limit,false) is .Ok }
+        if !app.more() { assert w.ready(); return }
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+}
+
+fn edit(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str, text: str) needs { ui.WindowHost } {
+    let id = node(w.r,title)
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let ev = ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_FOCUS,
+        a:key.to_u32().to_i32(), b:(key >> 32).to_u32().to_i32(), t_ns:w.revision }
+    assert w.event(c,0,ev,mut events) is .Ok
+    assert w.input.focus == id
+    assert w.editor.select(0,0,w.editor.field.value.len)
+    if text.is_empty() {
+        // Empty IME commit is not a deletion; use a native Backspace
+        // against the selected text to clear the editor.
+        let back = ui.engine.HostEvent { kind:ui.engine.EV_KEY, a:ui.engine.HOST_KEY_BACKSPACE, b:0, mods:0, t_ns:w.revision+1 }
+        assert w.event(c,0,back,mut events) is .Ok
+    } else {
+        let commit = ui.engine.HostEvent { kind:ui.engine.EV_COMMIT, a:0, b:0, mods:0, t_ns:w.revision+1 }
+        assert w.editor.ime(0,.None,commit,text,w.revision,mut events)
+    }
+    let accepted = false
+    for event in events.items { if app.route(w.r,event,events.bytes) { accepted = true } }
+    assert accepted
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    settle(mut app,mut w,c,mut t)
+}
+
+fn route_events(mut app:App,mut w:clots.Loop,c:clots.Catalog,events:clots.Events)->u64 needs {ui.WindowHost}{
+    let activations=0u64
+    let routed=false
+    for event in events.items{
+        if app.route(w.r,event,events.bytes){
+            routed=true
+            if event.kind is .Activate {activations+=1}
+        }
+    }
+    if routed {
+        let t=clots.Tape.new()
+        assert app.emit(mut t)
+        settle(mut app,mut w,c,mut t)
+    }else {
+        assert w.refresh(c,clots.Constraints {width:1000.0,height:1000.0,host:0}) is .Ok
+    }
+    activations
+}
+
+fn focus_control(mut app:App,mut w:clots.Loop,c:clots.Catalog,title:str) needs {ui.WindowHost}{
+    let id=node(w.r,title)
+    let key=w.r.nodes[id.slot.to_u64()-1].key.bits
+    let ev=ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_FOCUS,a:key.to_u32().to_i32(),b:(key>>32).to_u32().to_i32(),t_ns:w.revision}
+    let out=clots.Events {}
+    assert w.event(c,0,ev,mut out) is .Ok
+    assert route_events(mut app,mut w,c,out)==0
+    assert w.input.focus==id
+}
+
+fn key(mut app:App,mut w:clots.Loop,c:clots.Catalog,code:i32,mods:u32=0)->u64 needs {ui.WindowHost}{
+    let out=clots.Events {}
+    assert w.event(c,0,ui.engine.HostEvent {kind:ui.engine.EV_KEY,a:code,b:0,mods,t_ns:w.revision+1},mut out) is .Ok
+    route_events(mut app,mut w,c,out)
+}
+
+fn field_value(r:clots.Records)->str{
+    string_at(r,r.nodes[node(r,"Display name").slot.to_u64()-1].value)
+}
+fn checked(r:clots.Records)->bool{
+    (r.nodes[node(r,"Alerts").slot.to_u64()-1].flags & ui.CHECKED)!=0
+}
+fn disabled(r:clots.Records,label:str)->bool{
+    (r.nodes[node(r,label).slot.to_u64()-1].flags & ui.DISABLED)!=0
+}
+fn settings(r:clots.Records,saved:str,saved_alerts:bool,writes:str,draft:str,draft_alerts:bool){
+    let _=node(r,"Saved name: ${saved}")
+    let _=node(r,if saved_alerts {"Saved alerts: true"}else{"Saved alerts: false"})
+    let _=node(r,"Writes: ${writes}")
+    assert field_value(r)==draft && checked(r)==draft_alerts
+}
+fn tab_to(mut app:App,mut w:clots.Loop,c:clots.Catalog,label:str,reverse:bool=false) needs {ui.WindowHost}{
+    assert key(mut app,mut w,c,ui.engine.HOST_KEY_TAB,if reverse {2u32}else{0u32})==0
+    assert w.input.focus==node(w.r,label)
+}
+fn a11y_event(mut w:clots.Loop,c:clots.Catalog,label:str,kind:u32)->clots.Events needs {ui.WindowHost}{
+    let id=node(w.r,label)
+    let bits=w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events=clots.Events {}
+    assert w.event(c,0,ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:kind,a:bits.to_u32().to_i32(),b:(bits>>32).to_u32().to_i32(),t_ns:w.revision},mut events) is .Ok
+    move events
+}
+fn reject_press(mut app:App,mut w:clots.Loop,c:clots.Catalog,label:str) needs {ui.WindowHost}{
+    let events=a11y_event(mut w,c,label,ui.engine.A11Y_ACT_PRESS)
+    for event in events.items{assert !(event.kind is .Activate) && !(event.kind is .Checked)}
+    assert route_events(mut app,mut w,c,events)==0
+}
+fn refuse_old(mut app:App,w:clots.Loop,events:clots.Events){
+    let count=0u64
+    for event in events.items {
+        if event.kind is .Activate {count+=1;assert !app.route(w.r,event,events.bytes)}
+    }
+    assert count==1
+}
+fn validation(r:clots.Records,invalid:bool){
+    assert (find(r,"Name must contain 3 to 24 characters after trimming.") is .Some(_))==invalid
+}
+fn confirm_present(r:clots.Records){
+    let _=node(r,"Restore confirmation")
+    let _=node(r,"Restore saved defaults and discard unsaved edits?")
+    assert disabled(r,"Edit preferences")
+}
+
+pub fn main()->u8{
+    provide {ui.WindowHost}{
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        settings(w.r,"Home",false,"0","Home",false)
+        assert disabled(w.r,"Save changes") && disabled(w.r,"Discard edits")
+        assert find(w.r,"Restore confirmation") is .None
+        tab_to(mut app,mut w,c,"Display name")
+        edit(mut app,mut w,c,"Display name"," x ")
+        settings(w.r,"Home",false,"0"," x ",false)
+        validation(w.r,true)
+        assert key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER)==0
+        settings(w.r,"Home",false,"0"," x ",false)
+        tab_to(mut app,mut w,c,"Alerts")
+        let _=key(mut app,mut w,c,ui.engine.HOST_KEY_SPACE)
+        settings(w.r,"Home",false,"0"," x ",true)
+        tab_to(mut app,mut w,c,"Discard edits")
+        reject_press(mut app,mut w,c,"Save changes")
+        assert w.input.focus==node(w.r,"Discard edits")
+        let discarded=node(w.r,"Discard edits")
+        assert key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER)==1
+        settings(w.r,"Home",false,"0","Home",false)
+        validation(w.r,false)
+        assert disabled(w.r,"Save changes") && disabled(w.r,"Discard edits")
+        assert w.input.focus!=discarded
+        let _=node(w.r,"Edits discarded")
+
+        focus_control(mut app,mut w,c,"Display name")
+        edit(mut app,mut w,c,"Display name","  Kitchen  ")
+        validation(w.r,false)
+        tab_to(mut app,mut w,c,"Alerts")
+        let _=key(mut app,mut w,c,ui.engine.HOST_KEY_SPACE)
+        settings(w.r,"Home",false,"0","  Kitchen  ",true)
+        tab_to(mut app,mut w,c,"Save changes")
+        let save=node(w.r,"Save changes")
+        assert key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER)==1
+        settings(w.r,"Kitchen",true,"1","Kitchen",true)
+        assert disabled(w.r,"Save changes") && disabled(w.r,"Discard edits")
+        assert w.input.focus!=save
+        let _=node(w.r,"Settings saved")
+
+        edit(mut app,mut w,c,"Display name","Office")
+        tab_to(mut app,mut w,c,"Alerts")
+        let _=key(mut app,mut w,c,ui.engine.HOST_KEY_SPACE)
+        settings(w.r,"Kitchen",true,"1","Office",false)
+        let background_field=node(w.r,"Display name")
+        let background_toggle=node(w.r,"Alerts")
+        focus_control(mut app,mut w,c,"Restore defaults")
+        let opener=node(w.r,"Restore defaults")
+        assert key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER)==1
+        confirm_present(w.r)
+        assert node(w.r,"Display name")==background_field && node(w.r,"Alerts")==background_toggle
+        assert w.input.focus!=opener
+        tab_to(mut app,mut w,c,"Cancel restore")
+        // First eligible inline choice; reverse wraps to the other choice
+        // in the present native Tab order, not an authored dialog trap.
+        tab_to(mut app,mut w,c,"Confirm restore",true)
+        tab_to(mut app,mut w,c,"Cancel restore")
+        let cancel_old=node(w.r,"Cancel restore")
+        let confirm_old=node(w.r,"Confirm restore")
+        let delayed=a11y_event(mut w,c,"Confirm restore",ui.engine.A11Y_ACT_PRESS)
+        assert key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER)==1
+        assert find(w.r,"Restore confirmation") is .None && find(w.r,"Cancel restore") is .None
+        assert w.input.focus!=cancel_old && w.input.focus!=confirm_old
+        refuse_old(mut app,w,delayed)
+        settings(w.r,"Kitchen",true,"1","Office",false)
+        let _=node(w.r,"Restore canceled")
+
+        focus_control(mut app,mut w,c,"Restore defaults")
+        assert key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER)==1
+        confirm_present(w.r)
+        let cancel_new=node(w.r,"Cancel restore")
+        let confirm_new=node(w.r,"Confirm restore")
+        assert cancel_new!=cancel_old && confirm_new!=confirm_old
+        tab_to(mut app,mut w,c,"Cancel restore")
+        // Background remains present but inherited disabled; actual
+        // disabled field focus or Save press must not obtain authority.
+        let focus_attempt=a11y_event(mut w,c,"Display name",ui.engine.A11Y_ACT_FOCUS)
+        assert route_events(mut app,mut w,c,focus_attempt)==0
+        assert w.input.focus!=background_field
+        reject_press(mut app,mut w,c,"Save changes")
+        settings(w.r,"Kitchen",true,"1","Office",false)
+        // Keep focus on an actual eligible choice, with no claim of
+        // automatic focus restoration if a refused focus attempt cleared it.
+        focus_control(mut app,mut w,c,"Cancel restore")
+        tab_to(mut app,mut w,c,"Confirm restore")
+        let delayed_cancel=a11y_event(mut w,c,"Cancel restore",ui.engine.A11Y_ACT_PRESS)
+        assert key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER)==1
+        settings(w.r,"Home",false,"2","Home",false)
+        assert find(w.r,"Restore confirmation") is .None
+        assert w.input.focus!=confirm_new && w.input.focus!=cancel_new
+        refuse_old(mut app,w,delayed_cancel)
+        assert disabled(w.r,"Save changes") && disabled(w.r,"Discard edits")
+        assert !disabled(w.r,"Edit preferences")
+        let _=node(w.r,"Defaults restored")
+        tab_to(mut app,mut w,c,"Display name")
+        assert key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER)==0
+        settings(w.r,"Home",false,"2","Home",false)
+    }
+    0u8
+}

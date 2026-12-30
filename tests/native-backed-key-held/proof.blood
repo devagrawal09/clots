@@ -1,0 +1,129 @@
+namespace clots_app
+
+fn string_at(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot == 0 { return "" }
+    let s = r.strings[id.slot.to_u64()-1]
+    assert s.id == id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+
+fn find_node(r: clots.Records, id: clots.Handle, text: str) -> Option<clots.Handle> {
+    let n = r.nodes[id.slot.to_u64()-1]
+    assert n.id == id
+    if string_at(r, n.access_name ?? n.text) == text { return .Some(id) }
+    let child = n.first
+    while child.slot != 0 {
+        if find_node(r, child, text) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+
+fn find(r: clots.Records, text: str) -> Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_node(r, root, text) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+fn node(r: clots.Records, text: str) -> clots.Handle {
+    let .Some(found) = find(r, text) else { assert false; return clots.Handle {} }
+    found
+}
+
+fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) needs { ui.WindowHost } {
+    let limit = clots.Constraints { width: 1000.0, height: 1000.0, host: 0 }
+    for _ in 0..32u64 {
+        if t.sealed_revision() != 0 { assert w.turn(c,t,limit,false) is .Ok }
+        if !app.more() { assert w.ready(); return }
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+}
+
+fn press(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str, key_code: i32 = 0) needs { ui.WindowHost } {
+    let id = node(w.r,title)
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let a = key.to_u32().to_i32()
+    let b = (key >> 32).to_u32().to_i32()
+    if key_code != 0 {
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_FOCUS, a, b, t_ns:w.revision },mut events) is .Ok
+        assert w.input.focus == id
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_KEY, a:key_code, b:0, mods:0, t_ns:w.revision+1 },mut events) is .Ok
+    } else {
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_PRESS, a, b, t_ns:w.revision },mut events) is .Ok
+    }
+    let routed = false
+    for e in events.items {
+        if app.route(w.r,e,events.bytes) { routed = true }
+    }
+    assert routed
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    settle(mut app,mut w,c,mut t)
+}
+
+fn owner(r:clots.Records,handle:clots.Handle)->u64{
+    let n=r.nodes[handle.slot.to_u64()-1]
+    assert n.id==handle
+    let i=r.instances[n.instance.slot.to_u64()-1]
+    assert i.id==n.instance
+    i.owner
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio}{
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let _=node(w.r,"Requested none")
+        let _=node(w.r,"Seed 1")
+        assert find(w.r,"Card") is .None
+        press(mut app,mut w,c,"Start")
+        assert app.requests.len()==1 && app.requests[0].method=="finish"
+        let id=app.requests[0].id
+        let _=node(w.r,"Requested First")
+        let _=node(w.r,"Result 0")
+        assert find(w.r,"Card") is .None
+        // Unrelated commits drive real render/collection cycles while
+        // the future keyed row has an initialized, unpublished owner.
+        press(mut app,mut w,c,"Change seed")
+        let _=node(w.r,"Seed 2")
+        assert find(w.r,"Card") is .None
+        press(mut app,mut w,c,"Pulse")
+        let _=node(w.r,"Pulse 1")
+        assert find(w.r,"Card") is .None
+        // Functional write joins the held source and replaces its record
+        // with the same string key. It must not recreate the prepared owner
+        // after seed changed, and must bind the current title on reveal.
+        press(mut app,mut w,c,"Edit held")
+        let _=node(w.r,"Requested Second")
+        assert app.requests.len()==1 && app.requests[0].id==id
+        assert find(w.r,"Card") is .None
+        press(mut app,mut w,c,"Pulse")
+        let _=node(w.r,"Pulse 2")
+        let _=node(w.r,"Requested Second")
+        assert find(w.r,"Card") is .None
+        let answer=clots.Tape.new()
+        assert app.accept(id,.Finish(.Ok(1.0)),mut answer)
+        settle(mut app,mut w,c,mut answer)
+        assert app.requests.is_empty()
+        let _=node(w.r,"Seed 2")
+        let _=node(w.r,"Pulse 2")
+        let _=node(w.r,"Title Second")
+        let _=node(w.r,"Result 1")
+        let _=node(w.r,"Birth 1")
+        let _=node(w.r,"Clicks 0")
+        let card_owner=owner(w.r,node(w.r,"Card"))
+        press(mut app,mut w,c,"Mark Second")
+        let _=node(w.r,"Clicks 1")
+        let _=node(w.r,"Birth 1")
+        assert owner(w.r,node(w.r,"Card"))==card_owner
+        std.sys.Stdio.eprintln("PASS prepared string-key owner survives held replacement and unrelated collections")
+    }
+    0u8
+}

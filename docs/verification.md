@@ -461,3 +461,90 @@ Only listing's outer process bound is changed to that observed working
 value. The release invocation, per-test timeout, assertions, test
 selection and release execution bound are unchanged. Listing alone
 does not count as execution.
+
+## Explicit keyed backed-row owner correction (focused native)
+
+The Kanban application exposed a real same-parent state loss before any
+app workaround: keyed filter/sort returns actual source-backed records;
+a spread replacement under the same key changed both row instances and
+discarded the expanded row state despite correct order and selection.
+The independent native baseline 6127ab7 demonstrated replaced A/B
+owners and lost A expansion, including duplicate-key replacement; key
+change and cross-parent fresh-owner controls passed. Raw SHA-256
+`3398c4f42edcff872043af1c030ed26b8821eb39e4ca485f8531444646f42c84`.
+The minimal fix separates captured logical key and current record input
+from source record identity, retaining the same owner within the explicit
+keyed declaration. It stages backed input before standing questions and
+uses the same one-to-one matcher for prepared and published rows.
+
+On 8e39565 (tree 0bef29d0), the actual six independent cases passed:
+same-parent replacement/reorder, new key, cross-parent, duplicate
+occurrences, scalar identity and positional missing-record keys.
+The unchanged old source alias retained its old title/rank; the retained
+child memo and callback consumed the current backed record.
+Raw SHA-256
+`73342596e7654e66f3d6d73e83e65e5811d8bf4aa3aa0abda9ceaf006a6af4de`.
+
+The independent standing-question red 03db644 showed only pending A
+id2 while Title B already appeared beside Answer10 and Expanded.
+Raw SHA-256
+`c42a045b1b2d1b47477e2361dabf2cbd9c8f3e809d35924d64cc81bbbc9c198e`.
+The actual fixed 8e39565 proof immediately launches B id3, retains Title
+A/Answer10/Expanded owner1 during the held interval, drains stale A99
+without accepting and publishes B20 in the same logical owner.
+Raw SHA-256
+`e507ab75291a0838768d6d234e23aed9d82383a6c04a384e9d431785071580b8`.
+Two exact generated mutants each compile and reproduce their specific
+semantic witness: old reference matcher loses A's expansion/owner;
+omitted pre-reconsider stage misses B and publishes mixed old answer.
+Both expected-failure harnesses exit 0 only on their recorded failure
+(not arbitrary traps, timeout or compile error). Raw SHA-256
+`fb776ca546b4eff7920721ec01d3995585c32afebc9654797b2ec88744ecaaee`.
+The separate actual prepared string-key row proof passes a held
+creation, same-key replacement and unrelated seed/pulse commits and
+normal render/collection cycles before reveal; current Second title
+and original Birth1 preserved beside Seed2, current action works.
+Raw SHA-256
+`d65f13940ea9c6a013a693c46755fa987afc9c6fdc40dc47292c6526b078a178`.
+
+The original complete Kanban example (19810a8) passes without a special
+case: exact two-column order, row expansion and selected editor,
+actual Tab/Enter, native geometry-derived pointer presses, cross-parent
+new lifetime and stale captured activation rejection. Numeric owner
+slots may recycle; a returned row had full instance 2:2 versus original
+2:1, with a fresh Handle and reset expansion. The final oracle checks
+generation-bearing identity and old activation refusal, not an
+ever-growing owner number. The original app source is unchanged.
+Complete native receipt SHA-256
+`116f63431acc72a3ea36369247a7a98e3244483ce9a14541c0dce7f6915aeb52`.
+An actual public isolated build and binary `check --help` passed, one-time
+receipt
+`475b5e70349e5667d5f826c2209205f1a180bfabc3f3cc1a202b67a8082a965d`.
+The six named unsupported authored pointer/drag/shortcut/positional
+inputs remain refused; cross-target release is an ordinary click
+negative, not a drag implementation. No OS window or paint claim.
+
+All of these are bounded actual native histories, not an exhaustive
+projection/heap/effect proof. Explicit checked declaration matching
+does not infer a key through arbitrary alias, map or nested expressions;
+standing question pre-staging uses actual backed records, not arbitrary
+unbacked speculative projections. Arbitrary held interleavings,
+additional capture histories and in-place key mutation are unmeasured.
+The original 70 commands are unchanged; six focused commands are added
+for the combined candidate (76 total). Full native regression on the
+combined candidate remains pending.
+
+
+The independently published Settings fixture (7fa429f8, tree 1c0350ae)
+adds one actual native command after the 76-command keyed candidate,
+for a combined 77 commands. Its actual proof passes invalid edit,
+trimmed save and discard, Tab/Shift-Tab/Enter/Space, disabled focus
+repair, inline restore cancel/confirm and delayed retired-control
+refusal. A test-only string interpolation correction resolved the
+first compile refusal; no production edit or weakened expected
+state. Native receipt SHA-256
+`399c21f081eb54eee3ebe82accd04c27cef076303429203842d563181b1313e3`;
+one-time public build/no-window help
+`72011d31a43e53829be7a0f19dfe2b724349819961d0b7413d0b334b61bba1a2`.
+This is inline authored native controls, not a modal, focus trap,
+OS window or persistence proof. Full combined 77 regression pending.

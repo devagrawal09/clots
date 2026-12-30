@@ -54,6 +54,16 @@ region constructor instead of expanding it. Store its child by handle, so state 
    reconciles new records by field, including successful awaited lists. Within each retained parent,
    nested lists use that same key field; missing keys pair by position, not by a different field.
    Moving to a different parent starts a new lifetime. Removal destroys state; re-entry starts fresh.
+   A loop reading an explicitly keyed declaration (or a prop resolving to that declaration) retains
+   logical row authority independently of a replaced source-backed record. The record remains
+   owned by its source; the row's private input slot follows the current record, without mutating
+   a captured old alias. Equal keys consume old occurrences left-to-right, missing record keys
+   match position only, and non-record values retain ordinary value/occurrence identity.
+   The captured owner key survives preparation and publication; current native bindings use full
+   generation identity, not a never-recycled numeric slot. When an actual backed record changes
+   a retained row's standing question input, stage that input before reconsideration and retain
+   committed content until its newest answer. This does not introduce general key inference
+   through arbitrary expressions or change unkeyed matching.
    A held branch or row initializes its local sources when the change creates it, not on the reply that reveals it.
    An untracked initializer sees the turn's signal writes but not memo updates still queued behind its creator.
 3. Track changed sources. Recompute a memo only if an input it **actually read last time** changed;

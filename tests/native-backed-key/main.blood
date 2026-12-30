@@ -1,0 +1,195 @@
+namespace clots_app
+
+fn string_at(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot == 0 { return "" }
+    let s = r.strings[id.slot.to_u64()-1]
+    assert s.id == id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+
+fn find_node(r: clots.Records, id: clots.Handle, text: str) -> Option<clots.Handle> {
+    let n = r.nodes[id.slot.to_u64()-1]
+    assert n.id == id
+    if string_at(r, n.access_name ?? n.text) == text { return .Some(id) }
+    let child = n.first
+    while child.slot != 0 {
+        if find_node(r, child, text) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+
+fn find(r: clots.Records, text: str) -> Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_node(r, root, text) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+fn node(r: clots.Records, text: str) -> clots.Handle {
+    let .Some(found) = find(r, text) else { assert false; return clots.Handle {} }
+    found
+}
+
+fn labels(r: clots.Records, id: clots.Handle, mut out: Vec<str>) {
+    let n = r.nodes[id.slot.to_u64()-1]
+    out.push(string_at(r, n.access_name ?? n.text).clone())
+    let child = n.first
+    while child.slot != 0 {
+        labels(r, child, mut out)
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+}
+
+fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) needs { ui.WindowHost } {
+    let limit = clots.Constraints { width: 1000.0, height: 1000.0, host: 0 }
+    for _ in 0..32u64 {
+        if t.sealed_revision() != 0 { assert w.turn(c,t,limit,false) is .Ok }
+        if !app.more() { assert w.ready(); return }
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+}
+
+fn press(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str, key_code: i32 = 0) needs { ui.WindowHost } {
+    let id = node(w.r,title)
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let a = key.to_u32().to_i32()
+    let b = (key >> 32).to_u32().to_i32()
+    if key_code != 0 {
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_FOCUS, a, b, t_ns:w.revision },mut events) is .Ok
+        assert w.input.focus == id
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_KEY, a:key_code, b:0, mods:0, t_ns:w.revision+1 },mut events) is .Ok
+    } else {
+        assert w.event(c,0,ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_PRESS, a, b, t_ns:w.revision },mut events) is .Ok
+    }
+    let routed = false
+    for e in events.items {
+        if app.route(w.r,e,events.bytes) { routed = true }
+    }
+    assert routed
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    settle(mut app,mut w,c,mut t)
+}
+
+fn order(r:clots.Records,lane:str,wanted:Vec<str>){
+    let all:Vec<str>=[]
+    labels(r,node(r,lane),mut all)
+    let actual:Vec<str>=[]
+    for word in all{if word.starts_with("Row "){actual.push(word.clone())}}
+    assert actual.len()==wanted.len()
+    for i in 0..wanted.len(){assert actual[i]==wanted[i]}
+}
+fn owner(r:clots.Records,handle:clots.Handle)->u64{
+    let n=r.nodes[handle.slot.to_u64()-1]
+    assert n.id==handle
+    let i=r.instances[n.instance.slot.to_u64()-1]
+    assert i.id==n.instance
+    i.owner
+}
+fn observed(r:clots.Records,label:str,expanded:str) needs {std.sys.Stdio}{
+    let h=node(r,label)
+    let on=find(r,expanded) is .Some(_)
+    std.sys.Stdio.eprintln("$label handle=${h.slot}:${h.generation} owner=${owner(r,h)} expanded=$on")
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let .Some(mode)=std.sys.Env.arg(0) else {assert false;return 1u8}
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        order(w.r,"Left",["Row A","Row B"])
+        order(w.r,"Right",[])
+        order(w.r,"Duplicates",["Row First","Row Second"])
+        let a=node(w.r,"Row A")
+        let b=node(w.r,"Row B")
+        let a_owner=owner(w.r,a)
+        let b_owner=owner(w.r,b)
+        if mode=="same-parent"{
+            press(mut app,mut w,c,"Toggle A")
+            let _=node(w.r,"Expanded A")
+            press(mut app,mut w,c,"Remember A")
+            let _=node(w.r,"Alias A 1")
+            observed(w.r,"Row A","Expanded A")
+            observed(w.r,"Row B","Expanded B")
+            press(mut app,mut w,c,"Replace and reorder")
+            order(w.r,"Left",["Row B2","Row A2"])
+            let _=node(w.r,"Alias A 1")
+            observed(w.r,"Row A2","Expanded A2")
+            observed(w.r,"Row B2","Expanded B2")
+            assert find(w.r,"Expanded A2") is .Some(_)
+            assert find(w.r,"Expanded B2") is .None
+            assert owner(w.r,node(w.r,"Row A2"))==a_owner
+            assert owner(w.r,node(w.r,"Row B2"))==b_owner
+            press(mut app,mut w,c,"Mark A2")
+            order(w.r,"Left",["Row B2","Row A2!"])
+            let _=node(w.r,"Alias A 1")
+            assert owner(w.r,node(w.r,"Row A2!"))==a_owner
+            assert find(w.r,"Expanded A2!") is .Some(_)
+
+        }else if mode=="key-change" || mode=="cross-parent"{
+            press(mut app,mut w,c,"Toggle A")
+            let _=node(w.r,"Expanded A")
+            let target=if mode=="key-change"{"Row A4"}else{"Row A"}
+            press(mut app,mut w,c,if mode=="key-change"{"Change key"}else{"Move right"})
+            if mode=="key-change"{
+                order(w.r,"Left",["Row A4","Row B"])
+                order(w.r,"Right",[])
+            }else{
+                order(w.r,"Left",["Row B"])
+                order(w.r,"Right",["Row A"])
+            }
+            assert owner(w.r,node(w.r,target))!=a_owner
+            assert owner(w.r,node(w.r,"Row B"))==b_owner
+            assert find(w.r,"Expanded A") is .None && find(w.r,"Expanded A4") is .None
+        }else if mode=="scalar" || mode=="missing"{
+            let scalar=mode=="scalar"
+            let lane=if scalar{"Scalars"}else{"Missing keys"}
+            let first=if scalar{"Row 1"}else{"Row M1"}
+            let second=if scalar{"Row 2"}else{"Row M2"}
+            let first_owner=owner(w.r,node(w.r,first))
+            let second_owner=owner(w.r,node(w.r,second))
+            press(mut app,mut w,c,if scalar{"Toggle 1"}else{"Toggle M1"})
+            press(mut app,mut w,c,if scalar{"Reverse numbers"}else{"Replace missing"})
+            if scalar{
+                order(w.r,lane,["Row 2","Row 1"])
+                assert owner(w.r,node(w.r,"Row 1"))==first_owner
+                assert owner(w.r,node(w.r,"Row 2"))==second_owner
+                assert find(w.r,"Expanded 1") is .Some(_)
+                assert find(w.r,"Expanded 2") is .None
+            }else{
+                order(w.r,lane,["Row M2!","Row M1!"])
+                assert owner(w.r,node(w.r,"Row M2!"))==first_owner
+                assert owner(w.r,node(w.r,"Row M1!"))==second_owner
+                assert find(w.r,"Expanded M2!") is .Some(_)
+                assert find(w.r,"Expanded M1!") is .None
+            }
+        }else{
+            assert mode=="duplicate"
+            let first=owner(w.r,node(w.r,"Row First"))
+            let second=owner(w.r,node(w.r,"Row Second"))
+            assert first!=second
+            press(mut app,mut w,c,"Toggle First")
+            observed(w.r,"Row First","Expanded First")
+            observed(w.r,"Row Second","Expanded Second")
+            press(mut app,mut w,c,"Replace duplicates")
+            order(w.r,"Duplicates",["Row New first","Row New second"])
+            observed(w.r,"Row New first","Expanded New first")
+            observed(w.r,"Row New second","Expanded New second")
+            // Policy for equal keys: first old occurrence belongs to
+            // first new occurrence. Distinct owners, never merge/collapse.
+            assert owner(w.r,node(w.r,"Row New first"))==first
+            assert owner(w.r,node(w.r,"Row New second"))==second
+            assert find(w.r,"Expanded New first") is .Some(_)
+            assert find(w.r,"Expanded New second") is .None
+        }
+        std.sys.Stdio.eprintln("PASS independent backed-key $mode")
+    }
+    0u8
+}

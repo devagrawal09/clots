@@ -1,0 +1,45 @@
+type Row={id:number;title:string;rank:number;right:boolean}
+component RowView(props:{row:Row;mark:(id:number,title:string)=>void}){
+  source expanded:=false
+  title=props.row.title
+  <box label={"Row "+title}>
+    <button label={"Toggle "+title} onActivate={()=>{expanded:=!expanded}}/>
+    <button label={"Mark "+title} onActivate={()=>{props.mark(props.row.id,props.row.title)}}/>
+    {if expanded{<text value={"Expanded "+title}/>}}
+  </box>
+}
+component LocalRow(props:{label:string}){
+  source expanded:=false
+  <box label={"Row "+props.label}>
+    <button label={"Toggle "+props.label} onActivate={()=>{expanded:=!expanded}}/>
+    {if expanded{<text value={"Expanded "+props.label}/>}}
+  </box>
+}
+export default component Case(){
+  source rows:Row[]:=[{id:1,title:"A",rank:1,right:false},{id:2,title:"B",rank:2,right:false}]
+  source prior:Row|undefined:=undefined
+  source duplicates:Row[]:=[{id:7,title:"First",rank:1,right:false},{id:7,title:"Second",rank:2,right:false}]
+  source numbers:number[]:=[1,2]
+  source missing:{id:number|undefined;title:string}[]:=[{id:undefined,title:"M1"},{id:undefined,title:"M2"}]
+  scalarKeys key id=numbers
+  missingKeys key id=missing.filter(r=>r.title!="")
+  left key id=rows.filter(r=>!r.right).toSorted((a,b)=>a.rank-b.rank)
+  right key id=rows.filter(r=>r.right).toSorted((a,b)=>a.rank-b.rank)
+  dupe key id=duplicates.filter(r=>!r.right).toSorted((a,b)=>a.rank-b.rank)
+  action mark(id:number,current:string){rows:=old=>old.map(r=>r.id==id && r.title==current?{...r,title:r.title+"!"}:r)}
+  <box>
+    <button label="Remember A" onActivate={()=>{prior:=rows.find(r=>r.id==1)}}/>
+    <button label="Replace and reorder" onActivate={()=>{rows:=old=>old.map(r=>r.id==1?{...r,title:"A2",rank:2}:{...r,title:"B2",rank:1})}}/>
+    <button label="Change key" onActivate={()=>{rows:=old=>old.map(r=>r.id==1?{...r,id:4,title:"A4"}:r)}}/>
+    <button label="Move right" onActivate={()=>{rows:=old=>old.map(r=>r.id==1?{...r,right:true}:r)}}/>
+    <button label="Replace duplicates" onActivate={()=>{duplicates:=old=>old.map(r=>r.rank==1?{...r,title:"New first"}:{...r,title:"New second"})}}/>
+    <button label="Reverse numbers" onActivate={()=>{numbers:=old=>old.toReversed()}}/>
+    <button label="Replace missing" onActivate={()=>{missing:=old=>old.map(r=>({...r,title:r.title+"!"})).toReversed()}}/>
+    <text value={"Alias "+(prior?.title??"none")+" "+str(prior?.rank??0)}/>
+    <box label="Left">{for row in left{<RowView row={row} mark={mark}/>}}</box>
+    <box label="Right">{for row in right{<RowView row={row} mark={mark}/>}}</box>
+    <box label="Scalars">{for n in scalarKeys{<LocalRow label={str(n)}/>}}</box>
+    <box label="Missing keys">{for row in missingKeys{<LocalRow label={row.title}/>}}</box>
+    <box label="Duplicates">{for row in dupe{<RowView row={row} mark={mark}/>}}</box>
+  </box>
+}

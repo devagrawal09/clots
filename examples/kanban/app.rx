@@ -1,0 +1,40 @@
+type Card={id:number;title:string;lane:string;rank:number}
+component CardRow(props:{card:Card;select:(id:number)=>void;move:(id:number,lane:string)=>void;swap:(id:number,step:number)=>void}){
+ source expanded:=false
+ <box label={"Card "+str(props.card.id)} style={{gap:4,pad:6,borderWidth:1}}>
+  <button label={props.card.title} onActivate={()=>{props.select(props.card.id)}}/>
+  <button label={(expanded?"Hide details ":"Details ")+props.card.title} onActivate={()=>{expanded:=!expanded}}/>
+  {if expanded {<text value={"Details "+str(props.card.id)}/>}}
+  <button label={"Earlier "+props.card.title} onActivate={()=>{props.swap(props.card.id,-1)}}/>
+  <button label={"Later "+props.card.title} onActivate={()=>{props.swap(props.card.id,1)}}/>
+  <button label={"Move "+props.card.title+" to "+(props.card.lane=="Todo"?"Doing":"Todo")} onActivate={()=>{props.move(props.card.id,props.card.lane=="Todo"?"Doing":"Todo")}}/>
+ </box>
+}
+export default component Board(){
+ source cards:Card[]:=[{id:1,title:"Plan",lane:"Todo",rank:1},{id:2,title:"Build",lane:"Todo",rank:2},{id:3,title:"Review",lane:"Doing",rank:3}]
+ source selected:=1
+ todo key id=cards.filter(c=>c.lane=="Todo").toSorted((a,b)=>a.rank-b.rank)
+ doing key id=cards.filter(c=>c.lane=="Doing").toSorted((a,b)=>a.rank-b.rank)
+ current=cards.find(c=>c.id==selected)
+ action choose(id:number){selected:=id}
+ action rename(value:string){cards:=rows=>rows.map(c=>c.id==selected?{...c,title:value}:c)}
+ action move(id:number,lane:string){cards:=rows=>rows.map(c=>c.id==id?{...c,lane}:c)}
+ action swap(id:number,step:number){
+  let card=cards.find(c=>c.id==id)
+  if (card!=undefined) {
+   let group=cards.filter(c=>c.lane==card.lane).toSorted((a,b)=>a.rank-b.rank)
+   let index=group.findIndex(c=>c.id==id)
+   let other=group.at(index+step)
+   if (index+step>=0 && index+step<group.length && other!=undefined) {
+    cards:=rows=>rows.map(c=>c.id==id?{...c,rank:other.rank}:c.id==other.id?{...c,rank:card.rank}:c)
+   }
+  }
+ }
+ <box style={{gap:8}}>
+ <box style={{direction:"row",gap:12}}>
+ <box label="Todo column" style={{gap:4,w:220}}><text value="Todo"/>{for card in todo {<CardRow card={card} select={choose} move={move} swap={swap}/>}}</box>
+ <box label="Doing column" style={{gap:4,w:220}}><text value="Doing"/>{for card in doing {<CardRow card={card} select={choose} move={move} swap={swap}/>}}</box>
+ </box>
+ {if current!=undefined {<field label="Selected title" value={current.title} onEdit={rename}/>}}
+ </box>
+}

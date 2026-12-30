@@ -32,19 +32,34 @@ export function prepareOwners(templates,emit) {
       if (!c?.initialize) continue;
       const empty = `Region${c.id} {}`;
       if (c.list) {
-        const i = c.indices.at(-1), drafts = pending(c), xs = p.each.source;
+        const i = c.indices.at(-1), drafts = pending(c), xs = p.each.source, key = c.rowKey && emit.key(c.rowKey);
         const fresh = [`let at = saved[j]`,
           `if at < ${drafts}.len() { ${c.base}.push(std.mem.replace(mut ${drafts}[at], ${empty})) } else { ${c.base}.push(${empty}) }`,
           `let ${i} = ${c.base}.len() - 1`, `${c.path}.item = fetch(mut app.heap, offset(xs, j), true)`,
           `app.heap.roots.push(${c.path}.item.ref_id)`,
+          ...(key ? [`${c.path}.identity = row_identity(app.heap, ${c.path}.item, ${key}, j)`,
+            `app.heap.roots.push(${c.path}.identity.key.ref_id)`,
+            `${c.path}.item_source = row_source(mut app.heap, ${c.path}.item_source, ${c.path}.item)`] : []),
           `let outside = std.mem.replace(mut app.cutoff, [])`,
           `for n in app.heap.objects[${xs}.ref_id].forecast.observer.rank { app.cutoff.push(n) }`,
           scan(c), 'app.cutoff = move outside', `let .Some(row) = ${c.base}.try_pop() else { assert false; return }`, 'next.push(move row)'];
         lines.push(`let future = latest_source(mut app, ${xs})`, 'let xs = text_items(mut app.heap, future, false)',
-          'let values: Vec<Value> = []', `for row in ${c.base} { values.push(row.item) }`, 'let live = matches(app.heap, values, xs)',
-          'values.clear()', `for row in ${drafts} { values.push(row.item) }`, `let saved = match_pending(mut app.heap, values, xs, live, ${c.base}.len())`,
+          key ? 'let values: Vec<RowIdentity> = []' : 'let values: Vec<Value> = []',
+          `for row in ${c.base} { values.push(row.${key?'identity':'item'}) }`,
+          key ? `let live = match_keyed_rows(app.heap, values, xs, ${key})` : 'let live = matches(app.heap, values, xs)',
+          'values.clear()', `for row in ${drafts} { values.push(row.${key?'identity':'item'}) }`,
+          key ? `let saved = match_keyed_rows(app.heap, values, xs, ${key}, live, ${c.base}.len())` : `let saved = match_pending(mut app.heap, values, xs, live, ${c.base}.len())`,
           `let next: Vec<Region${c.id}> = []`, `for j in 0..live.len() ${block([
-            `let ${i} = live[j]`, `if ${i} < ${c.base}.len() { ${scan(c)} } else ${block(fresh)}`])}`, `${drafts} = move next`);
+            `let ${i} = live[j]`, `if ${i} < ${c.base}.len() ${key ? block([
+              // Only a speculative nested preparation sees this draft item.
+              // The published source and its authority remain unchanged.
+              `let at = ${c.path}.item_source.ref_id`,
+              'let prior = app.heap.objects[at].fields[0].next',
+              'let item = fetch(mut app.heap, offset(xs, j), true)',
+              'app.heap.objects[at].fields[0].next = committed(item)',
+              scan(c),
+              'app.heap.objects[at].fields[0].next = prior'
+            ]) : `{ ${scan(c)} }`} else ${block(fresh)}`])}`, `${drafts} = move next`);
       } else if (p.test) {
         const test = emit.expr(p.test,p.env,lines,'latest');
         lines.push(`if ${p.invert?'!':''}truth(app.heap, ${test}) { ${scan(c)} } else if ${c.path}.id.slot == 0 { ${c.path} = ${empty} }`);
@@ -54,9 +69,9 @@ export function prepareOwners(templates,emit) {
   }).join('\n');
 }
 
-export function takeOwners(c) {
+export function takeOwners(c, key) {
   const drafts = pending(c), empty = `Region${c.id} {}`;
-  return [`values.clear()`, `for row in ${drafts} { values.push(row.item) }`,
-    'let prepared = match_pending(mut app.heap, values, xs, positions, old.len())', `for j in 0..positions.len() ${block([
+  return [`values.clear()`, `for row in ${drafts} { values.push(row.${key?'identity':'item'}) }`,
+    key ? `let prepared = match_keyed_rows(app.heap, values, xs, ${key}, positions, old.len())` : 'let prepared = match_pending(mut app.heap, values, xs, positions, old.len())', `for j in 0..positions.len() ${block([
       `let at = prepared[j]`, `if positions[j] == old.len() && at < ${drafts}.len() { rows[j] = std.mem.replace(mut ${drafts}[at], ${empty}) }`])}`];
 }
