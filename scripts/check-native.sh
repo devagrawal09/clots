@@ -70,3 +70,7 @@ node --conditions=browser examples/opencode/build-loopback.mjs all
 # Actual public native command in both capability modes; no window is opened.
 node tests/native-stream-cli/check-build.mjs local
 node tests/native-stream-cli/check-build.mjs network
+# Seeded fold and one-level flatMap: real Invoice workflow and exact fault.
+node --conditions=browser tests/native-collections/check.mjs
+node --conditions=browser tests/native-collections/fold-proof.mjs baseline
+node --conditions=browser tests/native-collections/fold-proof.mjs mutant

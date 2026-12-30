@@ -1,0 +1,59 @@
+type Line = { id: number; name: string; quantity: number; cents: number; tags: string[] }
+
+component InvoiceLine(props: {name: string, quantity: number, cents: number}) {
+  <box style={{direction:"row", gap:6}}>
+    <text value={props.name + " × " + str(props.quantity)} />
+    <text value={str(props.quantity * props.cents) + " cents"} />
+  </box>
+}
+
+export default component Invoice() {
+  source lines: Line[] := [
+    {id:1, name:"Paper", quantity:3, cents:125, tags:["office","supplies"]},
+    {id:2, name:"Pen", quantity:2, cents:75, tags:["office"]},
+    {id:3, name:"Desk", quantity:1, cents:2500, tags:["furniture"]},
+  ]
+  source query := ""
+  source fees: number[] := [10]
+  adjustment = fees.reduce((sum, fee) => sum + fee, 0)
+  // The second setter folds the earlier setter's draft, then publishes once.
+  action addFee() {
+    fees := previous => [...previous, 5]
+    fees := previous => [previous.flatMap(fee=>[fee]).reduce((sum,fee)=>sum+fee,0)]
+  }
+  visible key id = lines.filter(line => line.name.toLowerCase().includes(query.toLowerCase()))
+  // The seeded fold accepts each successive value, not a repeated seed.
+  subtotal = visible.reduce((acc, line) => acc + line.quantity * line.cents, adjustment)
+  summary = visible.reduce((acc, line, index, list) => ({
+    units: acc.units + line.quantity,
+    order: acc.order + line.name + str(index),
+    count: list.length,
+  }), {units:0, order:"", count:0})
+  // A callback may return zero, one or several items. Nested lists remain
+  // nested after flattening exactly one level.
+  badges = visible.flatMap(line => line.quantity > 1 ? [line.name, ...line.tags] : [])
+  nested = visible.flatMap(line => [line.tags])
+  singles = visible.flatMap(line => line.name)
+  mixed = visible.flatMap(line => line.quantity > 1 ? line.tags : line.name)
+  <box style={{gap:4}}>
+    <text value="Invoice" />
+    <field label="Search" value={query} onEdit={value=>{query:=value}} />
+    <text value={"Subtotal " + str(subtotal)} />
+    <text value={"Units " + str(summary.units) + " count " + str(summary.count)} />
+    <text value={"Order " + summary.order} />
+    <text value={"Badges " + badges.join("|")} />
+    <text value={"Nested " + nested.map(tags=>tags.length).join("|")} />
+    <text value={"Names " + singles.join("|")} />
+    <text value={"Mixed " + mixed.join("|")} />
+    <text value={"Adjustment " + str(adjustment)} />
+    <text value={"Fee ledger " + fees.join("|")} />
+    <button label="Increase Paper" onActivate={()=>{lines:=rows=>rows.map(r=>r.id==1?{...r,quantity:r.quantity+1}:r)}} />
+    <button label="Reverse" onActivate={()=>{lines:=rows=>rows.toReversed()}} />
+    <button label="Adjustment" onActivate={()=>{addFee()}} />
+    <button label="Clear" onActivate={()=>{lines:=[]}} />
+    <button label="Add Notebook" onActivate={()=>{lines:=rows=>[...rows,{id:4,name:"Notebook",quantity:2,cents:300,tags:["school","paper"]}]}} />
+    {for line in visible {
+      <InvoiceLine name={line.name} quantity={line.quantity} cents={line.cents} />
+    }}
+  </box>
+}

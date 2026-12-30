@@ -363,3 +363,37 @@ source, native baselines and actual compiled mutants separately, including
 startup/combined shutdown, independent loopback application and both
 actual public builds/no-window startup checks. A terminal exit of every
 command is required for a new combined-gate checkpoint.
+
+## Seeded native list operations (focused native)
+
+On the exact published OpenCode base `98e1894a3e82058db425d0ba3e2c472e02363d97`
+(tree `c6f02dfe26eec0bc3d7051e4a65abf57b562edf5`), the typed Invoice
+fixture initially refused nine actual calls to seeded list.reduce and
+one-level list.flatMap. After admitting those two operations, the
+unchanged checked type policy and both strict operation censuses passed:
+75 to 77 generated out of 129, 21 to 19 named Clots refusals, 12 earlier
+RX and 21 other reader refusals unchanged. The other 127 rows retain
+their exact selected checked types, diagnostics, generated source hashes
+and expression lowerings. An unseeded fold, wrong seed type and unrelated
+concat still refuse. The actual whole Invoice source and compact fold
+source generate, and the exact accumulator assignment occurs once.
+
+Focused native release proof on exact `9ec1bec342a56d37d6e53910b268d91dcd87639e`
+(tree `1a26466b6831dd0d9e6060043418c46f6d12c010`) passed the real
+Invoice Loop/Records workflow across nine ordered states, including
+scalar and record seeded folds, callback index and collection, scalar/
+list/mixed/nested flatMap, independent empty seed updates, a prior-draft
+two-write fee collapse, controlled field search/clear, reverse and add.
+Raw receipt SHA-256
+`15961640c86ea97d99fe1a6cdefb321cf32732c2b1c0e0006ee63569fb8fb539`.
+The compact independent baseline observed Fold423/523/5/6 and correctly
+ordered flatMap. Omitting exactly the ordinary accumulator assignment
+in actual generated source produced Fold4 instead of Fold423 while the
+flatMap control remained correct. Both release builds and the exact
+mutation witness passed; paired receipt SHA-256
+`d80a497a29e5a4d19e3ecab37221ea3076c4ac7db35fa1ff26a4a45b6d3c7997`.
+This is bounded focused native verification, not arbitrary overloads,
+effectful callbacks, full value/transaction domains or platform window
+evidence. The original 62 command gate is unchanged, with three new
+separate native collection terminals (65 total); full regression on
+this candidate is still pending.

@@ -17,8 +17,8 @@ console.log('Changed lexical capture (planted source mutation)',sum(mutant.code)
 const refuse=[
   ['stale own read', 'source x:=0; <button label="Go" onActivate={()=>{x:=x+1;x:=x+1}}/>', /STALE_OWN_READ/],
   ['wrong source field type', 'source x:= {n:1}; <button label="Go" onActivate={()=>{x.n:="bad"}}/>', /RX type mismatch/],
-  ['unsupported list.reduce on frozen baseline','source xs: number[] := [1,2]; n=xs.reduce((a,b)=>a+b,0); <text value={str(n)}/>', /list.reduce.*not lowered/],
-  ['unsupported list.flatMap on frozen baseline','source xs: number[] := [1,2]; n=xs.flatMap(a=>[a]); <text value={str(n.length)}/>', /list.flatMap.*not lowered/],
+  ['unsupported unseeded list.reduce','source xs: number[] := [1,2]; n=xs.reduce((a,b)=>a+b); <text value={str(n)}/>', /list.reduce requires an explicit initial value/],
+  ['unsupported list.concat','source xs: number[] := [1,2]; n=xs.concat(xs); <text value={str(n.length)}/>', /list.concat.*not lowered/],
 ];
 for(const [name,body,pattern] of refuse){
   assert.throws(()=>compile('export default component App(){'+body+'}'),pattern,name);

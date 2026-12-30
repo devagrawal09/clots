@@ -230,7 +230,21 @@ export function emitter(plan) {
           const start = args[1] ? `numeric(${sub(args[1])})` : reverse ? 'std.f64.INFINITY' : '0.0';
           return emit(`list_position(mut app.heap, ${xs}, ${needle}, ${start}, ${reverse}, ${name === 'includes'})`);
         }
-        need(['toSorted','map','filter','indexOf','findIndex','some','find','findLast','every','slice','toReversed'].includes(name), `call ${name}`);
+        // An explicit fold seed is evaluated once, even for an empty list.
+        // A separate accumulator local must not alias the binding it came from.
+        if (method && name === 'reduce') {
+          need(args.length === 2, 'list.reduce requires an explicit initial value');
+          const fn = binding(args[0], env);
+          need(fn?.def, 'expected reduce callback');
+          const acc = emit(sub(args[1])), len = emit(`read_size(mut app.heap, ${xs})`);
+          const i = temp(), body = [];
+          const item = letVar(body, `fetch(mut app.heap, offset(${xs}, ${i}), ${!!draft})`);
+          const v = apply(fn, [acc, item, `number(${i}.to_f64())`, xs], body, draft, active);
+          body.push(`${acc} = ${v}`);
+          out.push(`for ${i} in 0..${len} ${block(body)}`);
+          return acc;
+        }
+        need(['toSorted','map','flatMap','filter','indexOf','findIndex','some','find','findLast','every','slice','toReversed'].includes(name), `call ${name}`);
         const len = emit(`read_size(mut app.heap, ${xs})`);
         const search = ['indexOf','findIndex','some','every','find','findLast'].includes(name);
         const result = emit(!search ? 'allocate(mut app.heap, .List)' : name === 'some' ? 'flag(false)' : name === 'every' ? 'flag(true)' :
@@ -261,6 +275,9 @@ export function emitter(plan) {
           if (name === 'every') body.push(`if !truth(app.heap, ${v}) { ${result} = flag(false); break }`);
           else if (search) body.push(`if truth(app.heap, ${v}) { ${result} = ${name === 'some' ? 'flag(true)' : ['find','findLast'].includes(name) ? row : `number(${i}.to_f64())`}; break }`);
           else if (name === 'filter') body.push(`if truth(app.heap, ${v}) { put(mut app.heap, ${result}, 0, ${row}) }`);
+          // Flatten one level of list results. A scalar (including a record
+          // or missing value) occupies one slot; nested lists stay nested.
+          else if (name === 'flatMap') body.push(`if ${v}.tag is .List { spread(mut app.heap, ${result}, ${v}, ${!!draft}) } else { put(mut app.heap, ${result}, 0, ${v}) }`);
           else body.push(`put(mut app.heap, ${result}, 0, ${v})`);
         }
         out.push(`for ${step} in ${start}..${end} ${block(body)}`);

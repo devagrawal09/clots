@@ -1,0 +1,33 @@
+namespace clots_app
+priv const EXPECT_MUTATION:bool = false
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemStdio} {
+        let app=App.new()
+        let r=clots.Records.new()
+        let c=app_catalog()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        owner_frame(mut r,c,t)
+        if owner_named(r,"Flat:2|12|3|13") is .None {return 1}
+        if owner_named(r,"Fold:423") is .None {
+            if EXPECT_MUTATION && owner_named(r,"Fold:4") is .Some(_) {
+                std.sys.Stdio.write_out("WRONG fold accumulator: expected Fold:423 observed Fold:4; flatMap control retained\n")?
+                return 0
+            }
+            return 1
+        }
+        if EXPECT_MUTATION {return 1}
+        std.sys.Stdio.write_out("PASS fold initial 423 and flatMap order\n")?
+        owner_click(mut app,mut r,c,"Seed")
+        let _=owner_node(r,"Fold:523")
+        let _=owner_node(r,"Flat:2|12|3|13")
+        owner_click(mut app,mut r,c,"Clear")
+        let _=owner_node(r,"Fold:5")
+        let _=owner_node(r,"Flat:")
+        owner_click(mut app,mut r,c,"Seed")
+        let _=owner_node(r,"Fold:6")
+        let _=owner_node(r,"Flat:")
+        std.sys.Stdio.write_out("PASS fold independent nonempty seed update, empty extent, empty seed update\n")?
+        0u8
+    }
+}

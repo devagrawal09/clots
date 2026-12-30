@@ -31,6 +31,12 @@ checker proves an exact tuple slot, and required consumers need an actual guard 
 Guard the indexed value before a nested write. Ordinary numeric bounds comparisons do
 not in general narrow a repeated indexed read. The native missing-value behavior is unchanged.
 
+For collections, `list.reduce(callback, initial)` visits items in list order, passing the accumulated
+value, item, index and input list. The explicit initial value is evaluated once, including for an
+empty list; an unseeded fold is refused by name. `list.flatMap(callback)` appends each scalar
+result or spreads a returned list exactly one level. Returning an empty list emits no items; a nested
+list remains nested. Like map/filter, both collect actual reactive reads and respect draft reads.
+
 ## State and updates
 
 Expand each component site into its enclosing region. Value props are caller reads; callbacks and

@@ -80,3 +80,12 @@ The source metamorphic hash is identical for alpha-renamed source and original
 wrong lexical capture produces a different generated program
 (a5b5c6e3be3e762bb70550e03079f9ec10e7a41fb1ac40552fe107dde2d092e7).
 No product implementation, capability or browser behavior changed.
+
+
+Collection follow-up: explicit-seed list.reduce and one-level flatMap
+are now admitted in the separate native collection topic. The frozen
+baseline inventory above remains historical. The lexical source
+contract still requires four refusals, specifically retains stale read
+and wrong-field types and now checks **unseeded** reduce and unrelated
+concat instead of the two newly supported operations. Actual source
+metamorphic and four refusal checks pass; no weakened lexical oracle.
