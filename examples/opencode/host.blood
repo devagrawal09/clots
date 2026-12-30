@@ -155,7 +155,19 @@ priv fn decode_sessions(text:str)->Vec<ListSessionsResultItem> fails {std.json.B
         let id=known_id(row,"id")?
         for old in out {if old.id==id {fail WireError {reason:"Duplicate session ID in OpenCode page"}}}
         let title=optional_text(row,"title")?
-        out.push(ListSessionsResultItem {id,title:if title=="" {"Untitled session"} else {title},state:"idle"})
+        // Pinned SessionInfo.location.directory is required. Never invent a
+        // workspace for a session that could be selected for a real command.
+        let location=row.field("location")?
+        object(location)?
+        let directory=bounded(location.field("directory")?.as_str()?,4096u64)?
+        if directory=="" {fail WireError {reason:"OpenCode session workspace is empty"}}
+        let time=row.field("time")?
+        object(time)?
+        // This request explicitly excludes archived sessions. A server that
+        // nevertheless supplies an archive marker is not a valid picker page.
+        // get_field (not opt_field) also rejects unexpected null marker.
+        if time.get_field("archived")? is .Some(_) {fail WireError {reason:"Archived session in active OpenCode picker response"}}
+        out.push(ListSessionsResultItem {id,title:if title=="" {"Untitled session"} else {title},directory,state:"idle"})
     }
     out
 }
@@ -250,7 +262,7 @@ priv fn decode_history(text:str)->(Vec<LoadHistoryResultMessagesItem>,str,str) f
 pub fn Host.listSessions(mut host:Host,base:str)->Result<Vec<ListSessionsResultItem>,str>
     needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} {
     try {
-        let rows=decode_sessions(rpc(base,"/api/session?limit=50&order=desc",.Get,.None,200u16)?)?
+        let rows=decode_sessions(rpc(base,"/api/session?limit=50&order=desc&archived=false",.Get,.None,200u16)?)?
         let running=active_ids(rpc(base,"/api/session/active",.Get,.None,200u16)?)?
         for i in 0..rows.len() {
             for id in running {if rows[i].id==id {rows[i].state="running"}}

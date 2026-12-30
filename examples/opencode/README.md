@@ -56,3 +56,62 @@ CLI surface unavailable `860e84697920f1257147367edfe6cba32c8212c7ddf517a3ef38ad7
 The barrier fix strengthened the oracle; authored host corrections
 consume compiler-checked cursor lifetime/pop without altering wire
 validation or the expected response.
+
+### Session identity
+
+The list uses the pinned 2.7.0 `archived=false` query. The wire
+`SessionInfo.location.directory` is required and retained as the exact
+workspace string; no guessed workspace, and a malformed location or
+unexpected archived row refuses the page. A session button includes the
+last eight ID characters for quick distinction, title,
+state, full directory and full ID. The command panel shows the actual
+selected workspace and full ID immediately above Prompt. Selection and
+requests always use the original full server ID, never label/title/suffix.
+On a new connection or a failed current list response, old rows are not
+used as verified selection identity; Send, Stop and permission replies
+require a current selected row as well as the existing connection/history
+guards. Drafts still belong to the original base+ID. This is not a check
+of arbitrary hostile title/path rendering or a real service.
+
+Pinned public SDK evidence: [@opencode/client 2.7.0 tarball](https://registry.npmjs.org/@opencode/client/-/client-2.7.0.tgz),
+SHA512 integrity `sha512-o2KF++i1Td+06a1rtfZa02IVeuHXmXoAWB53iVLmrQDsPep/ChjZ0axxVEmHzJNLntnDO2t/w2nzSIOf1ykDjA==`.
+`dist/promise/generated/types.d.ts` lines3818–3845 (SessionInfo: required location,
+optional archive time), 712–714 (LocationPublicRef.directory required
+AbsolutePath), 23 (AbsolutePath string), 4945–4956 (SessionListInput optional
+archived boolean and directory string). The synthetic fake returns two
+identically titled sessions with different full directory/ID and enforces
+the actual list filter. Native replay checks distinct accessible labels,
+workspace and ID nodes immediately before Prompt, actual ID-specific
+history/prompt/permission/interrupt routing, and no extra POSTs. Direct
+codec controls reject missing/empty workspace and unexpected archive.
+
+### History cursor meaning
+
+The pinned V2 message list produces an opaque pagination cursor for any
+nonempty page; a cursor alone does not tell the client that older rows
+exist. The adapter still decodes the typed cursor, but the UI no longer
+uses it as an assertion about history completeness. A separate neutral
+label says "History request: up to 50 newest messages; older availability
+not checked." This does not alter command status text or add a network
+request. Pagination remains unsupported. Pinned release source
+message.ts:52–60 at immutable commit [0bca64a](https://github.com/anomalyco/opencode/commit/0bca64a044e2313bc4120aabb9b7eef995dcee1c)
+was reviewed for cursor behavior; the synthetic test represents a one-row
+page with a nonempty next cursor and an independent empty page with no
+cursor. Source proof and Node fake passed. The pinned actual native release
+ran all four scenarios: main 29 checkpoints/43 requests/4 POST/3 streams;
+loss 6/10/1/1; invalid 2/3/0/1; picker 6/18/1/3. Every process exited 0
+and every opened SSE closed; stderr empty. The picker retained the draft
+across an actual held and malformed list, refused unsafe controls, then
+accepted fresh workspace/ID and sent exactly one expected POST. Native
+attached named records verify the exact adjacent display order Workspace,
+Session ID, Prompt, not a traversal of arbitrary matching labels. The
+original test incorrectly required equal internal parent handles through
+a conditional branch; actual trap was that structural assertion, with
+all three exact nodes found. Only the test's structural assumption was
+corrected to require successive actual attached labels. Product code and
+wire/guard/identity assertions remained unchanged.
+
+Native passing raw SHA-256:
+`12ae6cebd1e9f18ba1a8d2cebf8a1744ef1b21e79b90e037e17d8789c9ec10c4`.
+Source/fake positive and initial native structural assertion receipt:
+`28eb59454c1190aeadf3c1652fcc11884254cc0e1d706ded3dc619f094593149`.

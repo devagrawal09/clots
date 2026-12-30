@@ -26,15 +26,16 @@ export default component App(){
   source stopping:Intent|undefined:=undefined
   source replying:Intent|undefined:=undefined
   source uncertain:Intent|undefined:=undefined
-  source nextPage:=""
+  selectedInfo = sessions.find(s=>s.id==selected)
   draft = drafts.find(d=>d.id==selected && d.base==base)?.text??""
-  canSend = connection=="Live" && ready && selected!="" && !running && sending==undefined && uncertain==undefined
-  canStop = connection=="Live" && ready && selected!="" && running && stopping==undefined
-  view:Snapshot = {revision:historySerial,connection,sessions,selected,messages,approvals:ready && connection=="Live" ? permissions.map(p=>({...p,replying:replying!=undefined})) : [],canSend,canStop,notice:notice+(nextPage!=""?" / Earlier messages not loaded":"")}
+  canSend = connection=="Live" && ready && selectedInfo!=undefined && !running && sending==undefined && uncertain==undefined
+  canStop = connection=="Live" && ready && selectedInfo!=undefined && running && stopping==undefined
+  view:Snapshot = {revision:historySerial,connection,sessions,selected,messages,approvals:ready && selectedInfo!=undefined && connection=="Live" ? permissions.map(p=>({...p,replying:replying!=undefined})) : [],canSend,canStop,notice:notice}
   action edit(value:string){drafts:=d=>updateDraft(d,base,selected,value)}
   action connect(){
     if (address!=""){
-      if(address!=base){sessions:=[];selected:="";messages:=[];permissions:=[];running:=false;nextPage:=""}
+      if(address!=base){selected:="";messages:=[];permissions:=[];running:=false}
+      sessions:=[]
       base:=address
       enabled:=true
       epoch:=e=>e+1
@@ -56,7 +57,6 @@ export default component App(){
       running:=false
       historyDirty:=false
       historySerial:=n=>n+1
-      nextPage:=""
     }
   }
   action resync(){
@@ -71,9 +71,9 @@ export default component App(){
       let rows=await listSessions(b)
       if (g==epoch && n==listSerial && connection=="Live"){
         sessions:=rows
-        if(selected!="" && !rows.some(s=>s.id==selected)){selected:="";messages:=[];permissions:=[];ready:=false;running:=false;nextPage:=""}
+        if(selected!="" && !rows.some(s=>s.id==selected)){selected:="";messages:=[];permissions:=[];ready:=false;running:=false}
       }
-    }catch(error){if(g==epoch && n==listSerial && connection=="Live"){notice:="Session list: "+error.message}}
+    }catch(error){if(g==epoch && n==listSerial && connection=="Live"){sessions:=[];notice:="Session list: "+error.message}}
   }
   action getHistory(b:string,id:string,g:number,n:number){
     try{
@@ -84,7 +84,6 @@ export default component App(){
           messages:=data.messages.map(m=>snapshotMessage(m))
           permissions:=data.permissions
           running:=data.running
-          nextPage:=data.next
           ready:=true
         }
       }
@@ -185,13 +184,13 @@ export default component App(){
   action stopFailed(i:Intent,message:string){if(stopping?.id==i.id){stopping:=undefined;notice:="Interrupt uncertain: "+message;if(i.epoch==epoch && selected==i.sessionID){resync()}}}
   effect (stopping){if($0!=undefined){doStop($0)}}
   action reply(id:string,req:string,allow:boolean){
-    if(connection=="Live" && ready && replying==undefined && selected==id && permissions.some(p=>p.id==req && p.sessionID==id)){
+    if(connection=="Live" && ready && selectedInfo!=undefined && replying==undefined && selected==id && permissions.some(p=>p.id==req && p.sessionID==id)){
       replying:={id:serial+1,sessionID:id,epoch,base,text:"",requestID:req,decision:allow?"once":"reject"}
       serial:=n=>n+1
     }
   }
   action doReply(i:Intent){
-    if(i.epoch!=epoch || selected!=i.sessionID || connection!="Live" || !ready || !permissions.some(p=>p.id==i.requestID && p.sessionID==i.sessionID)){replyFailed(i,"Request no longer current");return}
+    if(i.epoch!=epoch || selected!=i.sessionID || connection!="Live" || !ready || selectedInfo==undefined || !permissions.some(p=>p.id==i.requestID && p.sessionID==i.sessionID)){replyFailed(i,"Request no longer current");return}
     try{
       await replyPermission(i.base,i.sessionID,i.requestID,i.decision)
       if(replying?.id==i.id){
@@ -215,8 +214,9 @@ export default component App(){
       {errored fallback(error){<text value={"Connection failed: "+error.message}/>}{
         {loading on(epoch) fallback{<text value="Connecting to event stream"/>}{
           effect (wire) {deliver($0)}
+          {if ready && selected!=""{<text value="History request: up to 50 newest messages; older availability not checked."/>}}
           <OpenCodeView snapshot={view} draft={draft} select={select} edit={edit} send={send} stop={stop} reconnect={connect} reply={reply}/>
-          {if uncertain!=undefined{<text value={"Uncertain send in "+uncertain.sessionID}/><button label="I checked this session; allow another send" disabled={uncertain.base!=base || uncertain.sessionID!=selected || !ready || connection!="Live"} onActivate={()=>{uncertain:=undefined}}/>}}
+          {if uncertain!=undefined{<text value={"Uncertain send in "+uncertain.sessionID}/><button label="I checked this session; allow another send" disabled={uncertain.base!=base || uncertain.sessionID!=selected || selectedInfo==undefined || !ready || connection!="Live"} onActivate={()=>{uncertain:=undefined}}/>}}
         }}
       }}
     }}

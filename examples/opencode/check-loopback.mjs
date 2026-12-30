@@ -5,8 +5,8 @@ import {resolve} from 'node:path';
 import {createFake,fixture as f} from './fake-opencode.mjs';
 
 const [binary,requested='all']=process.argv.slice(2);
-assert.ok(binary && ['all','main','loss','invalid'].includes(requested),
-  'usage: node check-loopback.mjs REPLAY_BINARY [main|loss|invalid|all]');
+assert.ok(binary && ['all','main','loss','invalid','picker'].includes(requested),
+  'usage: node check-loopback.mjs REPLAY_BINARY [main|loss|invalid|picker|all]');
 const paths={
   B:'/api/session/B/message',
   prompt:'/api/session/A/prompt',
@@ -20,9 +20,13 @@ const MAIN=['LIST','A_FIRST','B_SELECTED','A_RESELECTED','A_READY','PROMPT_CLICK
 'RECONNECTED','AMBIGUOUS','NEW_LIVE','OLD_QUEUED','RETIRED_INERT'];
 const LOSS=['LIST','LOSS_READY','LOSS_CLICK','LOSS_UNCERTAIN','LOSS_RECONCILED','LOSS_CLEARED'];
 const INVALID=['LIST','INVALID_DISCONNECTED'];
+const PICKER=['LIST','PICKER_READY','PICKER_HELD','PICKER_FAILED','PICKER_RECOVERED','PICKER_SENT'];
 const byKind=(fake,kind)=>fake.journal.filter(r=>r.kind===kind);
 function post(fake,path){return fake.journal.filter(r=>r.kind==='request'&&r.method==='POST'&&r.path===path)}
-function assertNoExtra(fake,n){assert.equal(fake.countPosts(),n);assert.deepEqual(fake.errors,[])}
+function assertNoExtra(fake,n){
+ assert.equal(fake.countPosts(),n);assert.deepEqual(fake.errors,[]);
+ for(const r of fake.journal.filter(row=>row.kind==='request'&&row.path==='/api/session'))assert.equal(r.query,'?limit=50&order=desc&archived=false','all list reads explicitly exclude archived');
+}
 const marker=(fake,label)=>fake.waitFor(r=>r.kind==='gate-enter'&&r.gate===label,label);
 const baseData={sessionID:'A',assistantMessageID:'M'};
 let lastDelta,promptRequestCount=0;
@@ -31,8 +35,14 @@ async function mainStep(fake,label){
   switch(label){
     case 'LIST':
       assertNoExtra(fake,0);assert.ok(fake.streamOpen(1));fake.arm('B-old','GET',paths.B);return;
-    case 'A_FIRST':
+    case 'A_FIRST': {
+      const one=byKind(fake,'history-page').filter(r=>r.session==='A');
+      assert.equal(one.length,1);
+      assert.equal(one[0].count,1);
+      assert.equal(one[0].next,'fixture-A-old');
+      assert.ok(byKind(fake,'response').some(r=>r.request===one[0].request&&r.status===200));
       assertNoExtra(fake,0);return;
+    }
     case 'B_SELECTED':
       await marker(fake,'B-old');assert.ok(fake.held('B-old'));assertNoExtra(fake,0);return;
     case 'A_RESELECTED':
@@ -174,9 +184,36 @@ async function invalidStep(fake,label){
   assert.equal(label,'INVALID_DISCONNECTED');assertNoExtra(fake,0);
   await fake.waitFor(r=>r.kind==='stream-close'&&r.stream===1,'rejected known malformed event closes stream');
 }
+async function pickerStep(fake,label){
+ switch(label){
+  case 'LIST':assertNoExtra(fake,0);return;
+  case 'PICKER_READY':
+   assertNoExtra(fake,0);
+   fake.setHistory('A',[f.user('A-picker-v2','A picker v2')]);
+   fake.malformedListOnce();
+   fake.arm('picker-list','GET','/api/session');
+   return;
+  case 'PICKER_HELD':
+   await marker(fake,'picker-list');assert.ok(fake.held('picker-list'));
+   assertNoExtra(fake,0);fake.release('picker-list');return;
+  case 'PICKER_FAILED':
+   assertNoExtra(fake,0);
+   assert.equal(fake.journal.filter(r=>r.kind==='malformed-session-list').length,1);
+   assert.equal(historyCount(fake,'A'),2,'fresh successful history despite refused list');
+   fake.setHistory('A',[f.user('A-picker-v3','A picker v3')]);return;
+  case 'PICKER_RECOVERED':
+   assertNoExtra(fake,0);assert.equal(historyCount(fake,'A'),3);
+   assert.ok(fake.streamOpen(3));return;
+  case 'PICKER_SENT':
+   assertNoExtra(fake,1);assert.equal(post(fake,paths.prompt).length,1);
+   assert.equal(post(fake,paths.prompt)[0].body.text,'retained picker draft');
+   return;
+  default:throw Error('unexpected picker checkpoint '+label);
+ }
+}
 async function run(scenario){
  const fake=await createFake({scenario});
- const expected=scenario==='main'?MAIN:scenario==='loss'?LOSS:INVALID;
+ const expected=scenario==='main'?MAIN:scenario==='loss'?LOSS:scenario==='picker'?PICKER:INVALID;
  const child=spawn(resolve(binary),[fake.base,scenario],{
   stdio:['pipe','pipe','pipe'],env:{...process.env,HOME:'/nonexistent/clots-synthetic-home'}
  });
@@ -196,14 +233,14 @@ async function run(scenario){
      const m=/^CHECKPOINT ([A-Z_]+)$/.exec(line);if(!m)continue;
      const label=m[1];assert.equal(label,expected[cursor++],'checkpoint order');
      fake.log('native-checkpoint',{label});
-     await (scenario==='main'?mainStep:scenario==='loss'?lossStep:invalidStep)(fake,label);
+     await (scenario==='main'?mainStep:scenario==='loss'?lossStep:scenario==='picker'?pickerStep:invalidStep)(fake,label);
      // One byte, one acknowledged checkpoint. Never sleep to infer state.
      assert.ok(child.stdin.writable);child.stdin.write('1');
    }
    const status=await exit;if(failure)throw failure;
    assert.deepEqual(status,{code:0,signal:null});assert.equal(cursor,expected.length);assert.equal(terminal,true);
-   await fake.waitFor(r=>r.kind==='stream-close'&&r.stream===(scenario==='main'?3:1),'worker closes actual socket');
-   assertNoExtra(fake,scenario==='main'?4:scenario==='loss'?1:0);
+   await fake.waitFor(r=>r.kind==='stream-close'&&r.stream===(scenario==='main'||scenario==='picker'?3:1),'worker closes actual socket');
+   assertNoExtra(fake,scenario==='main'?4:scenario==='loss'||scenario==='picker'?1:0);
    console.log(JSON.stringify({scenario,result:'PASS',status,native,stderr,journal:fake.journal}));
  }catch(error){
    failure=error;console.log(JSON.stringify({scenario,result:'FAIL_OR_INCOMPLETE',error:String(error.message??error),
@@ -214,4 +251,4 @@ async function run(scenario){
    await fake.close();await exit.catch(()=>{});
  }
 }
-for(const mode of requested==='all'?['main','loss','invalid']:[requested])await run(mode);
+for(const mode of requested==='all'?['main','loss','invalid','picker']:[requested])await run(mode);

@@ -8,6 +8,9 @@ import {generate,writeHost} from '../../scripts/blood.mjs';
 
 const entry=join(import.meta.dirname,'app.rx');
 const {code,hosts,streams}=await generate(entry);
+// A cursor on a nonempty V2 page is not proof older messages exist.
+assert.doesNotMatch(code,/Earlier messages not loaded/);
+assert.ok(code.includes('History request: up to 50 newest messages; older availability not checked.'));
 assert.deepEqual(hosts,[
  {name:'interrupt',params:['str','str'],reply:'Result<bool, str>'},
  {name:'listSessions',params:['str'],reply:'Result<Vec<ListSessionsResultItem>, str>'},
@@ -22,6 +25,14 @@ for(const name of ['EventsStreamItemPermissionSome','EventsStreamItem','ListSess
  assert.ok(host.includes(name),name);
 }
 assert.ok(!host.includes('EventsResult'));
+assert.match(code,/pub struct ListSessionsResultItem \{[^}]*pub directory: str/,'checked native list item must retain exact workspace');
+// Source checks only: the real native decoder/proof below tests wire behavior.
+assert.match(host,/\/api\/session\?limit=50&order=desc&archived=false/);
+assert.match(host,/location=row\.field\("location"\)\?/);
+assert.match(host,/directory=bounded\(location\.field\("directory"\)\?\.as_str\(\)\?,4096u64\)\?/);
+assert.match(host,/if directory=="" \{fail WireError/);
+assert.match(host,/time\.get_field\("archived"\)\? is \.Some\(_\) \{fail WireError/);
+
 const out=mkdtempSync(join(tmpdir(),'clots-opencode-source-'));
 try {writeHost(out,entry,hosts)} finally {rmSync(out,{recursive:true,force:true})}
 console.log(JSON.stringify({hosts,streams,bytes:Buffer.byteLength(code),sha256:createHash('sha256').update(code).digest('hex')},null,2));

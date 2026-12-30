@@ -41,6 +41,7 @@ export component OpenCodeView(props:{
   reply:(sessionID:string,id:string,allow:boolean)=>void
 }) {
   sessions key id = props.snapshot.sessions.map(s=>({...s}))
+  selectedSession=props.snapshot.sessions.find(s=>s.id==props.snapshot.selected)
   messages key id = props.snapshot.messages.map(m=>({...m}))
   approvals key id = props.snapshot.approvals.map(a=>({...a}))
   <box style={{direction:"row",gap:10,pad:10,h:"fill",w:"fill"}}>
@@ -49,7 +50,7 @@ export component OpenCodeView(props:{
       <text value={props.snapshot.connection}/>
       <button label="Reconnect" onActivate={props.reconnect}/>
       {for session in sessions {
-        <button label={(session.id==props.snapshot.selected ? "* " : "")+session.title+" ["+session.state+"]"} onActivate={()=>{props.select(session.id)}}/>
+        <button label={(session.id==props.snapshot.selected ? "* " : "")+"["+session.id.slice(-8)+"] "+session.title+" ["+session.state+"] | "+session.directory+" | ID "+session.id} onActivate={()=>{props.select(session.id)}}/>
       }}
     </box>
     <box style={{w:"fill",h:"fill",gap:8}}>
@@ -58,6 +59,10 @@ export component OpenCodeView(props:{
       </box>
       {for approval in approvals {<ApprovalCard approval={approval} reply={props.reply}/>} }
       <text value={props.snapshot.notice}/>
+      {if selectedSession!=undefined{
+        <text value={"Workspace: "+selectedSession.directory}/>
+        <text value={"Session ID: "+selectedSession.id}/>
+      }else{<text value={props.snapshot.selected==""?"No session selected":"Session identity unavailable; reconnect"}/>}}
       <field label="Prompt" value={props.draft} multiline={true} onEdit={props.edit}/>
       <box style={{direction:"row",gap:6}}>
         <button label="Send" disabled={!props.snapshot.canSend || props.draft.trim()==""} onActivate={props.send}/>

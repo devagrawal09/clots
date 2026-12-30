@@ -26,8 +26,8 @@ try {
     writeFileSync(join(app,'main.blood'),main.replace(old,next));
     build(out,'clots_app',binary);
     const mode=process.argv[2]??'all';
-    assert.ok(['all','main','loss','invalid'].includes(mode));
-    const r=spawnSync(process.execPath,[join(import.meta.dirname,'check-loopback.mjs'),binary,mode],{cwd:out,stdio:'inherit',timeout:330000});
+    assert.ok(['all','main','loss','invalid','picker'].includes(mode));
+    const r=spawnSync(process.execPath,[join(import.meta.dirname,'check-loopback.mjs'),binary,mode],{cwd:out,stdio:'inherit',timeout:420000});
     assert.ifError(r.error);assert.equal(r.status,0);
   }
 }finally{rmSync(out,{recursive:true,force:true})}
