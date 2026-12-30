@@ -41,3 +41,5 @@ node tests/native-verify-optimistic/check.mjs
 node tests/native-verify-boundaries/check.mjs inner
 node tests/native-verify-boundaries/check.mjs outer
 node tests/native-verify-boundaries/check.mjs mutant
+node tests/native-verify-frame/check.mjs baseline
+node tests/native-verify-frame/check.mjs mutant

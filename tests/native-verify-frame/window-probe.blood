@@ -1,0 +1,69 @@
+namespace clots
+pub extern service FrameProbeHost {
+    fn reset(all:u32)->u32 = "ui_probe_reset"
+    fn refuse(step:u32,times:u32)->u32 = "ui_checks_refuse"
+    fn stat(at:u32)->u64 = "ui_probe_stat"
+}
+priv const PROBE_HOST:u64=0xF000000000000000u64
+
+priv fn probe_node(r:Records,title:str)->Option<Handle> {
+    for n in r.nodes {
+        if n.id.slot==0{continue}
+        let sid=n.access_name ?? n.text
+        if sid.slot!=0 && std.bytes.eq(r.strings[sid.slot.to_u64()-1].bytes.view_of(),title){return .Some(n.id)}
+    }
+    .None
+}
+pub fn verification_retry_driver<A:WindowApp>(mut app:A,move catalog:Catalog,step:u32,times:u32,persistent:bool=false)
+    -> bool needs {ui.WindowHost,AppearanceHost,FrameProbeHost,std.sys.Stdio} fails {std.sys.IoError} {
+    let _=FrameProbeHost.reset(1)
+    let w=AppWindow {catalog:move catalog,dark:false,limits:Constraints {width:300.0,height:200.0,host:PROBE_HOST}}
+    if !emit_window(mut w,mut app,true) {std.sys.Stdio.write_out("WRONG retry initial delivery\n")?;return false}
+    assert w.engine.ready() && w.engine.revision==1 && probe_node(w.engine.r,"Count:0") is .Some(_)
+    let .Some(button)=probe_node(w.engine.r,"Increment") else {assert false;return false}
+    let key=w.engine.r.nodes[button.slot.to_u64()-1].key.bits
+    let press=ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_PRESS,
+        a:key.to_u32().to_i32(),b:(key>>32).to_u32().to_i32(),t_ns:1}
+    let _=FrameProbeHost.reset(0) // preserve actual receiver initial frame, zero only counters
+    let _=FrameProbeHost.refuse(step,times)
+    let status=window_event(mut w,mut app,press)
+    if persistent {
+        // times=8 frame refusals. initial attempt +3 retries fail; another actual
+        // input tries only3 pending retries and is never routed while still pending.
+        if status || !w.engine.needs_delivery() || w.engine.revision!=1 || w.engine.r.revision!=2 {
+            std.sys.Stdio.write_out("WRONG persistent delivery did not preserve unacknowledged revision\n")?
+            return false
+        }
+        if window_event(mut w,mut app,press) || w.engine.revision!=1 || !w.engine.needs_delivery() {
+            std.sys.Stdio.write_out("WRONG persistent delivery permitted blocked input\n")?
+            return false
+        }
+        assert FrameProbeHost.stat(4)==7 && FrameProbeHost.stat(5)==0
+        let _=FrameProbeHost.refuse(4,0)
+        // Diagnostic drain of prepared frame only; actual run_native_window
+        // would report failure and close. This does not claim native close observed.
+        if !settle_window(mut w,.Rebuild) {return false}
+    }else if !status {
+        std.sys.Stdio.write_out("WRONG retry could not deliver finite faults\n")?
+        return false
+    }
+    let attempts_ax=if !persistent && (step==0||step==1) {times.to_u64()+1} else {1u64}
+    let attempts_ime=if persistent {8u64}else if step==2||step==3 {times.to_u64()+1}else{1u64}
+    let attempts_frame=if persistent {8u64}else if step==3 {times.to_u64()+1}else{1u64}
+    let actual_ax=FrameProbeHost.stat(0)
+    let actual_ime=FrameProbeHost.stat(2)
+    let actual_frame=FrameProbeHost.stat(4)
+    let ack_frame=FrameProbeHost.stat(5)
+    let valid=w.engine.ready() && !w.engine.needs_delivery() &&
+        w.engine.revision==2 && w.engine.r.revision==2 &&
+        probe_node(w.engine.r,"Count:1") is .Some(_) && probe_node(w.engine.r,"Count:2") is .None &&
+        actual_ax==attempts_ax && FrameProbeHost.stat(1)==1 &&
+        actual_ime==attempts_ime && actual_frame==attempts_frame && ack_frame==1 &&
+        FrameProbeHost.stat(6)==0 && FrameProbeHost.stat(7)==1 && FrameProbeHost.stat(8)==1
+    if !valid {
+        std.sys.Stdio.write_out("WRONG retry publication/ack: step $step refused $times AX $actual_ax IME $actual_ime frame $actual_frame ack $ack_frame published ${w.engine.revision}\n")?
+        return false
+    }
+    std.sys.Stdio.write_out("PASS frame retry step=$step refused=$times AX=$actual_ax IME=$actual_ime frame=$actual_frame published=2\n")?
+    true
+}

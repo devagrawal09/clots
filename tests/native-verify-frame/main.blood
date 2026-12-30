@@ -1,0 +1,147 @@
+namespace clots_app
+struct CountedApp {
+    inner:App=App.new()
+    routes:u64=0
+    accepted:u64=0
+    emits:u64=0
+    sealed:u64=0
+}
+impl clots.WindowApp for CountedApp {
+    fn emit_window(mut app:Self,mut t:clots.Tape)->bool {
+        app.emits+=1
+        let sent=app.inner.emit(mut t)
+        if sent {app.sealed+=1}
+        sent
+    }
+    fn route_window(mut app:Self,r:clots.Records,event:clots.Routed,bytes:Vec<u8>)->bool {
+        app.routes+=1
+        let ok=app.inner.route(r,event,bytes)
+        if ok {app.accepted+=1}
+        ok
+    }
+    fn more_window(app:Self)->bool {app.inner.more()}
+}
+fn frame_node(r:clots.Records,title:str)->clots.Handle {
+    for n in r.nodes {
+        if n.id.slot==0{continue}
+        let sid=n.access_name ?? n.text
+        if sid.slot!=0 && std.bytes.eq(r.strings[sid.slot.to_u64()-1].bytes.view_of(),title){return n.id}
+    }
+    assert false
+    clots.Handle {}
+}
+fn frame_hole(r:clots.Records,c:clots.Catalog,node:clots.Handle,want_text:bool)->clots.Hole {
+    let n=r.nodes[node.slot.to_u64()-1]
+    let instance=r.instances[n.instance.slot.to_u64()-1]
+    let template=c.templates[instance.template.to_u64()-1]
+    for i in 0..template.holes.len() {
+        let h=template.holes[i]
+        if h.node==n.local && (if want_text {h.port is .Text}else{h.port is .Bind}) {
+            return clots.Hole {instance:n.instance,local:i.to_u32()+1}
+        }
+    }
+    assert false
+    clots.Hole {instance:clots.Inst {},local:0}
+}
+fn refuse_event(mut app:App,r:clots.Records,event:clots.Routed,bytes:Vec<u8>) {
+    let before=app.revision
+    assert !app.route(r,event,bytes) && app.revision==before
+    let t=clots.Tape.new()
+    assert !app.emit(mut t) && t.sealed_revision()==0
+}
+fn malformed_contract() needs {ui.WindowHost,std.sys.Stdio} fails {std.sys.IoError} {
+    let app=App.new()
+    let c=app_catalog()
+    let w=clots.Loop.new()
+    let limits=clots.Constraints {width:300.0,height:200.0,host:0}
+    let t=clots.Tape.new()
+    app.start(mut t)
+    assert w.turn(c,t,limits,false) is .Ok
+    let count=frame_node(w.r,"Count:0")
+    let button=frame_node(w.r,"Increment")
+    let count_hole=frame_hole(w.r,c,count,true)
+    let bind=frame_hole(w.r,c,button,false)
+    for bad in 0..5u64 {
+        let t=clots.Tape.new()
+        t.begin(if bad==0 {1u64}else{2u64})
+        t.text(count_hole,"must not apply")
+        if bad==1 {t.text(bind,"wrong port")}
+        if bad==2 || bad==3 {
+            let at=t.bytes.len()
+            t.text(count_hole,"é")
+            let i=t.calls.len()-1
+            t.calls[i]=.Text {hole:count_hole,bytes:clots.Span {at:if bad==2 {at}else{t.bytes.len()},len:1}}
+        }
+        if bad!=4 {t.commit()} // unsealed tape control
+        assert w.turn(c,t,limits,false) is .Invalid
+        assert w.ready() && w.revision==1 && w.r.revision==1 && app.revision==1
+        assert frame_node(w.r,"Count:0")==count && frame_node(w.r,"Increment")==button
+    }
+    let .Some(valid)=w.p.activate(w.r,button) else{assert false;return}
+    let target=valid.target
+    refuse_event(mut app,w.r,clots.Routed {revision:0,target,kind:.Activate},[])
+    refuse_event(mut app,w.r,clots.Routed {revision:1,target,kind:.Field},[])
+    refuse_event(mut app,w.r,clots.Routed {revision:1,target,kind:.Activate,value:clots.Span {at:1,len:0}},[])
+    assert app.route(w.r,valid,[])
+    let t=clots.Tape.new()
+    assert app.emit(mut t) && t.sealed_revision()==2
+    assert w.turn(c,t,limits,false) is .Ok && w.revision==2
+    assert frame_node(w.r,"Count:1")==count
+
+    // Real editor proposal → malformed span refusal → same valid event
+    // accepted exactly once. Local editor may already hold proposed text;
+    // app Edits:0 and published field model remain unchanged until valid route.
+    let field=frame_node(w.r,"Edit")
+    let key=w.r.nodes[field.slot.to_u64()-1].key.bits
+    let events=clots.Events {}
+    let focus=ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_FOCUS,
+        a:key.to_u32().to_i32(),b:(key>>32).to_u32().to_i32(),t_ns:3}
+    assert w.event(c,0,focus,mut events) is .Ok && w.input.focus==field
+    events.items.clear()
+    events.bytes.clear()
+    let commit=ui.engine.HostEvent {kind:ui.engine.EV_COMMIT,a:0,b:0,mods:0,t_ns:4}
+    assert w.editor.ime(0,.None,commit,"Draft",w.revision,mut events)
+    assert events.items.len()==1
+    let event=events.items[0]
+    assert event.kind is .Field
+    let invalid=clots.Routed {value:clots.Span {at:event.value.at,len:event.value.len+1},..event}
+    // If Routed isn't Copy, construct invalid explicitly with revision,target,kind,
+    // field_revision, value and leave unrelated fields default (actual event retained).
+    refuse_event(mut app,w.r,invalid,events.bytes)
+    let _=frame_node(w.r,"Edits:0")
+    assert app.route(w.r,event,events.bytes)
+    let t=clots.Tape.new()
+    assert app.emit(mut t) && t.sealed_revision()==3
+    assert w.turn(c,t,limits,false) is .Ok && w.revision==3
+    let _=frame_node(w.r,"Edits:1")
+    assert w.editor.field.value=="Draft"
+    std.sys.Stdio.write_out("PASS invalid tape/revision/type/port/UTF8/span refuses; valid click and field each publish once\n")?
+}
+fn retry_case(step:u32,times:u32,persistent:bool=false)->bool
+    needs {ui.WindowHost,clots.AppearanceHost,clots.FrameProbeHost,std.sys.Stdio} fails {std.sys.IoError} {
+    let app=CountedApp {}
+    let ok=clots.verification_retry_driver(mut app,app_catalog(),step,times,persistent)?
+    if !ok {return false}
+    if app.routes!=1 || app.accepted!=1 || app.emits!=2 || app.sealed!=2 || app.inner.revision!=2 {
+        std.sys.Stdio.write_out("WRONG handler replay routes=${app.routes} accepted=${app.accepted} emits=${app.emits} sealed=${app.sealed}\n")?
+        return false
+    }
+    true
+}
+const EXPECT_MUTANT:bool=false
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {ui.WindowHost,clots.AppearanceHost,clots.FrameProbeHost,std.sys.SystemStdio} {
+        if EXPECT_MUTANT {
+            if retry_case(3,1)? {std.sys.Stdio.write_out("SURVIVED skipped-frame retry mutation\n")?;return 1}
+            // runner must verify exact semantic WRONG retry publication/ack marker,
+            // not this generic exit alone; no crash/timeout counted as killed.
+            return 0
+        }
+        malformed_contract()?
+        if !retry_case(4,0)?{return 1}
+        for step in 0..4u32{for times in [1u32,2u32]{if !retry_case(step,times)?{return 1}}}
+        if !retry_case(3,8,true)?{return 1}
+        std.sys.Stdio.write_out("PASS 10 actual window retry histories; one handler and one new app revision per history\n")?
+        0
+    }
+}
