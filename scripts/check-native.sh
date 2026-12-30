@@ -70,3 +70,15 @@ node --conditions=browser examples/opencode/build-loopback.mjs all
 # Actual public native command in both capability modes; no window is opened.
 node tests/native-stream-cli/check-build.mjs local
 node tests/native-stream-cli/check-build.mjs network
+# Independent OpenCode two-origin scope and both ordering proofs; no external server.
+node examples/opencode/check-uncertainty-fake.mjs
+node --conditions=browser examples/opencode/build-uncertainty.mjs all
+# Seeded fold and one-level flatMap: real Invoice workflow and exact fault.
+node --conditions=browser tests/native-collections/check.mjs
+node --conditions=browser tests/native-collections/fold-proof.mjs baseline
+node --conditions=browser tests/native-collections/fold-proof.mjs mutant
+# Native Notes and ordinary public hosted startup, isolated homes.
+node --conditions=browser examples/notes/check.mjs
+node tests/native-stream-cli/check-build.mjs notes
+# Actual pending origin command authority, two independently gated native arms.
+node --conditions=browser examples/opencode/build-pending-origin.mjs all

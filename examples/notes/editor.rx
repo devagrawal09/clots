@@ -6,7 +6,7 @@ export component Editor(props: {
   note: Note | undefined
   draft: Draft | undefined
   submitted: Draft | undefined
-  focusTitle: number
+  blocked: boolean
   message: string
   confirming: boolean
   onDraft: (id: number, title: string, body: string) => void
@@ -14,48 +14,39 @@ export component Editor(props: {
   onConfirm: (open: boolean) => void
   onDelete: (id: number) => void
 }) {
-  source titleInput: HTMLInputElement | undefined := undefined
-  action bindTitle(input: HTMLInputElement) { titleInput := input }
-  effect (props.focusTitle, titleInput) {
-    if ($0 != 0 && $1) $1.focus()
-  }
-
   title = props.draft ? props.draft.title : props.note ? props.note.title : ""
   body = props.draft ? props.draft.body : props.note ? props.note.body : ""
   saving = !!props.submitted
   baseline = props.submitted ?? props.note
   dirty = baseline ? title != baseline.title || body != baseline.body : false
 
-  <section class="editor" style={{ w: "fill", gap: 8, pad: 9, borderWidth: 1, border: theme.border, radius: 8, h: "fill" }}>
-    <h2 style={{ font: { size: 16, face: "bold" }, color: theme.text }}>Editor</h2>
+  <box label="Editor" style={{w:"fill",gap:8,pad:9,borderWidth:1,border:theme.border,radius:8,h:"fill"}}>
+    <text value="Editor" style={{font:{size:16,face:"bold"},color:theme.text}} />
     {if props.note {
-      <form class="edit-form" style={{ gap: 6, h: "fill" }} onSubmit={e => {
-        e.preventDefault()
-        if (props.note && dirty) props.onSave(props.note.id, title, body)
-      }}>
-        <label style={{ color: theme.text }} for="note-title">Title</label>
-        <input style={{ w: "fill", h: 30, border: theme.border, borderWidth: 1, radius: 6, pad: 6, bg: theme.bg, color: theme.text }} id="note-title" value={title} ref={bindTitle} onInput={e => {
-          if (props.note) props.onDraft(props.note.id, e.currentTarget.value, body)
-        }} />
-        <label style={{ color: theme.text }} for="note-body">Body</label>
-        <textarea style={{ w: "fill", h: "fill", minH: 76, border: theme.border, borderWidth: 1, radius: 6, pad: 6, bg: theme.bg, color: theme.text }} id="note-body" value={body} onInput={e => {
-          if (props.note) props.onDraft(props.note.id, title, e.currentTarget.value)
-        }} />
-        <div class="edit-buttons" style={{ direction: "row", gap: 5 }}>
-          <button type="submit" style={{ w: 60, h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }} disabled={!dirty}>Save</button>
-          <button type="button" style={{ w: "hug", h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }} onClick={() => { props.onConfirm(true) }}>Delete</button>
-        </div>
-        <p class="message" style={{ minH: 18, color: theme.muted }} role="status">{saving ? "Saving" : props.message}</p>
+      <box style={{gap:6,h:"fill"}}>
+        <text value="Title" />
+        <field label="Note title" style={{w:"fill",h:30,border:theme.border,borderWidth:1,radius:6,pad:6,bg:theme.bg,color:theme.text}}
+          value={title} onEdit={value => { if (props.note) props.onDraft(props.note.id,value,body) }} />
+        <text value="Body" />
+        <field label="Note body" multiline={true} style={{w:"fill",h:"fill",minH:76,border:theme.border,borderWidth:1,radius:6,pad:6,bg:theme.bg,color:theme.text}}
+          value={body} onEdit={value => { if (props.note) props.onDraft(props.note.id,title,value) }} />
+        <box style={{direction:"row",gap:5}}>
+          <button label="Save" disabled={!dirty || props.blocked}
+            onActivate={() => { if (props.note && dirty) props.onSave(props.note.id,title,body) }} />
+          <button label="Delete" disabled={props.blocked} onActivate={() => { props.onConfirm(true) }} />
+        </box>
+        <text value={saving ? "Saving note…" : props.message} style={{minH:18,color:theme.muted}} />
+        {if dirty && !saving { <text value="Unsaved changes" style={{color:theme.muted}} /> }}
         {if props.confirming {
-          <div class="confirmation" style={{ gap: 4, pad: 6, borderWidth: 1, border: theme.border, radius: 6 }}>
-            <p>Delete this note?</p>
-            <button type="button" style={{ w: "hug", h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }} onClick={() => { if (props.note) props.onDelete(props.note.id) }}>Confirm delete</button>
-            <button type="button" style={{ w: "hug", h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }} onClick={() => { props.onConfirm(false) }}>Cancel</button>
-          </div>
+          <box style={{gap:4,pad:6,borderWidth:1,border:theme.border,radius:6}}>
+            <text value="Delete this note?" />
+            <button label="Confirm delete" disabled={props.blocked} onActivate={() => { if (props.note) props.onDelete(props.note.id) }} />
+            <button label="Cancel" onActivate={() => { props.onConfirm(false) }} />
+          </box>
         }}
-      </form>
+      </box>
     } else {
-      <p class="muted" style={{ color: theme.muted }}>Select a note to start editing.</p>
+      <text value="Select a note to start editing." style={{color:theme.muted}} />
     }}
-  </section>
+  </box>
 }

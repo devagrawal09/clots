@@ -56,9 +56,45 @@ priv fn replay_flag(r:clots.Records,name:str,disabled:bool){
     let id=replay_node(r,name)
     assert ((r.nodes[id.slot.to_u64()-1].flags & ui.DISABLED)!=0)==disabled
 }
-priv fn replay_value(r:clots.Records,name:str,want:str){
+priv fn replay_named_order(r:clots.Records,id:clots.Handle,mut out:Vec<clots.Handle>) {
+    let n=r.nodes[id.slot.to_u64()-1]
+    assert n.id==id
+    if replay_string(r,n.access_name??n.text)!="" || replay_string(r,n.value)!="" {out.push(id)}
+    let child=n.first
+    while child.slot!=0 {
+        replay_named_order(r,child,mut out)
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+}
+priv fn replay_selected(r:clots.Records,directory:str,id:str) {
+    let workspace=replay_node(r,"Workspace: ${directory}")
+    let selected=replay_node(r,"Session ID: ${id}")
+    let prompt=replay_node(r,"Prompt")
+    // A conditional region has its own structural parent. Compare the exact
+    // adjacent named attached nodes in rendered traversal order, not parent
+    // implementation identity. Empty structural records are not UI labels.
+    let ordered:Vec<clots.Handle>=[]
+    for root in r.instances[r.root.slot.to_u64()-1].roots {replay_named_order(r,root,mut ordered)}
+    let adjacent=false
+    for i in 0..ordered.len() {
+        if i+2<ordered.len() && ordered[i]==workspace && ordered[i+1]==selected && ordered[i+2]==prompt {adjacent=true}
+    }
+    assert adjacent
+    replay_text(r,"Workspace: ${directory}")
+    replay_text(r,"Session ID: ${id}")
+}
+priv fn replay_value(r:clots.Records,name:str,want:str) needs {std.sys.Stdio} {
     let id=replay_node(r,name)
-    assert replay_string(r,r.nodes[id.slot.to_u64()-1].value)==want
+    let actual=replay_string(r,r.nodes[id.slot.to_u64()-1].value)
+    if actual!=want {
+        let expected_json=std.json.encode(want)
+        let actual_json=std.json.encode(actual)
+        let _=try {std.sys.Stdio.write_out("VALUE_MISMATCH label=${name} id=${id.slot}:${id.generation} expected=${expected_json} actual=${actual_json}\n")?;true} catch {_=>false}
+        for root in r.instances[r.root.slot.to_u64()-1].roots {
+            let _=try {replay_dump_under(r,root)?;true} catch {_=>false}
+        }
+    }
+    assert actual==want
 }
 priv fn replay_dump_under(r:clots.Records,id:clots.Handle) needs {std.sys.Stdio} fails {std.sys.IoError}{
     let n=r.nodes[id.slot.to_u64()-1]
@@ -177,7 +213,7 @@ priv fn replay_press(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,name:
     assert routed==allowed
     replay_drain(mut app,mut w,c)
 }
-priv fn replay_edit(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,name:str,content:str) needs {ui.WindowHost}{
+priv fn replay_edit(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,name:str,content:str) needs {ui.WindowHost,std.sys.Stdio}{
     let id=replay_node(w.r,name)
     let key=w.r.nodes[id.slot.to_u64()-1].key.bits
     let out=clots.Events {}
@@ -209,28 +245,52 @@ priv fn codec_identity(){
     assert rows[0u64].parts[0u64].id=="tool:${event.partID}"
 }
 
+priv fn codec_session_identity() {
+    let positive="{\"data\":[{\"id\":\"A\",\"title\":\"Shared session\",\"location\":{\"directory\":\"/fixture/one/shared\"},\"time\":{\"created\":1,\"updated\":1}},{\"id\":\"B\",\"title\":\"Shared session\",\"location\":{\"directory\":\"/fixture/two/shared\"},\"time\":{\"created\":1,\"updated\":1}}],\"cursor\":{}}"
+    let rows=try {decode_sessions(positive)?} catch {_=>{assert false;return}}
+    assert rows.len()==2 && rows[0u64].id=="A" && rows[1u64].id=="B"
+    assert rows[0u64].title==rows[1u64].title && rows[0u64].directory=="/fixture/one/shared" && rows[1u64].directory=="/fixture/two/shared"
+    for bad in [
+        "{\"data\":[{\"id\":\"A\",\"time\":{}}],\"cursor\":{}}",
+        "{\"data\":[{\"id\":\"A\",\"location\":{},\"time\":{}}],\"cursor\":{}}",
+        "{\"data\":[{\"id\":\"A\",\"location\":{\"directory\":\"\"},\"time\":{}}],\"cursor\":{}}",
+        "{\"data\":[{\"id\":\"A\",\"location\":{\"directory\":\"/fixture\"},\"time\":{\"archived\":0}}],\"cursor\":{}}"
+    ] {
+        let refused=try {let _=decode_sessions(bad)?;false} catch {_=>true}
+        assert refused
+    }
+}
+
 priv fn replay_main(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError}{
-    replay_press(mut app,mut w,c,"Session A [idle]")
+    replay_press(mut app,mut w,c,"[A] Shared session [idle] | /fixture/one/shared | ID A")
     replay_wait(mut app,mut w,c,"A history v1")?
     replay_text(w.r,"A history v1")
+    replay_wait(mut app,mut w,c,"History request: up to 50 newest messages; older availability not checked.")?
+    replay_text(w.r,"History request: up to 50 newest messages; older availability not checked.")
+    replay_absent(w.r," / Earlier messages not loaded")
     replay_edit(mut app,mut w,c,"Prompt","first prompt")
+    replay_selected(w.r,"/fixture/one/shared","A")
     checkpoint(w,"A_FIRST")?
-    replay_press(mut app,mut w,c,"Session B [idle]")
-    replay_wait(mut app,mut w,c,"* Session B [idle]")?
+    replay_press(mut app,mut w,c,"[B] Shared session [idle] | /fixture/two/shared | ID B")
+    replay_wait(mut app,mut w,c,"* [B] Shared session [idle] | /fixture/two/shared | ID B")?
     replay_absent(w.r,"A history v1")
     replay_edit(mut app,mut w,c,"Prompt","B draft")
+    replay_selected(w.r,"/fixture/two/shared","B")
     checkpoint(w,"B_SELECTED")?
     // B request really entered and is held before Node releases this barrier.
-    replay_press(mut app,mut w,c,"Session A [idle]")
-    replay_wait(mut app,mut w,c,"* Session A [idle]")?
+    replay_press(mut app,mut w,c,"[A] Shared session [idle] | /fixture/one/shared | ID A")
+    replay_wait(mut app,mut w,c,"* [A] Shared session [idle] | /fixture/one/shared | ID A")?
     replay_value(w.r,"Prompt","first prompt")
+    replay_selected(w.r,"/fixture/one/shared","A")
     checkpoint(w,"A_RESELECTED")?
     replay_wait(mut app,mut w,c,"A history v2")?
     replay_wait_flag(mut app,mut w,c,"Send",false)?
     replay_absent(w.r,"B history v1")
     replay_absent(w.r,"A history v1")
+    replay_selected(w.r,"/fixture/one/shared","A")
     checkpoint(w,"A_READY")?
     replay_press(mut app,mut w,c,"Send")
+    replay_selected(w.r,"/fixture/one/shared","A")
     checkpoint(w,"PROMPT_CLICK")?
     replay_wait(mut app,mut w,c,"hé")?
     replay_text(w.r,"hé")
@@ -287,13 +347,14 @@ priv fn replay_main(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs
     assert replay_node(w.r,"Tool: unavailable")==live_tool
     replay_value(w.r,"Prompt","fresh draft")
     checkpoint(w,"A_FINAL")?
-    replay_wait(mut app,mut w,c,"Session B [idle]")?
-    replay_press(mut app,mut w,c,"Session B [idle]")
+    replay_wait(mut app,mut w,c,"[B] Shared session [idle] | /fixture/two/shared | ID B")?
+    replay_press(mut app,mut w,c,"[B] Shared session [idle] | /fixture/two/shared | ID B")
     replay_wait(mut app,mut w,c,"B history v1")?
     replay_wait(mut app,mut w,c,"Permission B Q")?
     replay_absent(w.r,"A final canonical")
     replay_value(w.r,"Prompt","B draft")
     replay_wait_flag(mut app,mut w,c,"Reject",false)?
+    replay_selected(w.r,"/fixture/two/shared","B")
     checkpoint(w,"B_PERMISSION")?
     replay_press(mut app,mut w,c,"Reject")
     replay_wait(mut app,mut w,c,"Permission reply sent")?
@@ -307,11 +368,12 @@ priv fn replay_main(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs
     }
     replay_absent(w.r,"Permission B Q")
     checkpoint(w,"REJECT_ACK")?
-    replay_wait(mut app,mut w,c,"Session A [idle]")?
-    replay_press(mut app,mut w,c,"Session A [idle]")
+    replay_wait(mut app,mut w,c,"[A] Shared session [idle] | /fixture/one/shared | ID A")?
+    replay_press(mut app,mut w,c,"[A] Shared session [idle] | /fixture/one/shared | ID A")
     replay_wait(mut app,mut w,c,"A final canonical")?
     replay_value(w.r,"Prompt","fresh draft")
     replay_wait_flag(mut app,mut w,c,"Send",false)?
+    replay_selected(w.r,"/fixture/one/shared","A")
     checkpoint(w,"A_BACK")?
     replay_wait(mut app,mut w,c,"ab")?
     assert replay_count(w.r,"ab")==1u64
@@ -328,6 +390,7 @@ priv fn replay_main(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs
     replay_wait(mut app,mut w,c,"Reconnect existing permission")?
     replay_value(w.r,"Prompt","fresh draft")
     replay_flag(w.r,"Send",true)
+    replay_selected(w.r,"/fixture/one/shared","A")
     checkpoint(w,"RECONNECTED")?
     replay_wait(mut app,mut w,c,"Ordered marker after ambiguous delta")?
     replay_text(w.r,"abcd")
@@ -357,15 +420,18 @@ priv fn replay_main(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs
     assert replay_count(w.r,"abcde")==1u64
     assert replay_count(w.r,"live new")==1u64
     replay_absent(w.r,"live new-RETIRED-SENTINEL-")
+    replay_selected(w.r,"/fixture/one/shared","A")
     checkpoint(w,"RETIRED_INERT")?
 }
 priv fn replay_loss(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError}{
-    replay_press(mut app,mut w,c,"Session A [idle]")
+    replay_press(mut app,mut w,c,"[A] Shared session [idle] | /fixture/one/shared | ID A")
     replay_wait(mut app,mut w,c,"A history v1")?
     replay_edit(mut app,mut w,c,"Prompt","lost prompt")
     replay_wait_flag(mut app,mut w,c,"Send",false)?
+    replay_selected(w.r,"/fixture/one/shared","A")
     checkpoint(w,"LOSS_READY")?
     replay_press(mut app,mut w,c,"Send")
+    replay_selected(w.r,"/fixture/one/shared","A")
     checkpoint(w,"LOSS_CLICK")?
     replay_wait(mut app,mut w,c,"Uncertain send in A")?
     replay_value(w.r,"Prompt","lost prompt")
@@ -389,21 +455,71 @@ priv fn replay_invalid(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) ne
     replay_absent(w.r,"Allow once")
     checkpoint(w,"INVALID_DISCONNECTED")?
 }
+priv fn replay_picker(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError}{
+    replay_press(mut app,mut w,c,"[A] Shared session [idle] | /fixture/one/shared | ID A")
+    replay_wait(mut app,mut w,c,"A history v1")?
+    replay_selected(w.r,"/fixture/one/shared","A")
+    replay_edit(mut app,mut w,c,"Prompt","retained picker draft")
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    checkpoint(w,"PICKER_READY")?
+
+    // Same-server reconnect retains selection ID/draft, not old verified list.
+    replay_press(mut app,mut w,c,"Connect")
+    replay_wait(mut app,mut w,c,"Session identity unavailable; reconnect")?
+    replay_absent(w.r,"Workspace: /fixture/one/shared")
+    replay_absent(w.r,"Session ID: A")
+    replay_flag(w.r,"Send",true)
+    replay_flag(w.r,"Stop",true)
+    replay_press(mut app,mut w,c,"Send",false)
+    replay_value(w.r,"Prompt","retained picker draft")
+    checkpoint(w,"PICKER_HELD")?
+
+    // List is actually returned malformed, while the next history read
+    // succeeds with a distinct fresh revision. It still cannot authorize.
+    replay_wait(mut app,mut w,c,"Session list: Invalid OpenCode session/active response")?
+    replay_wait(mut app,mut w,c,"A picker v2")?
+    replay_text(w.r,"Session identity unavailable; reconnect")
+    replay_absent(w.r,"Workspace: /fixture/one/shared")
+    replay_absent(w.r,"Session ID: A")
+    replay_flag(w.r,"Send",true)
+    replay_flag(w.r,"Stop",true)
+    replay_absent(w.r,"Allow once")
+    replay_press(mut app,mut w,c,"Send",false)
+    replay_value(w.r,"Prompt","retained picker draft")
+    checkpoint(w,"PICKER_FAILED")?
+
+    replay_press(mut app,mut w,c,"Connect")
+    replay_wait(mut app,mut w,c,"* [A] Shared session [idle] | /fixture/one/shared | ID A")?
+    replay_wait(mut app,mut w,c,"A picker v3")?
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    replay_selected(w.r,"/fixture/one/shared","A")
+    replay_value(w.r,"Prompt","retained picker draft")
+    checkpoint(w,"PICKER_RECOVERED")?
+    replay_press(mut app,mut w,c,"Send")
+    replay_wait(mut app,mut w,c,"Queued inbox-1: retained picker draft")?
+    replay_value(w.r,"Prompt","")
+    replay_selected(w.r,"/fixture/one/shared","A")
+    checkpoint(w,"PICKER_SENT")?
+}
 pub fn opencode_replay(move app:StreamWindow,move catalog:clots.Catalog)->u8
     needs {std.sys.Env,std.sys.Stdio,ui.WindowHost,std.sys.Clock} fails {std.sys.IoError}{
     codec_identity()
+    codec_session_identity()
     let .Some(base)=std.sys.Env.arg(0) else {assert false;return 2u8}
     let .Some(mode)=std.sys.Env.arg(1) else {assert false;return 2u8}
     let w=clots.Loop.new()
     replay_drain(mut app,mut w,catalog)
     replay_edit(mut app,mut w,catalog,"Local server",base)
     replay_press(mut app,mut w,catalog,"Connect")
-    replay_wait(mut app,mut w,catalog,"Session A [idle]")?
-    replay_wait(mut app,mut w,catalog,"Session B [idle]")?
+    replay_wait(mut app,mut w,catalog,"[A] Shared session [idle] | /fixture/one/shared | ID A")?
+    replay_wait(mut app,mut w,catalog,"[B] Shared session [idle] | /fixture/two/shared | ID B")?
+    replay_text(w.r,"No session selected")
+    replay_absent(w.r,"[archived-C] Shared session [idle] | /fixture/archived/shared | ID archived-C")
     checkpoint(w,"LIST")?
     if mode=="main" {replay_main(mut app,mut w,catalog)?}
     else if mode=="loss" {replay_loss(mut app,mut w,catalog)?}
     else if mode=="invalid" {replay_invalid(mut app,mut w,catalog)?}
+    else if mode=="picker" {replay_picker(mut app,mut w,catalog)?}
     else {assert false;return 2u8}
     std.sys.Stdio.write_out("NATIVE_OPENCODE_LOOPBACK_OK\n")?
     0u8

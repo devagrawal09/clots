@@ -31,6 +31,12 @@ checker proves an exact tuple slot, and required consumers need an actual guard 
 Guard the indexed value before a nested write. Ordinary numeric bounds comparisons do
 not in general narrow a repeated indexed read. The native missing-value behavior is unchanged.
 
+For collections, `list.reduce(callback, initial)` visits items in list order, passing the accumulated
+value, item, index and input list. The explicit initial value is evaluated once, including for an
+empty list; an unseeded fold is refused by name. `list.flatMap(callback)` appends each scalar
+result or spreads a returned list exactly one level. Returning an empty list emits no items; a nested
+list remains nested. Like map/filter, both collect actual reactive reads and respect draft reads.
+
 ## State and updates
 
 Expand each component site into its enclosing region. Value props are caller reads; callbacks and
@@ -345,8 +351,9 @@ These are the native question and action contracts; neither host method names no
 
 Run `sh scripts/check-native.sh` with the pinned compiler and frontend. It runs strict
 source type checking, native admission, retained native contracts, Todo, Tracker,
-the direct UI and controls tests, typed mailbox and Notes storage checks.
-No browser or web compiler execution is part of this check. Notes' historical
-view source is not admitted; its typed storage host is exercised separately.
+the direct UI and controls tests, typed mailbox, Notes storage checks and
+actual native Notes workflow with isolated persisted data. The public Notes
+build and no-window startup are checked separately; no OS window is measured.
+No browser or web compiler execution is part of this check.
 Images, menus and explicit native focus/shortcut APIs still need typed authored
 contracts.

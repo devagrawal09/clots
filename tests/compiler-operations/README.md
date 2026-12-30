@@ -94,3 +94,19 @@ required-number case stays refused. The historical counts and native
 diagnostic observations above are not current source policy or current
 native results. The strict source census is now in the default native
 gate; native guarded value and Todo checks remain separate.
+
+## Native collection follow-up (current checked type policy)
+
+The earlier frozen and checked-record/bracket reports above are historical.
+On exact published OpenCode tree `98e1894a` and the seeded fold/one-level
+flatMap source staged on it, the real strict census ran all 129 independent
+inputs on both sides, both exit 0. Before: 75 generated, 21 named Clots
+refusals, 12 earlier RX refusals, 21 other reader refusals. After: 77
+generated, 19 named Clots refusals, 12 earlier RX refusals, 21 other
+reader refusals; **only list.reduce and list.flatMap changed** from
+named refusal to exact checked expression generation. The other 127
+rows agreed on verdict, declaration/expected mode, expression, checked
+receiver/result/declaration, diagnostic, generated SHA-256 and specific
+expression lowering. Both prior optional bracket and dynamic-record
+unknown checks remain as currently defined. This is a source result,
+not the native fold behavior or generalized list overload coverage.

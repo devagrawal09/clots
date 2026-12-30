@@ -22,7 +22,7 @@ function invoke(flags,limit){
 try{
   workspace(out);
   console.log('Listing embedded UI tests (not yet executed)');
-  invoke(['--list'],90000);
+  invoke(['--list'],300000);
   if(!process.argv.includes('--list')) {
     console.log('Executing embedded UI tests, native release, cache disabled');
     invoke(['--release','--engine','native','--timeout','60','--show-output'],600000);

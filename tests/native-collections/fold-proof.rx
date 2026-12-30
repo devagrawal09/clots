@@ -1,0 +1,1 @@
+export default component App(){source xs: number[] := [2,3]; source seed:=4; folded=xs.reduce((a,b)=>a*10+b,seed); flattened=xs.flatMap(v=>[v,v+10]); <box><text value={"Fold:"+str(folded)}/><text value={"Flat:"+flattened.join("|")}/><button label="Clear" onActivate={()=>{xs:=[]}}/><button label="Seed" onActivate={()=>{seed:=seed+1}}/></box>}

@@ -105,7 +105,7 @@ bet on how updates should work, and it is much narrower.
 | If it can't do something | you write more Blood | it stops and names the problem |
 
 Native contract checks build and run the generated app headlessly and inspect its retained UI.
-The supported examples are Todo and the native Tracker. Notes has a real typed storage host, but its view is pending a native port.
+The native examples include Todo, Tracker and Notes. Notes has a controlled editor and real typed storage host; its native headless workflow and public build pass, but an OS window was not measured.
 
 ## Try it
 
@@ -149,7 +149,7 @@ events. Typed asynchronous host methods run on a worker; local list actions need
 
 - [Todo](examples/todo/todo.rx): native list and toggle.
 - [Tracker](examples/tracker/README.md): native search, filters, list actions and assignment host.
-- [Notes](examples/notes/README.md): storage host retained, UI port pending.
+- [Notes](examples/notes/README.md): native controlled editor, search, folders, drafts and typed persistent storage.
 
 Run the native checks (no browser, no window) after setup:
 

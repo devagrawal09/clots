@@ -56,3 +56,149 @@ CLI surface unavailable `860e84697920f1257147367edfe6cba32c8212c7ddf517a3ef38ad7
 The barrier fix strengthened the oracle; authored host corrections
 consume compiler-checked cursor lifetime/pop without altering wire
 validation or the expected response.
+
+### Session identity
+
+The list uses the pinned 2.7.0 `archived=false` query. The wire
+`SessionInfo.location.directory` is required and retained as the exact
+workspace string; no guessed workspace, and a malformed location or
+unexpected archived row refuses the page. A session button includes the
+last eight ID characters for quick distinction, title,
+state, full directory and full ID. The command panel shows the actual
+selected workspace and full ID immediately above Prompt. Selection and
+requests always use the original full server ID, never label/title/suffix.
+On a new connection or a failed current list response, old rows are not
+used as verified selection identity; Send, Stop and permission replies
+require a current selected row as well as the existing connection/history
+guards. Drafts still belong to the original base+ID. This is not a check
+of arbitrary hostile title/path rendering or a real service.
+
+Pinned public SDK evidence: [@opencode/client 2.7.0 tarball](https://registry.npmjs.org/@opencode/client/-/client-2.7.0.tgz),
+SHA512 integrity `sha512-o2KF++i1Td+06a1rtfZa02IVeuHXmXoAWB53iVLmrQDsPep/ChjZ0axxVEmHzJNLntnDO2t/w2nzSIOf1ykDjA==`.
+`dist/promise/generated/types.d.ts` lines3818–3845 (SessionInfo: required location,
+optional archive time), 712–714 (LocationPublicRef.directory required
+AbsolutePath), 23 (AbsolutePath string), 4945–4956 (SessionListInput optional
+archived boolean and directory string). The synthetic fake returns two
+identically titled sessions with different full directory/ID and enforces
+the actual list filter. Native replay checks distinct accessible labels,
+workspace and ID nodes immediately before Prompt, actual ID-specific
+history/prompt/permission/interrupt routing, and no extra POSTs. Direct
+codec controls reject missing/empty workspace and unexpected archive.
+
+### History cursor meaning
+
+The pinned V2 message list produces an opaque pagination cursor for any
+nonempty page; a cursor alone does not tell the client that older rows
+exist. The adapter still decodes the typed cursor, but the UI no longer
+uses it as an assertion about history completeness. A separate neutral
+label says "History request: up to 50 newest messages; older availability
+not checked." This does not alter command status text or add a network
+request. Pagination remains unsupported. Pinned release source
+message.ts:52–60 at immutable commit [0bca64a](https://github.com/anomalyco/opencode/commit/0bca64a044e2313bc4120aabb9b7eef995dcee1c)
+was reviewed for cursor behavior; the synthetic test represents a one-row
+page with a nonempty next cursor and an independent empty page with no
+cursor. Source proof and Node fake passed. The pinned actual native release
+ran all four scenarios: main 29 checkpoints/43 requests/4 POST/3 streams;
+loss 6/10/1/1; invalid 2/3/0/1; picker 6/18/1/3. Every process exited 0
+and every opened SSE closed; stderr empty. The picker retained the draft
+across an actual held and malformed list, refused unsafe controls, then
+accepted fresh workspace/ID and sent exactly one expected POST. Native
+attached named records verify the exact adjacent display order Workspace,
+Session ID, Prompt, not a traversal of arbitrary matching labels. The
+original test incorrectly required equal internal parent handles through
+a conditional branch; actual trap was that structural assertion, with
+all three exact nodes found. Only the test's structural assumption was
+corrected to require successive actual attached labels. Product code and
+wire/guard/identity assertions remained unchanged.
+
+Native passing raw SHA-256:
+`12ae6cebd1e9f18ba1a8d2cebf8a1744ef1b21e79b90e037e17d8789c9ec10c4`.
+Source/fake positive and initial native structural assertion receipt:
+`28eb59454c1190aeadf3c1652fcc11884254cc0e1d706ded3dc619f094593149`.
+
+### Uncertain prompt scope
+
+Each unresolved prompt retains its captured original origin, session ID,
+attempt ID, epoch and text. The selected session alone sees and is
+blocked by its unresolved attempt; other sessions and a separate local
+server with the same session ID do not inherit it. The one ordinary
+serial worker still has at most one active prompt in this UI: a held
+prompt acknowledgement blocks another send until terminal settlement.
+A confirmed current acknowledgement clears only that attempt's unchanged
+draft. An earlier-epoch acknowledgement after reconnect or origin change,
+or a lost/uncertain acknowledgement, retains the corresponding original
+attempt and draft; repeated terminal/reconnect observations cannot erase
+other attempts or create duplicates. Explicit acknowledgement removes
+only the selected original attempt, not its draft, and is not a send.
+Only a later separate Send activation can issue another POST.
+The host accepts canonical numeric loopback origins only: nonzero port,
+decimal digits, no leading zero. Alternate spellings cannot create a
+second usable scope for the same server. The exact native alias probe
+tests both valid bounds and rejected alias.
+The expanded native two-origin oracle first observed actual red: A's
+lost ACK disabled a distinct B session; an alternate leading-zero port
+also passed the adapter's old origin check. The initial scope correction
+exposed a second draft-loss race. In the explicit ACK-first arm, the new
+origin's real SSE headers arrive but its first item remains held. The old
+ordinary ACK is actually consumed in App before the stream yields. The
+previous guard reads committed base/epoch/uncertainty while connection
+intent is held; the original O2/B draft was cleared. The inverse order
+(first item accepted, old ACK still pending) passed. The correction reads
+`latest` base, epoch and uncertainty ledger for command authority; it does
+not change native hold/publication semantics or special-case a session.
+
+Run `node --conditions=browser examples/opencode/build-uncertainty.mjs all`.
+Both actual deterministic orders passed 23 checkpoints each (O1 27 GET,
+3 POST; O2 21 GET, 2 POST; 2 streams opened/closed per origin), plus
+independent native alias control. All output/field/guard/wire assertions
+unchanged between the deterministic red and green; no extra POST. The
+four earlier actual loopback regressions also passed. No guarantee of
+transport exactly-once, persistence across process restart, arbitrary
+interleavings, model execution or real user server.
+
+Raw receipts SHA-256: initial scope and alias red
+`e8ed217d9300b157fb097a9c03b8725e656356ce54648f8e2d1cb2b73b77abd8`;
+intermittent first scope correction (20 of 22, field assertion)
+`68e9a2a8a6c31abb7d85b9f1183b043713acd8925beddf31dae9cf922041e24b`;
+deterministic ACK-first actual empty draft vs expected preserved, inverse
+green `03524999dfadf6e111eb44b7abcf9f74997d526ecdb04ace9f014a8601ff1160`;
+fixed both orders and alias
+`cbeee23e805358a769c9e00426c6ecbdf31836f408d31b041f23d85032a444ec`;
+four-mode regression
+`a7e63c443170bde72f839114d71c72ecad3e07f70f35d19c3d42c8e02c578068`.
+
+### Pending origin authority
+
+Editing the address alone does not connect. The visible committed origin
+remains explicit until the new requested connection is published; while
+that request is held the UI separately identifies the requested origin.
+Send, Stop, permission reply and uncertain-send acknowledgment entry
+guards require the latest requested epoch to equal the committed epoch.
+The old retained controls must not route a command while connection
+authority is pending.
+
+The two independent actual native arms gate the new SSE before its
+first semantic item, once with an idle old session and a draft, once
+with a running old session and a permission. On test-only 0f79ddc all
+seven checkpoints in each arm were reached, but the explicit origin
+labels were absent, old Send was enabled/routed in the send arm, and old
+Stop, Allow once and Reject were enabled/routed in the controls arm.
+There was **no old-origin or premature new-origin POST**: only the later
+explicit new prompt POST was observed in each baseline. This is a real
+misleading interaction/authority defect, not witnessed wrong wire dispatch.
+
+On fixed e86c400 both actual arms passed 7/7: explicit committed/requested
+labels during the hold, old retained history/draft, old command controls
+disabled and not routed when present, absent permission controls not
+synthetically pressed, fresh selected history after release, one explicit
+new prompt and zero old/premature POSTs. Each arm saw six old-origin
+requests (zero POST), seven new-origin requests (one POST), both real
+SSE streams closed and exit 0. Run
+`node --conditions=browser examples/opencode/build-pending-origin.mjs all`.
+No actual user server, OS surface, arbitrary interleaving or repeated
+pending Connect schedule is claimed; no production mutant was run.
+
+Raw SHA-256: baseline
+`a3d57866cdcfbc35072e7713500659b846330ca1277ff8652f9f23c566e5a277`;
+fixed
+`879a8513e3f202c639c32398d4bac3eb8fc352b8e521ca34e02daf46ee708cd2`.

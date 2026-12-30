@@ -363,3 +363,101 @@ source, native baselines and actual compiled mutants separately, including
 startup/combined shutdown, independent loopback application and both
 actual public builds/no-window startup checks. A terminal exit of every
 command is required for a new combined-gate checkpoint.
+
+### OpenCode scoped uncertainty
+
+The independent scope/alias negative baseline was actual native red. After
+the first correction passed the initial session-isolation issue, an old ACK
+intermittently cleared the original draft during origin change. The explicit
+post-header/first-item gate made it deterministic: old request consumed
+while new stream had not yielded, then new item release and fresh O2/B
+history showed empty Prompt instead of the original draft. In the inverse
+order the first new item was accepted while the old ACK was still pending,
+and the complete trace passed. The app's latest requested authority guard
+passes both 23-checkpoint orders, with exactly 3+2 intended POSTs, four
+actual open/closed SSE connections per run, no unsolicited resend and
+original drafts retained through scoped user acknowledgment. The
+independent canonical alias control and earlier four native loopback modes
+also passed. This is bounded synthetic loopback and attached native records,
+not arbitrary interleavings, a real OpenCode service or OS window.
+
+## Seeded native list operations (focused native)
+
+On the exact published OpenCode base `98e1894a3e82058db425d0ba3e2c472e02363d97`
+(tree `c6f02dfe26eec0bc3d7051e4a65abf57b562edf5`), the typed Invoice
+fixture initially refused nine actual calls to seeded list.reduce and
+one-level list.flatMap. After admitting those two operations, the
+unchanged checked type policy and both strict operation censuses passed:
+75 to 77 generated out of 129, 21 to 19 named Clots refusals, 12 earlier
+RX and 21 other reader refusals unchanged. The other 127 rows retain
+their exact selected checked types, diagnostics, generated source hashes
+and expression lowerings. An unseeded fold, wrong seed type and unrelated
+concat still refuse. The actual whole Invoice source and compact fold
+source generate, and the exact accumulator assignment occurs once.
+
+Focused native release proof on exact `9ec1bec342a56d37d6e53910b268d91dcd87639e`
+(tree `1a26466b6831dd0d9e6060043418c46f6d12c010`) passed the real
+Invoice Loop/Records workflow across nine ordered states, including
+scalar and record seeded folds, callback index and collection, scalar/
+list/mixed/nested flatMap, independent empty seed updates, a prior-draft
+two-write fee collapse, controlled field search/clear, reverse and add.
+Raw receipt SHA-256
+`15961640c86ea97d99fe1a6cdefb321cf32732c2b1c0e0006ee63569fb8fb539`.
+The compact independent baseline observed Fold423/523/5/6 and correctly
+ordered flatMap. Omitting exactly the ordinary accumulator assignment
+in actual generated source produced Fold4 instead of Fold423 while the
+flatMap control remained correct. Both release builds and the exact
+mutation witness passed; paired receipt SHA-256
+`d80a497a29e5a4d19e3ecab37221ea3076c4ac7db35fa1ff26a4a45b6d3c7997`.
+This is bounded focused native verification, not arbitrary overloads,
+effectful callbacks, full value/transaction domains or platform window
+evidence. This is the focused native evidence; the full combined regression
+remains pending.
+
+### Native Notebook example
+
+Actual direct native Notes workflow uses the existing generated App,
+Loop, routed editor and typed storage host in isolated temporary homes.
+The held save captures the original title/body; while held the newer
+edit survives selection away and back, the first accepted save persists
+only its captured text, and the later explicit save persists the newer
+draft. Pin/create/delete/cancel/save failure, retry, process reopen and
+separate corrupt-load retry all passed with final exact bytes and counters.
+The ordinary public build and no-window `check --help` startup passed;
+this does not measure OS surface, crash safety or arbitrary concurrent
+writes.
+
+The combined gate retains the original 62 commands, adds two
+OpenCode scope commands, three native collection terminals and two
+Notes workflow/public startup terminals and one pending-origin
+terminal (70 total).
+
+### OpenCode pending origin authority
+
+Actual send/control arms gate the new SSE after headers and before the
+first semantic item. Baseline 0f79ddc reached seven checkpoints per arm:
+old command controls were enabled/routed and explicit origin labels absent;
+the protocol still observed zero old-origin or premature new-origin POSTs.
+Fixed e86c400 passes both 7/7, with explicit committed versus requested
+origin, retained history/draft, disabled/not-routed old commands, and
+fresh explicit new prompt after release. Each arm sees six old requests
+(zero POST) and seven new requests (one POST), both sockets closed.
+This demonstrates the interaction and display authority correction, not
+an earlier actual wrong dispatch or exhaustive scheduling proof. One
+independent command extends the focused OpenCode regression inventory
+from 64 to 65. The combined gate remains a separate milestone.
+
+
+Embedded UI discovery timeout (test infrastructure only): two earlier
+runs of the actual Blood package listing, before any test execution,
+timed out at the 90-second child-process limit (ETIMEDOUT; raw SHA-256
+`34b47159dc6b9296ad04fbeb9198abd2ca1e2e4916b6940e3689b288a522015e` and
+`c492d041325f0a94113c8471c320d3f0ff774e605e9405fc3d2b9a9fc97c45f4`).
+The isolated retry used a 300-second listing bound and actually listed
+19, then executed all 19 native release tests with 19 passing
+(raw SHA-256
+`7497622dbfba7c9e1b855d039df396097ca671c274b5463d25c232ad28742d3e`).
+Only listing's outer process bound is changed to that observed working
+value. The release invocation, per-test timeout, assertions, test
+selection and release execution bound are unchanged. Listing alone
+does not count as execution.

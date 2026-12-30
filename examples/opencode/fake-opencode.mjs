@@ -13,13 +13,16 @@ const text=t=>({type:'text',text:t});
 const tool=(id,name)=>({type:'tool',id,name,state:{status:'completed',input:{},content:[text('fixture result')]},time:{created:1,completed:2}});
 const permission=(id,sessionID,action,resource,message)=>({id,sessionID,action,resources:[resource],message});
 
-export async function createFake({scenario='main',gateMs=2500}={}) {
-  assert.ok(['main','loss','invalid'].includes(scenario));
+export async function createFake({scenario='main',gateMs=2500,promptPlan=[]}={}) {
+  assert.ok(['main','loss','invalid','picker','uncertainty'].includes(scenario));
+  assert.equal(Array.isArray(promptPlan),true);
+  if(scenario!=='uncertainty')assert.equal(promptPlan.length,0);
+  let promptAt=0;
   const bus=new EventEmitter();
   const journal=[], errors=[], gates=new Map(), streams=new Map(), sockets=new Set();
   const live=new Set(), histories=new Map([['A',[user('A-old','A history v1')]],['B',[user('B-old','B history v1')]]]);
   const permissions=new Map([['A',[]],['B',[]]]);
-  let order=0, requestCount=0, streamCount=0, eventCount=0, closed=false;
+  let order=0, requestCount=0, streamCount=0, eventCount=0, closed=false, malformedList=false;
   const log=(kind,fields={})=>{const row={order:++order,kind,...fields};journal.push(row);bus.emit('row',row);return row};
   function bounded(p,label,ms=6000){
     let timer;return Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('timeout '+label)),ms)})]).finally(()=>clearTimeout(timer));
@@ -92,6 +95,7 @@ export async function createFake({scenario='main',gateMs=2500}={}) {
   function setRunning(id,active){if(active)live.add(id);else live.delete(id);log('active-state',{session:id,active})}
   function setPermissions(id,items){assert.ok(permissions.has(id));permissions.set(id,structuredClone(items));log('permission-state',{session:id,ids:items.map(x=>x.id)})}
   function addPermission(p){setPermissions(p.sessionID,[...permissions.get(p.sessionID),p]);return p}
+  function malformedListOnce(){assert.ok(!malformedList);malformedList=true}
   const server=http.createServer((req,res)=>{
     const number=++requestCount;
     void (async()=>{
@@ -107,6 +111,8 @@ export async function createFake({scenario='main',gateMs=2500}={}) {
         res.on('close',()=>{conn.closed=true;log('stream-close',{stream,request:number})});
         log('stream-open',{stream,request:number,status:200});
         res.write(': fixture heartbeat\r\n\r\n');
+        // Optional gate after actual response headers but before first semantic item.
+        await pause({...record,method:'SSE_AFTER_HEADERS'});
         emit('server.connected',{stream:'fixture-'+stream},{stream,split:true});return;
       }
       const body=await readBody(req), record=log('request',{request:number,method,path,query:url.search,body});
@@ -116,8 +122,18 @@ export async function createFake({scenario='main',gateMs=2500}={}) {
         assert.equal(body,null);
         let data;
         if(path==='/api/session'){
-          assert.equal(url.search,'?limit=50&order=desc');
-          data={data:['A','B'].map(id=>({id,title:'Session '+id,projectID:'fixture',location:{directory:'/fixture'},time:stamp(),cost:0,tokens})),cursor};
+          assert.equal(url.search,'?limit=50&order=desc&archived=false');
+          const rows=[
+            {id:'A',title:'Shared session',projectID:'fixture',location:{directory:'/fixture/one/shared'},time:stamp(),cost:0,tokens},
+            {id:'B',title:'Shared session',projectID:'fixture',location:{directory:'/fixture/two/shared'},time:stamp(),cost:0,tokens},
+            {id:'archived-C',title:'Shared session',projectID:'fixture',location:{directory:'/fixture/archived/shared'},time:{...stamp(),archived:3},cost:0,tokens}
+          ];
+          const filtered=rows.filter(row=>row.time.archived===undefined);
+          if(malformedList){
+            malformedList=false;filtered[0].location={};
+            log('malformed-session-list',{request:number,session:'A'});
+          }
+          data={data:filtered,cursor};
         }else if(path==='/api/session/active'){
           assert.equal(url.search,'');
           data={data:Object.fromEntries([...live].map(id=>[id,{type:'running'}]))};
@@ -127,7 +143,11 @@ export async function createFake({scenario='main',gateMs=2500}={}) {
           const id=decodeURIComponent(match[1]);assert.ok(histories.has(id),'unknown session '+id);
           if(match[2]==='message'){
             assert.equal(url.search,'?limit=50&order=desc');
-            data={data:[...histories.get(id)].reverse(),cursor};
+            const rows=[...histories.get(id)].reverse();
+            // Pinned V2 returns an opaque next cursor on ANY nonempty page;
+            // it is not evidence of another page, even for a one-row result.
+            data={data:rows,cursor:{next:rows.length?'fixture-'+rows.at(-1).id:null,previous:null}};
+            log('history-page',{request:number,session:id,count:rows.length,next:data.cursor.next});
           }else{
             assert.equal(url.search,'');data={data:permissions.get(id)};
           }
@@ -137,15 +157,28 @@ export async function createFake({scenario='main',gateMs=2500}={}) {
       assert.equal(method,'POST');
       let match=/^\/api\/session\/([^/]+)\/prompt$/.exec(path);
       if(match){
-        const id=decodeURIComponent(match[1]);assert.equal(id,'A');assert.equal(url.search,'');
-        assert.deepEqual(body,{text:scenario==='loss'?'lost prompt':'first prompt'});
-        assert.equal(journal.filter(r=>r.kind==='request'&&r.method==='POST'&&r.path.endsWith('/prompt')).length,1,'prompt duplicated');
+        const id=decodeURIComponent(match[1]);assert.equal(url.search,'');
+        let inboxID,drop;
+        if(scenario==='uncertainty'){
+          const expected=promptPlan[promptAt++];
+          assert.ok(expected,'unsolicited or repeated prompt');
+          assert.equal(id,expected.session);
+          assert.deepEqual(body,{text:expected.text});
+          assert.ok(['ack','drop'].includes(expected.outcome));
+          inboxID=expected.inbox;
+          drop=expected.outcome==='drop';
+        }else{
+          assert.equal(id,'A');
+          assert.deepEqual(body,{text:scenario==='loss'?'lost prompt':scenario==='picker'?'retained picker draft':'first prompt'});
+          assert.equal(journal.filter(r=>r.kind==='request'&&r.method==='POST'&&r.path.endsWith('/prompt')).length,1,'prompt duplicated');
+          inboxID=scenario==='loss'?'inbox-loss':'inbox-1';
+          drop=scenario==='loss';
+        }
         // Accept server-side before acknowledgement, not a real model run.
-        const inboxID=scenario==='loss'?'inbox-loss':'inbox-1';
         setHistory(id,[...histories.get(id),user(inboxID,body.text)]);
         log('prompt-accepted',{request:number,session:id,inboxID});
         await pause(record);
-        if(scenario==='loss'){log('lost-ack',{request:number});res.destroy();return}
+        if(drop){log('lost-ack',{request:number});res.destroy();return}
         json(res,200,{data:{id:inboxID,sessionID:id,type:'user',time:{created:2},payload:{text:body.text},delivery:'queue'}},number);
         return;
       }
@@ -183,7 +216,7 @@ export async function createFake({scenario='main',gateMs=2500}={}) {
     await bounded(new Promise(resolve=>server.close(resolve)),'server close',3000);
   }
   return {base,journal,errors,gates,streams,arm,held,release,waitFor,emit,finishStream,close,
-    setHistory,setRunning,setPermissions,addPermission,
+    setHistory,setRunning,setPermissions,addPermission,malformedListOnce,
     history:id=>structuredClone(histories.get(id)),pending:id=>structuredClone(permissions.get(id)),
     streamOpen:n=>!!streams.get(n)&&!streams.get(n).closed,
     countPosts:()=>journal.filter(r=>r.kind==='request'&&r.method==='POST').length,

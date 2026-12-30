@@ -10,6 +10,7 @@ export component NoteList(props: {
   guesses: Draft[]
   folder: number
   selected: number
+  blocked: boolean
   onSelect: (id: number) => void
   onPin: (id: number, pinned: boolean) => void
   onAdd: () => void
@@ -21,31 +22,27 @@ export component NoteList(props: {
   matches = previews.filter(note => note.title.toLowerCase().includes(query) || note.body.toLowerCase().includes(query))
   rows key id = matches.toSorted((a, b) => a.pinned == b.pinned ? b.updated - a.updated : a.pinned ? -1 : 1)
 
-  <section class="note-list" style={{ w: 200, gap: 8, pad: 9, borderWidth: 1, border: theme.border, radius: 8, h: "fill" }}>
-    <div class="note-heading" style={{ direction: "row", gap: 5 }}>
-      <h2 style={{ w: "fill", font: { size: 16, face: "bold" }, color: theme.text }}>Notes</h2>
-      <button style={{ w: "hug", h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }}
-        onClick={() => { props.onAdd() }}>New note</button>
-    </div>
-    <input aria-label="Search notes" style={{ w: "fill", h: 30, border: theme.border, borderWidth: 1, radius: 6, pad: 6, bg: theme.bg, color: theme.text }} placeholder="Search notes" value={search}
-      onInput={e => { search := e.currentTarget.value }} />
+  <box label="Notes" style={{w:240,gap:8,pad:9,borderWidth:1,border:theme.border,radius:8,h:"fill"}}>
+    <box style={{direction:"row",gap:5}}>
+      <text value="Notes" style={{w:"fill",font:{size:16,face:"bold"},color:theme.text}} />
+      <button label="New note" disabled={props.blocked} onActivate={() => { props.onAdd() }} />
+    </box>
+    <field label="Search notes" style={{w:"fill",h:30,border:theme.border,borderWidth:1,radius:6,pad:6,bg:theme.bg,color:theme.text}}
+      value={search} onEdit={value => { search := value }} />
     {if rows.length == 0 {
-      <p class="muted" style={{ color: theme.muted }}>{inFolder.length == 0 ? "This folder is empty." : "No matching notes."}</p>
+      <text value={inFolder.length == 0 ? "This folder is empty." : "No matching notes."} style={{color:theme.muted}} />
     }}
-    <ul class="notes scroller" style={{ scroll: true, h: "fill", gap: 6 }}>
+    <box style={{scroll:true,h:"fill",gap:6}}>
       {for note in rows {
-        <li class={props.selected == note.id ? "note selected" : "note"} style={{ direction: "row", gap: 4, pad: 3, radius: 6, borderWidth: 1,
-          border: props.selected == note.id ? theme.accent : theme.border,
-          bg: props.selected == note.id ? { ...theme.accent, a: 0.18 } : theme.bg }} data-note={note.id}>
-          <button class="note-link" style={{ w: "fill", gap: 3, pad: 4, radius: 5 }} aria-pressed={props.selected == note.id ? "true" : "false"}
-            onClick={() => { props.onSelect(note.id) }}>
-            <strong style={{ font: { size: 14, face: "bold" }, color: theme.text }}>{note.title || "Untitled"}</strong>
-            <span class="preview" style={{ font: 12, color: theme.muted }}>{note.body.slice(0, 56)}</span>
-          </button>
-          <input type="checkbox" style={{ w: 20, h: 20 }} aria-label={"Pin " + (note.title || "Untitled")} checked={note.pinned}
-            onChange={e => { props.onPin(note.id, e.currentTarget.checked) }} />
-        </li>
+        <box style={{gap:4,pad:4,radius:6,borderWidth:1,border:props.selected == note.id ? theme.accent : theme.border,
+          bg:props.selected == note.id ? {...theme.accent,a:0.18} : theme.bg}}>
+          <button label={note.title || "Untitled"} style={{w:"fill",h:32,font:{size:14,face:"bold"}}}
+            onActivate={() => { props.onSelect(note.id) }} />
+          <text value={note.body.slice(0,56)} style={{font:12,color:theme.muted}} />
+          <toggle label={"Pin " + (note.title || "Untitled")} checked={note.pinned} disabled={props.blocked}
+            onToggle={checked => { props.onPin(note.id,checked) }} />
+        </box>
       }}
-    </ul>
-  </section>
+    </box>
+  </box>
 }

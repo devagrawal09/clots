@@ -12,11 +12,12 @@ export default component Notes() {
   source folder := 1
   source selected := 0
   source confirming := false
-  source newNote := 0
   source problem := ""
   source drafts: Draft[] := []
   source saves: SaveState[] := []
   source guesses: Draft[] = []
+  source busy: string = ""
+  blocked = busy != ""
 
   note = notes.find(n => n.id == selected)
   draft = drafts.find(d => d.id == selected)
@@ -29,10 +30,11 @@ export default component Notes() {
     folder := id
     selected := 0
     confirming := false
-    newNote := 0
   }
 
   action addFolder(name: string) {
+    if (busy != "" || name.trim() == "") return
+    optimistic busy := "Creating folder"
     try {
       let row = await createFolder(name)
       folders := rows => [...rows, row]
@@ -41,9 +43,12 @@ export default component Notes() {
     } catch (error) {
       problem := "Could not create the folder."
     }
+    busy := ""
   }
 
   action addNote() {
+    if (busy != "") return
+    optimistic busy := "Creating note"
     let folderId = folder
     try {
       let row = await createNote(folderId)
@@ -51,21 +56,22 @@ export default component Notes() {
       if (folder == folderId) {
         selected := row.id
         confirming := false
-        newNote := row.id
       }
       problem := ""
     } catch (error) {
       problem := "Could not create the note."
     }
+    busy := ""
   }
 
   action pickNote(id: number) {
     selected := id
     confirming := false
-    newNote := 0
   }
 
   action pin(id: number, pinned: boolean) {
+    if (busy != "") return
+    optimistic busy := "Changing pin"
     optimistic notes := rows => rows.map(n => n.id == id ? { ...n, pinned: pinned } : n)
     try {
       await pinNote(id, pinned)
@@ -74,15 +80,18 @@ export default component Notes() {
     } catch (error) {
       problem := "Could not change the pin."
     }
+    busy := ""
   }
 
   action writeDraft(id: number, title: string, body: string) {
-    drafts := [...drafts.filter(d => d.id != id), { id: id, title: title, body: body }]
+    drafts := rows => [...rows.filter(d => d.id != id), { id: id, title: title, body: body }]
   }
 
   action confirm(open: boolean) { confirming := open }
 
   action remove(id: number) {
+    if (busy != "") return
+    optimistic busy := "Deleting note"
     optimistic notes := rows => rows.filter(n => n.id != id)
     try {
       await deleteNote(id)
@@ -95,11 +104,14 @@ export default component Notes() {
       confirming := false
       problem := "Could not delete the note."
     }
+    busy := ""
   }
 
   // Keep guesses out of the saved list so another save can't commit them.
   // Keep the drafts too: only the list rolls back when a save fails.
   action save(id: number, title: string, body: string) {
+    if (busy != "") return
+    optimistic busy := "Saving"
     let guess = { id: id, title: title, body: body }
     optimistic guesses := rows => [...rows, guess]
     try {
@@ -109,27 +121,31 @@ export default component Notes() {
     } catch (error) {
       saves := rows => [...rows.filter(s => s.id != id), { id: id, message: "Could not save. Your draft is still here." }]
     }
-    guesses := rows => rows.filter(g => g != guess)
+    guesses := rows => rows.filter(g => g.id != id)
+    busy := ""
   }
 
-  <main class="app" style={{ h: "fill", gap: 10, pad: 12, bg: theme.bg }}>
-    <h1 style={{ font: { size: 24, face: "bold" }, color: theme.text }}>Notebook</h1>
+  <box style={{h:"fill",gap:10,pad:12,bg:theme.bg}}>
+    <text value="Notebook" style={{font:{size:24,face:"bold"},color:theme.text}} />
     {errored fallback(error) {
-      <div class="load-state" style={{ gap: 8, pad: 9, borderWidth: 1, border: theme.border, radius: 8, h: "fill" }} role="alert">
-        <p>Could not load notes.</p>
-        <button style={{ w: 65, h: 30, pad: 6, radius: 6, border: theme.border, borderWidth: 1, bg: theme.bg, hoverBg: theme.surface, color: theme.text }} onClick={() => { retry() }}>Retry</button>
-      </div>
+      <box style={{gap:8,pad:9,borderWidth:1,border:theme.border,radius:8,h:"fill"}}>
+        <text value="Could not load notes." />
+        <button label="Retry" onActivate={() => { retry() }} />
+      </box>
     } {
-      {loading fallback { <p class="load-state" style={{ color: theme.muted }} role="status">Loading notes…</p> } {
-        {if problem != "" { <p role="alert" style={{ color: theme.text }}>{problem}</p> }}
-        <div class="panes" style={{ direction: "row", gap: 8, h: "fill" }}>
-          <Sidebar folders={folders} notes={notes} selected={folder} onSelect={pickFolder} onAdd={addFolder} />
-          <NoteList notes={notes} guesses={guesses} folder={folder} selected={selected} onSelect={pickNote} onPin={pin} onAdd={addNote} />
-          <Editor note={note} draft={draft} submitted={submitted} focusTitle={newNote}
-            message={saveState ? saveState.message : ""} confirming={confirming}
+      {loading fallback {
+        <text value="Loading notes…" style={{color:theme.muted}} />
+      } {
+        {if problem != "" { <text value={problem} /> }}
+        {if busy != "" { <text value={busy} style={{color:theme.muted}} /> }}
+        <box style={{direction:"row",gap:8,h:"fill"}}>
+          <Sidebar folders={folders} notes={notes} selected={folder} blocked={blocked} onSelect={pickFolder} onAdd={addFolder} />
+          <NoteList notes={notes} guesses={guesses} folder={folder} selected={selected} blocked={blocked} onSelect={pickNote} onPin={pin} onAdd={addNote} />
+          <Editor note={note} draft={draft} submitted={submitted}
+            message={saveState ? saveState.message : ""} confirming={confirming} blocked={blocked}
             onDraft={writeDraft} onSave={save} onConfirm={confirm} onDelete={remove} />
-        </div>
+        </box>
       }}
     }}
-  </main>
+  </box>
 }

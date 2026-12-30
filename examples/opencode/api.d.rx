@@ -1,4 +1,4 @@
-export type Session = {id:string;title:string;state:string}
+export type Session = {id:string;title:string;directory:string;state:string}
 export type Part = {id:string;kind:string;text:string;state:string;ordinal:number}
 export type Message = {id:string;role:string;parts:Part[]}
 export type Permission = {id:string;sessionID:string;action:string;resources:string[];message:string}

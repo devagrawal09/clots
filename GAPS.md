@@ -13,13 +13,16 @@ by name rather than silently approximated.
 - Native styles use Blood box and style properties; there are no CSS
   selectors, ARIA relationships or DOM objects.
 - Strings: split, replace, replaceAll, padStart, padEnd, repeat,
-  localeCompare are not lowered. Lists: flatMap, reduce, concat and with
-  are not lowered. Number formatting toFixed/toString is not lowered.
+  localeCompare are not lowered. Lists: unseeded reduce, concat and with
+  are not lowered. Explicitly seeded reduce and one-level flatMap are
+  supported. Number formatting toFixed/toString is not lowered.
   See the [operation table](frontend/reader/operations.ts).
 - Native windows and live IME need platform tests. Linux headless checks
   exercise the retained UI, but do not establish desktop presentation.
-- Notes' UI remains unported. Its filesystem host is tested through the
-  actual generated native ABI; this is not a test of the full Notes app.
+- Notes' native editor and filesystem host pass a headless workflow with
+  actual disk persistence and fresh-process reopen; its public build and
+  no-window startup pass. OS window, arbitrary concurrent writes and crash
+  safety remain unmeasured.
 
 See [engine design](docs/engine.md), [library](docs/library.md) and
 [native check commands](docs/layout.md#checks).
