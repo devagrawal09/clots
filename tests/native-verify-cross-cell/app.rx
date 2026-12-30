@@ -1,0 +1,57 @@
+import { save } from "./api"
+
+export default component App() {
+  source left := 10
+  source right := 20
+  source useLeft := true
+  source aDone := false
+  source bDone := false
+  source other := 0
+
+  selected = useLeft ? left : right
+
+  action switchBranch() {
+    useLeft := false
+    try {
+      let answer = await save(1)
+      // Always true for the fixture's exact success reply.
+      aDone := answer == 1
+    } catch (error) {
+      aDone := false
+    }
+  }
+
+  action writeBranch(side: number) {
+    if (side == 2) {
+      left := n => n + 5
+    } else {
+      right := n => n + 5
+    }
+    try {
+      let answer = await save(side)
+      if (side == 2) {
+        left := n => n + answer
+      } else {
+        right := n => n + answer
+      }
+      bDone := true
+    } catch (error) {
+      bDone := false
+    }
+  }
+
+  <box>
+    <button label="Start A" onActivate={() => { switchBranch() }} />
+    <button label="Write old" onActivate={() => { writeBranch(2) }} />
+    <button label="Write staged" onActivate={() => { writeBranch(3) }} />
+    <button label="Unrelated" onActivate={() => { other := other + 1 }} />
+    <text value={useLeft ? "Branch:L" : "Branch:R"} />
+    <text value={"Left:" + str(left)} />
+    <text value={"Right:" + str(right)} />
+    <text value={"Selected:" + str(selected)} />
+    <text value={"Latest:" + str(latest selected)} />
+    <text value={aDone ? "A done" : "A open"} />
+    <text value={bDone ? "B done" : "B open"} />
+    <text value={"Other:" + str(other)} />
+  </box>
+}

@@ -1,0 +1,122 @@
+namespace clots_app
+
+fn cross_count_at(r:clots.Records,at:clots.Handle,title:str)->u64 {
+    let n=r.nodes[at.slot.to_u64()-1]
+    let count=0u64
+    if n.text.slot!=0 && std.bytes.eq(r.strings[n.text.slot.to_u64()-1].bytes.view_of(),title) {count+=1}
+    let child=n.first
+    while child.slot!=0 {
+        count+=cross_count_at(r,child,title)
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+    count
+}
+fn cross_count(r:clots.Records,title:str)->u64 {
+    let count=0u64
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        count+=cross_count_at(r,root,title)
+    }
+    count
+}
+fn cross_sample(r:clots.Records,phase:str,branch_right:bool,left:u64,right:u64,selected:u64,truth:u64,a_done:bool,b_done:bool,other:u64)->bool needs {std.sys.Stdio} fails {std.sys.IoError} {
+    let branch=if branch_right {"Branch:R"} else {"Branch:L"}
+    let a=if a_done {"A done"} else {"A open"}
+    let b=if b_done {"B done"} else {"B open"}
+    for label in [branch.clone(),"Left:$left","Right:$right","Selected:$selected","Latest:$truth",a.clone(),b.clone(),"Other:$other"] {
+        let found=cross_count(r,label)
+        if found!=1 {
+            std.sys.Stdio.write_out("WRONG cross-cell $phase expected [$label] count $found\n")?
+            return false
+        }
+    }
+    std.sys.Stdio.write_out("OBSERVED cross-cell $phase $branch L=$left R=$right selected=$selected latest=$truth A=$a B=$b other=$other\n")?
+    true
+}
+fn cross_request(app:App,tag:f64)->u64 {
+    let id=0u64
+    for req in app.requests {
+        assert req.method=="save" && req.args.len()==1
+        if req.args[0].d==tag {
+            assert id==0 && req.id!=0
+            id=req.id
+        }
+    }
+    id
+}
+fn cross_reply(mut app:App,mut r:clots.Records,c:clots.Catalog,id:u64,answer:f64) {
+    let t=clots.Tape.new()
+    let result:Result<f64,str> = .Ok(answer)
+    assert id!=0 && app.accept(id,.Save(move result),mut t)
+    owner_frame(mut r,c,t)
+}
+fn cross_new_case(staged:bool,b_first:bool,only_b:bool)->bool needs {std.sys.Stdio} fails {std.sys.IoError} {
+    let app=App.new()
+    let r=clots.Records.new()
+    let c=app_catalog()
+    let t=clots.Tape.new()
+    app.start(mut t)
+    owner_frame(mut r,c,t)
+    if !cross_sample(r,"initial",false,10,20,10,10,false,false,0)? {return false}
+    assert app.requests.is_empty()
+    let ida=0u64
+    if !only_b {
+        owner_click(mut app,mut r,c,"Start A")
+        ida=cross_request(app,1.0)
+        assert ida!=0 && app.requests.len()==1
+        if !cross_sample(r,"A held",false,10,20,10,20,false,false,0)? {return false}
+    }
+    let label=if staged {"Write staged"} else {"Write old"}
+    let tag=if staged {3.0} else {2.0}
+    owner_click(mut app,mut r,c,label)
+    let idb=cross_request(app,tag)
+    assert idb!=0 && idb!=ida
+    assert app.requests.len()==(if only_b {1u64}else{2u64})
+    let held_truth=if only_b {if staged {10u64}else{15u64}} else {if staged {25u64}else{20u64}}
+    if !cross_sample(r,"B held",false,10,20,10,held_truth,false,false,0)? {return false}
+    owner_click(mut app,mut r,c,"Unrelated")
+    if !cross_sample(r,"unrelated progressed",false,10,20,10,held_truth,false,false,1)? {return false}
+    assert app.requests.len()==(if only_b {1u64}else{2u64})
+    if only_b {
+        cross_reply(mut app,mut r,c,idb,10.0)
+        assert app.requests.is_empty()
+        let l=if staged {10u64}else{25u64}
+        let rr=if staged {35u64}else{20u64}
+        return cross_sample(r,"B only settled",false,l,rr,l,l,false,true,1)?
+    }
+    let first=if b_first {idb}else{ida}
+    let second=if b_first {ida}else{idb}
+    cross_reply(mut app,mut r,c,first,if b_first {10.0}else{1.0})
+    assert app.requests.len()==1 && app.requests[0].id==second
+    let after_first=if staged && b_first {35u64}else{held_truth}
+    if !cross_sample(r,"one wait remains",false,10,20,10,after_first,false,false,1)? {return false}
+    cross_reply(mut app,mut r,c,second,if b_first {1.0}else{10.0})
+    assert app.requests.is_empty()
+    let l=if staged {10u64}else{25u64}
+    let rr=if staged {35u64}else{20u64}
+    cross_sample(r,"both settled",true,l,rr,rr,rr,true,true,1)?
+}
+priv const EXPECT_MUTATION:bool = false
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemStdio} {
+        let failed=0u64
+        for staged in [false,true] {
+            if !cross_new_case(staged,false,true)? {failed+=1}
+            else {std.sys.Stdio.write_out("PASS cross-cell control staged=$staged\n")?}
+            for b_first in [false,true] {
+                if !cross_new_case(staged,b_first,false)? {
+                    failed+=1
+                    // Only staged-input combined test may drift under the
+                    // exact targeted mutation. Positive controls and
+                    // committed-input arms must remain intact.
+                    if !EXPECT_MUTATION || !staged {return 1}
+                    std.sys.Stdio.write_out("MUTANT cross-cell staged=$staged b_first=$b_first\n")?
+                } else {std.sys.Stdio.write_out("PASS cross-cell joined staged=$staged b_first=$b_first\n")?}
+            }
+        }
+        if EXPECT_MUTATION {
+            if failed==0 {1}else{0}
+        } else {
+            if failed==0 {0}else{1}
+        }
+    }
+}

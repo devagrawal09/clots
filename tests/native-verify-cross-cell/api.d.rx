@@ -1,0 +1,1 @@
+export fn save(tag: number): Promise<number>
