@@ -1,10 +1,12 @@
 namespace clots_app
+pub struct HostLaunch {}
+pub fn capture_launch()->HostLaunch {HostLaunch {}}
 pub struct Host { count:u64=0 }
 pub fn Host.ping(mut host:Host,n:f64)->Result<f64,str> {
     host.count+=1
     .Ok(n*10.0+host.count.to_f64())
 }
-pub fn produce_feed(key:str,mut out:FeedStreamSink,cancel:std.tasks.CancelSource)->Result<(),str> needs {clots.WindowWakeHost} {
+pub fn produce_feed(launch:HostLaunch,key:str,mut out:FeedStreamSink,cancel:std.tasks.CancelSource)->Result<(),str> needs {clots.WindowWakeHost} {
     if key=="B" {
         let _=out.send(FeedStreamItem {seq:1.0,text:"B"})
         return .Ok(())
@@ -14,7 +16,7 @@ pub fn produce_feed(key:str,mut out:FeedStreamSink,cancel:std.tasks.CancelSource
     }
     .Ok(())
 }
-pub fn produce_other(key:str,mut out:OtherStreamSink,cancel:std.tasks.CancelSource)->Result<(),str> needs {clots.WindowWakeHost} {
+pub fn produce_other(launch:HostLaunch,key:str,mut out:OtherStreamSink,cancel:std.tasks.CancelSource)->Result<(),str> needs {clots.WindowWakeHost} {
     if !cancel.is_cancelled() {let _=out.send(OtherStreamItem {seq:1.0,text:key.clone()})}
     if key=="B" {.Err("peer-B-failure")} else {.Ok(())}
 }

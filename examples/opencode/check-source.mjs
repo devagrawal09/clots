@@ -4,7 +4,9 @@ import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {generate,writeHost} from '../../scripts/blood.mjs';
+import {generate} from '../../scripts/blood.mjs';
+
+import {writeStreamHost} from '../../scripts/stream-build.mjs';
 
 const entry=join(import.meta.dirname,'app.rx');
 const {code,hosts,streams}=await generate(entry);
@@ -38,7 +40,7 @@ assert.match(host,/if directory=="" \{fail WireError/);
 assert.match(host,/time\.get_field\("archived"\)\? is \.Some\(_\) \{fail WireError/);
 
 const out=mkdtempSync(join(tmpdir(),'clots-opencode-source-'));
-try {writeHost(out,entry,hosts)} finally {rmSync(out,{recursive:true,force:true})}
+try {writeStreamHost(out,entry,{hosts,streams})} finally {rmSync(out,{recursive:true,force:true})}
 console.log(JSON.stringify({hosts,streams,bytes:Buffer.byteLength(code),sha256:createHash('sha256').update(code).digest('hex')},null,2));
 
 const reducer=spawnSync(process.execPath,['--conditions=browser',join(import.meta.dirname,'check-reducer.mjs'),'--source-only'],{encoding:'utf8',timeout:30000});

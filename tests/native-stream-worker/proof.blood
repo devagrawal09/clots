@@ -107,8 +107,9 @@ priv fn drain(mut win:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs {ui.W
 pub fn main()->u8 fails {std.sys.IoError} {
     provide {std.sys.SystemEnv,std.sys.SystemStdio,std.sys.SystemProcess,std.sys.Threads.Live,
         std.sys.SystemFs,std.sys.Clock.Live,ui.WindowHost,clots.AppearanceHost,clots.WindowWakeHost} {
-        let pool=start_pool()?
-        let (links,thread)=try {start_mailbox(.Some(pool_ready(pool)))?} catch {err=>{drain_pool(pool);fail err}}
+        let launch=capture_launch()
+        let pool=start_pool(launch)?
+        let (links,thread)=try {start_mailbox(launch,.Some(pool_ready(pool)))?} catch {err=>{drain_pool(pool);fail err}}
         defer {drain_stream_runtime(pool,links,move thread)}
         let win=StreamWindow {app:App.new(),links,pool}
         let w=clots.Loop.new()

@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {readPlan} from '../../frontend/reader/read.ts';
+import {generate} from '../../generator/engine/generate.mjs';
+import {regions} from '../../generator/engine/regions.mjs';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+const compile=body=>generate(readPlan('/synthetic/modal.rx',()=>`export default component App(){${body}}`));
+assert.throws(()=>compile('<dialog label="Confirm" onDismiss={()=>{}}><button label="Cancel" onActivate={()=>{}}/></dialog>'),/dialog requires a sole conditional arm directly in the root stack/);
+assert.throws(()=>compile('<stack><box>{if true{<dialog label="A" onDismiss={()=>{}}/>}}</box></stack>'),/dialog requires a sole conditional arm directly in the root stack/);
+assert.throws(()=>compile('<stack>{if true{<dialog label="A" onDismiss={()=>{}}/>}}{if true{<dialog label="B" onDismiss={()=>{}}/>}}</stack>'),/only one authored dialog/);
+assert.throws(()=>compile('<stack style={{w:"fill",h:"fill",gap:4}}/>'),/stack style requires literal fill width and height/);
+assert.throws(()=>compile('<stack/><text value="A"/>'),/stack requires the sole root layout/);
+assert.throws(()=>compile('<box style={{overlay:true}}/>'),/unknown-style-field: overlay/);
+const ordinary=compile('<box label="Confirm"><button label="Cancel" onActivate={()=>{}}/></box>');
+assert.ok(ordinary.code.length>0 && !ordinary.code.includes('modal: true'));
+const stack=compile('<stack style={{w:"fill",h:"fill"}}><text value="A"/></stack>');
+assert.ok(stack.code.includes('kind: .Stack')&&!stack.code.includes('modal: true'));
+console.log('PASS ordinary native layout, root stack, five placement/style refusals and overlay refusal');
+for(const name of ['app.rx','retirement.rx']){
+ const input=join(import.meta.dirname,name);
+ const plan=readPlan(input,p=>readFileSync(p,'utf8'));
+ const {templates}=regions(plan);
+ const modal=templates.find(r=>r.nodes[0].kind==='Dialog');
+ assert.ok(modal);
+ assert.equal(modal.wrapper,undefined,'authored modal root is not a lifetime wrapper');
+ assert.ok(!modal.ports.some(p=>p.node===1&&p.type==='Presentation'),'root Fill/center/backdrop must survive draw');
+ assert.ok(modal.ports.some(p=>p.node!==1&&p.type==='Presentation'),'authored panel retains its own style');
+ const g=generate(plan);
+ assert.deepEqual(g.hosts,[]);assert.equal(g.streams,undefined);
+ assert.equal(g.code.split('modal: true').length,2);
+ assert.match(g.code,/kind: \.Col \{ align: \.Center \}, role: \.Some\(\.Dialog\), box: ui\.Box \{ w: \.Fill, h: \.Fill, align: \.Center, justify: \.Center \}, modal: true, tier: 2, blocks_input: true, style_token: 1/);
+ assert.match(g.code,/c\.light\.push\(ui\.Style \{ bg: \.Some\(ui\.Color \{ r: 0\.0, g: 0\.0, b: 0\.0, a: 0\.40 \}\) \}\)/);
+ assert.match(g.code,/c\.dark\.push\(ui\.Style \{ bg: \.Some\(ui\.Color \{ r: 0\.0, g: 0\.0, b: 0\.0, a: 0\.50 \}\) \}\)/);
+ assert.equal(g.code.split('event.kind is .Shortcut').length,2);
+ console.log('PASS actual native authored modal source',name,g.code.length);
+}

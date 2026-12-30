@@ -30,13 +30,13 @@ pub fn ${v}StreamSink.send(mut sink:${v}StreamSink,move item:${item})->bool need
     const v=variant(name),args=params.map((_,i)=>'p'+i),pattern='.'+v+(args.length?'('+args.join(', ')+')':'');
     return `${pattern} => ${block([
       `let sink=${v}StreamSink {out:move out}`,
-      `let result=produce_${name}(${[...args,'mut sink','cancel'].join(', ')})`,
+      `let result=produce_${name}(${['launch',...args,'mut sink','cancel'].join(', ')})`,
       `if !cancel.is_cancelled() { let _=sink.out.send(.${v}(match move result { .Ok(_)=>.End, .Err(error)=>.Failure(move error) })) }`,
       `let ${v}StreamSink {out:finished}=move sink`,
       'finished.release()'
     ])}`;
   });
-  const run=`priv fn run_stream(move call:HostStreamCall,move out:StreamOutput,cancel:std.tasks.CancelSource)->() needs {${needs}} ${block([
+  const run=`priv fn run_stream(launch:HostLaunch,move call:HostStreamCall,move out:StreamOutput,cancel:std.tasks.CancelSource)->() needs {${needs}} ${block([
     `match move call ${block([...dispatch,'.InvalidHostCall(_) => {out.release();assert false}'])}`
   ])}`;
   const fail=`priv fn stream_failure(method:str,message:str)->HostStreamReply ${block([

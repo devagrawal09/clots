@@ -1,0 +1,25 @@
+// Independent opener-removal/recreation history; no app-side focus code.
+export default component App(){
+ source open:=false
+ source shown:=true
+ source closed:=0
+ source background:=0
+ action close(){open:=false;closed:=n=>n+1}
+ <stack style={{w:"fill",h:"fill"}}>
+  <box label="Background screen" style={{w:"fill",h:"fill",gap:8,pad:12}}>
+   {if shown {<button label="Open dialog" onActivate={()=>{open:=true}}/>}}
+   <button label="Other background" onActivate={()=>{background:=n=>n+1}}/>
+   <text value={"Closed "+str(closed)}/>
+   <text value={"Background "+str(background)}/>
+  </box>
+  {if open{
+   <dialog label="Retire confirmation" onDismiss={()=>{close()}}>
+    <box label="Dialog panel" style={{w:200,gap:8,pad:8}}>
+     <button label="Retire opener" onActivate={()=>{shown:=false}}/>
+     <button label="Restore opener" onActivate={()=>{shown:=true}}/>
+     <button label="Close dialog" onActivate={()=>{close()}}/>
+    </box>
+   </dialog>
+  }}
+ </stack>
+}

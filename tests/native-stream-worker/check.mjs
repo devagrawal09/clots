@@ -53,7 +53,7 @@ try{
  assert.deepEqual(single.streams,[{name:'feed',params:['str'],item:'f64'}]);
  assert.match(single.code,/pub struct Host \{\}/);
  assert.match(single.code,/pub struct StreamWindow/);
- writeFileSync(join(sourceDir,'host.blood'),'namespace clots_app\npub fn produce_feed(key:str,mut out:FeedStreamSink,cancel:std.tasks.CancelSource)->Result<(),str>{.Ok(())}\n');
+ writeFileSync(join(sourceDir,'host.blood'),'namespace clots_app\npub struct HostLaunch {}\npub fn capture_launch()->HostLaunch {HostLaunch {}}\npub fn produce_feed(launch:HostLaunch,key:str,mut out:FeedStreamSink,cancel:std.tasks.CancelSource)->Result<(),str>{.Ok(())}\n');
  // Stream-only entry still needs an authored producer and generated empty Host.
  const hostDest=join(sourceDir,'host-out');mkdirSync(hostDest);
  writeStreamHost(hostDest,only,single);

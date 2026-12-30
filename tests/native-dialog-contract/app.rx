@@ -1,0 +1,34 @@
+export default component App(){
+ source open:=false
+ source confirmed:=0
+ source dismissed:=0
+ source background:=0
+ source innerDrops:=0
+ action dismiss(){open:=false;dismissed:=n=>n+1}
+ action confirm(){open:=false;confirmed:=n=>n+1}
+ <stack style={{w:"fill",h:"fill"}}>
+   <box label="Background screen" style={{w:"fill",h:"fill",gap:8,pad:12}}>
+     <button label="Open dialog" onActivate={()=>{open:=true}}/>
+     <button label="Background action" onActivate={()=>{background:=n=>n+1}}/>
+     <dragHandle label="Background drag" payload="background" style={{w:100,h:32}}/>
+     <box label="Background scroll" style={{w:180,h:70,scroll:true}}>
+       <box style={{w:"fill",h:200}}/>
+       <button label="Deep background" onActivate={()=>{background:=n=>n+1}}/>
+     </box>
+     <text value={"Background "+str(background)}/>
+     <text value={"Confirmed "+str(confirmed)}/>
+     <text value={"Dismissed "+str(dismissed)}/>
+     <text value={"Inner drops "+str(innerDrops)}/>
+   </box>
+   {if open{
+     <dialog label="Restore confirmation" onDismiss={()=>{dismiss()}}>
+       <box label="Dialog panel" style={{w:200,gap:8,pad:8,bg:{r:1,g:1,b:1,a:1}}}>
+         <text value="Restore defaults?"/>
+         <button label="Cancel restore" onActivate={()=>{dismiss()}}/>
+         <button label="Confirm restore" onActivate={()=>{confirm()}}/>
+         <dropTarget label="Dialog drop" onDrop={payload=>{innerDrops:=n=>n+1}} style={{w:100,h:32}}/>
+       </box>
+     </dialog>
+   }}
+ </stack>
+}

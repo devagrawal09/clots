@@ -165,6 +165,7 @@ pub fn Loop.refresh(mut w: Loop, catalog: Catalog, limits: Constraints, force: b
 /// derived columns from those records, never re-run an app handler or tape.
 pub fn Loop.recover(mut w: Loop, catalog: Catalog, limits: Constraints) -> Status needs { ui.WindowHost } {
     if w.r.revision == 0 || w.needs_delivery() { return .Invalid }
+    if w.input.modal != w.r.modal { w.editor.cancel_scope_composition() }
     // Match replacements while the tape's retire/mount evidence is
     // still available, even if a ref request will change focus.
     if w.changes.revision == w.r.revision && w.revision != w.r.revision {
@@ -231,6 +232,7 @@ priv fn send_frame_access(mut sent: Map<u64, bool>, mut sent_focus: Option<ui.Id
 priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, force: bool, full_access: bool = false)
     -> Status needs { ui.WindowHost } {
     w.rebuilding = true
+    if w.input.modal != w.r.modal { w.editor.cancel_scope_composition() }
     let previous_focus = Option<Pick>.None
     if !w.changes.ref_actions.is_empty() {
         // Match the same surviving focus projection would repair. A modal

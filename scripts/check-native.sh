@@ -105,3 +105,19 @@ node --conditions=browser examples/gallery/check.mjs release
 node --conditions=browser examples/gallery/check.mjs wrong-image
 node --conditions=browser examples/gallery/check.mjs cover
 node examples/gallery/check-public.mjs
+
+# Explicit native modal scope: source/geometry-only and five authored cases,
+# atomic retained Catalog/authority and both compiled semantic faults.
+node --conditions=browser tests/native-dialog-contract/check.mjs all
+node --conditions=browser tests/native-dialog-contract/check-scope.mjs baseline
+node --conditions=browser tests/native-dialog-contract/check-scope.mjs mutation
+node --conditions=browser tests/native-dialog-contract/check-catalog.mjs
+node --conditions=browser tests/native-dialog-contract/check-ime.mjs
+node --conditions=browser tests/native-dialog-contract/check-ime.mjs --mutation
+
+# OpenCode launch-scoped Basic authentication, independent finite/SSE faults,
+# bounded configuration and real native authenticated command/reconnection.
+node --conditions=browser examples/opencode/build-auth.mjs all
+node --conditions=browser examples/opencode/build-auth.mjs extras
+node --conditions=browser examples/opencode/build-auth.mjs mutant-finite
+node --conditions=browser examples/opencode/build-auth.mjs mutant-stream

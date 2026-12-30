@@ -13,6 +13,8 @@ function template(r) {
   for (const [i, n] of r.nodes.entries()) {
     const shape = {
       Boundary: 'kind: .Col { align: .Start }, role: .Some(.Group), box: ui.Box.fill()',
+      Stack: 'kind: .Stack, role: .Some(.Group), box: ui.Box.fill()',
+      Dialog: 'kind: .Col { align: .Center }, role: .Some(.Dialog), box: ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, modal: true, tier: 2, blocks_input: true, style_token: 1',
       Col: `kind: .Col { align: .Start }, role: .Some(.${n.role ?? 'Group'}), box: ui.Box { w: .Fill, h: .Hug }`,
       Text: `kind: .Text, role: .Some(.${n.role ?? 'Label'}), box: ui.Box.fixed(180.0, 24.0)`,
       Check: 'kind: .Button, checkbox: true, box: ui.Box.fixed(20.0, 20.0)',
@@ -297,6 +299,10 @@ export function generate(plan, options={}) {
     if(p.type==='ImageAsset'&&p.e.k==='lit'&&typeof p.e.v==='string'&&!assets.some(a=>a.key===p.e.v))
       throw Error(`unknown packaged image asset: ${p.e.v}`);
   }
+  const modalCatalog=templates.some(r=>r.nodes.some(n=>n.kind==='Dialog')) ? [
+    'c.light.push(ui.Style { bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.40 }) })',
+    'c.dark.push(ui.Style { bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.50 }) })'
+  ] : [];
   const assetCatalog=hasImages?assets.map(({key,bytes})=>
     `c.assets.push(clots.ImageAsset { key: ${quote(key)}, encoded: [${Array.from(bytes).join(',')}] })`):[];
   const assetIndex=hasImages?`priv fn image_asset_index(key: str) -> u32 {
@@ -363,7 +369,7 @@ pub fn App.route(mut app: App, records: clots.Records, event: clots.Routed, byte
     app.pending = move t
     true
 }
-pub fn app_catalog() -> clots.Catalog ${block(['let c = clots.Catalog {}', ...templates.map(template), ...assetCatalog, 'move c'])}
+pub fn app_catalog() -> clots.Catalog ${block(['let c = clots.Catalog {}', ...templates.map(template), ...modalCatalog, ...assetCatalog, 'move c'])}
 ${assetIndex}${prepareOwners(templates,emit)}
 ${templates.map(r => questions(r,emit,hasStreams)).join('\n')}
 ${templates.map(r => emitRegion(r,emit)).join('\n\n')}

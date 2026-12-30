@@ -51,6 +51,8 @@ pub struct Spec {
     checkbox: bool = false
     drag: DragKind = .Ordinary
     image: bool = false
+    /// Explicit attached modal authority; ordinary tier/blockers are not modal.
+    modal: bool = false
 }
 
 pub struct Template {
@@ -123,6 +125,7 @@ pub struct Node {
     drag_payload: StringId = StringId {}
     image: bool = false
     image_asset: u32 = 0
+    modal: bool = false
 }
 
 pub struct Instance {

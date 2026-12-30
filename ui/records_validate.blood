@@ -93,6 +93,10 @@ priv fn preview_check_template(mut p: RecordPreview, catalog: Catalog, template:
         if s.kind is .Grid { at, cols } {
             if at.to_u64() + cols.to_u64() > catalog.tracks.len() { return false }
         }
+        if s.modal && (i != 0 || s.parent_local != 0 || !(s.kind is .Col(_)) || !(s.role is .Some(.Dialog))
+            || !(s.action is .Scope) || s.checkbox || s.image || !(s.drag is .Ordinary)
+            || s.tab_stop == .Some(true) || s.tier < 2 || !s.blocks_input
+            || !(s.box.w is .Fill) || !(s.box.h is .Fill)) { return false }
         if s.checkbox && (!(s.kind is .Button) || !(s.action is .Scope | .Press)) { return false }
         if s.image && (!(s.kind is .Text) || !(s.role is .Some(.Image)) || !(s.action is .Scope)
             || s.checkbox || !(s.drag is .Ordinary) || s.tab_stop == .Some(true) || !image_box_valid(s.box)) { return false }
@@ -265,6 +269,7 @@ priv fn preview_row_work(mut p: RecordPreview, h: Hole, inserted: bool) {
 priv struct RecordPlan {
     revision: u64
     layout_refusal: LayoutRefusal
+    modal: Inst = Inst {}
     nodes: u64
     instances: u64
     rows: u64
@@ -353,6 +358,12 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
             }
             .Show { hole, child, parked, .. } => {
                 let .Some(h) = preview_lookup(p, r, catalog, hole) else { return .None }
+                if parked && preview_live(p,r,child) {
+                    let owner = preview_at(p,r,child.slot)
+                    if owner.template==0 || owner.template.to_u64()>catalog.templates.len() { return .None }
+                    let template=catalog.templates[owner.template.to_u64()-1]
+                    if template.nodes.is_empty() || template.nodes[0].modal { return .None }
+                }
                 if !(h.port is .Show) || (parked && child.slot == 0)
                     || (child.slot != 0 && record_zero_columns(preview_kind(p, r, catalog, hole.instance, h.node)))
                     || !preview_show(mut p, r, catalog, hole, child) { return .None }
@@ -385,6 +396,37 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
         }
     }
     if !record_validate_lists(r, p, catalog, tape.lists) { return .None }
+    // Validate explicit single attached modal scope in the final preview,
+    // not from paint tier. No state mutation on malformed/parallel scope.
+    let modal = Inst {}
+    // An already accepted explicit authority cannot disappear merely
+    // because the caller supplied a Catalog without its modal marker.
+    let has_modal = r.modal.slot != 0
+    for template in catalog.templates { for spec in template.nodes { if spec.modal { has_modal=true; break } } }
+    if has_modal {
+        for i in 0..p.slots {
+            let v = preview_at(p,r,(i+1).to_u32())
+            if v.id.slot == 0 { continue }
+            if v.template==0 || v.template.to_u64()>catalog.templates.len() { return .None }
+            let t = catalog.templates[v.template.to_u64()-1]
+            if t.nodes.is_empty() { return .None }
+            // A live generation's immutable marker was set when it was
+            // mounted. Reject a new Catalog that disagrees in either
+            // direction. Newly mounted generations use checked templates.
+            if record_instance_live(r,v.id) {
+                let roots = r.instances[ii(v.id)].roots
+                if roots.is_empty() || !record_node_live(r,roots[0]) { return .None }
+                if r.nodes[ni(roots[0])].modal != t.nodes[0].modal { return .None }
+            }
+            if !t.nodes[0].modal { continue }
+            if modal.slot != 0 || v.multiple_roots || v.id == p.root { return .None }
+            let .Some(range) = v.range else { return .None }
+            if range.instance != p.root { return .None }
+            let .Some(h) = preview_lookup(p,r,catalog,range) else { return .None }
+            if !(h.port is .Show) || !(preview_kind(p,r,catalog,range.instance,h.node) is .Stack) { return .None }
+            modal = v.id
+        }
+    }
     let dense: Vec<Hole> = []
     for work in p.row_work {
         let edits = work.inserted + work.removed
@@ -396,6 +438,6 @@ priv fn record_validate(r: Records, catalog: Catalog, tape: Tape) -> Option<Reco
         // logarithmic AVL repair and never enumerate the untouched suffix.
         if edits * 4 >= old { dense.push(work.range) }
     }
-    .Some(RecordPlan { revision, layout_refusal: p.layout_refusal, nodes: p.mounted_nodes, instances: p.slots - r.instances.len(),
+    .Some(RecordPlan { revision, layout_refusal: p.layout_refusal, modal, nodes: p.mounted_nodes, instances: p.slots - r.instances.len(),
         rows: p.inserted_rows, dense: move dense })
 }

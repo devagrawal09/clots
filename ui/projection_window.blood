@@ -713,7 +713,7 @@ fn project_build_hits(mut p: Projection, r: Records) {
         let n = r.nodes[entry.id.slot.to_u64()-1]
         let .Some(frame) = project_saved_frame(p, entry.id) else { continue }
         p.visible.push(entry.id)
-        if !(frame.pose.alpha > 0.0) { continue }
+        if !project_modal_allows(r,entry.id) || !(frame.pose.alpha > 0.0) { continue }
         let control = project_control(n)
         let drag_surface = !(n.drag is .Ordinary)
         let scroll = project_scroll_ix(p, n.id)
@@ -874,6 +874,7 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
     // Epochs avoid a dense reset on the next unrelated, sparse turn.
     if p.turn_stamp == std.u64.MAX { return .Rebuild }
     p.turn_stamp += 1
+    let modal_changed=project_modal_before(mut input,r)
     project_check_drag(mut input,r)
     p.content_only = false
     p.changed.clear()
@@ -899,7 +900,7 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
     p.pending_scrolls.clear()
     p.scroll_shape_changed = false
     p.hover_lag = Handle {}
-    let full = !p.ready || changes.full
+    let full = !p.ready || changes.full || modal_changed
     let restyle = full || changes.theme_changed
     // Stock's List scroll is host-owned: a changed slice is not a new
     // pointer sample. Only true Scroll routes repick a stationary pointer.
@@ -1064,6 +1065,7 @@ fn project_turn(mut p: Projection, r: Records, catalog: Catalog, layout: Layout,
     p.eph = project_input_state(input)
     project_collect(mut p, r, layout)
     project_repair(mut input, p, r, layout)
+    if modal_changed { project_modal_after(mut input,p,r,layout) }
     if p.scroll_moved {
         let (hover, tested) = project_pick_layout_counted(p, r, layout, .Control, input.x, input.y)
         p.hit_tests += tested

@@ -105,6 +105,9 @@ pub struct Interaction {
     focus_path: Vec<ProjectOwner> = []
     hit_tests: u64 = 0
     drag: Option<DragSource> = .None
+    modal: Handle = Handle {}
+    modal_restore: Option<Pick> = .None
+    modal_restore_visible: bool = false
 }
 
 @derive(Copy, Eq)
@@ -283,8 +286,12 @@ fn project_pick(n: Node) -> Pick {
     Pick { id: n.id, key: n.key.bits, action: project_action(n), binding: n.binding }
 }
 
+fn project_modal_allows(r: Records, id: Handle) -> bool {
+    r.modal.slot == 0 || project_child_of(r,id,r.modal)
+}
+
 fn project_binding_live(r: Records, target: Pick) -> bool {
-    if !project_live(r, target.id) { return false }
+    if !project_live(r, target.id) || !project_modal_allows(r,target.id) { return false }
     let n = r.nodes[target.id.slot.to_u64()-1]
     if n.key.bits != target.key || project_action(n) != target.action
         || !project_bound(r, n.binding, target.binding) { return false }
@@ -314,6 +321,12 @@ fn project_drag_source_live(r: Records, source: DragSource) -> bool {
 }
 
 fn project_shortcut_target(r: Records) -> Option<Pick> {
+    if r.modal.slot != 0 {
+        if !project_live(r,r.modal) { return .None }
+        let target=project_pick(r.nodes[r.modal.slot.to_u64()-1])
+        if target.binding.site != 0 && project_binding_live(r,target) { return .Some(target) }
+        return .None
+    }
     if !project_instance(r, r.root) { return .None }
     for id in r.instances[r.root.slot.to_u64()-1].roots {
         if !project_live(r, id) { continue }
@@ -329,6 +342,7 @@ pub fn Projection.admits(p: Projection, r: Records, event: Routed) -> bool {
     let t = event.target
     if event.revision != p.revision { return false }
     if event.kind is .Shortcut {
+        if r.modal.slot != 0 && (!(event.key is .Some(.Escape)) || event.mods.cmd || event.mods.ctrl || event.mods.opt || event.mods.shift) { return false }
         return event.key is .Some(_) && project_shortcut_target(r) is .Some(root)
             && root.id == t.id && project_binding_live(r, t)
     }

@@ -4,6 +4,7 @@ import {binding, need, syntax} from './expressions.mjs';
 // One region per lifetime. Components expand in the region that owns them.
 export function regions(plan) {
   const templates = [], sites = [];
+  let modalCount = 0;
   function region(parent, list = false) {
     const id = templates.length + 1;
     const base = parent ? `${parent.path}.child${id}` : 'app.root';
@@ -95,6 +96,9 @@ export function regions(plan) {
         for (const [body, decls, invert] of arms) {
           if (!body.length && !decls.length) continue;
           const child = region(r, list), inner = new Map(env);
+          const meaningful = body.filter(v=>v.k !== 'text' || v.s.trim());
+          child.modalCandidate = !list && r === root && r.nodes[parent-1].kind === 'Stack'
+            && meaningful.length === 1 && meaningful[0].k === 'el' && meaningful[0].tag === 'dialog';
           if (list) {
             // Explicit checked declaration key, including a passed prop that
             // resolves to that declaration; no inference from arbitrary IDs.
@@ -130,6 +134,30 @@ export function regions(plan) {
         const element = elements.get(v.tag);
         need(element, `unsupported native element ${v.tag}`);
         const attrs = Object.fromEntries(v.attrs.map(a=>[a.name,a.e]));
+        if (v.tag === 'dialog') {
+          need(r.modalCandidate && parent === 1 && r.nodes.length === 1,
+            'dialog requires a sole conditional arm directly in the root stack');
+          need(++modalCount === 1, 'only one authored dialog in the root stack is supported');
+          // The conditional's actual lifetime root is the barrier. Do not
+          // add a Hug wrapper that would shrink its backdrop geometry.
+          r.nodes[0] = {parent:0, kind:'Dialog', role:'Dialog'};
+          port('AccessName',1,{e:attrs.label});
+          port('Bind',1,{site:sites.push({r,env,event:attrs.onDismiss,node:1,eventKind:'Shortcut'})});
+          walk(r,1,v.children,env,stack);
+          continue;
+        }
+        if (v.tag === 'stack') {
+          need(r === root && parent === 1 && r.nodes.length === 1, 'stack requires the sole root layout');
+          // This initial native layer is a full viewport, not an arbitrary
+          // CSS positioning or scrolling surface. The optional spelling
+          // of fill dimensions is checked, not projected as other styles.
+          need(!attrs.style || (attrs.style.k === 'rec' && attrs.style.fields.length === 2
+            && ['w','h'].every(key=>attrs.style.fields.some(f=>f.key===key && f.v.k==='lit' && f.v.v==='fill'))),
+            'stack style requires literal fill width and height');
+          const node = r.nodes.push({parent,kind:'Stack',role:'Group'});
+          walk(r,node,v.children,env,stack);
+          continue;
+        }
         const node = r.nodes.push({parent, kind:element.kind, role:element.role,
           multiline:v.tag === 'field' && attrs.multiline?.v === true});
         if (attrs.style) port('Presentation',node,{e:attrs.style});
@@ -159,12 +187,16 @@ export function regions(plan) {
   }
   const program = plan.modules.get(plan.entry), root = region();
   walk(root, 1, program.view, module(plan.entry), []);
+  if (root.nodes.some(n=>n.kind==='Stack')) need(root.nodes.filter(n=>n.parent===1).length===1
+    && !root.ports.some(p=>p.node===1 && p.child), 'stack requires the sole root layout');
   for (const r of templates) for (const p of r.ports) if (p.child)
     p.before = r.nodes.findIndex((n,i) => i >= p.after && n.parent === p.node) + 1;
   // A lifetime wrapper is not an authored layout box. Pass through the
   // fill requirement of its top-level children (including nested shows).
   for (const r of templates.toReversed()) {
-    if (!r.parent || r.list) continue;
+    // An explicit Dialog replaced the anonymous lifetime root. Preserve
+    // its full viewport, centered alignment and native backdrop token.
+    if (!r.parent || r.list || r.nodes[0].kind === 'Dialog') continue;
     const heights = r.ports.filter(p => p.type === 'Presentation' && r.nodes[p.node-1].parent === 1)
       .map(p => `${r.path}.last${p.local}.box.h is .Fill`);
     for (const p of r.ports) if (p.type === 'Show' && p.node === 1 && p.child.wrapper)

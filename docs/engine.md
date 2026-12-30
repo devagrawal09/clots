@@ -95,6 +95,8 @@ to the control that consumes them.
 | `dragHandle` | label: string, payload: string | style, disabled |
 | `dropTarget` | label: string, onDrop: (payload: string) => void | style, disabled |
 | `image` | source: string, label: string, style: {w: number, h: number} | none |
+| `stack` | sole root layout, native children | style: literal `{w:"fill",h:"fill"}` |
+| `dialog` | label: string, onDismiss: () => void, sole direct conditional arm in root stack | native children |
 
 ```rx
 source title := "Draft"
@@ -127,6 +129,17 @@ interaction geometry, not arbitrary paint occlusion. A current target may be acq
 after an earlier target was retired. Write domain data in the callback and author ordinary
 keyboard move controls separately. No external/OS drag, arbitrary payload, movement callback,
 automatic scroll or browser compatibility is provided.
+
+An explicit root `stack` is a full-viewport native layer, not CSS positioning. One directly
+conditional `dialog` declaration may create a centered full-size backdrop with native Dialog
+role and explicit dismiss callback for unmodified Escape (an active drag or editor composition
+may consume it first). No implicit backdrop dismissal. The background stays retained but loses
+active input and accessibility authority. Opening cancels an old grip/drag, retires unaccepted
+composition without changing committed text, and focuses the first displayed eligible dialog
+control if any. Tab/reveal stays within the active subtree. Closing restores only the exact
+still-live, eligible, displayed prior focus; a remounted matching control is not the same
+lifetime. No arbitrary nested/parallel dialogs, portal, manual overlay style, or generic
+shortcut/focus management. See [native modal verification](../tests/native-dialog-contract/README.md).
 
 The packaged image leaf is noninteractive; its explicit label uses the native Image accessibility
 role. Use a string key from the app's `image-assets.json` mapping to a bounded app-relative regular
@@ -201,7 +214,8 @@ runner calls it once on the worker before the first call; otherwise it uses `Hos
 Blood's `std.sys.home_dir()` at startup. `std.sys.Env` itself is not shareable across
 threads. If `open` is already an exported RX operation it remains an ordinary method,
 not a constructor. The example chooses its own macOS Application Support subfolder;
-a relative path could resolve under `/` when opened from Finder.
+a relative path could resolve under `/` when opened from Finder. An app with standing
+streams uses the distinct typed launch-context constructor documented below.
 
 The first parameter is `mut host: Host`; the others follow declaration order. Return a
 plain `Result`, not a future, callback or request ID. This complete text-file example
@@ -311,7 +325,11 @@ Inspect the exact generated item and sink names using the normal build command
 with `--print`. The matching adapter has one method-specific producer:
 
 ```blood
-pub fn produce_feed(key:str,mut out:FeedStreamSink,cancel:std.tasks.CancelSource)
+// Required even if the app has no native launch configuration.
+pub struct HostLaunch {}
+pub fn capture_launch()->HostLaunch {HostLaunch {}}
+
+pub fn produce_feed(launch:HostLaunch,key:str,mut out:FeedStreamSink,cancel:std.tasks.CancelSource)
     -> Result<(),str> needs {clots.WindowWakeHost} {
     if !cancel.is_cancelled() {
         if !out.send(FeedStreamItem {seq:1.0,text:key.clone()}) { return .Ok(()) }
@@ -325,7 +343,21 @@ end, or `.Err(message)` for failure. Observe cancellation in external blocking
 operations and stop when `out.send` returns false. The generated worker owns
 sequence numbers, terminal delivery, queues and window wake; the adapter cannot
 access UI state. A stream-only app has an automatically generated empty `Host`
-and should not declare another one. Ordinary `Promise<T>` methods are unchanged.
+and should not declare another one. Ordinary `Promise<T>` method signatures are unchanged.
+
+For every stream app, author a sendable `HostLaunch` type and `capture_launch()`.
+The generated entry calls `capture_launch` once before starting any worker. It may
+request `std.sys.Env` there, but `Env` itself is not passed to workers. The entry
+copies the typed context into each independent stream slot and the serial host
+worker. `produce_*` receives the launch context as its first parameter, separate
+from its RX arguments and generated stream jobs. If the app also has ordinary
+host methods and requires launch data, its constructor is
+`pub fn Host.open(home: Option<str>, launch: HostLaunch) -> Host`; it runs in the
+ordinary worker and can retain the launch context in Host. Otherwise `Host {}`
+is sufficient. Non-stream hosts keep the ordinary one-argument constructor.
+Use plain owned, immutable launch data; do not put secrets in RX arguments,
+records, returned events, logs or persistence. This is not an environment
+service, credential store or an implicit authorization mechanism.
 
 The first item settles the standing wait; later accepted items are new turns.
 An empty clean end is an error; after data, clean end retains the last value.
@@ -393,5 +425,5 @@ the direct UI and controls tests, typed mailbox, Notes storage checks and
 actual native Notes workflow with isolated persisted data. The public Notes
 build and no-window startup are checked separately; no OS window is measured.
 No browser or web compiler execution is part of this check.
-Images, menus and explicit native focus/shortcut APIs still need typed authored
-contracts.
+Menus, arbitrary stack/overlay placement and general authored focus/shortcut APIs still need
+typed native contracts.

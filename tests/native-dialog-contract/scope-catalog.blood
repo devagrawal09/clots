@@ -1,0 +1,68 @@
+namespace modal_checks
+const ROOT:clots.Inst=clots.Inst {slot:1,generation:1}
+const FIRST:clots.Inst=clots.Inst {slot:2,generation:1}
+const SECOND:clots.Inst=clots.Inst {slot:3,generation:1}
+fn root_hole(local:u32)->clots.Hole {clots.Hole {instance:ROOT,local}}
+fn modal_hole(id:clots.Inst)->clots.Hole {clots.Hole {instance:id,local:1}}
+fn catalog(modal:bool)->clots.Catalog {
+  let root=clots.Template {
+   nodes:[clots.Spec {kind:.Stack,box:ui.Box.fill()},
+    clots.Spec {parent_local:1,name:clots.Span {at:0,len:10},label:clots.Span {at:0,len:10},
+     kind:.Button,action:.Press,box:ui.Box.fixed(80.0,32.0)}],
+   holes:[clots.HoleSpec {node:2,port:.Bind},clots.HoleSpec {node:1,port:.Show},clots.HoleSpec {node:1,port:.Show}]
+  }
+  root.bytes.push_str("Background")
+  let dialog=clots.Template {
+   nodes:[clots.Spec {kind:.Col {align:.Center},box:ui.Box.fill(),tier:2,blocks_input:true,role:.Some(.Dialog),modal:modal},
+    clots.Spec {parent_local:1,name:clots.Span {at:0,len:6},label:clots.Span {at:0,len:6},
+     kind:.Button,action:.Press,box:ui.Box.fixed(100.0,36.0)}],
+   holes:[clots.HoleSpec {node:2,port:.Bind}]
+  }
+  dialog.bytes.push_str("Cancel")
+  clots.Catalog {templates:[move root,move dialog]}
+}
+pub fn main()->u8 {
+ provide {ui.WindowHost,std.sys.SystemStdio}{
+  let c=catalog(true)
+  let w=clots.Loop.new()
+  let limits=clots.Constraints {width:240.0,height:160.0,host:0}
+  let t=clots.Tape.new()
+  t.begin(1);t.mount(ROOT,1,1,ui.key("root"));t.bind(root_hole(1),11,1);t.commit()
+  assert w.turn(c,t,limits,false) is .Ok
+  let .Some(bg)=w.r.resolve(c,root_hole(1)) else {assert false;return 1u8}
+  let .Some(old)=w.p.activate(w.r,bg) else {assert false;return 2u8}
+  t.begin(2);t.mount(FIRST,2,2,ui.key("first"));t.bind(modal_hole(FIRST),12,1);t.show(root_hole(2),1,FIRST);t.commit()
+  assert w.turn(c,t,limits,false) is .Ok
+  let modal=w.r.modal
+  assert modal.slot!=0
+  let restamped=old
+  restamped.revision=w.revision
+  let admitted=w.p.admits(w.r,restamped)
+  let synthesized=w.p.activate(w.r,bg) is .Some(_)
+  std.sys.Stdio.eprintln("MODAL_SCOPE current_background_admitted=${admitted} synthesized=${synthesized}")
+  assert !admitted && !synthesized
+  let changed=catalog(false)
+  assert w.r.nodes[modal.slot.to_u64()-1].id==modal && w.r.nodes[modal.slot.to_u64()-1].modal
+  t.begin(3);t.commit()
+  let result=w.turn(changed,t,limits,false)
+  let expected_revision=if result is .Invalid {2u64}else{3u64}
+  assert result is .Invalid | .Ok
+  assert w.ready() && w.revision==expected_revision && w.r.revision==expected_revision
+  assert w.r.nodes[modal.slot.to_u64()-1].id==modal && w.r.nodes[modal.slot.to_u64()-1].modal
+  let synthetic=w.p.activate(w.r,bg) is .Some(_)
+  let restamped=old
+  restamped.revision=w.revision
+  let admitted=w.p.admits(w.r,restamped)
+  let retained=w.r.modal==modal
+  std.sys.Stdio.eprintln("MODAL_CATALOG retained=$retained synthesized=$synthetic admitted=$admitted")
+  assert retained && !synthetic && !admitted
+  // Restore original supplied Catalog and explicitly close accepted scope.
+  t.begin(expected_revision+1);t.show(root_hole(2),0,clots.Inst {});t.commit()
+  assert w.turn(c,t,limits,false) is .Ok
+  assert w.r.modal.slot==0
+  let .Some(fresh)=w.p.activate(w.r,bg) else{assert false;return 3u8}
+  assert w.p.admits(w.r,fresh)
+  std.sys.Stdio.eprintln("PASS native modal catalog disagreement")
+  0u8
+ }
+}

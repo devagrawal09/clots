@@ -157,6 +157,7 @@ fn ax_decorative(r: Records, c: Catalog, i: u64) -> bool {
 
 fn Semantics.wire(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: Projection, id: Handle,
     editor: Editor) -> Option<ui.engine.A11yNode> {
+    if !project_modal_allows(r,id) { return .None }
     let i = id.slot.to_u64() - 1
     let .Some(role) = ax.list_role(r, i) else { return .None }
     let seat = if ax.list_marks_by_node.is_empty() { ListMark {} } else { ax.list_marks_by_node[i] }
@@ -164,7 +165,7 @@ fn Semantics.wire(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: 
     let a = ax.area(r, c, layout, p, id)
     if !(a.w > 0.0 && a.h > 0.0) { return .None }
     let origin = ui.Rect.zero()
-    let parent = r.nodes[i].parent
+    let parent = if id == r.modal { Handle {} } else { r.nodes[i].parent }
     let key: u64 = 0
     let flags = r.nodes[i].flags
     while parent.slot != 0 {
@@ -180,7 +181,7 @@ fn Semantics.wire(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: 
             if up.w > 0.0 && up.h > 0.0 { origin = up; key = r.nodes[k].key.bits }
             else if r.nodes[k].clip_children || r.nodes[k].kind is .Scroll { return .None }
         }
-        parent = r.nodes[k].parent
+        parent = if parent == r.modal { Handle {} } else { r.nodes[k].parent }
     }
     let label = ax_label(r.nodes[i])
     if label.slot != 0 { ax.scratch.push_bytes(r.strings[label.slot.to_u64() - 1].bytes.view_of()) }

@@ -1,0 +1,54 @@
+namespace clots_app
+
+// The finite adapter is exercised independently: a failed standing stream
+// must not conceal a missing finite Authorization header or vice versa.
+pub fn opencode_auth(move app:StreamWindow,move c:clots.Catalog)->u8
+    needs {std.sys.Env,std.sys.Stdio,std.sys.Clock,std.sys.Net,std.sys.Poll,http.HostLookup,ui.WindowHost}
+    fails {std.sys.IoError}{
+    let .Some(base)=std.sys.Env.arg(0) else {assert false;return 2u8}
+    let .Some(mode)=std.sys.Env.arg(1) else {assert false;return 2u8}
+    let success=mode=="correct" || mode=="absent" || mode=="correct-1024" || mode=="correct-post-reconnect"
+    let host=Host.open(.None,capture_launch())
+    let finite=Host.listSessions(mut host,base) is .Ok(_)
+    std.sys.Stdio.write_out("FINITE completed=true success=${finite}\n")?
+    let w=clots.Loop.new()
+    replay_drain(mut app,mut w,c)
+    replay_edit(mut app,mut w,c,"Local server",base)
+    replay_press(mut app,mut w,c,"Connect")
+    if success {
+        replay_wait(mut app,mut w,c,"[A] Shared session [idle] | /fixture/one/shared | ID A")?
+        replay_text(w.r,"Live")
+        replay_press(mut app,mut w,c,"[A] Shared session [idle] | /fixture/one/shared | ID A")
+        replay_wait(mut app,mut w,c,"A history v1")?
+        replay_edit(mut app,mut w,c,"Prompt","synthetic unsent draft")
+        replay_wait_flag(mut app,mut w,c,"Send",false)?
+        if mode=="correct-post-reconnect" {
+            replay_press(mut app,mut w,c,"Send")
+            replay_wait(mut app,mut w,c,"Queued auth-inbox: synthetic unsent draft")?
+            replay_value(w.r,"Prompt","")
+            replay_press(mut app,mut w,c,"Reconnect")
+            replay_wait(mut app,mut w,c,"A history v2")?
+            replay_absent(w.r,"A history v1")
+            replay_text(w.r,"Live")
+            replay_value(w.r,"Prompt","")
+            std.sys.Stdio.write_out("POST_RECONNECT_OK\n")?
+        }
+        std.sys.Stdio.write_out("NATIVE ready=true disconnected=false\n")?
+    } else {
+        replay_wait(mut app,mut w,c,"Disconnected")?
+        replay_absent(w.r,"Live")
+        replay_absent(w.r,"[A] Shared session [idle] | /fixture/one/shared | ID A")
+        replay_flag(w.r,"Send",true)
+        replay_flag(w.r,"Stop",true)
+        std.sys.Stdio.write_out("NATIVE ready=false disconnected=true\n")?
+    }
+    // For successful cases the actual worker stays open throughout finite
+    // list/history/permission GETs. The main's normal deferred shutdown
+    // closes it; the receiver witnesses actual closure before passing.
+    // Harness consumes and scans this retained tree only in memory; no raw
+    // native frame leaves the process even on failure.
+    replay_dump(w)?
+    assert finite==success
+    std.sys.Stdio.write_out("NATIVE_AUTH_OK\n")?
+    0u8
+}

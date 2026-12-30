@@ -58,6 +58,7 @@ priv struct DirtySlot {
 pub struct Records {
     lists: Vec<ListSemantics> = []
     root: Inst = Inst {}
+    modal: Handle = Handle {}
     revision: u64 = 0
     dark: bool = false
     nodes: Vec<Node> = []
@@ -387,7 +388,7 @@ priv fn record_mount(mut r: Records, catalog: Catalog, mut changes: Changes, id:
             tab_stop: s.tab_stop ?? (s.checkbox || s.action is .Press || s.action is .Field),
             inherit_hover: s.inherit_hover, blocks_input: s.blocks_input, tier: s.tier, z: s.z,
             clip_children: clips, transition: s.transition, fade_exit: s.fade_exit, payload: s.payload,
-            checkbox: s.checkbox, drag: s.drag, image: s.image
+            checkbox: s.checkbox, drag: s.drag, image: s.image, modal: s.modal
         })
         let indexed = key_insert(mut r.keys, node_key.bits)
         record_key_work(mut r, indexed)
@@ -1263,6 +1264,12 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
         changes.removed_keys.truncate(at)
     }
     record_storage_settle(mut r, storage_before)
+    let modal = if plan.modal.slot != 0 { r.instances[ii(plan.modal)].roots[0] } else { Handle {} }
+    if modal != r.modal {
+        r.modal = modal
+        changes.full = true
+        changes.ax_content_only = false
+    }
     r.revision = revision
     .Ok
 }

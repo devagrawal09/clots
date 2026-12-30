@@ -631,9 +631,9 @@ the real window loop. Actual public valid compiled build/help both exit0;
 bad separately compiled asset fails with named pinned decoder error
 and no binary remains. Raw SHA-256
 `02db44249035059b31f9ecbdee9e839876ab911190dbab45b7a8addbc3e7da99`.
-The new recurring wrapper replays the same independent operations and
-exact malformed bytes; its source-only fixture check passes, combined
-native execution is pending. No window is opened for the public test.
+The recurring wrapper replays the same independent operations and
+exact malformed bytes; the actual combined 86-command regression below
+also passed it. No window is opened for the public test.
 
 The 79 previous gate commands are preserved, seven appended (source,
 five actual native/compiled fault commands, public valid/malformed
@@ -641,4 +641,124 @@ build wrapper) for 86 total. These are bounded native ABI/retained
 state observations, not physical rendering, GPU pixel/alpha result,
 arbitrary clipping-scene, OS accessibility or external media proof.
 No general resource security guarantee against concurrent mutation of
-build files. Full 86 regression pending.
+build files. Actual full 86-command regression on 6e00025/tree
+`a154fe96c951fa0c5ac78a9c0e4375aebc9623b0` completed with
+`FULL_NATIVE_EXIT=0` and `TRACKED_DIFF_EXIT=0`, raw SHA-256
+`6affed81405aca31b4ec1bebfecd003ec1427d656309eba21fc34edea2b21c74`.
+The published main cd45ce81 has that exact tree.
+
+## Explicit native modal scope (focused native)
+
+The initial source test refused dialog/stack by name. The checked native
+slice now accepts one directly conditional dialog in a sole full-size
+root stack with explicit label and Escape callback. Malformed/orphan,
+nested/parallel dialog, nonliteral/general stack style and generic
+overlay controls remain named refusals; ordinary inline Settings remains
+the original validated workflow. The native source check additionally
+rejects any generated anonymous root Presentation on the authored Dialog:
+its panel and other descendants retain their own styles.
+
+The historical raw geometry-only proof observed physically blocked
+background picking but valid current-record direct activation. That
+primitive remains deliberately geometry-only and does not set the explicit
+modal marker (raw SHA-256
+`3f5a9f63e50b4d3d35d281f336578e991e259bb0c98a6eae12e5a1e9c1087396`).
+The initial actual authored backdrop red exposed a 440×160 modal instead
+of the available 440×560 viewport and panel at (0,0) (raw
+`2b42c2f50fbb3049fafbd357b079ead82a38b7a6ac0aae136102a70d68012603`).
+The separate Catalog red exposed lost retained modal authority on an empty
+accepted tape with a changed template marker (raw
+`d85021e76db3c77a96040679ec9d16ac5ddc0e7820fe0bd13d746eeeeab3dcd4`).
+
+Actual corrected edf2937/tree 7b780307 all five authored cases pass:
+full 440×560 backdrop and centered panel (120,200,200,160), physical
+backdrop no action, active AX scope, wheel isolation, ordinary grip and
+drag cancellation, Tab/Shift-Tab/Escape, stale routes and exact opener
+restoration, independent removed/recreated opener controls. Raw:
+`21ac1ae6b52632469467d8dc6ca958919806fbddc856b2e3f9068fb952fef45c`.
+Catalog disagreement raw `2f1a7eb86628e84100f1bc4dddfdc65dc579ec23cd7d05317f5d69148021be5a`;
+scope baseline `3933dae045a413807332c1a433cdc8dcc22931576b7a715e3f23e0487da09c3d`;
+exact compiled omission of modal binding guard produces current background
+admitted/synthesized true and actual assertion trap101, runner0, raw
+`1a6c2756150a223d7f45157d5b05de0d90b61977fd235420b702a452200bdd1e`.
+Invalid parallel and parked tapes preserve valid prefix state and recover.
+No claim that arbitrary low-level geometric blocking is modal or that
+all-current-capability fabricated events are cryptographically authenticated.
+
+Actual 614849d/tree 8b1f74bb has two additional native composition arms:
+late choice and interrupted composition. Both preserve accepted model,
+retained local/visible/AX field value, and emit zero stale edit; native
+baseline raw `c27162b131789210e2e7796ac2b0cf4cbbd86a9103e801f2b87436ed99b97a43`.
+Actual compiled omission of the two scope-cancel calls yields one emitted
+but rejected stale edit in each arm and wrong retained local/display/AX
+suffix despite unchanged model, exact independent trap101s and mutation
+runner0, raw `a071f9e0a29efb378a41be1374faffbf704f090c532c378333d40ed071bc5380`.
+This is native retained event/field/AX behavior, not platform compositor or
+OS keyboard/IME validation. Arbitrary nested scopes, arbitrary simultaneous
+ownership, physical window presentation and OS accessibility are unmeasured.
+
+The previous 86 command lines are retained; six new commands are appended
+for 92 total. The grouped authored command includes existing source checks
+and independent raw geometry-only characterization. The original separate
+commands remain callable. No standalone combined 92-entry receipt is claimed;
+the next combined gate also includes the four launch-auth commands below.
+
+## OpenCode scoped launch authentication and typed worker context (focused native)
+
+The public authored adapter previously did not read launch credentials.
+The independent native two-receiver test-only baseline demonstrates eight
+of ten intended auth cases failing: correct credentials yield two 401s
+with no Authorization, invalid/partial origin config still dispatched,
+and no scoped-header proof existed. Old all-absent unauthenticated fixture
+and missing credential challenge are positive controls. Raw SHA-256
+`a025d1d5f4dce278b6f74de8fcf1241dbdb5684133c07faabb8dbe41b5ebcaf0`.
+The initial Env.Snapshot implementation failed compilation (non-entry
+service wiring), raw
+`3d519baabefcc6afec6ba207b3076f70f5509964b2abecc6d5de4edcc5748cb9`.
+The correction uses immutable owned HostLaunch captured by generated
+entry before spawning, copied into native worker owners, not an Env
+capability or RX call argument. Ordinary non-stream constructor/signatures
+are unchanged; generic local streams explicitly provide an empty launch
+type. Independently generated Settings, Kanban, Notes and Gallery sources
+remain byte-identical in source comparison.
+
+Actual native fixed 6770879 ten/ten (raw
+`de944a27f2fec9dbaa06cc354661423fdfd3a28ba88a0e2f3bc4a288aa9bd8c4`):
+two success modes (eight GETs each, appropriate matching or absent
+header, actual stream open across finite work and closed on shutdown);
+missing/wrong credentials two 401s each with distinct absent/present
+header and terminal disconnected/no ready authority; five partial/empty/
+malformed/cross-origin configurations returned before either receiver
+dispatch; two authorized 302s at first origin and zero at second.
+No real credential or stock server, no POST, no secret retention in
+receipts for those ten. Exact compiled finite-only and SSE-only omissions
+on 16d0c50 independently caught actual 401 on altered transport and 200
+on its unaffected peer; both native proof traps101 and mutation runners0,
+raw `b0cf9e8e446d7f34ea2dd8e4184c6de70bb9f8363dd60b29bbf03d9f20e2609e`.
+
+Generic stream empty-launch actual baseline and focused queue/worker
+and previous OpenCode regression controls on 16d0c50 also pass:
+`26aa06f2cc97335fbe39c51fe4d6a26ac51d546b3fa40af694a5bd3d1d3549ca`
+and `80d57e9e90948ccd374e61fa93dc8da81494e6cba7967cfb69f36e8bd3f74bee`.
+Auth transport tests use only synthetic loopback challenge and independently
+checked route/method/status, presence/match booleans, lifecycle closure and
+in-memory native output scan; not a secret vault, secure erasure, local
+port identity authentication, TLS, arbitrary server reflection, real
+OpenCode protocol compatibility or OS window proof.
+
+On added exact d6ed10ff/tree a798d751, five separated native cases all
+exit0: 1024 UTF-8 byte credential eight matching requests; 1025 byte
+credential, leading-zero origin alias and empty configured origin each
+zero requests to either receiver with completed rejection markers.
+Authenticated explicit synthetic prompt + explicit reconnect sees 15
+matching requests, exactly one matching POST, acknowledgment-cleared
+draft, fresh history v2, two opened and closed SSEs, and no secondary
+receiver request; all secretFree=true. Raw
+`84cb4050e431bf9853c762f7d033575e2d124ad9ad176d9d52bbba7fc51e9709`.
+No authenticated Stop/permission proof, malformed raw UTF-8 env input,
+arbitrary reconnect schedule, real server, provider or OS-surface proof.
+
+The prior 92 command lines are retained; four distinct commands are
+appended (all ten, five extras, finite omission, SSE omission) for 96
+total. Combined 96-entry regression remains pending on the integrated
+modal/auth tree.

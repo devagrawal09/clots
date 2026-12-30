@@ -106,6 +106,19 @@ fn Editor.reconcile_ime(mut e: Editor, host: u64) needs { ui.WindowHost } {
     }
 }
 
+// A modal authority transition retires an unaccepted composition, not
+// the editor's committed value, undo history or selection.
+fn Editor.cancel_scope_composition(mut e: Editor) {
+    let .Some(owner) = e.composing else { return }
+    if e.pick is .Some(current) && editor_target(owner, current) {
+        e.area.dismiss()
+    } else if e.parked_at(owner.id) is .Some(i) && editor_target(owner, e.parked[i].pick) {
+        e.parked[i].area.dismiss()
+    }
+    e.composing = .None
+    e.ime_restart = true
+}
+
 priv fn editor_target(a: Pick, b: Pick) -> bool {
     a.id == b.id && a.key == b.key && a.action == b.action
         && a.binding.site == b.binding.site && a.binding.occurrence == b.binding.occurrence

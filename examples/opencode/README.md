@@ -2,7 +2,7 @@
 
 Native RX client source and typed Blood loopback wire adapter. The ordinary host ABI and standing-stream item type names are checked by source generation. The adapter uses the typed standing stream producer ABI (produce_events with EventsStreamSink). The actual generated network-enabled app passed the independent synthetic loopback replay on pinned Blood 0.0.25 and the public native build/startup smoke.
 
-No real user server, credentials, model API or outside network are used. Only a numeric loopback origin, entered explicitly in the UI, is accepted; no auth or TLS support yet. Session list/history are limited to the newest page. The event stream has no automatic replay/reconnect, and uncertain commands must not be retried automatically. See WORKFLOW.md for the intended acceptance contract and the measured scope below.
+No real user server or credentials, model API or outside network are used in these checks. Only a canonical numeric loopback origin entered explicitly in the UI is accepted. The authored adapter supports optional scoped launch Basic authentication; no TLS, remote origin, or general credential UI. Session list/history are limited to the newest page. The event stream has no automatic replay/reconnect, and uncertain commands must not be retried automatically. See WORKFLOW.md for the intended acceptance contract and the measured scope below.
 
 Source-only reducer: `node --conditions=browser examples/opencode/check-reducer.mjs --source-only` (the condition selects the pinned RX package entry; no browser). Native reducer: omit `--source-only` to build and verify the 20 observed states.
 Source-only full app and generated ABI: `node --conditions=browser examples/opencode/check-source.mjs`. This also checks the ordinary host signatures via the real build helper; it cannot establish Blood type correctness or network capability propagation.
@@ -13,6 +13,21 @@ Build and launch (after setting the pinned Blood toolchain as documented in engi
 node scripts/build-app.mjs examples/opencode/app.rx OUT --network
 OUT/app
 ```
+
+### Optional explicit launch authentication
+
+Set **both** `CLOTS_OPENCODE_AUTH_ORIGIN` (the exact canonical `http://127.0.0.1:<port>`
+address) and `CLOTS_OPENCODE_PASSWORD` in the child process environment via your
+own launch mechanism. Do not supply a password in the URL, command line, UI,
+repository or logs. Both absent preserves unauthenticated local fixture mode.
+A partial pair, empty/invalid UTF-8 or oversized (>1024 UTF-8 bytes) password,
+malformed configured origin, or request to a different origin fails before dial. Neither a finite request nor
+SSE follows redirects or retries authentication. A different origin requires a
+new explicit launch. This initial Basic adapter uses the fixed username
+`opencode` and RFC4648 padded UTF-8 encoding. Basic on loopback HTTP is not TLS or
+server identity authentication, and this is not a secure credential vault or
+memory-zeroization guarantee. Synthetic tests create temporary secrets in
+memory only; no real OpenCode credentials or binary are needed.
 
 The app-side host-capabilities.json declares network as a requirement; the explicit caller flag grants it. No server request is made at build time. Enter the local numeric loopback address and choose Connect; the app never submits a prompt or permission automatically. The fixture is loopback-only. It does not establish compatibility with a real OpenCode server or model. Source-only CLI contract: `node --conditions=browser tests/native-stream-cli/check.mjs --enabled`.
 
@@ -36,7 +51,7 @@ inside each full replay. Actual public CLI local/network build and
 Linux `app check settle tree` returned 1 because the available pinned
 Blood build has no Wayland/XCB/xkbcommon native or offscreen surface.
 The Loop proof is not a real window, paint or platform keyboard test.
-No actual OpenCode server, account, credentials, TLS, pagination,
+No actual OpenCode server, account or real credentials, TLS, pagination,
 automatic reconnect/replay or general exactly-once claim.
 
 Successful raw receipts (SHA-256): source/fake
@@ -202,3 +217,83 @@ Raw SHA-256: baseline
 `a3d57866cdcfbc35072e7713500659b846330ca1277ff8652f9f23c566e5a277`;
 fixed
 `879a8513e3f202c639c32398d4bac3eb8fc352b8e521ca34e02daf46ee708cd2`.
+
+### Launch-scoped Basic authorization: focused native evidence
+
+The test-only baseline had no credential support: correct launch
+credentials still got two 401 responses without an Authorization header.
+The old unauthenticated fixture and missing-credential challenge controls
+passed; eight of ten intended auth scenarios did not. Invalid launch
+configurations still attempted transport, including a request to the
+other configured-origin test receiver; no secret was forwarded by that
+baseline because it did not read credentials at all. The first source
+adapter attempt failed Blood service wiring: a non-entry function could
+not provide Env.Snapshot without the Env service. That was a compile-only
+failure, not a native behavior result. The correction captures exactly
+one typed startup context before workers launch and passes it separately
+to their owners; workers do not receive Env.
+
+Actual native fixed 6770879 passed all ten original arms. Correct
+credentials and both-environment-variables-absent local mode each issued
+eight GETs with 200 responses, and finite history/permissions proceeded
+with an actual open SSE. Missing and wrong credentials each issued two
+requests (finite and SSE), both 401; the former had no header and the
+latter a present nonmatching header. Both finished disconnected without
+ready command authority. The five invalid/partial/cross-origin configurations
+completed without network dispatch. Authorized redirect received exactly two
+302s at the first receiver, with no request at the second. Each terminal ran
+independently; no timing-only absence assertion or client POST is part of
+those original ten arms.
+
+Both actual compiled omission controls on 16d0c50 detected the independently
+missing finite or SSE header: the unaffected transport had its expected
+matching header and 200; the altered one got 401 and the composed native
+proof failed with the exact marker/trap. The mutation runners exit 0 only
+when those distinct witnesses occur. Native generic empty-launch stream
+baseline, queued peer/independent serial progress, close/reap fault controls,
+and existing unauthenticated loopback, uncertainty and pending-origin
+workflows also passed on 16d0c50. These are native synthetic protocol tests,
+not stock OpenCode or model calls.
+
+All auth receipts record endpoint/method/status, header present/matches
+booleans and lifecycle IDs only. The fixture scans native retained records
+and stdout/stderr in memory for the synthetic secret/encoding before
+reporting a boolean; it does not retain the raw credential, encoded header,
+secret-derived hashes or frame dump. This is not erasure or protection
+against a local adversarial server, debugger or arbitrary reflected content.
+
+Raw SHA-256: no-auth baseline
+`a025d1d5f4dce278b6f74de8fcf1241dbdb5684133c07faabb8dbe41b5ebcaf0`;
+service-wiring compile refusal
+`3d519baabefcc6afec6ba207b3076f70f5509964b2abecc6d5de4edcc5748cb9`;
+fixed ten
+`de944a27f2fec9dbaa06cc354661423fdfd3a28ba88a0e2f3bc4a288aa9bd8c4`;
+two auth omission controls
+`b0cf9e8e446d7f34ea2dd8e4184c6de70bb9f8363dd60b29bbf03d9f20e2609e`;
+generic stream baseline
+`26aa06f2cc97335fbe39c51fe4d6a26ac51d546b3fa40af694a5bd3d1d3549ca`;
+focused regression
+`80d57e9e90948ccd374e61fa93dc8da81494e6cba7967cfb69f36e8bd3f74bee`.
+
+Run on the pinned toolchain:
+```sh
+node --conditions=browser examples/opencode/build-auth.mjs all
+node --conditions=browser examples/opencode/build-auth.mjs extras
+node --conditions=browser examples/opencode/build-auth.mjs mutant-finite
+node --conditions=browser examples/opencode/build-auth.mjs mutant-stream
+```
+
+The added five exact controls on d6ed10ff all passed. A 1024-byte UTF-8
+credential (byte count, not character count) gives eight matching
+authenticated requests. A 1025-byte credential, leading-zero port alias,
+and empty configured origin each complete with native rejection markers
+and zero requests at either receiver. The positive authenticated
+command/reconnection arm sees 15 matching authenticated requests,
+exactly one explicit synthetic prompt POST whose body matches the
+independent oracle, acknowledgment clears the submitted draft, fresh
+history v2 after explicit reconnect, both actual SSE streams open/close,
+and no secondary-origin request. All five report secretFree=true.
+Raw SHA-256 `84cb4050e431bf9853c762f7d033575e2d124ad9ad176d9d52bbba7fc51e9709`.
+Authenticated Stop/permission command paths, malformed raw UTF-8 environment
+bytes, arbitrary reconnect histories and stock-server compatibility remain
+unmeasured. No actual model/provider execution.

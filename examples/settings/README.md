@@ -38,9 +38,10 @@ Loop/Records, without browser events:
 This is intentionally an inline confirmation with disabled background,
 not a modal or focus trap. Native route repair is checked at transitions,
 not inferred from rendering. No app-authored autofocus, focus return,
-Escape handling, ref or shortcut is claimed. Source controls refuse
-dialog/modal/autoFocus/ref/shortcut/keydown/form by name and admit the
-actual native inline controls.
+Escape handling, ref or shortcut is claimed. Source controls refuse malformed and orphan dialogs, the generic modal
+attribute, autoFocus/ref/shortcut/keydown/form by name and admit the
+actual native inline controls. The separate checked root-stack dialog
+contract does not change this intentionally inline example.
 
 The source admission and actual native release proof passed on the pinned
 compiler: all required validation, draft, keyboard, disabled-focus and

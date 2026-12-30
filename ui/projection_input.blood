@@ -203,6 +203,49 @@ fn project_repair(mut i: Interaction, p: Projection, r: Records, l: Layout) {
     }
 }
 
+// Publication changes scope before ordinary same-key repair. Capture the
+// exact previous displayed authority; do not restore a compatible remount.
+fn project_modal_before(mut i: Interaction, r: Records) -> bool {
+    if i.modal == r.modal { return false }
+    if i.modal.slot == 0 && r.modal.slot != 0 {
+        i.modal_restore = if i.focused is .Some(pick) && pick.id == i.focus { .Some(pick) } else { .None }
+        i.modal_restore_visible = i.focus_visible
+    }
+    project_dirty(mut i,i.focus)
+    i.focus = Handle {}
+    i.focused = .None
+    i.focus_visible = false
+    i.focus_path.clear()
+    i.drag = .None
+    project_drop_grip(mut i)
+    project_hover(mut i,r,.None)
+    i.modal = r.modal
+    true
+}
+
+fn project_modal_after(mut i: Interaction,p: Projection,r: Records,l: Layout) {
+    let next: Option<Pick> = .None
+    let visible = true
+    if r.modal.slot != 0 {
+        next = project_tab(p,r,Handle {},false)
+    } else {
+        if i.modal_restore is .Some(before) && project_pick_live(r,before)
+            && project_displayed_layout(p,r,l,before.key) is .Some(after)
+            && before.id == after.id && project_bound(r,before.binding,after.binding) {
+            next = .Some(before)
+            visible = i.modal_restore_visible
+        }
+        i.modal_restore = .None
+        i.modal_restore_visible = false
+    }
+    if next is .Some(target) {
+        i.focus=target.id
+        i.focused=next
+        i.focus_visible=visible
+        project_owner_path(r,target.id,mut i.focus_path)
+    }
+}
+
 fn project_event(mut out: Events, p: Projection, target: Pick, kind: EventKind, offset: f32 = 0.0) {
     out.items.push(Routed { revision: p.revision, target, kind, offset })
 }
@@ -291,7 +334,7 @@ fn project_tab(p: Projection, r: Records, id: Handle, reverse: bool) -> Option<P
 }
 
 fn project_tab_visible(r: Records, frame: ProjectFrame) -> bool {
-    if !project_live(r, frame.pose.id) || frame.disabled
+    if !project_live(r, frame.pose.id) || !project_modal_allows(r,frame.pose.id) || frame.disabled
         || !std.f32.is_finite(frame.pose.alpha) || frame.pose.alpha <= 0.0 { return false }
     let n = r.nodes[frame.pose.id.slot.to_u64()-1]
     n.tab_stop && project_control(n) && project_clip_has_area(project_visible_area(frame))
@@ -369,7 +412,7 @@ fn project_reveal_focus(p: Projection, r: Records, l: Layout, mut i: Interaction
     let y = frame.pose.presented.y
     let h = frame.pose.presented.h
     let parent = r.nodes[id.slot.to_u64()-1].parent
-    while project_live(r, parent) {
+    while project_live(r, parent) && project_modal_allows(r,parent) {
         let at = project_scroll_ix(p, parent)
         let node = r.nodes[parent.slot.to_u64()-1]
         if at != 0 {
@@ -388,7 +431,7 @@ fn project_reveal_focus(p: Projection, r: Records, l: Layout, mut i: Interaction
 
 fn project_keyboard_scroll(p: Projection, r: Records, mut i: Interaction, mut out: Events, key: ui.KeyIn) {
     let parent = i.focus
-    while project_live(r, parent) {
+    while project_live(r, parent) && project_modal_allows(r,parent) {
         let at = project_scroll_ix(p, parent)
         let node = r.nodes[parent.slot.to_u64()-1]
         if at != 0 {
@@ -491,6 +534,7 @@ fn project_route(p: Projection, r: Records, l: Layout, mut input: Interaction,
             }
             if key is .Hotkey { .. } || (event.kind == ui.engine.EV_KEY
                 && (mods.cmd || mods.ctrl || mods.opt || (key is .Escape | .F { .. }))) {
+                if r.modal.slot != 0 && (!(key is .Escape) || mods.cmd || mods.ctrl || mods.opt || mods.shift) { return .Ok }
                 if project_shortcut_target(r) is .Some(target) {
                     out.items.push(Routed { revision: p.revision, target, kind: .Shortcut, key: .Some(key), mods })
                 }

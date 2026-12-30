@@ -1,0 +1,63 @@
+namespace modal_checks
+const ROOT:clots.Inst=clots.Inst {slot:1,generation:1}
+const FIRST:clots.Inst=clots.Inst {slot:2,generation:1}
+const SECOND:clots.Inst=clots.Inst {slot:3,generation:1}
+fn root_hole(local:u32)->clots.Hole {clots.Hole {instance:ROOT,local}}
+fn modal_hole(id:clots.Inst)->clots.Hole {clots.Hole {instance:id,local:1}}
+pub fn main()->u8 {
+ provide {ui.WindowHost,std.sys.SystemStdio}{
+  let root=clots.Template {
+   nodes:[clots.Spec {kind:.Stack,box:ui.Box.fill()},
+    clots.Spec {parent_local:1,name:clots.Span {at:0,len:10},label:clots.Span {at:0,len:10},
+     kind:.Button,action:.Press,box:ui.Box.fixed(80.0,32.0)}],
+   holes:[clots.HoleSpec {node:2,port:.Bind},clots.HoleSpec {node:1,port:.Show},clots.HoleSpec {node:1,port:.Show}]
+  }
+  root.bytes.push_str("Background")
+  let dialog=clots.Template {
+   nodes:[clots.Spec {kind:.Col {align:.Center},box:ui.Box.fill(),tier:2,blocks_input:true,role:.Some(.Dialog),modal:true},
+    clots.Spec {parent_local:1,name:clots.Span {at:0,len:6},label:clots.Span {at:0,len:6},
+     kind:.Button,action:.Press,box:ui.Box.fixed(100.0,36.0)}],
+   holes:[clots.HoleSpec {node:2,port:.Bind}]
+  }
+  dialog.bytes.push_str("Cancel")
+  let c=clots.Catalog {templates:[move root,move dialog]}
+  let w=clots.Loop.new()
+  let limits=clots.Constraints {width:240.0,height:160.0,host:0}
+  let t=clots.Tape.new()
+  t.begin(1);t.mount(ROOT,1,1,ui.key("root"));t.bind(root_hole(1),11,1);t.commit()
+  assert w.turn(c,t,limits,false) is .Ok
+  let .Some(bg)=w.r.resolve(c,root_hole(1)) else {assert false;return 1u8}
+  let .Some(old)=w.p.activate(w.r,bg) else {assert false;return 2u8}
+  t.begin(2);t.mount(FIRST,2,2,ui.key("first"));t.bind(modal_hole(FIRST),12,1);t.show(root_hole(2),1,FIRST);t.commit()
+  assert w.turn(c,t,limits,false) is .Ok
+  let modal=w.r.modal
+  assert modal.slot!=0
+  let restamped=old
+  restamped.revision=w.revision
+  let admitted=w.p.admits(w.r,restamped)
+  let synthesized=w.p.activate(w.r,bg) is .Some(_)
+  std.sys.Stdio.eprintln("MODAL_SCOPE current_background_admitted=${admitted} synthesized=${synthesized}")
+  assert !admitted && !synthesized
+  // Valid prefix on an existing node plus a second attached explicit modal:
+  // the entire invalid tape must leave generation, binding and frame alone.
+  t.begin(3);t.bind(root_hole(1),99,2);t.mount(SECOND,2,3,ui.key("second"))
+  t.bind(modal_hole(SECOND),13,1);t.show(root_hole(3),1,SECOND);t.commit()
+  assert w.turn(c,t,limits,false) is .Invalid
+  assert w.ready() && w.revision==2 && w.r.revision==2 && w.r.modal==modal
+  assert w.r.nodes[bg.slot.to_u64()-1].binding.site==11
+  // An attached modal cannot be parked. This is not the loading boundary
+  // mechanism; no accepted record change or hidden authority survives.
+  t.begin(3);t.bind(root_hole(1),99,2);t.show(root_hole(2),1,FIRST,true);t.commit()
+  assert w.turn(c,t,limits,false) is .Invalid
+  assert w.ready() && w.revision==2 && w.r.modal==modal
+  assert w.r.nodes[bg.slot.to_u64()-1].binding.site==11
+  // Positive next valid close after both invalid tapes.
+  t.begin(3);t.show(root_hole(2),0,clots.Inst {});t.commit()
+  assert w.turn(c,t,limits,false) is .Ok
+  assert w.r.modal.slot==0 && w.revision==3
+  let .Some(fresh)=w.p.activate(w.r,bg) else {assert false;return 3u8}
+  assert w.p.admits(w.r,fresh)
+  std.sys.Stdio.eprintln("PASS native explicit modal atomic scope and recovery")
+  0u8
+ }
+}

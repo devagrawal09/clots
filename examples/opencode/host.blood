@@ -1,6 +1,9 @@
 namespace clots_app
 
-pub struct Host {}
+// Only the native launch and worker owners hold this immutable context.
+pub enum HostLaunch { Absent, Invalid, Basic { origin:str, header:str } }
+pub struct Host { launch:HostLaunch }
+pub fn Host.open(home:Option<str>,launch:HostLaunch)->Host {Host {launch:launch.clone()}}
 priv struct WireError {reason:str}
 priv const BODY_MAX:u64 = 2_097_152
 priv const EVENT_MAX:u64 = 262_144
@@ -9,8 +12,8 @@ priv const ID_MAX:u64 = 512
 priv const SAFE_INT:u64 = 9_007_199_254_740_991
 
 // Only a literal local origin, no path/userinfo/query/redirect/hostname.
-// Configuration is explicitly authored by the UI/user, no discovery or
-// secret reading. First version supports unauthenticated local server only.
+// Configuration is explicitly authored by the UI/user, no discovery.
+// Credentials, when configured, belong to exactly one canonical launch origin.
 priv fn valid_base(base:str)->bool {
     let prefix="http://127.0.0.1:"
     if !base.starts_with(prefix) || base.len<=prefix.len || base.len>prefix.len+5 {return false}
@@ -27,6 +30,36 @@ priv fn valid_base(base:str)->bool {
 }
 priv fn checked_base(base:str) fails {WireError} {
     if !valid_base(base) {fail WireError {reason:"Use http://127.0.0.1:<port> for this client"}}
+}
+// Capture once at entry, before any worker starts. Bad configuration is a
+// typed refusal, not an unauthenticated fallback. No secret enters RX.
+pub fn capture_launch()->HostLaunch needs {std.sys.Env} {
+    let origin=std.sys.Env.var_bytes("CLOTS_OPENCODE_AUTH_ORIGIN")
+    let secret=std.sys.Env.var_bytes("CLOTS_OPENCODE_PASSWORD")
+    if origin is .None && secret is .None {return .Absent}
+    let .Some(raw)=secret else {return .Invalid}
+    defer raw.zeroize()
+    let .Some(origin_bytes)=origin else {return .Invalid}
+    let configured=try {origin_bytes.to_str()?} catch {_=>return .Invalid}
+    if !valid_base(configured) || raw.len()==0 || raw.len()>1024 {return .Invalid}
+    let password=try {raw.to_str()?} catch {_=>return .Invalid}
+    defer std.text.zeroize(mut password)
+    let credentials="opencode:$password"
+    defer std.text.zeroize(mut credentials)
+    let bytes:[u8]=credentials
+    let encoded=std.enc.base64_str(bytes,.Standard)
+    defer std.text.zeroize(mut encoded)
+    .Basic {origin:move configured,header:"Basic $encoded"}
+}
+priv fn authorize(move req:http.ClientRequest,base:str,launch:HostLaunch)->http.ClientRequest fails {WireError} {
+    match launch {
+        .Absent=>move req,
+        .Invalid=>fail WireError {reason:"Invalid OpenCode launch authentication configuration"},
+        .Basic {origin,header}=>{
+            if origin!=base {fail WireError {reason:"Invalid OpenCode launch authentication configuration"}}
+            try {req.with_header("Authorization",header)?} catch {_=>fail WireError {reason:"Could not construct OpenCode authorization"}}
+        },
+    }
 }
 priv fn id_text(id:str)->str fails {WireError} {
     if id.len==0 || id.len>ID_MAX || id=="." || id==".." {
@@ -56,7 +89,7 @@ priv fn finite_config()->http.StreamConfig {
 priv fn stream_config()->http.StreamConfig {
     http.StreamConfig {allow_http:true,allow_private_ips:true}
 }
-priv fn rpc(base:str,path:str,method:http.Method,body:Option<str>,expected:u16)->str
+priv fn rpc(launch:HostLaunch,base:str,path:str,method:http.Method,body:Option<str>,expected:u16)->str
     needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} fails {WireError} {
     checked_base(base)?
     // All path fragments below are fixed literals plus encoded ID segments.
@@ -64,6 +97,7 @@ priv fn rpc(base:str,path:str,method:http.Method,body:Option<str>,expected:u16)-
     if body is .Some(json) {req=req.with_json_body(json)}
     let req=try {req.with_timeout(http.ClientTimeout {connect_ms:1500,headers_ms:3000,total_ms:5000,idle_ms:3000})
         .with_header("Accept","application/json")?} catch {_=>fail WireError {reason:"Could not construct OpenCode request"}}
+    let req=authorize(move req,base,launch)?
     provide {http.TlsNone} {
         let stream=try {http.HttpStream.open(req,finite_config())?} catch {
             _=>fail WireError {reason:if method is .Post {"Request outcome unknown; reconcile before another attempt"} else {"Could not connect/read OpenCode"}},
@@ -71,7 +105,7 @@ priv fn rpc(base:str,path:str,method:http.Method,body:Option<str>,expected:u16)-
         defer http.HttpStream.close(move stream)
         let status=stream.status()
         if status!=expected {
-            if status==401u16 || status==403u16 {fail WireError {reason:"OpenCode authentication/authorization required; this client has no credential support"}}
+            if status==401u16 || status==403u16 {fail WireError {reason:"OpenCode authentication/authorization failed; check local launch configuration"}}
             if method is .Post {fail WireError {reason:"OpenCode did not acknowledge request (HTTP $status); reconcile before another attempt"}}
             fail WireError {reason:"Unexpected OpenCode HTTP status $status"}
         }
@@ -265,8 +299,8 @@ priv fn decode_history(text:str)->(Vec<LoadHistoryResultMessagesItem>,str,str) f
 pub fn Host.listSessions(mut host:Host,base:str)->Result<Vec<ListSessionsResultItem>,str>
     needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} {
     try {
-        let rows=decode_sessions(rpc(base,"/api/session?limit=50&order=desc&archived=false",.Get,.None,200u16)?)?
-        let running=active_ids(rpc(base,"/api/session/active",.Get,.None,200u16)?)?
+        let rows=decode_sessions(rpc(host.launch,base,"/api/session?limit=50&order=desc&archived=false",.Get,.None,200u16)?)?
+        let running=active_ids(rpc(host.launch,base,"/api/session/active",.Get,.None,200u16)?)?
         for i in 0..rows.len() {
             for id in running {if rows[i].id==id {rows[i].state="running"}}
         }
@@ -280,9 +314,9 @@ pub fn Host.loadHistory(mut host:Host,base:str,sessionID:str)->Result<LoadHistor
     needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} {
     try {
         let id=segment(sessionID)?
-        let (messages,next,previous)=decode_history(rpc(base,"/api/session/$id/message?limit=50&order=desc",.Get,.None,200u16)?)?
-        let permissions=decode_permissions(rpc(base,"/api/session/$id/permission",.Get,.None,200u16)?,sessionID)?
-        let active=active_ids(rpc(base,"/api/session/active",.Get,.None,200u16)?)?
+        let (messages,next,previous)=decode_history(rpc(host.launch,base,"/api/session/$id/message?limit=50&order=desc",.Get,.None,200u16)?)?
+        let permissions=decode_permissions(rpc(host.launch,base,"/api/session/$id/permission",.Get,.None,200u16)?,sessionID)?
+        let active=active_ids(rpc(host.launch,base,"/api/session/active",.Get,.None,200u16)?)?
         let running=false
         for sid in active {if sid==sessionID {running=true}}
         .Ok(LoadHistoryResult {messages:move messages,permissions:move permissions,running,next,previous})
@@ -301,7 +335,7 @@ pub fn Host.sendPrompt(mut host:Host,base:str,sessionID:str,text:str)->Result<st
         if text.len==0 || text.len>65536 {fail WireError {reason:"Prompt must be between 1 and 65536 UTF-8 bytes"}}
         let id=segment(sessionID)?
         let body=std.json.encode(PromptBody {text:text.clone()})
-        let answer=rpc(base,"/api/session/$id/prompt",.Post,.Some(body),200u16)?
+        let answer=rpc(host.launch,base,"/api/session/$id/prompt",.Post,.Some(body),200u16)?
         let bytes=std.bytes.of_str(answer)
         let doc=document(bytes.view_of())?
         object(doc)?
@@ -321,7 +355,7 @@ pub fn Host.interrupt(mut host:Host,base:str,sessionID:str)->Result<bool,str>
     needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} {
     try {
         let id=segment(sessionID)?
-        let answer=rpc(base,"/api/session/$id/interrupt?resume=false",.Post,.None,200u16)?
+        let answer=rpc(host.launch,base,"/api/session/$id/interrupt?resume=false",.Post,.None,200u16)?
         let bytes=std.bytes.of_str(answer)
         let doc=document(bytes.view_of())?
         object(doc)?
@@ -340,7 +374,7 @@ pub fn Host.replyPermission(mut host:Host,base:str,sessionID:str,requestID:str,d
         let id=segment(sessionID)?
         let req=segment(requestID)?
         let body=std.json.encode(ReplyBody {decision:decision.clone()})
-        let _=rpc(base,"/api/session/$id/permission/$req/reply",.Post,.Some(body),204u16)?
+        let _=rpc(host.launch,base,"/api/session/$id/permission/$req/reply",.Post,.Some(body),204u16)?
         .Ok(())
     } catch {WireError {reason}=>.Err(reason)}
 }
@@ -460,7 +494,7 @@ priv fn stream_disconnect(seq:u64,epoch:f64,reason:str,mut sink:EventsStreamSink
 }
 // Actual typed method-specific producer signature, supplied by generated
 // independent worker. No UI model, arena, window or raw JSON crosses this seam.
-pub fn produce_events(base:str,epoch:f64,mut sink:EventsStreamSink,cancel:std.tasks.CancelSource)->Result<(),str>
+pub fn produce_events(launch:HostLaunch,base:str,epoch:f64,mut sink:EventsStreamSink,cancel:std.tasks.CancelSource)->Result<(),str>
     needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup,clots.WindowWakeHost} {
     if !valid_base(base) {stream_disconnect(1u64,epoch,"Invalid loopback origin",mut sink);return .Ok(())}
     if !epoch.is_finite() || epoch<0.0 || epoch>SAFE_INT.to_f64() {return .Err("Invalid connection epoch")}
@@ -470,6 +504,7 @@ pub fn produce_events(base:str,epoch:f64,mut sink:EventsStreamSink,cancel:std.ta
             .with_timeout(http.ClientTimeout {connect_ms:1500,headers_ms:3000,total_ms:0,idle_ms:60000})
             .with_header("Accept","text/event-stream")?}
             catch {_=>{stream_disconnect(1u64,epoch,"Could not construct event request",mut sink);return .Ok(())}}
+        let req=try {authorize(move req,base,launch)?} catch {_=>{stream_disconnect(1u64,epoch,"Invalid OpenCode launch authentication configuration",mut sink);return .Ok(())}}
         let stream=try {http.HttpStream.open_with_cancel(req,stream_config(),tok)?} catch {
             _=>{
                 if !cancel.is_cancelled() {stream_disconnect(1u64,epoch,"Could not connect to OpenCode events",mut sink)}
@@ -477,6 +512,10 @@ pub fn produce_events(base:str,epoch:f64,mut sink:EventsStreamSink,cancel:std.ta
             }
         }
         defer http.HttpStream.close(move stream)
+        if stream.status()==401u16 || stream.status()==403u16 {
+            stream_disconnect(1u64,epoch,"OpenCode authentication/authorization failed; check local launch configuration",mut sink)
+            return .Ok(())
+        }
         if stream.status()!=200u16 || !media(stream.header("Content-Type"),"text/event-stream") {
             stream_disconnect(1u64,epoch,"Invalid OpenCode event status/media type",mut sink)
             return .Ok(())

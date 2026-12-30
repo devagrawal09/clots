@@ -1,8 +1,8 @@
 // The native view contract. One operation per native primitive; there is no
 // HTML tag table, DOM event object, or inferred accessibility relationship.
 type ElementSpec = {
-  kind: 'Col' | 'Text' | 'Button' | 'Field' | 'Check' | 'DragHandle' | 'DropTarget' | 'Image';
-  role: 'Group' | 'Label' | 'Button' | 'TextField' | 'Switch' | 'Image';
+  kind: 'Col' | 'Text' | 'Button' | 'Field' | 'Check' | 'DragHandle' | 'DropTarget' | 'Image' | 'Stack' | 'Dialog';
+  role: 'Group' | 'Label' | 'Button' | 'TextField' | 'Switch' | 'Image' | 'Dialog';
   attrs: Record<string, string>;
   required: readonly string[];
   children?: true;
@@ -10,6 +10,8 @@ type ElementSpec = {
 const style = {style: 'unknown'};
 const control = {...style, disabled: 'boolean', label: 'string'};
 const specs: Record<string, ElementSpec> = {
+  stack: {kind:'Stack', role:'Group', attrs:{style:'{ w: "fill"; h: "fill" }'}, required:[], children:true},
+  dialog: {kind:'Dialog', role:'Dialog', attrs:{label:'string', onDismiss:'() => void'}, required:['label','onDismiss'], children:true},
   box: {kind:'Col', role:'Group', attrs:{...style, disabled:'boolean', label:'string'}, required:[], children:true},
   text: {kind:'Text', role:'Label', attrs:{...style, value:'string'}, required:['value']},
   button: {kind:'Button', role:'Button', attrs:{...control, onActivate:'() => void'}, required:['label','onActivate']},

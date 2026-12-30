@@ -27,7 +27,7 @@ export async function generate(entry, options={}) {
 
 /** The author supplies only ordinary, typed Host methods. Blood checks the
  * exact signatures against the generated calls, including return types. */
-export function writeHost(app, entry, hosts) {
+export function writeHost(app, entry, hosts, {stream=false}={}) {
   if (!hosts.length) return;
   const source = join(dirname(resolve(entry)), 'host.blood');
   const code = existsSync(source) ? read(source) : '';
@@ -35,8 +35,10 @@ export function writeHost(app, entry, hosts) {
   // Blood still checks the call, including visibility and result type.
   const tokens = code.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"/gu, ' ');
   const open = !hosts.some(h => h.name === 'open') && /\bfn\s+Host\s*\.\s*open\b/u.test(tokens);
-  if (open && !/\bpub\s+fn\s+Host\s*\.\s*open\s*\(\s*\w+\s*:\s*Option\s*<\s*str\s*>\s*,?\s*\)\s*->\s*Host\b/u.test(tokens)) {
-    throw Error(`${source}: expected pub fn Host.open(home: Option<str>) -> Host`);
+  const ordinaryOpen=/\bpub\s+fn\s+Host\s*\.\s*open\s*\(\s*\w+\s*:\s*Option\s*<\s*str\s*>\s*,?\s*\)\s*->\s*Host\b/u;
+  const streamOpen=/\bpub\s+fn\s+Host\s*\.\s*open\s*\(\s*\w+\s*:\s*Option\s*<\s*str\s*>\s*,\s*\w+\s*:\s*HostLaunch\s*,?\s*\)\s*->\s*Host\b/u;
+  if (open && !(stream?streamOpen:ordinaryOpen).test(tokens)) {
+    throw Error(`${source}: expected pub fn Host.open(home: Option<str>${stream?", launch: HostLaunch":""}) -> Host`);
   }
   // Compare against the types chosen by the codecs. Names, whitespace,
   // capabilities and a trailing comma aren't part of the contract.
@@ -49,8 +51,8 @@ export function writeHost(app, entry, hosts) {
   }
   writeFileSync(join(app, 'host.blood'), code);
   writeFileSync(join(app, 'open-host.blood'), `namespace clots_app
-fn open_host(home: Option<str>) -> Host needs { std.sys.Fs, std.sys.Clock } {
-    ${open ? 'Host.open(home)' : 'Host {}'}
+fn open_host(home: Option<str>${stream?", launch: HostLaunch":""}) -> Host needs { std.sys.Fs, std.sys.Clock } {
+    ${open ? `Host.open(home${stream?', launch':''})` : 'Host {}'}
 }
 `);
 }

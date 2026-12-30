@@ -1,0 +1,290 @@
+namespace clots_app
+fn label_at(r:clots.Records,id:clots.StringId)->str{
+ if id.slot==0{return ""}
+ let s=r.strings[id.slot.to_u64()-1]
+ assert s.id==id
+ std.text.from_utf8_lossy(s.bytes.view_of())
+}
+fn locate(r:clots.Records,id:clots.Handle,title:str)->Option<clots.Handle>{
+ let n=r.nodes[id.slot.to_u64()-1]
+ assert n.id==id
+ if label_at(r,n.access_name??n.text)==title{return .Some(id)}
+ let child=n.first
+ while child.slot!=0{
+  if locate(r,child,title) is .Some(found){return .Some(found)}
+  child=r.nodes[child.slot.to_u64()-1].next
+ }
+ .None
+}
+fn find(r:clots.Records,title:str)->Option<clots.Handle>{
+ for root in r.instances[r.root.slot.to_u64()-1].roots{
+  if locate(r,root,title) is .Some(found){return .Some(found)}
+ }
+ .None
+}
+fn node(r:clots.Records,title:str)->clots.Handle{
+ let .Some(found)=find(r,title) else {assert false;return clots.Handle {}}
+ found
+}
+const LIMIT:clots.Constraints=clots.Constraints {width:440.0,height:560.0,host:0}
+fn settle(mut app:App,mut w:clots.Loop,c:clots.Catalog,mut t:clots.Tape) needs {ui.WindowHost}{
+ for _ in 0..32u64{
+  if t.sealed_revision()!=0{assert w.turn(c,t,LIMIT,false) is .Ok}
+  if !app.more(){assert w.ready();return}
+  t=clots.Tape.new()
+  assert app.emit(mut t)
+ }
+ assert false
+}
+fn send(mut app:App,mut w:clots.Loop,c:clots.Catalog,ev:ui.engine.HostEvent,expected:u64) needs {ui.WindowHost}{
+ let out=clots.Events {}
+ assert w.event(c,0,ev,mut out) is .Ok
+ let accepted=0u64
+ for e in out.items{if app.route(w.r,e,out.bytes){accepted+=1}}
+ assert accepted==expected
+ if accepted>0{let t=clots.Tape.new();assert app.emit(mut t);settle(mut app,mut w,c,mut t)}
+ else{assert w.refresh(c,LIMIT) is .Ok}
+}
+fn ax(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:clots.Handle,act:u32,expected:u64) needs {ui.WindowHost}{
+ let bits=w.r.nodes[id.slot.to_u64()-1].key.bits
+ send(mut app,mut w,c,ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:act,a:bits.to_u32().to_i32(),b:(bits>>32).to_u32().to_i32(),t_ns:w.revision},expected)
+}
+fn key(mut app:App,mut w:clots.Loop,c:clots.Catalog,code:i32,mods:u32,expected:u64) needs {ui.WindowHost}{
+ send(mut app,mut w,c,ui.engine.HostEvent {kind:ui.engine.EV_KEY,a:code,b:0,mods,t_ns:w.revision},expected)
+}
+fn spot(w:clots.Loop,id:clots.Handle)->(f32,f32){
+ let .Some((pose,clip))=w.p.resolve_geometry(w.r,w.layout,id) else {assert false;return (0.0,0.0)}
+ let at=ui.engine.clip_to(clip.rect,pose.presented)
+ assert at.w>1.0 && at.h>1.0
+ (at.x+at.w*0.5,at.y+at.h*0.5)
+}
+fn pointer(mut app:App,mut w:clots.Loop,c:clots.Catalog,kind:u32,x:f32,y:f32,expected:u64) needs {ui.WindowHost}{
+ send(mut app,mut w,c,ui.engine.HostEvent {kind,a:(x*16.0).to_i32(),b:(y*16.0).to_i32(),mods:0,t_ns:w.revision},expected)
+}
+fn inside_scroll(w:clots.Loop,id:clots.Handle)->f32{
+ for s in w.p.scrolls{if s.id==id{return s.offset}}
+ assert false
+ 0.0
+}
+fn ax_role(w:clots.Loop,id:clots.Handle,role:ui.engine.Role)->bool{
+ let packet=clots.AxPacket {}
+ w.ax.pack_full(mut packet)
+ let bits=w.r.nodes[id.slot.to_u64()-1].key.bits
+ for a in packet.nodes{if a.id==bits{return a.role==role.raw()}}
+ false
+}
+fn ax_contains(w:clots.Loop,id:clots.Handle)->bool{
+ let packet=clots.AxPacket {}
+ w.ax.pack_full(mut packet)
+ let bits=w.r.nodes[id.slot.to_u64()-1].key.bits
+ for a in packet.nodes{if a.id==bits{return true}}
+ false
+}
+
+fn open_focused(mut app:App,mut w:clots.Loop,c:clots.Catalog,opener:clots.Handle) needs {ui.WindowHost}{
+ ax(mut app,mut w,c,opener,ui.engine.A11Y_ACT_FOCUS,0)
+ assert w.input.focus==opener
+ key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER,0,1)
+}
+
+fn backdrop_arm(mut app:App,mut w:clots.Loop,c:clots.Catalog) needs {ui.WindowHost,std.sys.Stdio}{
+ let opener=node(w.r,"Open dialog")
+ let bg=node(w.r,"Background action")
+ let drag=node(w.r,"Background drag")
+ let scroll=node(w.r,"Background scroll")
+ let group=node(w.r,"Background screen")
+ assert ax_contains(w,opener) && ax_contains(w,bg) && ax_contains(w,group)
+ open_focused(mut app,mut w,c,opener)
+ let modal=node(w.r,"Restore confirmation")
+ let panel=node(w.r,"Dialog panel")
+ let cancel=node(w.r,"Cancel restore")
+ let confirm=node(w.r,"Confirm restore")
+ assert ax_role(w,modal,.Dialog) && ax_contains(w,cancel) && ax_contains(w,confirm)
+ // Background is retained in Records, not in the active modal AX packet.
+ assert node(w.r,"Open dialog")==opener && node(w.r,"Background action")==bg
+ assert !ax_contains(w,opener) && !ax_contains(w,bg) && !ax_contains(w,drag)
+ assert !ax_contains(w,scroll) && !ax_contains(w,group)
+ let .Some((m,clip))=w.p.resolve_geometry(w.r,w.layout,modal) else{assert false;return}
+ let .Some((p,_))=w.p.resolve_geometry(w.r,w.layout,panel) else{assert false;return}
+ let area=ui.engine.clip_to(clip.rect,m.presented)
+ assert area.w>10.0 && area.h>10.0
+ let x=area.x+4.0
+ let y=area.y+4.0
+ std.sys.Stdio.eprintln("MODAL_GEOMETRY viewport=${LIMIT.width}x${LIMIT.height} modal=(${m.presented.x},${m.presented.y},${m.presented.w},${m.presented.h}) clip=(${clip.rect.x},${clip.rect.y},${clip.rect.w},${clip.rect.h}) area=(${area.x},${area.y},${area.w},${area.h}) panel=(${p.presented.x},${p.presented.y},${p.presented.w},${p.presented.h}) test=(${x},${y})")
+ assert x<p.presented.x || x>=p.presented.right() || y<p.presented.y || y>=p.presented.bottom()
+ // The physical point is now independently witnessed inside modal
+ // geometry but outside its panel. No ordinary or implicit close route.
+ let hit=w.p.pick_layout(w.r,w.layout,.Control,x,y)
+ assert hit is .None
+ let rev=app.revision
+ pointer(mut app,mut w,c,ui.engine.EV_DOWN,x,y,0)
+ pointer(mut app,mut w,c,ui.engine.EV_UP,x,y,0)
+ assert app.revision==rev && node(w.r,"Restore confirmation")==modal
+ let _=node(w.r,"Background 0")
+ let _=node(w.r,"Dismissed 0")
+ let _=node(w.r,"Confirmed 0")
+ ax(mut app,mut w,c,cancel,ui.engine.A11Y_ACT_PRESS,1)
+ assert find(w.r,"Restore confirmation") is .None
+ assert ax_contains(w,opener) && ax_contains(w,bg) && ax_contains(w,group)
+ ax(mut app,mut w,c,bg,ui.engine.A11Y_ACT_PRESS,1)
+ let _=node(w.r,"Background 1")
+}
+
+fn grip_arm(mut app:App,mut w:clots.Loop,c:clots.Catalog) needs {ui.WindowHost}{
+ let opener=node(w.r,"Open dialog")
+ let bg=node(w.r,"Background action")
+ let (x,y)=spot(w,bg)
+ pointer(mut app,mut w,c,ui.engine.EV_DOWN,x,y,0)
+ assert w.input.grip is .Some(g) && g.id==bg && w.input.capture==bg
+ ax(mut app,mut w,c,opener,ui.engine.A11Y_ACT_FOCUS,0)
+ assert w.input.focus==opener
+ // Verify independent focus alone did not already cancel ordinary hold.
+ assert w.input.grip is .Some(g) && g.id==bg
+ key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER,0,1)
+ assert w.input.grip is .None && w.input.capture.slot==0
+ key(mut app,mut w,c,ui.engine.HOST_KEY_ESCAPE,0,1)
+ let rev=app.revision
+ let (u,v)=spot(w,bg)
+ pointer(mut app,mut w,c,ui.engine.EV_UP,u,v,0)
+ assert app.revision==rev
+ let _=node(w.r,"Background 0")
+ pointer(mut app,mut w,c,ui.engine.EV_DOWN,u,v,0)
+ pointer(mut app,mut w,c,ui.engine.EV_UP,u,v,1)
+ let _=node(w.r,"Background 1")
+}
+
+fn retirement_arm(mut app:App,mut w:clots.Loop,c:clots.Catalog,recreate:bool) needs {ui.WindowHost}{
+ let opener=node(w.r,"Open dialog")
+ let peer=node(w.r,"Other background")
+ open_focused(mut app,mut w,c,opener)
+ let modal=node(w.r,"Retire confirmation")
+ let retire=node(w.r,"Retire opener")
+ assert w.input.focus==retire
+ key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER,0,1)
+ assert find(w.r,"Open dialog") is .None && node(w.r,"Retire confirmation")==modal
+ assert !ax_contains(w,peer)
+ if recreate{
+  let restore=node(w.r,"Restore opener")
+  ax(mut app,mut w,c,restore,ui.engine.A11Y_ACT_PRESS,1)
+  assert node(w.r,"Open dialog")!=opener
+  assert !ax_contains(w,node(w.r,"Open dialog"))
+ }
+ let close=node(w.r,"Close dialog")
+ ax(mut app,mut w,c,close,ui.engine.A11Y_ACT_PRESS,1)
+ assert find(w.r,"Retire confirmation") is .None
+ // The pre-open exact focus lifetime retired, even if the same label/key
+ // now exists. No focus restoration to a replacement or unrelated peer.
+ assert w.input.focus.slot==0
+ assert node(w.r,"Other background")==peer && ax_contains(w,peer)
+ if recreate{assert node(w.r,"Open dialog")!=opener}
+ else{assert find(w.r,"Open dialog") is .None}
+ let _=node(w.r,"Closed 1")
+ ax(mut app,mut w,c,peer,ui.engine.A11Y_ACT_FOCUS,0)
+ assert w.input.focus==peer
+ key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER,0,1)
+ let _=node(w.r,"Background 1")
+}
+
+pub fn main()->u8{
+ provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+  let mode=std.sys.Env.arg(0)??"primary"
+  let app=App.new()
+  let w=clots.Loop.new()
+  let c=app_catalog()
+  let t=clots.Tape.new()
+  app.start(mut t)
+  settle(mut app,mut w,c,mut t)
+  if mode=="backdrop"{
+   backdrop_arm(mut app,mut w,c)
+   std.sys.Stdio.eprintln("PASS native modal physical backdrop and AX membership")
+   return 0u8
+  }
+  if mode=="grip"{
+   grip_arm(mut app,mut w,c)
+   std.sys.Stdio.eprintln("PASS native modal ordinary held grip canceled")
+   return 0u8
+  }
+  if mode=="retire" || mode=="retire-recreate"{
+   retirement_arm(mut app,mut w,c,mode=="retire-recreate")
+   std.sys.Stdio.eprintln("PASS native modal opener retirement $mode")
+   return 0u8
+  }
+  assert mode=="primary"
+  let opener=node(w.r,"Open dialog")
+  let bg=node(w.r,"Background action")
+  let drag=node(w.r,"Background drag")
+  let scroll=node(w.r,"Background scroll")
+  let (bx,by)=spot(w,bg)
+  let (sx,sy)=spot(w,scroll)
+  pointer(mut app,mut w,c,ui.engine.EV_MOVE,sx,sy,0)
+  send(mut app,mut w,c,ui.engine.HostEvent {kind:ui.engine.EV_SCROLL,a:0,b:-480,mods:0,t_ns:w.revision},0)
+  let offset=inside_scroll(w,scroll)
+  assert offset>0.0
+  let .Some(oldbg)=w.p.activate(w.r,bg) else {assert false;return 1u8}
+  let (dx,dy)=spot(w,drag)
+  pointer(mut app,mut w,c,ui.engine.EV_DOWN,dx,dy,0)
+  assert w.input.drag is .Some(source) && source.pick.id==drag
+  // Real AX focus and Enter while an independent pointer gesture is held.
+  ax(mut app,mut w,c,opener,ui.engine.A11Y_ACT_FOCUS,0)
+  assert w.input.focus==opener
+  assert w.input.drag is .Some(source) && source.pick.id==drag
+  key(mut app,mut w,c,ui.engine.HOST_KEY_ENTER,0,1)
+  assert w.input.drag is .None
+  let modal=node(w.r,"Restore confirmation")
+  let cancel=node(w.r,"Cancel restore")
+  let confirm=node(w.r,"Confirm restore")
+  let drop=node(w.r,"Dialog drop")
+  assert ax_role(w,modal,.Dialog) && w.input.focus==cancel
+  // Functional scope and physical hit separately.
+  assert w.p.activate(w.r,bg) is .None
+  let stale=oldbg
+  stale.revision=w.revision
+  assert !w.p.admits(w.r,stale) && !app.route(w.r,stale,[])
+  ax(mut app,mut w,c,bg,ui.engine.A11Y_ACT_PRESS,0)
+  ax(mut app,mut w,c,bg,ui.engine.A11Y_ACT_FOCUS,0)
+  assert w.input.focus==cancel
+  // Physical background spot must not activate the old background action;
+  // choose an exposed backdrop point in the tested geometry. If centered
+  // panel overlaps bx/by, use a separately witnessed backdrop point.
+  let hit=w.p.pick_layout(w.r,w.layout,.Control,bx,by)
+  assert !(hit is .Some(h)&&h.id==bg)
+  // A background drag that began before opening cannot cross scope.
+  let (tx,ty)=spot(w,drop)
+  pointer(mut app,mut w,c,ui.engine.EV_UP,tx,ty,0)
+  let _=node(w.r,"Inner drops 0")
+  // A wheel at the former background viewport must not scroll it.
+  pointer(mut app,mut w,c,ui.engine.EV_MOVE,sx,sy,0)
+  send(mut app,mut w,c,ui.engine.HostEvent {kind:ui.engine.EV_SCROLL,a:0,b:-480,mods:0,t_ns:w.revision},0)
+  assert inside_scroll(w,scroll)==offset
+  key(mut app,mut w,c,ui.engine.HOST_KEY_TAB,0,0)
+  assert w.input.focus==confirm
+  key(mut app,mut w,c,ui.engine.HOST_KEY_TAB,0,0)
+  assert w.input.focus==cancel
+  // Pinned host modifier SHIFT is 2 (existing Settings native check).
+  key(mut app,mut w,c,ui.engine.HOST_KEY_TAB,2u32,0)
+  assert w.input.focus==confirm
+  let .Some(oldconfirm)=w.p.activate(w.r,confirm) else {assert false;return 2u8}
+  key(mut app,mut w,c,ui.engine.HOST_KEY_ESCAPE,0,1)
+  assert find(w.r,"Restore confirmation") is .None && w.input.focus==opener
+  let _=node(w.r,"Dismissed 1")
+  let _=node(w.r,"Confirmed 0")
+  let _=node(w.r,"Background 0")
+  ax(mut app,mut w,c,opener,ui.engine.A11Y_ACT_PRESS,1)
+  assert node(w.r,"Restore confirmation")!=modal
+  assert node(w.r,"Confirm restore")!=confirm
+  let staleconfirm=oldconfirm
+  staleconfirm.revision=w.revision
+  assert !app.route(w.r,staleconfirm,[])
+  let fresh=node(w.r,"Confirm restore")
+  let (fx,fy)=spot(w,fresh)
+  pointer(mut app,mut w,c,ui.engine.EV_DOWN,fx,fy,0)
+  pointer(mut app,mut w,c,ui.engine.EV_UP,fx,fy,1)
+  let _=node(w.r,"Confirmed 1")
+  let _=node(w.r,"Dismissed 1")
+  assert find(w.r,"Restore confirmation") is .None
+  ax(mut app,mut w,c,bg,ui.engine.A11Y_ACT_PRESS,1)
+  let _=node(w.r,"Background 1")
+  std.sys.Stdio.eprintln("PASS native dialog focus, scope, wheel, drag, Escape and retirement")
+ }
+ 0u8
+}

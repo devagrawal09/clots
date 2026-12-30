@@ -1,0 +1,176 @@
+namespace clots_app
+fn label_at(r:clots.Records,id:clots.StringId)->str{
+ if id.slot==0{return ""}
+ let s=r.strings[id.slot.to_u64()-1]
+ assert s.id==id
+ std.text.from_utf8_lossy(s.bytes.view_of())
+}
+fn locate(r:clots.Records,id:clots.Handle,title:str)->Option<clots.Handle>{
+ let n=r.nodes[id.slot.to_u64()-1]
+ assert n.id==id
+ if label_at(r,n.access_name??n.text)==title{return .Some(id)}
+ let child=n.first
+ while child.slot!=0{
+  if locate(r,child,title) is .Some(found){return .Some(found)}
+  child=r.nodes[child.slot.to_u64()-1].next
+ }
+ .None
+}
+fn find(r:clots.Records,title:str)->Option<clots.Handle>{
+ for root in r.instances[r.root.slot.to_u64()-1].roots{
+  if locate(r,root,title) is .Some(found){return .Some(found)}
+ }
+ .None
+}
+fn node(r:clots.Records,title:str)->clots.Handle{
+ let .Some(found)=find(r,title) else {assert false;return clots.Handle {}}
+ found
+}
+const LIMIT:clots.Constraints=clots.Constraints {width:440.0,height:560.0,host:0}
+fn settle(mut app:App,mut w:clots.Loop,c:clots.Catalog,mut t:clots.Tape) needs {ui.WindowHost}{
+ for _ in 0..32u64{
+  if t.sealed_revision()!=0{assert w.turn(c,t,LIMIT,false) is .Ok}
+  if !app.more(){assert w.ready();return}
+  t=clots.Tape.new()
+  assert app.emit(mut t)
+ }
+ assert false
+}
+fn send(mut app:App,mut w:clots.Loop,c:clots.Catalog,ev:ui.engine.HostEvent,expected:u64) needs {ui.WindowHost}{
+ let out=clots.Events {}
+ assert w.event(c,0,ev,mut out) is .Ok
+ let accepted=0u64
+ for e in out.items{if app.route(w.r,e,out.bytes){accepted+=1}}
+ assert accepted==expected
+ if accepted>0{let t=clots.Tape.new();assert app.emit(mut t);settle(mut app,mut w,c,mut t)}
+ else{assert w.refresh(c,LIMIT) is .Ok}
+}
+fn ax(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:clots.Handle,act:u32,expected:u64) needs {ui.WindowHost}{
+ let bits=w.r.nodes[id.slot.to_u64()-1].key.bits
+ send(mut app,mut w,c,ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:act,a:bits.to_u32().to_i32(),b:(bits>>32).to_u32().to_i32(),t_ns:w.revision},expected)
+}
+fn field_value(w:clots.Loop,id:clots.Handle)->str {
+ assert w.r.nodes[id.slot.to_u64()-1].id==id
+ label_at(w.r,w.r.nodes[id.slot.to_u64()-1].value)
+}
+fn ax_value(w:clots.Loop,id:clots.Handle)->Option<str> {
+ let packet=clots.AxPacket {}
+ w.ax.pack_full(mut packet)
+ let bits=w.r.nodes[id.slot.to_u64()-1].key.bits
+ for n in packet.nodes {
+   if n.id==bits {
+     let a=n.value_at.to_u64()
+     return .Some(std.text.from_utf8_lossy(packet.bytes.view_of()[a..a+n.value_len.to_u64()]))
+   }
+ }
+ .None
+}
+fn accept_ime(mut app:App,mut w:clots.Loop,c:clots.Catalog,events:clots.Events,expected:u64)->u64 needs {ui.WindowHost} {
+ let fields=0u64
+ let accepted=0u64
+ let before=app.revision
+ for e in events.items {
+   assert e.kind is .Field
+   fields+=1
+   if app.route(w.r,e,events.bytes){accepted+=1}
+ }
+ assert accepted==expected
+ if accepted>0 {
+   let t=clots.Tape.new();assert app.emit(mut t);settle(mut app,mut w,c,mut t)
+ } else {
+   assert app.revision==before
+   assert w.refresh(c,LIMIT) is .Ok
+ }
+ fields
+}
+fn ime(mut app:App,mut w:clots.Loop,c:clots.Catalog,kind:u32,text:str,a:i32,b:i32,mods:u32,tick:u64,expected:u64)->u64 needs {ui.WindowHost} {
+ let out=clots.Events {}
+ let ev=ui.engine.HostEvent {kind,a,b,mods,t_ns:tick}
+ assert w.editor.ime(0,.None,ev,text,w.revision,mut out)
+ accept_ime(mut app,mut w,c,out,expected)
+}
+fn coherent(w:clots.Loop,id:clots.Handle,wanted:str) needs {std.sys.Stdio} {
+ let model=field_value(w,id)
+ let local=w.editor.field.value
+ // output_paint uses editor.display only for marked composition. Its
+ // unmarked scratch is intentionally empty; the live local field is drawn.
+ // The marks paint vector also holds the ordinary caret/selection.
+ let unmarked=w.editor.display.is_empty() && w.editor.area.mark is .None
+ let shown=if unmarked {local.clone()}else{std.text.from_utf8_lossy(w.editor.display.view_of())}
+ let announced=ax_value(w,id)??"<absent>"
+ if model!=wanted || local!=wanted || shown!=wanted || announced!=wanted || !unmarked {
+   std.sys.Stdio.eprintln("WRONG modal IME wanted=$wanted model=$model local=$local shown=$shown AX=$announced unmarked=$unmarked")
+ }
+ assert model==wanted && local==wanted && shown==wanted && announced==wanted && unmarked
+}
+pub fn main()->u8 {
+ provide {ui.WindowHost,std.sys.SystemEnv,std.sys.SystemStdio}{
+  let mode=std.sys.Env.arg(0)??"choice"
+  assert mode=="choice"||mode=="interrupted"
+  let app=App.new()
+  let w=clots.Loop.new()
+  let c=app_catalog()
+  let t=clots.Tape.new()
+  app.start(mut t)
+  settle(mut app,mut w,c,mut t)
+  let field=node(w.r,"Background field")
+  let open=node(w.r,"Open dialog")
+  ax(mut app,mut w,c,field,ui.engine.A11Y_ACT_FOCUS,0)
+  assert w.input.focus==field && w.editor.active
+  coherent(w,field,"Seed")
+  // Actual accepted edit before opening, not seeded assertion only.
+  assert w.editor.select(0,4,4)
+  assert ime(mut app,mut w,c,ui.engine.EV_COMMIT," accepted",0,0,0,1000000000,1)==1
+  let _=node(w.r,"Edits 1")
+  let _=node(w.r,"Model Seed accepted")
+  coherent(w,field,"Seed accepted")
+  let n=w.editor.field.value.len
+  assert w.editor.select(0,n,n)
+  assert ime(mut app,mut w,c,ui.engine.EV_PREEDIT,"に",3,3,3,2000000000,0)==0
+  // Positive actual marked text exists, not committed to the model.
+  assert std.bytes.eq(w.editor.display.view_of(),"Seed acceptedに")
+  assert field_value(w,field)=="Seed accepted"
+  let marked_revision=w.revision
+  // AX press does not move focus first, unlike pointer click or Tab blur.
+  ax(mut app,mut w,c,open,ui.engine.A11Y_ACT_PRESS,1)
+  assert w.revision>marked_revision
+  let close=node(w.r,"Close dialog")
+  assert w.input.focus==close && !w.editor.active
+  assert node(w.r,"Background field")==field
+  assert ax_value(w,field) is .None
+  assert field_value(w,field)=="Seed accepted"
+  assert w.editor.id==field || w.editor.id.slot==0
+  let before=w.revision
+  let emitted=0u64
+  if mode=="choice" {
+    emitted=ime(mut app,mut w,c,ui.engine.EV_COMMIT,"日本",0,0,ui.engine.COMMIT_COMPOSED,3000000000,0)
+  } else {
+    // Actual input-batch completion after scope entry, absent host choice.
+    let out=clots.Events {}
+    w.finish_input(0,3000000000,mut out)
+    emitted=accept_ime(mut app,mut w,c,out,0)
+  }
+  std.sys.Stdio.eprintln("MODAL_IME event=$mode emitted=$emitted accepted=0")
+  assert w.revision==before
+  assert field_value(w,field)=="Seed accepted"
+  let _=node(w.r,"Model Seed accepted")
+  let _=node(w.r,"Edits 1")
+  // Close via current button, not Escape possibly consumed by IME.
+  ax(mut app,mut w,c,close,ui.engine.A11Y_ACT_PRESS,1)
+  assert find(w.r,"Confirmation") is .None && w.r.modal.slot==0
+  assert node(w.r,"Background field")==field
+  assert w.input.focus==field && w.editor.active
+  coherent(w,field,"Seed accepted")
+  let _=node(w.r,"Edits 1")
+  let _=node(w.r,"Model Seed accepted")
+  // Fresh edit proves restored current field and no stale text.
+  let n=w.editor.field.value.len
+  assert w.editor.select(0,n,n)
+  assert ime(mut app,mut w,c,ui.engine.EV_COMMIT," fresh",0,0,0,4000000000,1)==1
+  coherent(w,field,"Seed accepted fresh")
+  let _=node(w.r,"Edits 2")
+  let _=node(w.r,"Model Seed accepted fresh")
+  std.sys.Stdio.eprintln("PASS native modal IME authority $mode")
+ }
+ 0u8
+}

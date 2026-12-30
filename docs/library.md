@@ -84,6 +84,17 @@ recover can rebuild using fresh native resources. Native window teardown release
 owned registry before closing its host; no physical window or GPU presentation measurement
 is implied by the C recording receiver.
 
+An explicit `Spec.modal` on the attached conditional root is not inferred from a Dialog role,
+paint tier or input-blocking geometry. Records validates one attached modal generation under a
+root Stack, rejects simultaneous or parked authority and rejects a conflicting retained Catalog
+marker atomically. While active, only its subtree participates in native Picks, generated dispatch,
+Tab, drag, scroll and the published accessibility tree. Its explicit binding receives unmodified
+Escape when the editor or drag does not consume it. A scope transition cancels the old gesture
+and unaccepted editor composition; accepted text, ordinary model data and retained background
+ownership remain. Initial focus is the first displayed eligible modal control if present. Exact
+still-live eligible prior focus can be restored on close, never a compatible remount. Ordinary
+geometry-only blockers and inline groups retain their distinct behavior.
+
 Explicit native focus requests use `Tape.ref_action(bind_hole, .Focus | .Blur | .Select)`. The Bind
 hole names the live control even without a handler. Requests resolve after layout,
 including controls mounted by the same tape. Stale or disabled targets are
@@ -94,7 +105,8 @@ Requests are evaluated in tape order but only the resulting focus is published,
 so Focus followed by Select on the same ref works without a second focus
 notification. Selection is retained if a later request puts focus elsewhere.
 A newly focused control scrolls into view, and changing focus finishes the old
-field's preedit.
+field's preedit in ordinary focus transitions. An explicit modal authority change is different:
+it retires the unaccepted composition and prevents late acceptance outside its authority.
 `WindowApp` receives resulting events through `route_window`; direct `Loop`
 callers can drain them with `take_ref_events` after successful publication.
 Long chains of focus handlers yield to native input polling every 64 turns
@@ -104,7 +116,7 @@ eight consecutive batches of 64 turns still leave work pending. This check-only
 512-update limit also counts host replies, so a large ready mailbox can trip it
 without any focus handler. Normal windows have no such limit.
 
-Bind a root node to receive `.Shortcut` events for command/control/option chords, Escape,
+Outside an active explicit modal, bind a root node to receive `.Shortcut` events for command/control/option chords, Escape,
 function keys and Blood hotkey events. The first enabled, bound root receives `event.key`
 and `event.mods`. Focused editors first handle their own commands, such as Cmd+A and Cmd+Z.
 Returning false from `route_window` leaves an unhandled shortcut alone.

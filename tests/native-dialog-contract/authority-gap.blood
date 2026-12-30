@@ -1,0 +1,59 @@
+namespace modal_checks
+const ROOT:clots.Inst=clots.Inst {slot:1,generation:1}
+const MODAL:clots.Inst=clots.Inst {slot:2,generation:1}
+fn root_hole(local:u32)->clots.Hole {clots.Hole {instance:ROOT,local}}
+fn modal_hole(local:u32)->clots.Hole {clots.Hole {instance:MODAL,local}}
+pub fn main()->u8 {
+ provide {ui.WindowHost,std.sys.SystemStdio}{
+  let r=clots.Template {
+   nodes:[
+    clots.Spec {kind:.Stack,box:ui.Box.fill()},
+    clots.Spec {parent_local:1,name:clots.Span {at:0,len:10},label:clots.Span {at:0,len:10},kind:.Button,action:.Press,box:ui.Box.fixed(80.0,32.0)}
+   ],
+   holes:[clots.HoleSpec {node:2,port:.Bind},clots.HoleSpec {node:1,port:.Show}]
+  }
+  r.bytes.push_str("Background")
+  let m=clots.Template {
+   nodes:[
+    clots.Spec {kind:.Stack,box:ui.Box.fill(),tier:2,blocks_input:true,role:.Some(.Dialog)},
+    clots.Spec {parent_local:1,name:clots.Span {at:0,len:6},label:clots.Span {at:0,len:6},kind:.Button,action:.Press,box:ui.Box.fixed(100.0,36.0)}
+   ],
+   holes:[clots.HoleSpec {node:2,port:.Bind}]
+  }
+  m.bytes.push_str("Cancel")
+  let c=clots.Catalog {templates:[move r,move m]}
+  let t=clots.Tape.new()
+  let w=clots.Loop.new()
+  let limits=clots.Constraints {width:240.0,height:160.0,host:0}
+  t.begin(1)
+  t.mount(ROOT,1,1,ui.key("root"))
+  t.bind(root_hole(1),11,1)
+  t.commit()
+  assert w.turn(c,t,limits,false) is .Ok
+  let .Some(bg)=w.r.resolve(c,root_hole(1)) else {assert false;return 1u8}
+  let .Some(old)=w.p.activate(w.r,bg) else {assert false;return 2u8}
+  assert w.p.admits(w.r,old)
+  let .Some(bp)=w.p.resolve_pose(w.r,w.layout,bg) else {assert false;return 3u8}
+  let x=bp.presented.x+bp.presented.w*0.5
+  let y=bp.presented.y+bp.presented.h*0.5
+  t.begin(2)
+  t.mount(MODAL,2,2,ui.key("dialog"))
+  t.bind(modal_hole(1),12,1)
+  t.show(root_hole(2),1,MODAL)
+  t.commit()
+  assert w.turn(c,t,limits,false) is .Ok
+  let .Some(blocked)=w.p.resolve_pose(w.r,w.layout,bg) else {assert false;return 4u8}
+  assert blocked.blocked
+  let hit=w.p.pick_layout(w.r,w.layout,.Control,x,y)
+  assert !(hit is .Some(h) && h.id==bg)
+  assert !w.p.admits(w.r,old)
+  // Current-state synthetic activation is not a physical pointer hit.
+  // This is the existing authority gap: geometry blocked, but valid
+  // current record binding remains directly admissible.
+  let .Some(current)=w.p.activate(w.r,bg) else {assert false;return 5u8}
+  assert current.revision==w.r.revision && w.p.admits(w.r,current)
+  std.sys.Stdio.eprintln("RED geometry blocks Background but current Records authority accepts it")
+  return 0u8
+ }
+ 0u8
+}
