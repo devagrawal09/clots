@@ -1,0 +1,7 @@
+namespace clots_app
+
+pub struct Host { fail: bool = false }
+pub fn Host.save(mut host: Host, which: f64) -> Result<f64, str> {
+    if host.fail { return .Err("refused") }
+    .Ok(which*10.0)
+}

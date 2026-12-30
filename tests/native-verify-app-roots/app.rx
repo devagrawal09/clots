@@ -1,0 +1,41 @@
+import { save } from "./api"
+
+export default component App() {
+  source a := "open-a"
+  source b := "open-b"
+  source pulse := 0
+  source show := true
+  source disposed := ""
+
+  scratch = {title:"scratch-"+str(pulse), items:["x-"+str(pulse), "y-"+str(pulse), "z-"+str(pulse)]}
+
+  action start(which:number) {
+    let local = {label:"local-"+str(which), parts:["first-"+str(which), "second-"+str(which)]}
+    try {
+      let answer = await save(which)
+      let result = local.label + ":" + local.parts[1] + ":ok:" + str(answer)
+      if (which == 1) { a := result } else { b := result }
+    } catch (error) {
+      let result = local.label + ":" + local.parts[0] + ":error:" + error.message
+      if (which == 1) { a := result } else { b := result }
+    }
+  }
+  <box>
+    <button label="Start A" onActivate={()=>{start(1)}}/>
+    <button label="Start B" onActivate={()=>{start(2)}}/>
+    <button label="Churn" onActivate={()=>{pulse:=pulse+1}}/>
+    <button label="Remove owner" onActivate={()=>{show:=false}}/>
+    <button label="Restore owner" onActivate={()=>{show:=true}}/>
+    <text value={"A:"+a}/>
+    <text value={"B:"+b}/>
+    <text value={scratch.title+":"+scratch.items[1]}/>
+    <text value={"Disposed:"+disposed}/>
+    {if show {
+      effect () {
+        let local = {label:"owner-token", parts:["inner-a","inner-b"]}
+        return ()=>{ disposed := d=>d+"["+local.label+":"+local.parts[1]+"]" }
+      }
+      <text value="Owner visible"/>
+    }}
+  </box>
+}

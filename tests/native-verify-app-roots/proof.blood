@@ -1,0 +1,220 @@
+namespace clots_app
+
+priv const EXPECT_MUTATION: bool = false
+
+priv fn read_string(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot == 0 { return "" }
+    let s = r.strings[id.slot.to_u64()-1]
+    assert s.id == id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+priv fn find_under(r: clots.Records, at: clots.Handle, name: str) -> Option<clots.Handle> {
+    let n = r.nodes[at.slot.to_u64()-1]
+    assert n.id == at
+    if read_string(r,n.access_name ?? n.text) == name { return .Some(at) }
+    let child = n.first
+    while child.slot != 0 {
+        if find_under(r,child,name) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+priv fn find(r: clots.Records, name: str) -> Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_under(r,root,name) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+priv fn text_prefix_under(r: clots.Records, at: clots.Handle, prefix: str) -> Option<str> {
+    let n = r.nodes[at.slot.to_u64()-1]
+    let text = read_string(r,n.text)
+    if text.starts_with(prefix) { return .Some(move text) }
+    let child = n.first
+    while child.slot != 0 {
+        let value = text_prefix_under(r,child,prefix)
+        if value is .Some(_) { return move value }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+priv fn text_prefix(r: clots.Records, prefix: str) -> str {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        let value = text_prefix_under(r,root,prefix)
+        if value is .Some(text) { return text.clone() }
+    }
+    ""
+}
+priv fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut tape: clots.Tape)
+    needs { ui.WindowHost } {
+    let limits = clots.Constraints { width: 800.0, height: 600.0, host: 0 }
+    for _ in 0..32u64 {
+        if tape.sealed_revision() != 0 { assert w.turn(c,tape,limits,false) is .Ok }
+        if !app.more() { assert w.ready(); return }
+        tape = clots.Tape.new()
+        assert app.emit(mut tape)
+    }
+    assert false
+}
+priv fn press(mut app: App, mut w: clots.Loop, c: clots.Catalog, label: str)
+    needs { ui.WindowHost } {
+    let .Some(id) = find(w.r,label) else { assert false; return }
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let e = ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_PRESS,
+        a:key.to_u32().to_i32(), b:(key>>32).to_u32().to_i32(), t_ns:w.revision }
+    assert w.event(c,0,e,mut events) is .Ok
+    let routed = false
+    for event in events.items {
+        if app.route(w.r,event,events.bytes) { routed = true }
+    }
+    assert routed
+    let tape = clots.Tape.new()
+    assert app.emit(mut tape)
+    settle(mut app,mut w,c,mut tape)
+}
+// Exact generated capture ordering was independently inspected as source
+// evidence. Used only for supplemental allocation observation, not UI oracle.
+priv fn capture_id(app: App, which: f64) -> u64 {
+    for request in app.requests {
+        if request.method != "save" || request.args.len() != 1 || request.args[0].d != which { continue }
+        assert request.saved.len() >= 1
+        let value = request.saved[0]
+        assert value.tag is .Record && value.ref_id > 0
+        return value.ref_id
+    }
+    assert false
+    0
+}
+priv fn reply(mut app: App, mut w: clots.Loop, c: clots.Catalog, which: f64, fails_now: bool)
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock } {
+    for i in 0..app.requests.len() {
+        let req = app.requests[i]
+        if req.method != "save" || req.args.len() != 1 || req.args[0].d != which { continue }
+        let id = req.id
+        let call = to_call(mut app.heap,req)
+        if call is .Save(arg) { assert arg == which } else { assert false }
+        let host = Host { fail:fails_now }
+        let answer = run_host(mut host,move call)
+        let tape = clots.Tape.new()
+        let n = app.requests.len()
+        assert app.accept(id,move answer,mut tape)
+        assert app.requests.len() + 1 == n
+        settle(mut app,mut w,c,mut tape)
+        return
+    }
+    assert false
+}
+priv fn result_text(which: u64, failure: bool) -> str {
+    let name = if which == 1 { "A" } else { "B" }
+    if failure { "${name}:local-${which}:first-${which}:error:refused" }
+    else { "${name}:local-${which}:second-${which}:ok:${which*10}" }
+}
+priv fn scratch_text(pulse: u64) -> str { "scratch-${pulse}:y-${pulse}" }
+
+priv fn churn(mut app: App, mut w: clots.Loop, c: clots.Catalog,
+    mut pulse: u64, mut reused: u64) needs { ui.WindowHost } {
+    let prior_free = app.heap.free.clone()
+    press(mut app,mut w,c,"Churn")
+    pulse += 1
+    // True retained allocation in a formerly vacant slot at a later actual
+    // published checkpoint. Transient reuse not inferred from count.
+    for slot in prior_free {
+        if !app.heap.objects[slot].vacant { reused += 1 }
+    }
+    assert find(w.r,scratch_text(pulse)) is .Some(_)
+}
+priv fn history(first: u64, both: bool, fail_a: bool, fail_b: bool)
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let app = App.new()
+    let w = clots.Loop.new()
+    let c = app_catalog()
+    let t = clots.Tape.new()
+    app.start(mut t)
+    settle(mut app,mut w,c,mut t)
+    assert find(w.r,"Owner visible") is .Some(_)
+    assert find(w.r,"Disposed:") is .Some(_)
+    assert text_prefix(w.r,"A:") == "A:open-a"
+    assert text_prefix(w.r,"B:") == "B:open-b"
+
+    press(mut app,mut w,c,"Start A")
+    assert app.requests.len() == 1
+    let a_capture = capture_id(app,1.0)
+    let a_vacant = app.heap.objects[a_capture].vacant
+    if !EXPECT_MUTATION { assert !a_vacant }
+    else { assert a_vacant } // root removal physically observed; not sufficient alone
+    let b_capture = 0u64
+    if both {
+        press(mut app,mut w,c,"Start B")
+        assert app.requests.len() == 2
+        b_capture = capture_id(app,2.0)
+        assert b_capture != a_capture && !app.heap.objects[b_capture].vacant
+    }
+    let pulse = 0u64
+    let reused = 0u64
+    for _ in 0..5u64 { churn(mut app,mut w,c,mut pulse,mut reused) }
+    assert reused > 0
+    if !EXPECT_MUTATION {
+        assert !app.heap.objects[a_capture].vacant
+        if both { assert !app.heap.objects[b_capture].vacant }
+    }
+    assert text_prefix(w.r,"A:") == "A:open-a"
+    assert text_prefix(w.r,"B:") == "B:open-b"
+    std.sys.Stdio.write_out("CAPTURE before delivery: first=${first} both=${both} free-reuses=${reused} a-vacant-at-start=${a_vacant}\n")?
+
+    reply(mut app,mut w,c,first.to_f64(),if first == 1 { fail_a } else { fail_b })
+    let prefix = if first == 1 { "A:" } else { "B:" }
+    let expected = result_text(first,if first == 1 { fail_a } else { fail_b })
+    let observed = text_prefix(w.r,prefix)
+    if EXPECT_MUTATION {
+        // Only a positive success continuation plus specific wrong captured
+        // content counts. No broad catch, no crash/timeout witness.
+        assert !both && first == 1 && !fail_a
+        assert app.requests.is_empty()
+        assert observed.starts_with("A:") && observed.ends_with(":ok:10")
+        assert observed != expected
+        assert text_prefix(w.r,"B:") == "B:open-b"
+        assert find(w.r,scratch_text(pulse)) is .Some(_)
+        std.sys.Stdio.write_out("ROOT_CAPTURE_MISMATCH expected=[${expected}] actual=[${observed}]\n")?
+        return
+    }
+    assert observed == expected
+    if both {
+        let second = if first == 1 { 2u64 } else { 1u64 }
+        assert app.requests.len() == 1
+        for _ in 0..3u64 { churn(mut app,mut w,c,mut pulse,mut reused) }
+        assert text_prefix(w.r,prefix) == expected
+        assert !app.heap.objects[if second == 1 { a_capture } else { b_capture }].vacant
+        reply(mut app,mut w,c,second.to_f64(),if second == 1 { fail_a } else { fail_b })
+    }
+    assert app.requests.is_empty()
+    assert text_prefix(w.r,"A:") == result_text(1,fail_a)
+    assert text_prefix(w.r,"B:") == if both { result_text(2,fail_b) } else { "B:open-b" }
+
+    // Detached cleanup capture is not a row source or action request.
+    // Its output must survive all prior GC plus owner removal publication.
+    press(mut app,mut w,c,"Remove owner")
+    assert find(w.r,"Owner visible") is .None
+    let once = "Disposed:[owner-token:inner-b]"
+    assert find(w.r,once) is .Some(_)
+    press(mut app,mut w,c,"Restore owner")
+    assert find(w.r,"Owner visible") is .Some(_)
+    for _ in 0..3u64 { churn(mut app,mut w,c,mut pulse,mut reused) }
+    assert find(w.r,once) is .Some(_)
+    press(mut app,mut w,c,"Remove owner")
+    assert find(w.r,"Owner visible") is .None
+    assert find(w.r,"Disposed:[owner-token:inner-b][owner-token:inner-b]") is .Some(_)
+    std.sys.Stdio.write_out("CAPTURE history passed first=${first} both=${both} fail-a=${fail_a} fail-b=${fail_b} reused=${reused}\n")?
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { ui.WindowHost, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio } {
+        history(1,false,false,false)?
+        if !EXPECT_MUTATION {
+            history(1,true,false,true)?
+            history(2,true,true,false)?
+            history(2,true,false,false)?
+            std.sys.Stdio.write_out("PASS actual App continuation and cleanup capture roots\n")?
+        }
+        0u8
+    }
+}
