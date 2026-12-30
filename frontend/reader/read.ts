@@ -40,6 +40,7 @@ type ClotsStyle = {
 };
 type ClotsUnknownStyleKeys<S> = S extends object ? Exclude<keyof S, keyof ClotsStyle> : never;
 export declare function nativeStyle<const S extends ClotsStyle | undefined>(s: S & (Record<ClotsUnknownStyleKeys<S>, never> | undefined)): S;
+export declare function nativeImageStyle<const S extends { w: number; h: number }>(s: S & Record<Exclude<keyof S, "w" | "h">, never>): S;
 export declare function styleMemo<const T>(v: T, ok: Async<T> extends true ? "MISSING_AWAIT" : true): T;
 `;
 const THEME = `declare module "clots" { export const theme: { ${THEME_FIELDS.map(n => `${n}: { r: number; g: number; b: number; a: number }`).join("; ")} }; }`;
@@ -154,7 +155,7 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
       const init = attr.initializer;
       if (!init || !ts.isJsxExpression(init)) throw new Error(`${p.rx}:${m.line ?? 1}: native style must be an object`);
       const e = init.expression!;
-      edits.push({ start: e.getStart(), end: e.getStart(), text: "__.nativeStyle(" });
+      edits.push({ start: e.getStart(), end: e.getStart(), text: m.tag === "image" ? "__.nativeImageStyle(" : "__.nativeStyle(" });
       edits.push({ start: e.end, end: e.end, text: ")" });
     });
     modules.set(path, { p, first, edits });

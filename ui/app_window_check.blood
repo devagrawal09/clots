@@ -154,6 +154,7 @@ fn check_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: 
     // The app can notify the latch, but this window has no event pump.
     // Leave its native wake unset so update_window drains ref follow-ups.
     let w = AppWindow { catalog: move catalog, dark: false, limits }
+    defer { w.engine.release_images() }
     w.engine.paint.window_chrome = true
     if !update_window(mut w, mut app, true) { return check_update_error(w, "could not display initial frame")? }
     let at = 1u64

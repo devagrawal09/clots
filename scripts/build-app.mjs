@@ -8,7 +8,8 @@
 // OUT/apps/clots_app/generated.blood is the
 // generated app and OUT/app is the program. Needs scripts/setup.sh, BLOOD_SRC and BLOOD_BIN.
 // --print only writes the generated Blood to stdout. It needs scripts/setup.sh but not Blood.
-import {copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {build, checkSetup, generate, packageFile, root, workspace, writeHost} from './blood.mjs';
 import {generateStreamApp,writeStreamHost,streamPackageFile,streamMain} from './stream-build.mjs';
@@ -76,6 +77,13 @@ try {
   }
   writeFileSync(join(app, 'generated.blood'), code);
   build(out, 'clots_app', join(out, 'app'));
+  if(generated.images){
+    const verified=spawnSync(join(out,'app'),['--validate-assets'],{stdio:'inherit',timeout:60000});
+    if(verified.error||verified.status!==0){
+      rmSync(join(out,'app'),{force:true});
+      throw Error('packaged image decoder validation failed');
+    }
+  }
 } catch (error) {
   fail(`${error.message}\nPartial build files may remain in ${out}. Retry with a new empty output directory.`);
 }

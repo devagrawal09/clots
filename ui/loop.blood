@@ -13,6 +13,7 @@ pub struct Loop {
     editor: Editor = Editor.new()
     ax: Semantics = Semantics.new()
     paint: Paint
+    priv images: ImageStore = ImageStore {}
     fb: ui.engine.FrameBuffers
     // A failed phase invalidates working storage, not the published revision.
     // A failed native write instead keeps a complete pending frame to retry.
@@ -53,6 +54,23 @@ priv fn host_outputs(host: u64) -> HostOutputs needs { ui.WindowHost } {
 
 pub fn Loop.new() -> Loop {
     Loop { r: Records.new(), paint: Paint.new(), fb: ui.engine.FrameBuffers.new() }
+}
+
+/// Release this window's bounded texture registry before closing its host.
+/// A released image frame is no longer a routable/presentable revision.
+/// An explicit recover rebuilds the same Records against live textures;
+/// normal window teardown never reuses it.
+pub fn Loop.release_images(mut w: Loop) needs {ui.WindowHost} {
+    let had_images=!w.images.textures.is_empty() || !w.fb.images.is_empty()
+    w.images.release()
+    if had_images {
+        w.fb.images.clear()
+        w.rebuilding=true
+        // Reject retry of any previously pending frame that referenced the
+        // released registry. Recovery uses the existing Records/AX repair.
+        w.pending=0
+        w.pending_host=0
+    }
 }
 
 pub fn Loop.ready(w: Loop) -> bool {
@@ -244,7 +262,8 @@ priv fn present_current(mut w: Loop, catalog: Catalog, limits: Constraints, forc
     }
     let semantic = w.ax.sync_with_catalog(w.r, catalog, w.layout, w.p, w.input, w.editor, w.changes)
     if !(semantic is .Ok) { return semantic }
-    let encoded = w.paint.assemble(w.r, catalog, w.layout, w.p, w.editor, w.changes, mut w.fb)
+    if !w.images.prepare(catalog,w.r,w.p,limits.host) { return .Rebuild }
+    let encoded = w.paint.assemble(w.r, catalog, w.layout, w.p, w.editor, w.changes, mut w.fb,w.images.textures)
     if !(encoded is .Ok) { return encoded }
     w.rebuilding = false
     w.pending = w.r.revision

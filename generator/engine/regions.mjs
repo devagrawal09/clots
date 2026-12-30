@@ -66,6 +66,7 @@ export function regions(plan) {
       if (type === 'Field') r.fields.push(`seen${node}: u64 = 0`, `edited${node}: bool = false`);
       if (type === 'AccessName') r.fields.push(`last${local}: Option<str> = .None`);
       if (['Text','Field'].includes(type)) r.fields.push(`last${local}: str = ""`);
+      if (type === 'ImageAsset') r.fields.push(`last${local}: u32 = 0`);
       if (type === 'DragPayload') r.fields.push(`last${local}: Vec<u16> = []`);
     };
     for (const v of views) {
@@ -138,6 +139,9 @@ export function regions(plan) {
           walk(r,node,v.children,env,stack);
         } else if (v.tag === 'text') {
           port('Text',node,{e:attrs.value});
+        } else if (v.tag === 'image') {
+          port('AccessName',node,{e:attrs.label});
+          port('ImageAsset',node,{e:attrs.source});
         } else if (v.tag === 'dragHandle') {
           port('Text',node,{e:attrs.label});
           port('DragPayload',node,{e:attrs.payload});

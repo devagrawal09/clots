@@ -1,0 +1,81 @@
+namespace clots
+
+// Immutable checked resource table, bounded before decode and upload.
+const ASSET_MAX: u64 = 16
+const ASSET_BYTES: u64 = 1048576
+const ASSET_TOTAL: u64 = 2097152
+const ASSET_PIXELS: u64 = 1000000
+const ASSET_CHUNKS: u64 = 4096
+
+fn image_box_valid(box: ui.Box)->bool{
+    if box.w is .Fixed(w) && box.h is .Fixed(h){
+        return w>0.0 && h>0.0 && std.f32.is_finite(w) && std.f32.is_finite(h)
+    }
+    false
+}
+
+// Validate the complete table with the actual pinned image decoder, not a
+// file extension or hand-written header check. A named asset error comes
+// back before the public build command can report success.
+pub fn Catalog.image_error(c: Catalog)->Option<str>{
+    if c.assets.len()>ASSET_MAX{return .Some("image asset count exceeded")}
+    let total=0u64
+    for asset in c.assets{
+        let n=asset.encoded.len()
+        if n==0 || n>ASSET_BYTES || n>ASSET_TOTAL-total{return .Some("image asset encoded byte limit: ${asset.key}")}
+        total+=n
+        let decoded=image.decode(asset.encoded.view_of(),image.Caps {max_pixels:ASSET_PIXELS,max_chunks:ASSET_CHUNKS}) catch { _ => return .Some("image decode failed: ${asset.key}") }
+        if decoded.w==0 || decoded.h==0 || decoded.w.to_u64()*decoded.h.to_u64()>ASSET_PIXELS || decoded.pixels.len()!=decoded.w.to_u64()*decoded.h.to_u64()*4 {
+            return .Some("image asset dimensions invalid: ${asset.key}")
+        }
+    }
+    .None
+}
+
+@derive(Copy)
+pub struct ImageTexture { id: ui.ImageId = ui.ImageId {raw:0}, width:u32=0,height:u32=0 }
+
+struct ImageStore {
+    host:u64=0
+    textures:Vec<ImageTexture>=[]
+}
+
+// Assets are immutable for a window. Lazy decode/upload once per approved
+// ID; never overwrite one texture with a different resource. A failed
+// upload does not acknowledge a healthy frame and is retryable by recover.
+fn ImageStore.prepare(mut store:ImageStore,c:Catalog,r:Records,p:Projection,host:u64)->bool needs {ui.WindowHost}{
+    if c.assets.is_empty(){return true}
+    if c.assets.len()>ASSET_MAX || (store.host!=0 && store.host!=host){return false}
+    let total=0u64
+    for asset in c.assets{
+        let n=asset.encoded.len()
+        if n==0 || n>ASSET_BYTES || n>ASSET_TOTAL-total{return false}
+        total+=n
+    }
+    store.host=host
+    while store.textures.len()<c.assets.len(){store.textures.push(ImageTexture {})}
+    for id in p.visible{
+        let node=r.nodes[id.slot.to_u64()-1]
+        if !node.image || node.image_asset==0{continue}
+        let i=node.image_asset.to_u64()-1
+        if i>=c.assets.len() || host==0{return false}
+        if !store.textures[i].id.is_none(){continue}
+        let decoded=image.decode(c.assets[i].encoded.view_of(),image.Caps {max_pixels:ASSET_PIXELS,max_chunks:ASSET_CHUNKS}) catch { _ => return false }
+        if decoded.w==0 || decoded.h==0 || decoded.w.to_u64()*decoded.h.to_u64()>ASSET_PIXELS || decoded.pixels.len()!=decoded.w.to_u64()*decoded.h.to_u64()*4{return false}
+        let uploaded=ui.WindowHost.image(host,0,decoded.pixels.view_of(),decoded.w.to_u64(),decoded.h.to_u64())
+        if uploaded==0{return false}
+        if uploaded>=ui.IMAGE_EXTERNAL.to_u64(){let _=ui.WindowHost.release_image(host,uploaded);return false}
+        store.textures[i]=ImageTexture {id:ui.ImageId {raw:uploaded.to_u32()},width:decoded.w,height:decoded.h}
+    }
+    true
+}
+
+fn ImageStore.release(mut store:ImageStore) needs {ui.WindowHost}{
+    if store.host!=0{
+        for image in store.textures{
+            if !image.id.is_none(){let _=ui.WindowHost.release_image(store.host,image.id.raw.to_u64())}
+        }
+    }
+    store.textures.clear()
+    store.host=0
+}

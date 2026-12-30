@@ -1,0 +1,337 @@
+namespace clots_app
+
+fn string_at(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot == 0 { return "" }
+    let s = r.strings[id.slot.to_u64()-1]
+    assert s.id == id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+
+fn find_node(r: clots.Records, id: clots.Handle, text: str) -> Option<clots.Handle> {
+    let n = r.nodes[id.slot.to_u64()-1]
+    assert n.id == id
+    if string_at(r, n.access_name ?? n.text) == text { return .Some(id) }
+    let child = n.first
+    while child.slot != 0 {
+        if find_node(r, child, text) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+
+fn find(r: clots.Records, text: str) -> Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_node(r, root, text) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+fn node(r: clots.Records, text: str) -> clots.Handle {
+    let .Some(found) = find(r, text) else { assert false; return clots.Handle {} }
+    found
+}
+
+const GALLERY_HOST:u64=0xf000000000000010u64
+extern service GalleryHost {
+    fn metric(n:u32)->u64 = "ui_gallery_metric"
+    fn geometry(n:u32)->f32 = "ui_gallery_geometry"
+    fn fail_once()->u64 = "ui_gallery_fail_once"
+}
+
+fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) needs { ui.WindowHost } {
+    let limit = clots.Constraints { width: 400.0, height: 600.0, host: GALLERY_HOST }
+    for _ in 0..32u64 {
+        if t.sealed_revision() != 0 { assert w.turn(c,t,limit,false) is .Ok }
+        if !app.more() { assert w.ready(); return }
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+}
+
+fn press(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str, key_code: i32 = 0) needs { ui.WindowHost } {
+    let id = node(w.r,title)
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let a = key.to_u32().to_i32()
+    let b = (key >> 32).to_u32().to_i32()
+    if key_code != 0 {
+        assert w.event(c,GALLERY_HOST,ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_FOCUS, a, b, t_ns:w.revision },mut events) is .Ok
+        assert w.input.focus == id
+        assert w.event(c,GALLERY_HOST,ui.engine.HostEvent { kind:ui.engine.EV_KEY, a:key_code, b:0, mods:0, t_ns:w.revision+1 },mut events) is .Ok
+    } else {
+        assert w.event(c,GALLERY_HOST,ui.engine.HostEvent { kind:ui.engine.EV_A11Y_ACTION, mods:ui.engine.A11Y_ACT_PRESS, a, b, t_ns:w.revision },mut events) is .Ok
+    }
+    let routed = false
+    for e in events.items {
+        if app.route(w.r,e,events.bytes) { routed = true }
+    }
+    assert routed
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    settle(mut app,mut w,c,mut t)
+}
+
+fn ax_named(w: clots.Loop, title: str, id: clots.Handle) -> bool {
+    let packet = clots.AxPacket {}
+    w.ax.pack_full(mut packet)
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    for n in packet.nodes {
+        if n.id != key { continue }
+        let a = n.label_at.to_u64()
+        return n.role==ui.engine.Role.Image.raw() && std.bytes.eq(packet.bytes.view_of()[a..a+n.label_len.to_u64()],title)
+    }
+    false
+}
+
+fn near(a:f32,b:f32)->bool { (a-b).abs()<0.01 }
+fn image_frame(w:clots.Loop,name:str,kind:u64,wanted_w:f32,wanted_h:f32,draw_w:f32,draw_h:f32)
+    ->clots.Handle needs {GalleryHost,std.sys.Stdio}{
+    let id=node(w.r,name)
+    assert w.ready() && w.r.nodes[id.slot.to_u64()-1].role is .Some(.Image)
+    assert ax_named(w,name,id)
+    let .Some((pose,clip))=w.p.resolve_geometry(w.r,w.layout,id) else{assert false;return clots.Handle {}}
+    let at=pose.presented
+    assert near(at.w,wanted_w) && near(at.h,wanted_h)
+    assert GalleryHost.metric(5)==1 && GalleryHost.metric(7)!=0 && GalleryHost.metric(8)==0
+    assert GalleryHost.metric(4)>0
+    let actual_kind=GalleryHost.metric(6)
+    if actual_kind!=kind{std.sys.Stdio.eprintln("WRONG image texture expected $kind got $actual_kind")}
+    assert actual_kind==kind
+    let width=GalleryHost.geometry(2)
+    let height=GalleryHost.geometry(3)
+    if !near(width,draw_w) || !near(height,draw_h){
+        std.sys.Stdio.eprintln("WRONG contain geometry expected ${draw_w.to_i32()}x${draw_h.to_i32()} got ${width.to_i32()}x${height.to_i32()}")
+    }
+    assert near(width,draw_w) && near(height,draw_h)
+    // Independent center formula using the expected dimensions, not the
+    // production contain implementation.
+    assert near(GalleryHost.geometry(0),at.x+(wanted_w-draw_w)*0.5)
+    assert near(GalleryHost.geometry(1),at.y+(wanted_h-draw_h)*0.5)
+    assert GalleryHost.geometry(8)==0.0 && GalleryHost.geometry(9)==0.0
+    assert GalleryHost.geometry(10)==1.0 && GalleryHost.geometry(11)==1.0
+    // Observe actual ABI inline or indexed inherited clip, not pixels.
+    if !near(GalleryHost.geometry(12),clip.rect.x) || !near(GalleryHost.geometry(13),clip.rect.y) || !near(GalleryHost.geometry(14),clip.rect.w) || !near(GalleryHost.geometry(15),clip.rect.h){
+        std.sys.Stdio.eprintln("WRONG effective clip expected ${clip.rect.x},${clip.rect.y},${clip.rect.w},${clip.rect.h} got ${GalleryHost.geometry(12)},${GalleryHost.geometry(13)},${GalleryHost.geometry(14)},${GalleryHost.geometry(15)}")
+    }
+    assert near(GalleryHost.geometry(12),clip.rect.x) && near(GalleryHost.geometry(13),clip.rect.y)
+    assert near(GalleryHost.geometry(14),clip.rect.w) && near(GalleryHost.geometry(15),clip.rect.h)
+    assert ((GalleryHost.metric(10)&32u64)!=0)==(GalleryHost.metric(12)!=0)
+    assert GalleryHost.metric(0)<=2 && GalleryHost.metric(1)<=2
+    id
+}
+fn submit_press(mut app:App,mut w:clots.Loop,c:clots.Catalog,title:str)->clots.Tape needs {ui.WindowHost}{
+    let id=node(w.r,title)
+    let key=w.r.nodes[id.slot.to_u64()-1].key.bits
+    let out=clots.Events {}
+    assert w.event(c,GALLERY_HOST,ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_PRESS,a:key.to_u32().to_i32(),b:(key>>32).to_u32().to_i32(),t_ns:w.revision},mut out) is .Ok
+    let accepted=0u64
+    for event in out.items{if app.route(w.r,event,out.bytes){assert event.kind is .Activate;accepted+=1}}
+    assert accepted==1
+    let t=clots.Tape.new()
+    assert app.emit(mut t)
+    move t
+}
+fn dimensions_control(mut app:App,mut w:clots.Loop,c:clots.Catalog,mode:str,leaf:clots.Handle)
+    needs {ui.WindowHost,GalleryHost,std.sys.Stdio}{
+    let limits=clots.Constraints {width:400.0,height:600.0,host:GALLERY_HOST}
+    let tall="Green and yellow vertical bars"
+    let wide="Red and blue horizontal bars"
+    let before=w.revision
+    let old_id=GalleryHost.metric(7)
+    let uploads=GalleryHost.metric(2)
+    let frames=GalleryHost.metric(4)
+    assert uploads==1
+    if mode=="dimension-tape" {
+        // A malformed direct tape is unlike an authored checked dynamic
+        // value. It never advances the App. Require actual atomic Invalid.
+        let n=w.r.nodes[leaf.slot.to_u64()-1]
+        let instance=w.r.instances[n.instance.slot.to_u64()-1]
+        let template=c.templates[instance.template.to_u64()-1]
+        let hole=clots.Hole {instance:n.instance,local:0}
+        for i in 0..template.holes.len(){
+            if template.holes[i].node==n.local && template.holes[i].port is .Presentation {hole.local=i.to_u32()+1}
+        }
+        assert hole.local!=0
+        let t=clots.Tape.new()
+        t.begin(before+1)
+        t.present(hole,clots.Presentation {box:ui.Box.fixed(-1.0,120.0),light:ui.Style {},dark:ui.Style {}})
+        t.commit()
+        assert w.turn(c,t,limits,false) is .Invalid
+        assert w.ready() && w.revision==before && app.revision==before
+        assert GalleryHost.metric(2)==uploads && GalleryHost.metric(4)==frames && GalleryHost.metric(7)==old_id
+        assert image_frame(w,wide,1,120.0,120.0,120.0,60.0)==leaf
+    }else{
+        let button=match mode {
+            "dimension-negative-width"=>"Negative width",
+            "dimension-zero-width"=>"Zero width",
+            "dimension-overflow-width"=>"Overflow width",
+            "dimension-negative-height"=>"Negative height",
+            "dimension-zero-height"=>"Zero height",
+            "dimension-overflow-height"=>"Overflow height",
+            _=>{assert false;""}
+        }
+        let t=submit_press(mut app,mut w,c,button)
+        let result=w.turn(c,t,limits,false)
+        if result is .Ok && GalleryHost.metric(5)!=0{
+            let width=GalleryHost.geometry(2).to_i32()
+            let height=GalleryHost.geometry(3).to_i32()
+            std.sys.Stdio.eprintln("WRONG $mode accepted actual image kind=${GalleryHost.metric(6)} draw=${width}x${height} uploads=${GalleryHost.metric(2)}")
+        }
+        if !(result is .Ok){
+            std.sys.Stdio.eprintln("WRONG $mode rejected authored turn invalid=${result is .Invalid} ready=${w.ready()} app=${app.revision} records=${w.r.revision}")
+        }
+        // Authored dynamic invalid dimensions remain normal publishable
+        // application state, not an Invalid tape that desynchronizes App.
+        assert result is .Ok && w.ready() && app.revision==w.revision && w.revision>before
+        assert node(w.r,tall)==leaf
+        assert string_at(w.r,w.r.nodes[leaf.slot.to_u64()-1].text)=="Image unavailable"
+        assert ax_named(w,"Green and yellow vertical bars (image unavailable)",leaf)
+        assert GalleryHost.metric(4)>frames && GalleryHost.metric(5)==0 && GalleryHost.metric(2)==uploads && GalleryHost.metric(8)==0
+        let .Some((pose,_))=w.p.resolve_geometry(w.r,w.layout,leaf) else{assert false;return}
+        // Explicit documented bounded placeholder box, not a silently
+        // selected old or tall texture with defaulted valid dimensions.
+        assert pose.presented.w>0.0 && pose.presented.w<=180.0
+        assert pose.presented.h>0.0 && pose.presented.h<=120.0
+    }
+    press(mut app,mut w,c,"Valid again")
+    assert image_frame(w,tall,2,120.0,120.0,60.0,120.0)==leaf
+    assert GalleryHost.metric(2)==uploads+1
+    std.sys.Stdio.eprintln("PASS independent dynamic dimensions $mode and valid recovery")
+}
+
+fn release_control(mut w:clots.Loop,c:clots.Catalog,leaf:clots.Handle) needs {ui.WindowHost,GalleryHost,std.sys.Stdio}{
+    let limits=clots.Constraints {width:400.0,height:600.0,host:GALLERY_HOST}
+    let old_id=GalleryHost.metric(7)
+    let frames=GalleryHost.metric(4)
+    w.release_images()
+    assert GalleryHost.metric(0)==0 && GalleryHost.metric(3)==1
+    let ready_after=w.ready()
+    let old_buffer= w.fb.images.len()==1 && w.fb.images[0].image.to_u64()==old_id
+    if ready_after {
+        std.sys.Stdio.eprintln("WRONG texture release left frame ready with old buffer=$old_buffer old_id=$old_id")
+    }
+    // Record actual attempted refresh separately from the ready flag.
+    // A safe retired frame must reject refresh until explicit recover;
+    // if the previous implementation actually publishes a fresh ID, that
+    // does NOT prove it presented the stale ID before this checkpoint.
+    let refresh=w.refresh(c,limits)
+    if refresh is .Ok{
+        std.sys.Stdio.eprintln("RELEASE refresh accepted frames=${GalleryHost.metric(4)} old=$old_id now=${GalleryHost.metric(7)} bad=${GalleryHost.metric(8)}")
+    }else{
+        std.sys.Stdio.eprintln("RELEASE refresh refused invalid=${refresh is .Invalid} frames=${GalleryHost.metric(4)}")
+        assert refresh is .Invalid && GalleryHost.metric(4)==frames
+        assert w.recover(c,limits) is .Ok
+    }
+    assert image_frame(w,"Red and blue horizontal bars",1,120.0,120.0,120.0,60.0)==leaf
+    let second=GalleryHost.metric(7)
+    assert second!=old_id && GalleryHost.metric(11)==GALLERY_HOST && GalleryHost.metric(8)==0
+    w.release_images()
+    assert GalleryHost.metric(0)==0 && GalleryHost.metric(3)==2
+    let other=clots.Constraints {width:400.0,height:600.0,host:GALLERY_HOST+1}
+    assert w.recover(c,other) is .Ok
+    assert image_frame(w,"Red and blue horizontal bars",1,120.0,120.0,120.0,60.0)==leaf
+    assert GalleryHost.metric(11)==GALLERY_HOST+1 && GalleryHost.metric(7)!=second && GalleryHost.metric(8)==0
+    assert !ready_after && !old_buffer && refresh is .Invalid
+    std.sys.Stdio.eprintln("PASS explicit safe image release and recover same/other host")
+}
+
+pub fn main()->u8 {
+    provide {ui.WindowHost,GalleryHost,std.sys.SystemEnv,std.sys.SystemStdio}{
+        let mode=std.sys.Env.arg(0)??"workflow"
+        let c=app_catalog()
+        assert c.image_error() is .None
+        if mode=="invalid" {
+            let bad=app_catalog()
+            bad.assets[0].encoded=[1u8,2,3]
+            let .Some(reason)=bad.image_error() else{assert false;return 1u8}
+            assert reason=="image decode failed: tall"
+            std.sys.Stdio.eprintln("PASS actual pinned decoder named malformed tall")
+            return 0u8
+        }
+        let app=App.new()
+        let w=clots.Loop.new()
+        defer {w.release_images()}
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let wide="Red and blue horizontal bars"
+        let tall="Green and yellow vertical bars"
+        let leaf=image_frame(w,wide,1,120.0,120.0,120.0,60.0)
+        if mode=="release"{
+            release_control(mut w,c,leaf)
+        }else if mode=="dimension-negative-width" || mode=="dimension-zero-width"
+            || mode=="dimension-overflow-width" || mode=="dimension-negative-height"
+            || mode=="dimension-zero-height" || mode=="dimension-overflow-height" || mode=="dimension-tape"{
+            dimensions_control(mut app,mut w,c,mode,leaf)
+        }else if mode=="upload"{
+            let before=w.revision
+            let frames=GalleryHost.metric(4)
+            assert GalleryHost.metric(2)==1 && GalleryHost.fail_once()==1
+            let t=submit_press(mut app,mut w,c,"Next image")
+            let limits=clots.Constraints {width:400.0,height:600.0,host:GALLERY_HOST}
+            assert w.turn(c,t,limits,false) is .Rebuild
+            assert !w.ready() && w.revision==before
+            assert GalleryHost.metric(9)==1 && GalleryHost.metric(4)==frames
+            assert GalleryHost.metric(6)==1
+            assert w.recover(c,limits) is .Ok
+            assert image_frame(w,tall,2,120.0,120.0,60.0,120.0)==leaf
+            std.sys.Stdio.eprintln("PASS actual cold upload refusal no new frame then correct recover")
+        }else{
+            assert mode=="workflow"
+            // Actual Tab walks ordinary controls. Image never becomes a focus
+            // or activation target. First focus uses the native AX action.
+            let first=node(w.r,"Previous image")
+            let bits=w.r.nodes[first.slot.to_u64()-1].key.bits
+            let ev=clots.Events {}
+            assert w.event(c,GALLERY_HOST,ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_FOCUS,a:bits.to_u32().to_i32(),b:(bits>>32).to_u32().to_i32(),t_ns:w.revision},mut ev) is .Ok
+            assert w.input.focus==first
+            let key=clots.Events {}
+            assert w.event(c,GALLERY_HOST,ui.engine.HostEvent {kind:ui.engine.EV_KEY,a:ui.engine.HOST_KEY_TAB,b:0,mods:0,t_ns:w.revision+1},mut key) is .Ok
+            assert w.input.focus==node(w.r,"Next image")
+            for event in key.items{assert !(event.kind is .Activate)}
+            press(mut app,mut w,c,"Next image",ui.engine.HOST_KEY_ENTER)
+            assert image_frame(w,tall,2,120.0,120.0,60.0,120.0)==leaf
+            assert w.input.focus==node(w.r,"Next image")
+            press(mut app,mut w,c,"Previous image")
+            assert image_frame(w,wide,1,120.0,120.0,120.0,60.0)==leaf
+            press(mut app,mut w,c,"Unrelated caption")
+            let _=node(w.r,"Caption 1")
+            assert image_frame(w,wide,1,120.0,120.0,120.0,60.0)==leaf
+            press(mut app,mut w,c,"Relabel image")
+            assert image_frame(w,"Red and blue horizontal bars selected",1,120.0,120.0,120.0,60.0)==leaf
+            press(mut app,mut w,c,"Relabel image")
+            press(mut app,mut w,c,"Resize image")
+            assert image_frame(w,wide,1,180.0,100.0,180.0,90.0)==leaf
+            press(mut app,mut w,c,"Next image")
+            assert image_frame(w,tall,2,180.0,100.0,50.0,100.0)==leaf
+            press(mut app,mut w,c,"Unknown image")
+            assert node(w.r,tall)==leaf
+            assert ax_named(w,"Green and yellow vertical bars (image unavailable)",leaf)
+            assert string_at(w.r,w.r.nodes[leaf.slot.to_u64()-1].text)=="Image unavailable"
+            assert GalleryHost.metric(5)==0 && GalleryHost.metric(8)==0
+            press(mut app,mut w,c,"Previous image")
+            assert image_frame(w,wide,1,180.0,100.0,180.0,90.0)==leaf
+            let current=leaf
+            for i in 0..8u64{
+                press(mut app,mut w,c,"Toggle image")
+                assert find(w.r,if i%2==0 {wide}else{tall}) is .None
+                assert GalleryHost.metric(5)==0 && GalleryHost.metric(8)==0
+                let packet=clots.AxPacket {}
+                w.ax.pack_full(mut packet)
+                for n in packet.nodes{assert n.role!=ui.engine.Role.Image.raw()}
+                press(mut app,mut w,c,if i%2==0 {"Next image"}else{"Previous image"})
+                press(mut app,mut w,c,"Toggle image")
+                let fresh=if i%2==0 {image_frame(w,tall,2,180.0,100.0,50.0,100.0)}
+                    else {image_frame(w,wide,1,180.0,100.0,180.0,90.0)}
+                assert fresh!=current
+                current=fresh
+            }
+            assert GalleryHost.metric(0)==2 && GalleryHost.metric(1)==2 && GalleryHost.metric(2)==2
+            std.sys.Stdio.eprintln("PASS native Gallery exact RGBA, contain, AX, unknown, hide/show and bounded textures")
+        }
+        w.release_images()
+        assert GalleryHost.metric(0)==0 && GalleryHost.metric(3)==(if mode=="release"{3u64}else{2u64}) && GalleryHost.metric(8)==0
+    }
+    0u8
+}

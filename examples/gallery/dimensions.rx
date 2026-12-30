@@ -1,0 +1,17 @@
+// Independent dynamic dimensions fixture, not the Gallery workflow.
+export default component Dimensions(){
+ source w:=120
+ source h:=120
+ source tall:=false
+ action change(width:number,height:number){w:=width;h:=height;tall:=true}
+ <box style={{gap:4,pad:6}}>
+  <button label="Negative width" onActivate={()=>{change(-1,120)}}/>
+  <button label="Zero width" onActivate={()=>{change(0,120)}}/>
+  <button label="Overflow width" onActivate={()=>{change(10000000000*10000000000*10000000000*10000000000,120)}}/>
+  <button label="Negative height" onActivate={()=>{change(120,-1)}}/>
+  <button label="Zero height" onActivate={()=>{change(120,0)}}/>
+  <button label="Overflow height" onActivate={()=>{change(120,10000000000*10000000000*10000000000*10000000000)}}/>
+  <button label="Valid again" onActivate={()=>{change(120,120)}}/>
+  <image source={tall?"tall":"wide"} label={tall?"Green and yellow vertical bars":"Red and blue horizontal bars"} style={{w,h}}/>
+ </box>
+}

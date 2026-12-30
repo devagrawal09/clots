@@ -9,7 +9,7 @@ pub struct Handle { slot: u32 = 0, generation: u32 = 0 }
 pub struct StringId { slot: u32 = 0, generation: u32 = 0 }
 
 @derive(Copy)
-pub enum Port { Text, Style, Presentation, Bind, Field, Disabled, Checked, Selected, Show, Rows, Scroll, AccessName, DragPayload }
+pub enum Port { Text, Style, Presentation, Bind, Field, Disabled, Checked, Selected, Show, Rows, Scroll, AccessName, DragPayload, ImageAsset }
 
 @derive(Copy)
 pub enum DragKind { Ordinary, Source, Target }
@@ -50,6 +50,7 @@ pub struct Spec {
     /// A Button with a Switch role. Port.Checked controls its value.
     checkbox: bool = false
     drag: DragKind = .Ordinary
+    image: bool = false
 }
 
 pub struct Template {
@@ -58,7 +59,10 @@ pub struct Template {
     bytes: Vec<u8> = []
 }
 
+pub struct ImageAsset { key: str, encoded: Vec<u8> }
+
 pub struct Catalog {
+    assets: Vec<ImageAsset> = []
     templates: Vec<Template> = []
     tracks: Vec<ui.GridTrack> = []
     light: Vec<ui.Style> = []
@@ -117,6 +121,8 @@ pub struct Node {
     checkbox: bool = false
     drag: DragKind = .Ordinary
     drag_payload: StringId = StringId {}
+    image: bool = false
+    image_asset: u32 = 0
 }
 
 pub struct Instance {

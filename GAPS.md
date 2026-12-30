@@ -1,17 +1,20 @@
 # Current native limits
 
 The CLI accepts checked `.rx` modules with native primitives: box, text,
-button, field, toggle, dragHandle and dropTarget. It does not accept HTML, TSX, CSS, JavaScript
+button, field, toggle, dragHandle, dropTarget and packaged image. It does not accept HTML, TSX, CSS, JavaScript
 components or runtime evaluation. Imported components, records, lists,
 conditional regions, local actions and typed asynchronous host calls are
 supported within the admitted language; unknown operations are refused
 by name rather than silently approximated.
 
 - Component expansion is static. Recursive components are refused.
-- New native elements (images, menus, dialogs), explicit authored focus
+- New native elements (menus, dialogs), explicit authored focus
   and shortcut APIs and synchronous host calls still need typed contracts.
 - Drag is an internal native string-payload gesture between dedicated leaves; no
   external/OS drag, arbitrary payload, drag preview, automatic scrolling or generic pointer callback.
+- Packaged images are a hostless static slice with explicit local manifest,
+  numeric width/height and centered contain. No URL/runtime file/host image
+  sources, animation, arbitrary payload or generic media.
 - Native styles use Blood box and style properties; there are no CSS
   selectors, ARIA relationships or DOM objects.
 - Strings: split, replace, replaceAll, padStart, padEnd, repeat,

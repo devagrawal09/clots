@@ -220,7 +220,7 @@ fn paint_anchor(r: Records, c: Catalog, p: Projection, mut visits: u64) -> (Hand
 }
 
 fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e: Editor, i: u64, pose: Pose, inherited: Clip,
-    pal: ui.Theme, ring: bool, mut band: InkBand, mut fb: ui.engine.FrameBuffers, fallback_ring: bool = false)
+    pal: ui.Theme, ring: bool, mut band: InkBand, mut fb: ui.engine.FrameBuffers, fallback_ring: bool = false, images: Vec<ImageTexture> = [])
     -> bool needs { ui.WindowHost } {
     let st = output_style(r, c, i)
     let box = pose.presented
@@ -233,6 +233,28 @@ fn Paint.node(mut a: Paint, r: Records, c: Catalog, l: Layout, p: Projection, e:
     let active = field && e.id == pose.id
     let clip = inherited.rect
     let radii = inherited.radii
+    if r.nodes[i].image && r.nodes[i].image_asset!=0 {
+        let asset=r.nodes[i].image_asset.to_u64()-1
+        if asset>=images.len() || images[asset].id.is_none() {return false}
+        let image=images[asset]
+        if box.w>0.0 && box.h>0.0 && pose.alpha>0.0 {
+            let scale=std.num.min<f32>(box.w/image.width.to_f32(),box.h/image.height.to_f32())
+            let w=image.width.to_f32()*scale
+            let h=image.height.to_f32()*scale
+            let rect=ui.Rect.new(box.x+(box.w-w)*0.5,box.y+(box.h-h)*0.5,w,h)
+            if paint_touches(rect,clip,0.0){
+                // Rank image after prior intersecting text, then register
+                // it as ink so a later intersecting background cannot
+                // move beneath it within this native draw band.
+                let b=band.place(rect,clip,false)
+                let _=band.place(rect,clip,true)
+                let flags=(if layer {ui.engine.QUAD_OVERLAY}else{0u32}) | (b << ui.engine.IMAGE_DRAW_BAND_SHIFT)
+                let slot=a.slot(clip,radii,false)
+                fb.images.push(ui.engine.image_inst(rect,clip,image.id,flags,pose.alpha).with_clip_ix(slot))
+            }
+        }
+        return true
+    }
     let body = !(kind is .Text | .Spacer | .Icon | .Surface { slot: _ })
     if body && box.w > 0.0 && box.h > 0.0 {
         let ring = ring && !checkbox
@@ -450,7 +472,7 @@ fn Paint.drew(mut a: Paint, r: Records, l: Layout, p: Projection) {
 
 /// Draw the projected scene; Projection handles viewport clipping and edge overdraw.
 pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout, p: Projection,
-    editor: Editor, changes: Changes, mut fb: ui.engine.FrameBuffers) -> Status needs { ui.WindowHost } {
+    editor: Editor, changes: Changes, mut fb: ui.engine.FrameBuffers, images: Vec<ImageTexture> = []) -> Status needs { ui.WindowHost } {
     a.changed = !a.valid
     if !a.valid { fb.clear() }
     a.repacked = 0
@@ -463,6 +485,7 @@ pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout
         a.drew(r, layout, p)
         return .Ok
     }
+    if fb.images.len()!=0 || !images.is_empty(){a.changed=true;fb.images.clear()}
     a.q = 0
     a.g = 0
     a.end = 0
@@ -486,8 +509,8 @@ pub fn Paint.assemble(mut a: Paint, r: Records, catalog: Catalog, layout: Layout
         let clip = if pose.clip == 0 { empty } else { p.clips[pose.clip.to_u64()-1] }
         let fallback = a.window_chrome && anchor.slot == 0 && id == focused
         if pose.overlay {
-            if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut overlay, mut fb, fallback) { return .Rebuild }
-        } else if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut base, mut fb, fallback) { return .Rebuild }
+            if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut overlay, mut fb, fallback, images) { return .Rebuild }
+        } else if !a.node(r, catalog, layout, p, editor, i, pose, clip, pal, id == anchor, mut base, mut fb, fallback, images) { return .Rebuild }
     }
     for k in 0..a.clips.len() {
         let cr = a.clips[k]

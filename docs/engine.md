@@ -94,6 +94,7 @@ to the control that consumes them.
 | `toggle` | label: string, checked: boolean, onToggle: (checked: boolean) => void | style, disabled |
 | `dragHandle` | label: string, payload: string | style, disabled |
 | `dropTarget` | label: string, onDrop: (payload: string) => void | style, disabled |
+| `image` | source: string, label: string, style: {w: number, h: number} | none |
 
 ```rx
 source title := "Draft"
@@ -126,6 +127,19 @@ interaction geometry, not arbitrary paint occlusion. A current target may be acq
 after an earlier target was retired. Write domain data in the callback and author ordinary
 keyboard move controls separately. No external/OS drag, arbitrary payload, movement callback,
 automatic scroll or browser compatibility is provided.
+
+The packaged image leaf is noninteractive; its explicit label uses the native Image accessibility
+role. Use a string key from the app's `image-assets.json` mapping to a bounded app-relative regular
+file, e.g. `<image source={chosen} label="Photo" style={{w:120,h:120}} />`.
+The build embeds immutable local bytes and validates them with the actual pinned Blood decoder
+before reporting success. Static build source/manifest files must be trusted and stable; this is
+not a race-proof sandbox. No URL, runtime filesystem, host capability, arbitrary media or
+animation. The initial slice accepts hostless apps only. Centered contain preserves aspect ratio.
+A missing dynamic key or invalid dynamic dimension produces visible/AX unavailable state with
+no selected texture. Invalid dimensions use an explicit bounded 120×32 placeholder; an ordinary
+valid change can restore the image. Literal unknown asset keys are refused. Direct malformed
+native tapes still refuse atomically. See [Gallery](../examples/gallery/README.md) for bounds and
+actual measured controls.
 
 The leaf primitives cannot have children. Native view children can still be components, slots,
 conditional regions and lists.

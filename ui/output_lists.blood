@@ -51,7 +51,7 @@ fn Semantics.list_role(ax: Semantics, r: Records, i: u64) -> Option<ui.engine.Ro
         // seat, clickable). A template's ordinary Group/Button fallback
         // isn't a mark. List metadata supplies position and set size.
         if r.nodes[i].action is .Field { return .Some(.TextField) }
-        if r.nodes[i].role is .Some(role) && role is .TextField | .Switch | .Dialog { return .Some(role) }
+        if r.nodes[i].role is .Some(role) && role is .TextField | .Switch | .Dialog | .Image { return .Some(role) }
         if ax.list_marks_by_node[i].heading { return .Some(.Heading) }
         if ax.list_marks_by_node[i].position != 0 { return .Some(.ListItem) }
         if ax.list_marks_by_node[i].list { return .Some(.List) }

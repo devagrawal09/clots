@@ -2,6 +2,7 @@
 import {execFileSync, spawnSync} from 'node:child_process';
 import {cpSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
+import {imageAssets} from './image-assets.mjs';
 
 export const root = resolve(import.meta.dirname, '..');
 export const read = file => readFileSync(file, 'utf8');
@@ -21,7 +22,7 @@ export async function plan(entry) {
 
 export async function generate(entry, options={}) {
   const generator = await import('../generator/engine/generate.mjs');
-  return generator.generate(await plan(entry),options);
+  return generator.generate(await plan(entry),{...options, assets:imageAssets(entry)});
 }
 
 /** The author supplies only ordinary, typed Host methods. Blood checks the

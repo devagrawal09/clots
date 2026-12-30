@@ -46,6 +46,7 @@ pub enum Call {
     RefAction { request: RefRequest }
     FieldReplace { hole: Hole, revision: u64, bytes: Span }
     DragPayload { hole: Hole, bytes: Span }
+    ImageAsset { hole: Hole, asset: u32 }
 }
 
 /// Native list set metadata; every child remains in the retained tree.
@@ -110,6 +111,10 @@ pub fn Tape.drag_payload(mut t: Tape, hole: Hole, value: [u16]) {
         t.bytes.push((unit >> 8).to_u8())
     }
     record(mut t, .DragPayload { hole, bytes: Span { at, len: t.bytes.len()-at } })
+}
+/// Select a checked packaged asset; zero means explicitly unavailable.
+pub fn Tape.image_asset(mut t: Tape, hole: Hole, asset: u32) {
+    record(mut t, .ImageAsset { hole, asset })
 }
 /// Change geometry and both theme variants together. The payload lives on the
 /// tape so ordinary calls remain small, and the template remains immutable.
@@ -200,6 +205,7 @@ pub fn Tape.log(t: Tape) -> std.bytes.Bytes {
             }
             .Text { hole, bytes } => { address(mut out, "text", hole); payload(mut out, t.bytes, bytes) }
             .DragPayload { hole, bytes } => { address(mut out, "drag_payload", hole); payload(mut out, t.bytes, bytes) }
+            .ImageAsset { hole, asset } => { address(mut out, "image_asset", hole); number(mut out, asset.to_u64()) }
             .Present { hole, index } => { address(mut out, "present", hole); number(mut out, index) }
             .AccessName { hole, bytes } => {
                 address(mut out, "access_name", hole)

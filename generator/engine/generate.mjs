@@ -19,6 +19,7 @@ function template(r) {
       Field: 'kind: .Button, role: .Some(.TextField), action: .Field, box: ui.Box.fixed(180.0, 32.0)',
       Button: 'kind: .Button, role: .Some(.Button), action: .Press, box: ui.Box.fixed(180.0, 32.0)',
       DragHandle: 'kind: .Text, role: .Some(.Label), box: ui.Box.fixed(180.0, 32.0), drag: .Source',
+      Image: 'kind: .Text, role: .Some(.Image), box: ui.Box.fixed(120.0, 120.0), image: true',
       DropTarget: 'kind: .Text, role: .Some(.Label), box: ui.Box.fixed(180.0, 32.0), drag: .Target',
     }[n.kind];
     lines.push(`let name = name_span(mut t, "n${i + 1}")`,
@@ -165,7 +166,18 @@ function emitRegion(r, emit) {
     if (p.type === 'Presentation') {
       const kind = r.nodes[p.node-1].kind, last = `${path}.last${p.local}`;
       const box = ['Col','Text'].includes(kind) ? 'ui.Box { w: .Fill, h: .Hug }' : 'ui.Box.fixed(180.0, 32.0)';
-      const style = p.heights ? `wrapper_${p.local}` : styleCode(p,emit,update,box);
+      let style;
+      if (kind === 'Image') {
+        // Unlike ordinary style normalization, invalid authored numeric
+        // dimensions produce explicit unavailable image state. Keep the
+        // committed tape valid so the next real action can recover.
+        const value=emit.expr(p.e,p.env,update),w=`image_w_${p.node}`,h=`image_h_${p.node}`,valid=`image_valid_${p.node}`;
+        style=`image_style_${p.node}`;
+        update.push(`let ${w} = if ${value}.tag is .Record { native_style_member(mut app.heap, ${value}, STYLE_W) } else { Value {} }`,
+          `let ${h} = if ${value}.tag is .Record { native_style_member(mut app.heap, ${value}, STYLE_H) } else { Value {} }`,
+          `let ${valid} = ${w}.tag is .Number && ${h}.tag is .Number && ${w}.d.to_f32().is_finite() && ${h}.d.to_f32().is_finite() && ${w}.d.to_f32()>0.0 && ${h}.d.to_f32()>0.0`,
+          `let ${style} = NativeStyle { box: if ${valid} { ui.Box.fixed(${w}.d.to_f32(), ${h}.d.to_f32()) } else { ui.Box.fixed(120.0, 32.0) } }`);
+      } else style = p.heights ? `wrapper_${p.local}` : styleCode(p,emit,update,box);
       if (p.heights) update.push(`let ${style} = NativeStyle { box: ui.Box { w: .Fill, h: if ${p.heights.join(' || ')} { .Fill } else { .Hug } } }`);
       if (kind === 'Button') update.push(
         `${style}.light = control_surface(${style}.light, ui.Theme.light().text, false)`,
@@ -179,6 +191,12 @@ function emitRegion(r, emit) {
       const value = emit.expr(p.e,p.env,update), last = `${path}.last${p.local}`;
       update.push(`let state = truth(app.heap, ${value})`,
         `if fresh || state != ${last} { t.state(${hole}, state); ${last} = state }`);
+    }
+    if (p.type === 'ImageAsset') {
+      const body=[],item=emit.expr(p.e,p.env,body),last=`${path}.last${p.local}`;
+      body.push(`if image_valid_${p.node} { image_asset_index(display(app.heap, ${item})) } else { 0u32 }`);
+      update.push(`let asset: u32 = ${block(body)}`,
+        `if fresh || asset != ${last} { t.image_asset(${hole}, asset); ${last} = asset }`);
     }
     if (p.type === 'DragPayload') {
       const body = [], item = emit.expr(p.e,p.env,body), last = `${path}.last${p.local}`;
@@ -272,13 +290,31 @@ export function generate(plan, options={}) {
   const {templates, sites} = regions(plan), emit = emitter(plan);
   const runtime = ['runtime.blood','effects.blood','styles.blood','questions.blood','changes.blood','latest.blood','values.blood','text.blood','numbers.blood','order.blood', ...(templates.some(r=>r.rowKey) ? ['row_keys.blood'] : [])].map(f => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^namespace clots_app\n/, '')).join('\n');
   const styles = stylePrelude(emit);
+  const hasImages=templates.some(r=>r.nodes.some(n=>n.kind==='Image'));
+  const assets=hasImages?options.assets:undefined;
+  if(hasImages&&!assets?.length)throw Error('image requires image-assets.json with packaged local assets');
+  if(hasImages)for(const r of templates)for(const p of r.ports){
+    if(p.type==='ImageAsset'&&p.e.k==='lit'&&typeof p.e.v==='string'&&!assets.some(a=>a.key===p.e.v))
+      throw Error(`unknown packaged image asset: ${p.e.v}`);
+  }
+  const assetCatalog=hasImages?assets.map(({key,bytes})=>
+    `c.assets.push(clots.ImageAsset { key: ${quote(key)}, encoded: [${Array.from(bytes).join(',')}] })`):[];
+  const assetIndex=hasImages?`priv fn image_asset_index(key: str) -> u32 {
+    match key {
+        ${assets.map(({key},i)=>`${quote(key)} => ${i+1}u32`).join(',\n        ')},
+        _ => 0u32
+    }
+}
+`:'';
+
   const {hosts, streams, code:hostCode} = hostPrelude(plan,emit,options);
   const hasStreams = streams.length !== 0;
+  if(hasImages&&(hosts.length||hasStreams))throw Error("packaged static images currently require a hostless app");
   const streamRuntime = hasStreams ? readFileSync(new URL('stream.blood',import.meta.url),'utf8').replace(/^namespace clots_app\n/, '') : '';
   const worker = hasStreams && options.streamWorker;
   if(options.network && !worker) throw Error('networked host generation requires explicit standing stream worker');
   const mailbox = hosts.length || worker ? mailboxSource({streamWorker:worker,network:options.network}) : '';
-  return {hosts, ...(hasStreams ? {streams} : {}), code: `namespace clots_app\n${runtime}${hasStreams ? '\n'+streamRuntime : ''}
+  return {hosts, ...(hasImages ? {images:true} : {}), ...(hasStreams ? {streams} : {}), code: `namespace clots_app\n${runtime}${hasStreams ? '\n'+streamRuntime : ''}
 ${unicodeTables()}
 ${styles}
 ${hostCode}
@@ -327,8 +363,8 @@ pub fn App.route(mut app: App, records: clots.Records, event: clots.Routed, byte
     app.pending = move t
     true
 }
-pub fn app_catalog() -> clots.Catalog ${block(['let c = clots.Catalog {}', ...templates.map(template), 'move c'])}
-${prepareOwners(templates,emit)}
+pub fn app_catalog() -> clots.Catalog ${block(['let c = clots.Catalog {}', ...templates.map(template), ...assetCatalog, 'move c'])}
+${assetIndex}${prepareOwners(templates,emit)}
 ${templates.map(r => questions(r,emit,hasStreams)).join('\n')}
 ${templates.map(r => emitRegion(r,emit)).join('\n\n')}
 ${templates.map(r => effectPlan(r,emit)).join('\n')}

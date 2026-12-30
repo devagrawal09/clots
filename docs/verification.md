@@ -589,3 +589,56 @@ and binary `check --help` all exit0 (one-time raw SHA-256
 `c644de3e3212470619c5870a68eac903e6ce30ec3e6ee04e6fc594386fae4bea`).
 Full combined regression requires its own terminal receipt. No general OS drag, arbitrary payload or
 paint/real window claim.
+
+## Native packaged static images (focused native)
+
+The source-only test-first Gallery named the unsupported element before
+implementation. The admitted hostless leaf takes a typed asset key,
+explicit native Image label and numeric dimensions. The static local
+manifest validates bounded trusted stable build files, and the public
+build runs the actual pinned Blood decoder before success.
+
+An independent receiver records actual uploaded opaque RGBA bytes and
+ImageInst identity/rectangle/UV/inline-or-indexed inherited clip at the
+native present ABI; actual retained AX packets and keyboard input come
+from the generated App and native Loop, not that receiver. Original
+three workflow/cold upload recovery/decoder arms pass; two compiled
+faults detect actual wrong image texture and wrong contain geometry.
+The corrected final focused run (730fb42/tree cc7c6dc3) still passes
+all three, both exact mutants, seven dimensions and release: five
+commands total. Raw SHA-256
+`5663135a681f370e70d53062bf53fa4cd1566d4c811f38eeeba29e3a72053399`.
+
+The prior actual supplemental red 7e5e947 showed four negative/overflow
+dimension inputs silently giving valid wrong image sizes, and two zero
+inputs rejecting an authored tape, desynchronizing App revision2 and
+Records1. Direct malformed Tape remained atomic. Release left ready
+true with a released texture ID in the retained buffer; subsequent
+refresh actually produced a new ID, so stale host presentation was
+not observed. Raw SHA-256
+`8c3e91f76bb22c7b2836d2f905c6a46308075baedec03fb3480390f116522b5e`.
+The unchanged independent fixed oracle verifies explicit unavailable
+state and no cold upload for each of the six inputs, normal valid
+recovery, direct invalid-tape atomic control, released frame not-ready
+and actual recovery with live fresh resources on same/other synthetic
+host.
+
+The public native command originally failed compile-only at a
+use-after-move defer in the native window event loop (raw
+`5c2729d4d75a033cb1814c68c483f2c962b7d1156ca86c1813d02ff1f9277b0c`).
+On 18c7aa/tree 0ad6c077 the wrapper ownership correction only changes
+the real window loop. Actual public valid compiled build/help both exit0;
+bad separately compiled asset fails with named pinned decoder error
+and no binary remains. Raw SHA-256
+`02db44249035059b31f9ecbdee9e839876ab911190dbab45b7a8addbc3e7da99`.
+The new recurring wrapper replays the same independent operations and
+exact malformed bytes; its source-only fixture check passes, combined
+native execution is pending. No window is opened for the public test.
+
+The 79 previous gate commands are preserved, seven appended (source,
+five actual native/compiled fault commands, public valid/malformed
+build wrapper) for 86 total. These are bounded native ABI/retained
+state observations, not physical rendering, GPU pixel/alpha result,
+arbitrary clipping-scene, OS accessibility or external media proof.
+No general resource security guarantee against concurrent mutation of
+build files. Full 86 regression pending.

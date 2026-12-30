@@ -1,0 +1,25 @@
+import {theme} from "clots"
+
+export default component Gallery(){
+  source wide:=true
+  source unknown:=false
+  source shown:=true
+  source larger:=false
+  source caption:=0
+  source alternate:=false
+  asset = unknown ? "unlisted" : (wide ? "wide" : "tall")
+  label = (wide ? "Red and blue horizontal bars" : "Green and yellow vertical bars") + (alternate ? " selected" : "")
+  <box label="Gallery" style={{gap:8,pad:8,w:"fill",h:"fill",bg:theme.bg}}>
+    <button label="Previous image" onActivate={()=>{wide:=true;unknown:=false}}/>
+    <button label="Next image" onActivate={()=>{wide:=false;unknown:=false}}/>
+    <button label="Toggle image" onActivate={()=>{shown:=!shown}}/>
+    <button label="Resize image" onActivate={()=>{larger:=!larger}}/>
+    <button label="Relabel image" onActivate={()=>{alternate:=!alternate}}/>
+    <button label="Unknown image" onActivate={()=>{unknown:=true}}/>
+    <button label="Unrelated caption" onActivate={()=>{caption:=n=>n+1}}/>
+    <text value={"Caption "+str(caption)}/>
+    {if shown{
+      <image source={asset} label={label} style={{w:larger?180:120,h:larger?100:120}}/>
+    }}
+  </box>
+}

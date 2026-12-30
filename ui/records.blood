@@ -387,7 +387,7 @@ priv fn record_mount(mut r: Records, catalog: Catalog, mut changes: Changes, id:
             tab_stop: s.tab_stop ?? (s.checkbox || s.action is .Press || s.action is .Field),
             inherit_hover: s.inherit_hover, blocks_input: s.blocks_input, tier: s.tier, z: s.z,
             clip_children: clips, transition: s.transition, fade_exit: s.fade_exit, payload: s.payload,
-            checkbox: s.checkbox, drag: s.drag
+            checkbox: s.checkbox, drag: s.drag, image: s.image
         })
         let indexed = key_insert(mut r.keys, node_key.bits)
         record_key_work(mut r, indexed)
@@ -1094,6 +1094,17 @@ priv fn record_apply_plan(mut r: Records, catalog: Catalog, tape: Tape, mut chan
             .AccessName { hole, bytes } => {
                 let (id, _) = record_target(mut r, catalog, hole)
                 record_write_access_name(mut r, mut changes, id, tape.bytes.view_of(), bytes)
+            }
+            .ImageAsset { hole, asset } => {
+                let (id, spec)=record_target(mut r,catalog,hole)
+                let i=ni(id)
+                r.nodes[i].image_asset=asset
+                if asset==0 {
+                    record_write_text(mut r,catalog,mut changes,spec.extra_dirty,id,b"Image unavailable",false,0)
+                } else {
+                    record_write_text(mut r,catalog,mut changes,spec.extra_dirty,id,b"",false,0)
+                }
+                record_mark(mut r,mut changes,id,PAINT|SEMANTICS|spec.extra_dirty)
             }
             .DragPayload { hole, bytes } => {
                 let (id, spec) = record_target(mut r, catalog, hole)

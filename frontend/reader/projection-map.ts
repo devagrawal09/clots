@@ -365,7 +365,7 @@ export class ProjectionMap {
             const init = attr.initializer;
             if (init || a.e.k !== "lit" || a.e.v !== true) {
               let v = this.need(init, ts.isJsxExpression).expression;
-              if (a.name === "style" && v && ts.isCallExpression(v) && v.expression.getText(this.source) === "__.nativeStyle") {
+              if (a.name === "style" && v && ts.isCallExpression(v) && ["__.nativeStyle","__.nativeImageStyle"].includes(v.expression.getText(this.source))) {
                 v = this.need(v, ts.isCallExpression).arguments[0];
               }
               this.expr(a.e, v);

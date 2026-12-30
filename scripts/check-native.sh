@@ -95,3 +95,13 @@ node --conditions=browser examples/settings/check.mjs
 # Dedicated native drag authority and compiled gesture-consumption fault.
 node --conditions=browser tests/native-drag-contract/check.mjs all
 node --conditions=browser tests/native-drag-contract/mutants.mjs
+
+# Native packaged image source, actual ABI/AX, dimension and texture lifetime,
+# exact compiled resource/contain faults, and real public decoder validation.
+node --conditions=browser examples/gallery/check-source.mjs
+node --conditions=browser examples/gallery/check.mjs all
+node --conditions=browser examples/gallery/check.mjs dimensions
+node --conditions=browser examples/gallery/check.mjs release
+node --conditions=browser examples/gallery/check.mjs wrong-image
+node --conditions=browser examples/gallery/check.mjs cover
+node examples/gallery/check-public.mjs

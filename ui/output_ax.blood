@@ -184,6 +184,7 @@ fn Semantics.wire(mut ax: Semantics, r: Records, c: Catalog, layout: Layout, p: 
     }
     let label = ax_label(r.nodes[i])
     if label.slot != 0 { ax.scratch.push_bytes(r.strings[label.slot.to_u64() - 1].bytes.view_of()) }
+    if r.nodes[i].image && r.nodes[i].image_asset==0 { ax.scratch.push_str(" (image unavailable)") }
     let len = ax.scratch.len().to_u32()
     let value = r.nodes[i].value
     if role is .TextField && editor.cached_value(id) is .Some(typed) { ax.scratch.push_str(typed) }
