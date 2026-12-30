@@ -1,5 +1,5 @@
 import { elements, nativeJSX } from "./elements.ts";
-import { checkOperations, projectOperationPrelude } from "./operations.ts";
+import { checkOperations, needsUnknownRecordIndex, projectOperationPrelude } from "./operations.ts";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
@@ -46,7 +46,7 @@ const THEME = `declare module "clots" { export const theme: { ${THEME_FIELDS.map
 // Keep TS's check of the authored target path, but don't infer a setter
 // from that flow-narrowed read. The type query runs beside the declaration;
 // each computed path key is checked using its type at the site.
-const WRITE_SLOT = `
+const NATIVE_ACCESS = `
 type SlotKey<T, K> = K extends keyof T ? K : K extends \`\${infer I extends number}\` ? I & keyof T : never;
 type SlotKeys<T, K> = T extends unknown ? SlotKey<T, K> : never;
 type ValidKeys<T, K> = K extends unknown ? [SlotKeys<T, K>] extends [never] ? never : K : never;
@@ -65,11 +65,14 @@ type WriteSlot<T, P extends readonly PropertyKey[]> =
 type SlotSetter<T> = ((v: T | ((previous: T) => T)) => void) & { readonly __rxSlot: T };
 export declare function writeSlot<T>(): <const P extends readonly PropertyKey[]>(target: unknown, ...path: P) =>
   SlotSetter<WriteSlot<T, P>>;
+// An unproven record lookup is data, but its concrete type is not known.
+// This is only in the checked projection, never in generated Blood.
+export declare function unknownIndex(value: unknown): unknown;
 `;
 const options: ts.CompilerOptions = {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
   jsx: ts.JsxEmit.Preserve, allowImportingTsExtensions: true,
-  strict: true, noImplicitAny: false, noEmit: true, skipLibCheck: true, types: [],
+  strict: true, noImplicitAny: false, noUncheckedIndexedAccess: true, noEmit: true, skipLibCheck: true, types: [],
   lib: ["lib.es2022.d.ts", "lib.esnext.d.ts"],
 };
 const unknown: Type = { kind: "unknown" };
@@ -158,6 +161,7 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   }
   const annotations = new Map<Decl, string>();
   const styleMemos = new Set<Decl>();
+  const unknownIndices = new Set<Expr>();
   const seen = new Set<string>();
   const host = ts.createCompilerHost(options);
   const originalGetSource = host.getSourceFile.bind(host);
@@ -166,7 +170,7 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   const projectedLines = new Map<string, number[]>();
   host.getSourceFile = (f, version, onError) => {
     if (projected.has(f)) return ts.createSourceFile(f, projected.get(f)!, version, true);
-    if (isPrelude(f)) return ts.createSourceFile(f, operationPrelude.prelude + NATIVE_STYLE + WRITE_SLOT, version, true);
+    if (isPrelude(f)) return ts.createSourceFile(f, operationPrelude.prelude + NATIVE_STYLE + NATIVE_ACCESS, version, true);
     if (cache.has(f)) return cache.get(f);
     const sf = originalGetSource(f, version, onError);
     if (sf) cache.set(f, sf);
@@ -189,6 +193,11 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
   for (let i = 0; ; i++) {
     for (const [path, { p, first, edits }] of modules) {
       const patches = edits.slice();
+      for (const [e, n] of first?.expressions ?? []) if (unknownIndices.has(e)) {
+        const f = n.getSourceFile();
+        patches.push({ start: n.getStart(f), end: n.getStart(f), text: "__.unknownIndex(" });
+        patches.push({ start: n.end, end: n.end, text: ")" });
+      }
       for (const [key, name] of first?.values ?? []) if (styleMemos.has(key as Decl) && ts.isIdentifier(name)) {
         const init = (name.parent as ts.VariableDeclaration).initializer as ts.CallExpression;
         patches.push({ start: init.expression.getStart(), end: init.expression.end, text: "__.styleMemo" });
@@ -301,6 +310,20 @@ export function readPlan(entry: string, read: (path: string) => string): Plan {
       const key = JSON.stringify([...annotations.values()]);
       if (seen.has(key) || i > components.size * 2 + 4) throw new Error(`${entry}: unresolved-component-props`);
       seen.add(key);
+      continue;
+    }
+
+    // Inferred props must settle first: a known record and literal key must
+    // retain their precise checked type. Widen only implicit-any record reads
+    // in the projection, then check actual consumers again. This set grows
+    // at most once per authored index expression.
+    const widened = unknownIndices.size;
+    for (const map of maps.values()) for (const [e, n] of map.expressions) {
+      if (e.k === "index" && needsUnknownRecordIndex(checker, n)) unknownIndices.add(e);
+    }
+    if (unknownIndices.size !== widened) {
+      seen.clear();
+      i = -1; // fresh bounded inference pass on the new projected type surface
       continue;
     }
 

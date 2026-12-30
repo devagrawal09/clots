@@ -1,0 +1,28 @@
+export default component App() {
+  source xs:number[] := [10,20]
+  source word:string := "ab"
+  source index:=1
+  source pair:[number,string] := [3,"x"]
+  listAnswer=xs[index]
+  stringAnswer=word[index]
+  guardedNumber:number=listAnswer==undefined ? -9 : listAnswer+3
+  guardedString:string=stringAnswer==undefined ? "none" : stringAnswer.toUpperCase()
+  coalescedNumber:number=xs[index]??-1
+  coalescedString:string=word[index]??"fallback"
+  tupleNumber:number=pair[0]+1
+  tupleString:string=pair[1].toUpperCase()
+  <box>
+    <button label="Out" onActivate={()=>{index:=99}}/>
+    <button label="In" onActivate={()=>{index:=1}}/>
+    <button label="Shorten" onActivate={()=>{xs:=[10];word:="a"}}/>
+    <button label="Restore" onActivate={()=>{xs:=[10,20];word:="ab"}}/>
+    <text value={"List:"+str(listAnswer)}/>
+    <text value={"String:"+str(stringAnswer)}/>
+    <text value={"Number guard:"+str(guardedNumber)}/>
+    <text value={"String guard:"+guardedString}/>
+    <text value={"Number default:"+str(coalescedNumber)}/>
+    <text value={"String default:"+coalescedString}/>
+    <text value={"Tuple number:"+str(tupleNumber)}/>
+    <text value={"Tuple string:"+tupleString}/>
+  </box>
+}

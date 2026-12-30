@@ -1,5 +1,6 @@
 import ts from "typescript";
 import type { Expr } from "#rx/src/ast.ts";
+import { projectedIndex } from "./projection-map.ts";
 type Form = "method" | "property" | "index" | "prelude" | "global" | "binary" | "unary" | "syntax";
 type Domain = "string" | "list" | "number" | "boolean" | "record" | "value" | "optional";
 type NativeOperation = {
@@ -101,6 +102,13 @@ function domain(c: ts.TypeChecker, t: ts.Type): Domain {
   return "value";
 }
 
+export function needsUnknownRecordIndex(c: ts.TypeChecker, n: ts.Expression): boolean {
+  // Only an authored index on a checked record can become an untyped lookup.
+  // A synthetic widening already has a genuine unknown result.
+  return ts.isElementAccessExpression(n) && domain(c, c.getTypeAtLocation(n.expression)) === "record" &&
+    !!(c.getTypeAtLocation(n).flags & ts.TypeFlags.Any);
+}
+
 const lib = (d: ts.Declaration) => /[/\\]lib\.es[^/\\]*\.d\.ts$/.test(d.getSourceFile().fileName);
 const rxPrelude = (d: ts.Declaration) => /[/\\](?:__prelude\.ts|__clots_prelude\.d\.ts)$/.test(d.getSourceFile().fileName);
 function declarations(c: ts.TypeChecker, n: ts.Node | undefined): readonly ts.Declaration[] {
@@ -152,16 +160,18 @@ export function checkOperations(c: ts.TypeChecker, nodes: Map<Expr, ts.Expressio
         break;
       }
       case "index": {
-        if (!ts.isElementAccessExpression(n)) break;
+        const access = projectedIndex(n);
+        if (!access) break;
         if (e.opt) allowed(n, "syntax", "optional", "?.[]");
-        const kind = domain(c, at(n.expression));
+        const kind = domain(c, at(access.expression));
         if (kind === "string" || kind === "list") {
           allowed(n, "index", kind, "[]");
           // Otherwise JS's bracket notation can name an arbitrary method,
           // and is not the engine's indexed element operation.
-          const index = at(n.argumentExpression);
+          const index = at(access.argumentExpression);
           if (domain(c, index) !== "number") refuse(n, `${kind}.index`, "requires a numeric index");
-        } else allowed(n, "index", "record", "[]");
+        } else if (kind === "record") allowed(n, "index", "record", "[]");
+        else refuse(n, `${kind}.index`, "requires a checked list, string or record receiver");
         break;
       }
       case "bin": allowed(n, "binary", e.op === "??" ? "optional" : ["-", "*", "/", "%"].includes(e.op) ? "number" : "value", e.op); break;

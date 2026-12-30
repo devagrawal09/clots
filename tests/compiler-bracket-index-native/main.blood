@@ -1,0 +1,89 @@
+namespace clots_app
+
+priv fn string_at(r: clots.Records, id: clots.StringId) -> str {
+    if id.slot == 0 { return "" }
+    let s = r.strings[id.slot.to_u64()-1]
+    assert s.id == id
+    std.text.from_utf8_lossy(s.bytes.view_of())
+}
+priv fn find_under(r: clots.Records, id: clots.Handle, title: str) -> Option<clots.Handle> {
+    let n = r.nodes[id.slot.to_u64()-1]
+    assert n.id == id
+    if string_at(r,n.access_name ?? n.text) == title { return .Some(id) }
+    let child = n.first
+    while child.slot != 0 {
+        if find_under(r,child,title) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+priv fn find(r: clots.Records, title: str) -> Option<clots.Handle> {
+    for id in r.instances[r.root.slot.to_u64()-1].roots {
+        if find_under(r,id,title) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+priv fn settle(mut app: App, mut w: clots.Loop, c: clots.Catalog, mut t: clots.Tape) needs { ui.WindowHost } {
+    let limit = clots.Constraints { width:900.0,height:1400.0,host:0 }
+    for _ in 0..16u64 {
+        if t.sealed_revision() != 0 { assert w.turn(c,t,limit,false) is .Ok }
+        if !app.more() { assert w.ready(); return }
+        t = clots.Tape.new()
+        assert app.emit(mut t)
+    }
+    assert false
+}
+priv fn press(mut app: App, mut w: clots.Loop, c: clots.Catalog, title: str) needs { ui.WindowHost } {
+    let .Some(id) = find(w.r,title) else { assert false; return }
+    let key = w.r.nodes[id.slot.to_u64()-1].key.bits
+    let events = clots.Events {}
+    let event = ui.engine.HostEvent {kind:ui.engine.EV_A11Y_ACTION,mods:ui.engine.A11Y_ACT_PRESS,
+        a:key.to_u32().to_i32(),b:(key>>32).to_u32().to_i32(),t_ns:w.revision}
+    assert w.event(c,0,event,mut events) is .Ok
+    let routed = false
+    for e in events.items { if app.route(w.r,e,events.bytes) { routed = true } }
+    assert routed
+    let t = clots.Tape.new()
+    assert app.emit(mut t)
+    settle(mut app,mut w,c,mut t)
+}
+priv fn observe(w: clots.Loop, phase: str, present: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let expected_text = if present { ["List:20","String:b","Number guard:23","String guard:B","Number default:20","String default:b"] }
+        else { ["List:undefined","String:undefined","Number guard:-9","String guard:none","Number default:-1","String default:fallback"] }
+    for expected in expected_text {
+        let .Some(id) = find(w.r,expected) else { assert false; return }
+        let actual = string_at(w.r,w.r.nodes[id.slot.to_u64()-1].text)
+        assert actual == expected
+        let encoded = std.json.encode(actual)
+        std.sys.Stdio.write_out("SCREEN ${phase} ${encoded}\n")?
+    }
+    for expected in ["Tuple number:4","Tuple string:X"] {
+        let .Some(id) = find(w.r,expected) else { assert false; return }
+        let actual = string_at(w.r,w.r.nodes[id.slot.to_u64()-1].text)
+        assert actual == expected
+        let encoded = std.json.encode(actual)
+        std.sys.Stdio.write_out("SCREEN ${phase} ${encoded}\n")?
+    }
+    std.sys.Stdio.write_out("COMMIT ${phase} revision=${w.revision}\n")?
+}
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { ui.WindowHost,std.sys.SystemStdio } {
+        let app = App.new()
+        let w = clots.Loop.new()
+        let c = app_catalog()
+        let t = clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        observe(w,"in-range",true)?
+        press(mut app,mut w,c,"Out")
+        observe(w,"out-of-range",false)?
+        press(mut app,mut w,c,"In")
+        observe(w,"in-range-again",true)?
+        press(mut app,mut w,c,"Shorten")
+        observe(w,"shortened",false)?
+        press(mut app,mut w,c,"Restore")
+        observe(w,"restored",true)?
+        std.sys.Stdio.write_out("NATIVE_BRACKET_GUARDS_OK\n")?
+        0u8
+    }
+}

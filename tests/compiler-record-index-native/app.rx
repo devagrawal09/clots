@@ -1,0 +1,24 @@
+export default component App() {
+  source rec := {quantity:7, label:"hello", enabled:true}
+  source key:string := "quantity"
+  candidate = rec[key]
+  numberResult:number = candidate == 7 ? candidate + 3 : -9
+  stringResult:string = candidate == "hello" ? candidate.toUpperCase() : "none"
+  flagResult:boolean = candidate == true ? candidate : false
+  knownNumber:number = rec["quantity"] + 1
+  knownString:string = rec.label.toUpperCase()
+  keyedNumber:number = key == "quantity" ? rec[key] : -9
+  <box>
+    <button label="Number" onActivate={()=>{key:="quantity"}}/>
+    <button label="String" onActivate={()=>{key:="label"}}/>
+    <button label="Flag" onActivate={()=>{key:="enabled"}}/>
+    <button label="Missing" onActivate={()=>{key:="absent"}}/>
+    <text value={"Direct:"+str(candidate)}/>
+    <text value={"Number:"+str(numberResult)}/>
+    <text value={"String:"+stringResult}/>
+    <text value={"Flag:"+str(flagResult)}/>
+    <text value={"Known number:"+str(knownNumber)}/>
+    <text value={"Known string:"+knownString}/>
+    <text value={"Key guard:"+str(keyedNumber)}/>
+  </box>
+}

@@ -27,6 +27,11 @@ node tests/native-verify-memo/check.mjs
 node tests/native-host-abi/check.mjs
 node tests/native-host-abi/check.mjs --mutant
 node tests/compiler-admission/check.mjs
+node --conditions=browser tests/compiler-record-index/check.mjs
+node --conditions=browser tests/compiler-record-index-native/check.mjs
+node --conditions=browser tests/compiler-bracket-index/check.mjs
+node --conditions=browser tests/compiler-bracket-index-native/check.mjs
+node --conditions=browser tests/compiler-operations/check.mjs "$out/operations"
 node tests/native-disk/check.mjs --mutant-save-clock
 node tests/controls/check.mjs "$out/controls-direction-mutant" --hostless --mutant-undo-direction
 node tests/compiler-styles/source.mjs

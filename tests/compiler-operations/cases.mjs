@@ -75,9 +75,9 @@ export const cases={
   'number.isNaN':negative(N,'isNaN(value)'),
   'number.isFinite':negative(N,'isFinite(value)'),
   'string.length':positive(S,'value.length','number','length(',{receiver:'string'}),
-  'string.index':positive(S,'value[1]','string','index_value(',{receiver:'string'}),
+  'string.index':positive(S,'value[1]','optional(string)','index_value(',{receiver:'string'}),
   'list.length':positive(X,'value.length','number','length(',{receiver:'array(number)'}),
-  'list.index':positive(X,'value[1]','number','index_value(',{receiver:'array(number)'}),
+  'list.index':positive(X,'value[1]','optional(number)','index_value(',{receiver:'array(number)'}),
   'prelude.str':prelude(N,'str(value)','string','to_text(','number'),
   'prelude.len':prelude(X,'len(value)','number','length(','array(number)'),
   'prelude.map':prelude(X,'map(value,row=>row+1)','array(number)','put(','array(number)'),
@@ -175,11 +175,11 @@ export const controls=[
   // Native index_value/fetch return Missing when the requested element is
   // absent, but plain bracket indexing is statically nonoptional today.
   // Keep this a marked gap, not an expected green semantic result.
-  ['out-of-range list index type surface',positive(X,'value[99]','optional(number)','index_value(',{receiver:'array(number)',typeGap:'runtime index_value/fetch can return Missing; source-only'} )],
-  ['out-of-range string index type surface',positive(S,'value[99]','optional(string)','index_value(',{receiver:'string',typeGap:'runtime index_value returns Missing for out-of-range string index; source-only'} )],
+  ['out-of-range list index type surface',positive(X,'value[99]','optional(number)','index_value(',{receiver:'array(number)'} )],
+  ['out-of-range string index type surface',positive(S,'value[99]','optional(string)','index_value(',{receiver:'string'} )],
   ['at correctly optional against required number',negative(X,'value.at(99)',{declaration:'answer: number = value.at(99)'})],
   ['at correctly optional against required string',negative(S,'value.at(99)',{declaration:'answer: string = value.at(99)'})],
-  ['dynamic record index into explicit number',negative('source value := {quantity:2}\nsource key := "absent"','value[key]',{declaration:'answer: number = value[key]',typeGap:'unknown dynamic record read crosses explicit number declaration; record_item returns Missing for absent key; source-only'})],
+  ['dynamic record index into explicit number',negative('source value := {quantity:2}\nsource key := "absent"','value[key]',{declaration:'answer: number = value[key]'})],
   ['dynamic record index unannotated unknown',positive('source value := {quantity:2}\nsource key := "absent"','value[key]','unknown','record_item(',{receiver:'record'})],
   ['explicit any source index',negative('source value: any := [1,2]','value[0]')],
   ['explicit any source method',negative('source value: any := "abc"','value.trim()')],

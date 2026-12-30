@@ -12,7 +12,15 @@ import {loadModules} from '../../frontend/upstream/ref/src/modules.ts';
 import {checkModules} from '../../frontend/upstream/ref/src/check.ts';
 
 checkSetup();
-const entry='/synthetic/app.rx', source=read(join(import.meta.dirname,'app.rx'));
+const entry='/synthetic/app.rx';
+assert.ok(process.argv.length===2 || (process.argv.length===3&&process.argv[2]==='--historical'),
+  'usage: check.mjs [--historical]');
+const historical=process.argv[2]==='--historical';
+const original=read(join(import.meta.dirname,'app.rx'));
+const target='recordAnswer: number = record[key]';
+assert.equal(original.split(target).length,2);
+const source=historical?original:original.replace(target,'recordAnswer: number = record.quantity');
+console.log(JSON.stringify({phase:'diagnostic-scope',historical,sourceVariant:historical?'original mixed':'bracket-only, record answer held valid'}));
 const load=p=>p===entry?source:undefined;
 const upstream=checkModules(loadModules(entry,load)).diags;
 console.log(JSON.stringify({phase:'upstream',diagnostics:upstream}));
@@ -69,9 +77,9 @@ for(const [name,decl] of [
 }
 
 const out=mkdtempSync(join(tmpdir(),'clots-index-native-'));
-const controls=new Set(['list-in','string-in-upper','string-in-trim','record-number']);
+const controls=new Set(['list-in','string-in-upper','string-in-trim',...(historical?['record-number']:[])]);
 const modes=['list-in','list-out','string-in-upper','string-out-upper','string-in-trim','string-out-trim',
-  'record-number','record-missing','record-string','record-bool'];
+  ...(historical?['record-number','record-missing','record-string','record-bool']:[])];
 try {
   workspace(out);
   const app=join(out,'apps/clots_app'),binary=join(out,'index-native');

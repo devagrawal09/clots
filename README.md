@@ -46,7 +46,10 @@ export default component Todo() {
       <box style={{ direction: "row", gap: 8 }}>
         <text value={todo.title} />
         <toggle label={"Done: " + todo.title} checked={todo.done} onToggle={checked => {
-          state.todos[indexOf(state.todos, t => t.id == todo.id)].done := checked
+          let i = indexOf(state.todos, t => t.id == todo.id)
+          if (state.todos[i] != undefined) {
+            state.todos[i].done := checked
+          }
         }} />
         <button label={"Remove " + todo.title} onActivate={() => {
           state.todos := filter(state.todos, t => t.id != todo.id)

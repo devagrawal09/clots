@@ -67,3 +67,29 @@ runtime equivalence, mandatory type-policy change, or general proof
 claimed. The index policy and whether unknown may enter a declared
 number remain decisions for the owner after evidence. This diagnostic
 is not a green semantic gate and is not registered as one.
+
+## Current diagnostic scope after checked record admission fix
+
+The original ten-row receipt, original mixed `app.rx` and `main.blood`
+remain unchanged as historical evidence on the prior product. Current
+`check.mjs --historical` deliberately uses that original app and is
+refused before generation, at the required-number recordAnswer (actual
+source refusal observed). To replay all ten native observations use the
+original pinned pre-change product and original runner.
+
+The current default runner isolates the six bracket-only modes by
+substituting the authored checked static field for one unsafe record
+read before generation. This current variant generates; native execution
+on the new product is unmeasured pending the native slot. It does not
+settle list/string bracket policy or replace the prior receipt.
+
+## Current scope after checked bracket optionality
+
+The checked bracket policy now intentionally refuses the required
+ordinary array/string index assignments in both the historical mixed app
+and the record-fixed bracket-only variant. Neither is a current green
+native trial. The original source and native receipt remain unchanged;
+replay the historical ten-row native diagnostic with its exact earlier
+product and runner, not the new checker. Safe admitted source is checked
+by the separate `tests/compiler-bracket-index` and positive native guard
+fixture. No unsafe diagnostic is rewritten into a passing test.

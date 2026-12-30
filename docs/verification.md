@@ -100,9 +100,28 @@ versus rebuilt comparison can share a common bug in the layout engine.
   expected (66 checked/generated, 21 named Clots refusals, 12 earlier RX
   unbound refusals). 30 additional controls exposed two bracket-index
   type differences and one annotated dynamic record read admission. Strict
-  mode exits 1; the report is deliberately not a green native gate. The
-  inherited type policy and actual native downstream consequences are
-  unresolved. Do not treat the source census as execution of value laws.
+  mode exited 1; the report is deliberately not a green native gate.
+  The historical mixed native diagnostic retained the wrong-type record
+  read and both bracket-index observations. The checked record unknown
+  projection is now enforced by a separate 26-case actual source gate:
+  13 precise admissions and 13 named/type refusals. Known keys, supported
+  equality/key guards, and ordinary unknown display stay admitted; concrete
+  use without narrowing is refused. Actual native record guard fixture passed 35 attached-text checks over
+  five commits on Blood 0.0.25, including missing and mixed input kinds,
+  and keeps known-key and supported-narrowed controls precise.
+  The checked bracket policy is applied in the RX TypeScript projection
+  only. A 36-case actual source gate (19 generation, 17 refusals)
+  verifies potentially absent array/string bracket values, checked
+  tuple literals, guards/defaults, typed consumers, and guarded nested
+  writes. The previous unguarded Todo path now requires one checked
+  index and an existence guard; its generated file is regenerated
+  exactly. The actual guarded native Todo toggle/remove passed. The separate
+  bracket guard fixture passed 40 attached-text checks over five
+  commits, including shortening without an index change. The updated
+  strict 129-case operation source census exits 0 (75 generated,
+  21 named Clots refusals, 12 earlier RX refusals and 21 other reader
+  refusals), with no type-difference or unexpected-admission rows.
+  Do not treat the source census as execution of value laws.
 
 - Same-method concurrent actions (tests/native-verify-actions): model and
   actual generated App/Records conformance Proved over 32 states, 64 legal

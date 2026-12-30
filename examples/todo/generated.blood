@@ -2242,30 +2242,40 @@ priv fn App.dispatch(mut app: App, records: clots.Records, event: clots.Routed, 
         begin_change(mut app.heap)
         let v41 = Value {}
         while true {
-            adopt_place(mut app.heap, offset(app.root.s1, 0))
-            let v42 = fetch(mut app.heap, offset(app.root.s1, 0), true)
+            let v42 = fetch(mut app.heap, offset(app.root.s1, 0), false)
             let v43 = member(app.heap, v42, 37)
-            adopt_place(mut app.heap, v43)
-            let v44 = fetch(mut app.heap, v43, true)
-            let v45 = fetch(mut app.heap, offset(app.root.s1, 0), false)
-            let v46 = member(app.heap, v45, 37)
-            let v47 = fetch(mut app.heap, v46, false)
-            let v48 = read_size(mut app.heap, v47)
-            let v49 = number(-1.0)
-            for v50 in 0..v48 {
-                let v51 = fetch(mut app.heap, offset(v47, v50), false)
-                let v52 = member(app.heap, v51, 38)
-                let v53 = fetch(mut app.heap, v52, false)
-                let v54 = member(app.heap, app.root.child2[i2].item, 38)
-                let v55 = fetch(mut app.heap, v54, false)
-                let v56 = flag(same(app.heap, v53, v55))
-                if truth(app.heap, v56) { v49 = number(v50.to_f64()); break }
+            let v44 = fetch(mut app.heap, v43, false)
+            let v45 = read_size(mut app.heap, v44)
+            let v46 = number(-1.0)
+            for v47 in 0..v45 {
+                let v48 = fetch(mut app.heap, offset(v44, v47), false)
+                let v49 = member(app.heap, v48, 38)
+                let v50 = fetch(mut app.heap, v49, false)
+                let v51 = member(app.heap, app.root.child2[i2].item, 38)
+                let v52 = fetch(mut app.heap, v51, false)
+                let v53 = flag(same(app.heap, v50, v52))
+                if truth(app.heap, v53) { v46 = number(v47.to_f64()); break }
             }
-            let v57 = index_place(v44, v49)
-            adopt_place(mut app.heap, v57)
-            let v58 = fetch(mut app.heap, v57, true)
-            let v59 = member(app.heap, v58, 40)
-            stage(mut app.heap, v59, flag(event.checked), false)
+            let v54 = fetch(mut app.heap, offset(app.root.s1, 0), false)
+            let v55 = member(app.heap, v54, 37)
+            let v56 = fetch(mut app.heap, v55, false)
+            let v57 = index_value(mut app.heap, v56, v46)
+            let v58 = Value {}
+            let v59 = flag(!same(app.heap, v57, v58))
+            if truth(app.heap, v59) {
+                adopt_place(mut app.heap, offset(app.root.s1, 0))
+                let v60 = fetch(mut app.heap, offset(app.root.s1, 0), true)
+                let v61 = member(app.heap, v60, 37)
+                adopt_place(mut app.heap, v61)
+                let v62 = fetch(mut app.heap, v61, true)
+                let v63 = index_place(v62, v46)
+                adopt_place(mut app.heap, v63)
+                let v64 = fetch(mut app.heap, v63, true)
+                let v65 = member(app.heap, v64, 40)
+                stage(mut app.heap, v65, flag(event.checked), false)
+            } else {
+                
+            }
             break
         }
     }
@@ -2277,26 +2287,26 @@ priv fn App.dispatch(mut app: App, records: clots.Records, event: clots.Routed, 
         owner = h.instance
         if app.root.child2[i2].id != n.instance { return false }
         begin_change(mut app.heap)
-        let v60 = Value {}
+        let v66 = Value {}
         while true {
             adopt_place(mut app.heap, offset(app.root.s1, 0))
-            let v61 = fetch(mut app.heap, offset(app.root.s1, 0), true)
-            let v62 = member(app.heap, v61, 37)
-            let v63 = fetch(mut app.heap, offset(app.root.s1, 0), false)
-            let v64 = member(app.heap, v63, 37)
-            let v65 = fetch(mut app.heap, v64, false)
-            let v66 = read_size(mut app.heap, v65)
-            let v67 = allocate(mut app.heap, .List)
-            for v68 in 0..v66 {
-                let v69 = fetch(mut app.heap, offset(v65, v68), false)
-                let v70 = member(app.heap, v69, 38)
-                let v71 = fetch(mut app.heap, v70, false)
-                let v72 = member(app.heap, app.root.child2[i2].item, 38)
-                let v73 = fetch(mut app.heap, v72, false)
-                let v74 = flag(!same(app.heap, v71, v73))
-                if truth(app.heap, v74) { put(mut app.heap, v67, 0, v69) }
+            let v67 = fetch(mut app.heap, offset(app.root.s1, 0), true)
+            let v68 = member(app.heap, v67, 37)
+            let v69 = fetch(mut app.heap, offset(app.root.s1, 0), false)
+            let v70 = member(app.heap, v69, 37)
+            let v71 = fetch(mut app.heap, v70, false)
+            let v72 = read_size(mut app.heap, v71)
+            let v73 = allocate(mut app.heap, .List)
+            for v74 in 0..v72 {
+                let v75 = fetch(mut app.heap, offset(v71, v74), false)
+                let v76 = member(app.heap, v75, 38)
+                let v77 = fetch(mut app.heap, v76, false)
+                let v78 = member(app.heap, app.root.child2[i2].item, 38)
+                let v79 = fetch(mut app.heap, v78, false)
+                let v80 = flag(!same(app.heap, v77, v79))
+                if truth(app.heap, v80) { put(mut app.heap, v73, 0, v75) }
             }
-            stage(mut app.heap, v62, v67, false)
+            stage(mut app.heap, v68, v73, false)
             break
         }
     }

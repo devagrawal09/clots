@@ -21,7 +21,15 @@ markup. Preserve ordinary vs functional writes, initial value vs standing questi
 callback vs action, and host result types. Normalize methods to their operations, not patterns of
 writes. `find` can yield a missing value. RX values use tags inside the engine; `Option<T>` is the
 host representation. `?.` guards a chain and `??` evaluates its right side only for null or
-missing. Absence is not loading or failure.
+missing. Absence is not loading or failure. An indexed read of a checked record with an unproven
+key has unknown, not implicit any, in the checked projection. A known field key retains its precise
+type. Display unknown with `str`, or narrow it with an actual supported RX check (for example literal
+equality or a checked key before indexing); using unknown as a concrete number/string without such
+a check is rejected. General `typeof` guards are not in the pinned RX grammar. This changes no
+runtime record lookup. Array and string bracket reads are checked as optional unless the
+checker proves an exact tuple slot, and required consumers need an actual guard or default.
+Guard the indexed value before a nested write. Ordinary numeric bounds comparisons do
+not in general narrow a repeated indexed read. The native missing-value behavior is unchanged.
 
 ## State and updates
 

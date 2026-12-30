@@ -278,7 +278,7 @@ export class ProjectionMap {
         break;
       }
       case "index": {
-        const x = this.need(n, ts.isElementAccessExpression);
+        const x = this.need(projectedIndex(n), ts.isElementAccessExpression);
         if (!!x.questionDotToken !== !!e.opt) this.mismatch("index read", n);
         this.expr(e.o, x.expression); this.expr(e.i, x.argumentExpression);
         break;
@@ -416,6 +416,21 @@ export class ProjectionMap {
     }
     if (i !== xs.length) this.mismatch("view children", xs[i]);
   }
+}
+
+// The projection-only widening call carries the index expression's checked
+// type. The authored index and its receiver/key still map structurally.
+export function projectedIndex(n: ts.Expression): ts.ElementAccessExpression | undefined {
+  const raw = unwrap(n);
+  if (ts.isElementAccessExpression(raw)) return raw;
+  if (ts.isCallExpression(raw) && raw.arguments.length === 1 &&
+      ts.isPropertyAccessExpression(raw.expression) &&
+      ts.isIdentifier(raw.expression.expression) && raw.expression.expression.text === "__" &&
+      raw.expression.name.text === "unknownIndex") {
+    const index = unwrap(raw.arguments[0]);
+    if (ts.isElementAccessExpression(index)) return index;
+  }
+  return undefined;
 }
 
 export function unwrap(n: ts.Expression): ts.Expression {

@@ -65,3 +65,32 @@ checked expression AST, actual expression-level emitted Blood and full-generatio
 No tests are skipped, but only the enumerated examples (not all value domains or overloads)
 are covered. Next: derive direct native expected-value/refusal properties for these exact
 cases, including the missing/unknown access controls; do not modify implementation while frozen.
+
+## Checked-record follow-up
+
+The original census and its three discrepancies above are historical.
+After the checked-record projection fix (on style topic 0af336b), an
+actual new report run covered all 99 inventory rows and 30 controls:
+73 checked/generated, 21 named Clots refusals, 12 earlier RX refusals,
+21 other reader refusals, and **two checked type differences** (only
+the unchecked list/string brackets). The annotated dynamic-record
+number now refuses, and the unannotated unknown case still generates.
+The report mode exited 0 for inventory only; strict report replay is
+still expected to fail on the two separate bracket policy gaps. The
+new strict `tests/compiler-record-index/check.mjs` source gate and native
+positive guard fixture are separate. No claim that historic native
+diagnostic observations were rerun on the new checker.
+
+## Checked bracket follow-up
+
+The authored RX projection now checks potentially missing ordinary
+list/string bracket reads as optional. The actual strict operation
+census on record+bracket source ran all 99 inventory rows and 30
+controls and **exited 0**, with 75 checked/generated, 21 named Clots
+refusals, 12 earlier RX refusals, 21 other reader refusals, and no
+unexpected admissions or checked type differences. Both ordinary
+and out-of-range bracket rows expect optional, while the record
+required-number case stays refused. The historical counts and native
+diagnostic observations above are not current source policy or current
+native results. The strict source census is now in the default native
+gate; native guarded value and Todo checks remain separate.
