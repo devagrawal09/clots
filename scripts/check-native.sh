@@ -38,3 +38,6 @@ node tests/native-verify-writes/check.mjs
 node tests/native-verify/check-histories.mjs
 node tests/ui/check-embedded.mjs
 node tests/native-verify-optimistic/check.mjs
+node tests/native-verify-boundaries/check.mjs inner
+node tests/native-verify-boundaries/check.mjs outer
+node tests/native-verify-boundaries/check.mjs mutant

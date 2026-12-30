@@ -1,0 +1,212 @@
+namespace clots_app
+
+priv const INNER: bool = true
+// One standing question, no overlap. Three requests at most. The nested
+// and outer-only source differ by exactly the presence of an inner catcher.
+@derive(Copy,Eq,Hash)
+priv struct BoundaryWorld {
+    launched:u8=1
+    selected:u8=1
+    waiting:bool=true
+    shown:u8=0 // loading 0; success 1..3; error 4..6
+    inner_error:bool=false
+    outer_error:bool=false
+    peer:bool=true
+    shell:bool=true
+    invalid:bool=false
+}
+@derive(Copy,Eq,Hash)
+priv enum BoundaryAct { Select, Refresh, Reply {generation:u8,success:bool} }
+priv struct BoundaryModel {}
+impl verify.Model<BoundaryWorld,BoundaryAct> for BoundaryModel {
+    fn init(m:Self,mut out:Vec<BoundaryWorld>) {out.push(BoundaryWorld {})}
+    fn actions(m:Self,s:BoundaryWorld,mut out:Vec<BoundaryAct>) {
+        if !s.waiting && s.launched<3 {
+            out.push(.Refresh)
+            if s.launched==1 && s.shown==1 {out.push(.Select)}
+        }
+        for generation:u8 in 1u8..s.launched+1u8 {
+            out.push(.Reply {generation,success:true})
+            out.push(.Reply {generation,success:false})
+        }
+    }
+    fn step(m:Self,s:BoundaryWorld,a:BoundaryAct)->Option<BoundaryWorld> {
+        let next=s
+        match a {
+            .Select=>{
+                if s.waiting || s.launched!=1 || s.shown!=1 {return .None}
+                next.selected=2
+                next.launched=2
+                next.waiting=true
+                next.shown=0 // keyed loading on a new key
+            },
+            .Refresh=>{
+                if s.waiting || s.launched==3 {return .None}
+                next.launched+=1
+                next.waiting=true
+                // Same-key retry retains the settled content or error.
+            },
+            .Reply {generation,success}=>{
+                if !s.waiting || generation!=s.launched {return .None}
+                next.waiting=false
+                next.shown=if success {generation} else {generation+3u8}
+                next.inner_error=!success && INNER
+                next.outer_error=!success && !INNER
+                next.peer=!next.outer_error
+            },
+        }
+        .Some(next)
+    }
+    fn check(m:Self,s:BoundaryWorld,mut bad:Vec<verify.FailureId>) {
+        if !s.shell || s.peer==s.outer_error ||
+           (s.shown>3)!=(s.inner_error || s.outer_error) ||
+           (s.inner_error && s.outer_error) {
+            bad.push(verify.FailureId.invariant("catch-owner",.Custom("incorrect-boundary-scope")))
+        }
+    }
+}
+impl verify.Named<BoundaryAct> for BoundaryModel {
+    fn action_name(m:Self,a:BoundaryAct)->str {
+        match a {
+            .Select=>"select two",.Refresh=>"refresh",
+            .Reply {generation,success}=>"reply ${generation} ${success}",
+        }
+    }
+}
+priv struct BoundarySut {
+    app:App=App.new()
+    records:clots.Records=clots.Records.new()
+    catalog:clots.Catalog=app_catalog()
+    ids:Vec<u64>=[]
+    selected:u8=1
+    invalid:bool=false
+}
+priv fn boundary_frame(mut sut:BoundarySut,tape:clots.Tape) {
+    if tape.sealed_revision()!=0 {
+       let changes=clots.Changes {}
+       assert sut.records.apply(sut.catalog,tape,mut changes) is .Ok
+    }
+    for req in sut.app.requests {
+        if req.method!="read" || req.args.len()!=1 {sut.invalid=true;continue}
+        if req.args[0].d!=1.0 && req.args[0].d!=2.0 {sut.invalid=true;continue}
+        let known=false
+        for id in sut.ids {if id==req.id {known=true}}
+        if !known {
+            sut.ids.push(req.id)
+            sut.selected=if req.args[0].d==1.0 {1u8} else {2u8}
+        }
+    }
+}
+priv fn find_text(r: clots.Records, at: clots.Handle, title: str) -> Option<clots.Handle> {
+    let n = r.nodes[at.slot.to_u64()-1u64]
+    let sid = n.access_name ?? n.text
+    if sid.slot != 0 {
+        let text = std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1u64].bytes.view_of())
+        if text == title { return .Some(at) }
+    }
+    let child = n.first
+    while child.slot != 0 {
+        if find_text(r,child,title) is .Some(found) { return .Some(found) }
+        child = r.nodes[child.slot.to_u64()-1u64].next
+    }
+    .None
+}
+priv fn named(r: clots.Records, title: str) -> Option<clots.Handle> {
+    for at in r.instances[r.root.slot.to_u64()-1u64].roots {
+        if find_text(r,at,title) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+impl verify.Sut<BoundaryWorld,BoundaryAct> for BoundarySut {
+    fn reset(mut sut:Self) {
+        sut.app=App.new()
+        sut.records=clots.Records.new()
+        sut.catalog=app_catalog()
+        sut.ids.clear()
+        sut.selected=1
+        sut.invalid=false
+        let tape=clots.Tape.new()
+        sut.app.start(mut tape)
+        boundary_frame(mut sut,tape)
+    }
+    fn apply(mut sut:Self,a:BoundaryAct) fails {verify.Refused} {
+        let tape=clots.Tape.new()
+        match a {
+            .Select | .Refresh=>{
+                let label=if a is .Select {"Select two"} else {"Refresh"}
+                let .Some(node)=named(sut.records,label) else {fail verify.Refused {}}
+                if !sut.app.click(sut.records,node,mut tape) {fail verify.Refused {}}
+            },
+            .Reply {generation,success}=>{
+                if generation==0 || generation.to_u64()>sut.ids.len() {fail verify.Refused {}}
+                let id=sut.ids[generation.to_u64()-1u64]
+                let value:Result<f64,str> = if success {.Ok(generation.to_f64())} else {.Err("failure-${generation}")}
+                if !sut.app.accept(id,.Read(move value),mut tape) {
+                    if tape.sealed_revision()!=0 {sut.invalid=true;boundary_frame(mut sut,tape)}
+                    fail verify.Refused {}
+                }
+            },
+        }
+        boundary_frame(mut sut,tape)
+    }
+    fn observe(sut:Self)->BoundaryWorld {
+        let shown=255u8
+        let views=0u8
+        let inner_error=false
+        let outer_error=false
+        if named(sut.records,"Inner loading") is .Some(_) {shown=0;views+=1}
+        for gen:u8 in 1u8..4u8 {
+            if named(sut.records,"Answer:${gen}") is .Some(_) {shown=gen;views+=1}
+            if named(sut.records,"Inner error:failure-${gen}") is .Some(_) {
+                shown=gen+3u8;views+=1;inner_error=true
+            }
+            if named(sut.records,"Outer error:failure-${gen}") is .Some(_) {
+                shown=gen+3u8;views+=1;outer_error=true
+            }
+        }
+        BoundaryWorld {
+            launched:if sut.ids.len()<=3 {sut.ids.len().to_u8()} else {255u8},
+            selected:sut.selected,waiting:sut.app.requests.len()!=0,shown,inner_error,outer_error,
+            peer:named(sut.records,"Outer peer") is .Some(_),shell:named(sut.records,"Shell") is .Some(_),
+            invalid:sut.invalid || views!=1 || sut.app.requests.len()>1,
+        }
+    }
+}
+priv const EXPECT_MUTATION:bool = false
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemStdio} {
+        let sp=verify.spec<BoundaryModel,BoundaryWorld,BoundaryAct>(BoundaryModel {})
+        let found=sp.try_explore(.{name:"native-boundary",max_states:.Some(512u64)})
+        if found.verdict is verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}} {
+            std.sys.Stdio.write_out("MODEL Proved: ${states} states, ${edges} legal edges, depth ${depth}\n")?
+        } else {std.sys.Stdio.write_out("MODEL not Proved\n")?;return 1}
+        let offered:Vec<BoundaryAct> = []
+        let refused=0u64
+        let legal=0u64
+        for i in 0..found.space.states_len() {
+            let .Some(state)=found.space.get_cloned(i) else {return 1}
+            offered.clear()
+            verify.Model.actions(BoundaryModel {},state,mut offered)
+            for act in offered {
+                if verify.Model.step(BoundaryModel {},state,act) is .None {refused+=1}
+                else {legal+=1}
+            }
+        }
+        assert legal==found.space.generated_edges()
+        std.sys.Stdio.write_out("MODEL offered: ${legal} legal, ${refused} refused edges\n")?
+        let sut=BoundarySut {}
+        let outcome=sp.try_conform(found.space,mut sut,.{name:"native-boundary"})
+        match outcome {
+            verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}} => {
+                std.sys.Stdio.write_out("CONFORM Proved: ${states} states, ${edges} checked edges, depth ${depth}\n")?
+                if EXPECT_MUTATION {1} else {0}
+            },
+            verify.Proof.Violated {id,detail,witness:verify.Witness.Edge {steps,..},..} => {
+                std.sys.Stdio.write_out("CONFORM Violated: ${id.text()} ${detail}\n")?
+                for step in steps {std.sys.Stdio.write_out("  ${verify.Named.action_name(BoundaryModel {},step)}\n")?}
+                if EXPECT_MUTATION && id.kind is verify.FailureKind.ConformDrift {0} else {1}
+            },
+            _=>{std.sys.Stdio.write_out("CONFORM not Proved\n")?;1},
+        }
+    }
+}

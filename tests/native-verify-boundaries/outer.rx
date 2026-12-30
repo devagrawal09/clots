@@ -1,0 +1,16 @@
+import { read } from "./api"
+export default component App() {
+  source selection := 1
+  source answer: number = await read(selection)
+  <box>
+    <text value="Shell" />
+    <button label="Select two" onActivate={() => { selection := 2 }} />
+    <button label="Refresh" onActivate={() => { refresh answer }} />
+    {errored fallback(err) { <text value={"Outer error:" + err.message} /> } {
+      <text value="Outer peer" />
+        {loading on(selection) fallback { <text value="Inner loading" /> } {
+          <text value={"Answer:" + str(answer)} />
+        }}
+    }}
+  </box>
+}
