@@ -1,0 +1,188 @@
+namespace clots_app
+
+// Independent scope oracle. Reuses the existing real Loop, mailbox readiness
+// and native editor/A11Y helpers, not app-state fixtures or fake UI.
+priv fn u_list(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError}{
+    replay_wait(mut app,mut w,c,"[A] Shared session [idle] | /fixture/one/shared | ID A")?
+    replay_wait(mut app,mut w,c,"[B] Shared session [idle] | /fixture/two/shared | ID B")?
+    replay_text(w.r,"No session selected")
+}
+priv fn u_connect(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,base:str) needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError}{
+    replay_edit(mut app,mut w,c,"Local server",base)
+    replay_press(mut app,mut w,c,"Connect")
+    u_list(mut app,mut w,c)?
+}
+priv fn u_select(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,id:str,marker:str) needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError}{
+    let directory=if id=="A" {"/fixture/one/shared"}else{"/fixture/two/shared"}
+    replay_press(mut app,mut w,c,"[${id}] Shared session [idle] | ${directory} | ID ${id}")
+    replay_wait(mut app,mut w,c,marker)?
+    replay_selected(w.r,directory,id)
+}
+priv fn u_blocked(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,id:str,draft:str) needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError}{
+    replay_wait(mut app,mut w,c,"Uncertain send in ${id}")?
+    replay_value(w.r,"Prompt",draft)
+    replay_flag(w.r,"Send",true)
+    replay_wait_flag(mut app,mut w,c,"I checked this session; allow another send",false)?
+    replay_press(mut app,mut w,c,"Send",false)
+}
+priv fn u_send_id(app:App)->u64 {
+    for request in app.requests {if request.method=="sendPrompt" {return request.id}}
+    assert false;0u64
+}
+priv fn u_request_live(app:App,id:u64)->bool {
+    for request in app.requests {if request.id==id {return true}}
+    false
+}
+priv fn u_first_yielded(app:App,id:u64)->bool {
+    for stream in app.streams {if stream.id==id {return stream.yielded}}
+    assert false;false
+}
+priv fn u_order_barrier(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,request:u64,stream:u64,order:str)
+    needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError} {
+    let deadline=std.sys.Clock.now()+5_000_000_000u64
+    for _ in 0..48u64 {
+        replay_drain(mut app,mut w,c)
+        let pending=u_request_live(app.app,request)
+        let yielded=u_first_yielded(app.app,stream)
+        if order=="ack-first" && !pending {
+            assert !yielded
+            std.sys.Stdio.write_out("ORDER actual old ACK consumed; new stream has not yielded\n")?
+            return
+        }
+        if order=="connect-first" && yielded {
+            assert pending
+            std.sys.Stdio.write_out("ORDER actual new first stream item accepted; old ACK still pending\n")?
+            return
+        }
+        assert replay_signal(app,deadline)
+    }
+    assert false
+}
+priv fn u_run(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,o1:str,o2:str,order:str)
+    needs {ui.WindowHost,std.sys.Stdio,std.sys.Clock} fails {std.sys.IoError}{
+    u_connect(mut app,mut w,c,o1)?
+    u_select(mut app,mut w,c,"A","O1 A original")?
+    replay_edit(mut app,mut w,c,"Prompt","O1-A-lost")
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    checkpoint(w,"A_READY")?
+    replay_press(mut app,mut w,c,"Send")
+    checkpoint(w,"A_SENT")?
+    u_blocked(mut app,mut w,c,"A","O1-A-lost")?
+    checkpoint(w,"A_LOST")?
+
+    u_select(mut app,mut w,c,"B","O1 B original")?
+    replay_edit(mut app,mut w,c,"Prompt","O1-B-good")
+    // Emit actual committed UI before the independent red assertion.
+    checkpoint(w,"B_AFTER_A")?
+    replay_flag(w.r,"Send",false)
+    replay_absent(w.r,"Uncertain send in B")
+    replay_absent(w.r,"Uncertain send in A")
+    replay_absent(w.r,"Send outcome uncertain: Request outcome unknown; reconcile before another attempt")
+    replay_press(mut app,mut w,c,"Send")
+    checkpoint(w,"B_GOOD_SENT")?
+    replay_wait(mut app,mut w,c,"Queued o1-b-good: O1-B-good")?
+    replay_value(w.r,"Prompt","")
+    checkpoint(w,"B_GOOD_ACK")?
+
+    u_select(mut app,mut w,c,"A","O1-A-lost")?
+    u_blocked(mut app,mut w,c,"A","O1-A-lost")?
+    checkpoint(w,"A_STILL_BLOCKED")?
+    u_select(mut app,mut w,c,"B","O1-B-good")?
+    replay_edit(mut app,mut w,c,"Prompt","O1-B-lost")
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    replay_press(mut app,mut w,c,"Send")
+    checkpoint(w,"B_LOST_SENT")?
+    u_blocked(mut app,mut w,c,"B","O1-B-lost")?
+    checkpoint(w,"B_LOST")?
+    u_select(mut app,mut w,c,"A","O1-A-lost")?
+    u_blocked(mut app,mut w,c,"A","O1-A-lost")?
+    checkpoint(w,"TWO_UNCERTAIN")?
+
+    // Distinct loopback port, same session id A. Both old O1 contexts
+    // remain uncertain; no global suppression of O2 A.
+    u_connect(mut app,mut w,c,o2)?
+    u_select(mut app,mut w,c,"A","O2 A original")?
+    replay_value(w.r,"Prompt","")
+    replay_edit(mut app,mut w,c,"Prompt","O2-A-held")
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    checkpoint(w,"O2_A_READY")?
+    replay_press(mut app,mut w,c,"Send")
+    checkpoint(w,"O2_A_SENT")?
+    // Real ordinary host worker is held, do not wait for B GET yet.
+    replay_press(mut app,mut w,c,"[B] Shared session [idle] | /fixture/two/shared | ID B")
+    replay_wait(mut app,mut w,c,"* [B] Shared session [idle] | /fixture/two/shared | ID B")?
+    replay_selected(w.r,"/fixture/two/shared","B")
+    replay_edit(mut app,mut w,c,"Prompt","O2-B-draft")
+    replay_flag(w.r,"Send",true)
+    checkpoint(w,"O2_B_DURING_ACK")?
+    replay_wait(mut app,mut w,c,"O2 B original")?
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    replay_value(w.r,"Prompt","O2-B-draft")
+    checkpoint(w,"O2_B_AFTER_ACK")?
+    u_select(mut app,mut w,c,"A","O2-A-held")?
+    replay_value(w.r,"Prompt","")
+    replay_absent(w.r,"Uncertain send in A")
+    checkpoint(w,"O2_A_ACKED")?
+
+    // Hold a second accepted command, switch ORIGIN while its HTTP ACK
+    // remains gated; independent stream handshake establishes new context.
+    u_select(mut app,mut w,c,"B","O2 B original")?
+    replay_value(w.r,"Prompt","O2-B-draft")
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    replay_press(mut app,mut w,c,"Send")
+    let old_request=u_send_id(app.app)
+    checkpoint(w,"O2_B_SENT")?
+    replay_edit(mut app,mut w,c,"Local server",o1)
+    replay_press(mut app,mut w,c,"Connect")
+    let fresh_stream=replay_stream_id(app.app)
+    checkpoint(w,"O1_CONNECT_DURING_ACK")?
+    u_order_barrier(mut app,mut w,c,old_request,fresh_stream,order)?
+    checkpoint(w,"O1_ORDER_BARRIER")?
+    u_list(mut app,mut w,c)?
+    u_select(mut app,mut w,c,"A","O1-A-lost")?
+    u_blocked(mut app,mut w,c,"A","O1-A-lost")?
+    checkpoint(w,"O1_A_AFTER_OLD_ACK")?
+    replay_press(mut app,mut w,c,"I checked this session; allow another send")
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    replay_value(w.r,"Prompt","O1-A-lost")
+    replay_absent(w.r,"Uncertain send in A")
+    checkpoint(w,"O1_A_CLEARED")?
+    u_select(mut app,mut w,c,"B","O1-B-lost")?
+    u_blocked(mut app,mut w,c,"B","O1-B-lost")?
+    checkpoint(w,"O1_B_STILL_BLOCKED")?
+    u_connect(mut app,mut w,c,o2)?
+    u_select(mut app,mut w,c,"B","O2-B-draft")?
+    // Earlier-epoch ACK retains conservative uncertainty in original
+    // context; it must not overwrite O1 or automatically retry.
+    u_blocked(mut app,mut w,c,"B","O2-B-draft")?
+    checkpoint(w,"O2_B_OLD_ACK_UNCERTAIN")?
+    replay_press(mut app,mut w,c,"I checked this session; allow another send")
+    replay_wait_flag(mut app,mut w,c,"Send",false)?
+    replay_value(w.r,"Prompt","O2-B-draft")
+    checkpoint(w,"O2_B_CLEARED")?
+}
+pub fn opencode_uncertainty(move app:StreamWindow,move catalog:clots.Catalog)->u8
+    needs {std.sys.Env,std.sys.Stdio,ui.WindowHost,std.sys.Clock} fails {std.sys.IoError}{
+    let .Some(o1)=std.sys.Env.arg(0) else {assert false;return 2u8}
+    if o1=="alias" {
+        assert valid_base("http://127.0.0.1:4096")
+        assert valid_base("http://127.0.0.1:65535")
+        assert !valid_base("http://127.0.0.1:0")
+        assert !valid_base("http://127.0.0.1:65536")
+        // Canonical-only policy: no alternate text spelling of same port.
+        // Separate from scope red. If normalization is selected instead,
+        // replace with an actual UI alias-equivalence control.
+        assert !valid_base("http://127.0.0.1:04096")
+        std.sys.Stdio.write_out("NATIVE_OPENCODE_ALIAS_OK\n")?
+        return 0u8
+    }
+    let .Some(o2)=std.sys.Env.arg(1) else {assert false;return 2u8}
+    assert o1!=o2
+    let w=clots.Loop.new()
+    replay_drain(mut app,mut w,catalog)
+    let order=std.sys.Env.arg(2)??"ack-first"
+    assert order=="ack-first" || order=="connect-first"
+    u_run(mut app,mut w,catalog,o1,o2,order)?
+    std.sys.Stdio.write_out("NATIVE_OPENCODE_UNCERTAINTY_OK\n")?
+    0u8
+}

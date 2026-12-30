@@ -14,6 +14,9 @@ priv const SAFE_INT:u64 = 9_007_199_254_740_991
 priv fn valid_base(base:str)->bool {
     let prefix="http://127.0.0.1:"
     if !base.starts_with(prefix) || base.len<=prefix.len || base.len>prefix.len+5 {return false}
+    // Reject alternate spellings of the same numeric port. App drafts,
+    // intents and uncertain outcomes are keyed by the exact origin string.
+    if base.byte(prefix.len)==48u8 {return false}
     let port=0u64
     for i in prefix.len..base.len {
         let digit=base.byte(i)

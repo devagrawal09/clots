@@ -25,6 +25,10 @@ for(const name of ['EventsStreamItemPermissionSome','EventsStreamItem','ListSess
  assert.ok(host.includes(name),name);
 }
 assert.ok(!host.includes('EventsResult'));
+// The native alias arm invokes this real validator. This source marker
+// prevents accidentally dropping canonical-origin refusal before that gate.
+assert.match(host,/if base\.byte\(prefix\.len\)==48u8 \{return false\}/);
+
 assert.match(code,/pub struct ListSessionsResultItem \{[^}]*pub directory: str/,'checked native list item must retain exact workspace');
 // Source checks only: the real native decoder/proof below tests wire behavior.
 assert.match(host,/\/api\/session\?limit=50&order=desc&archived=false/);

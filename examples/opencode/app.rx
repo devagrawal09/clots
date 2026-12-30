@@ -1,6 +1,6 @@
 import {theme} from "clots"
 import {Session,History,Event,Permission,events,listSessions,loadHistory,sendPrompt,interrupt,replyPermission} from "./api"
-import {ClientMessage,Draft,Intent,snapshotMessage,partKey,isPart,isStart,partKind,updateMessage,updateDraft} from "./model.rx"
+import {ClientMessage,Draft,Intent,snapshotMessage,partKey,isPart,isStart,partKind,updateMessage,updateDraft,sameIntent,rememberUncertain,clearUncertain} from "./model.rx"
 import {OpenCodeView,Snapshot} from "./view.rx"
 export default component App(){
   source address:="http://127.0.0.1:4096"
@@ -25,15 +25,18 @@ export default component App(){
   source sending:Intent|undefined:=undefined
   source stopping:Intent|undefined:=undefined
   source replying:Intent|undefined:=undefined
-  source uncertain:Intent|undefined:=undefined
+  source unclearSends:Intent[]:=[]
   selectedInfo = sessions.find(s=>s.id==selected)
+  uncertain = unclearSends.find(i=>i.base==base && i.sessionID==selected)
   draft = drafts.find(d=>d.id==selected && d.base==base)?.text??""
   canSend = connection=="Live" && ready && selectedInfo!=undefined && !running && sending==undefined && uncertain==undefined
   canStop = connection=="Live" && ready && selectedInfo!=undefined && running && stopping==undefined
+  canAcknowledge = connection=="Live" && ready && selectedInfo!=undefined && uncertain!=undefined && sending?.id!=uncertain.id
   view:Snapshot = {revision:historySerial,connection,sessions,selected,messages,approvals:ready && selectedInfo!=undefined && connection=="Live" ? permissions.map(p=>({...p,replying:replying!=undefined})) : [],canSend,canStop,notice:notice}
   action edit(value:string){drafts:=d=>updateDraft(d,base,selected,value)}
   action connect(){
     if (address!=""){
+      let inFlight=sending
       if(address!=base){selected:="";messages:=[];permissions:=[];running:=false}
       sessions:=[]
       base:=address
@@ -45,13 +48,14 @@ export default component App(){
       lastSeq:=0
       permissions:=[]
       stopping:=undefined
-      if (sending!=undefined){uncertain:=sending}
+      if(inFlight!=undefined){unclearSends:=rows=>rememberUncertain(rows,inFlight)}
     }
   }
   action select(id:string){
     if (id!=selected && sessions.some(s=>s.id==id)){
       selected:=id
       ready:=false
+      notice:=""
       messages:=[]
       permissions:=[]
       running:=false
@@ -118,7 +122,8 @@ export default component App(){
       ready:=false
       permissions:=[]
       notice:=e.text!=""?e.text:e.state
-      if(sending!=undefined){uncertain:=sending}
+      let inFlight=sending
+      if(inFlight!=undefined){unclearSends:=rows=>rememberUncertain(rows,inFlight)}
     }else if(e.kind=="sessionsDirty"){
       listSerial:=n=>n+1
     }else if(e.kind=="sessionRunning"||e.kind=="sessionIdle"){
@@ -163,15 +168,33 @@ export default component App(){
     try{
       let id=await sendPrompt(i.base,i.sessionID,i.text)
       if(sending?.id==i.id){
-        if(i.epoch==epoch){
+        // A newly requested connection can hold its origin and epoch
+        // until the first stream item. A late old ACK must not clear a
+        // draft based on the superseded committed connection.
+        if(i.epoch==(latest epoch) && i.base==(latest base) && !(latest unclearSends).some(row=>sameIntent(row,i))){
           drafts:=rows=>rows.map(d=>d.id==i.sessionID && d.base==i.base && d.text==i.text?{...d,text:""}:d)
-          notice:="Queued "+id+": "+i.text
-        }else{uncertain:=i;notice:="Send accepted on earlier connection"}
+          if(i.sessionID==selected){notice:="Queued "+id+": "+i.text}
+        }else{
+          unclearSends:=rows=>rememberUncertain(rows,i)
+          if(i.base==base && i.sessionID==selected){notice:=i.epoch==epoch?"Send acknowledged after disconnect; reconcile":"Send accepted on earlier connection"}
+        }
         sending:=undefined
       }
     }catch(error){sendFailed(i,error.message)}
   }
-  action sendFailed(i:Intent,message:string){if(sending?.id==i.id){sending:=undefined;uncertain:=i;notice:="Send outcome uncertain: "+message}}
+  action sendFailed(i:Intent,message:string){
+    if(sending?.id==i.id){
+      sending:=undefined
+      unclearSends:=rows=>rememberUncertain(rows,i)
+      if(i.base==base && i.sessionID==selected){notice:="Send outcome uncertain: "+message}
+    }
+  }
+  action acknowledgeUncertain(){
+    let attempt=uncertain
+    if(attempt!=undefined && canAcknowledge){
+      unclearSends:=rows=>clearUncertain(rows,attempt)
+    }
+  }
   effect (sending){if($0!=undefined){doSend($0)}}
   action stop(){if(canStop){stopping:={id:serial+1,sessionID:selected,epoch,base,text:"",requestID:"",decision:""};serial:=n=>n+1}}
   action doStop(i:Intent){
@@ -216,7 +239,7 @@ export default component App(){
           effect (wire) {deliver($0)}
           {if ready && selected!=""{<text value="History request: up to 50 newest messages; older availability not checked."/>}}
           <OpenCodeView snapshot={view} draft={draft} select={select} edit={edit} send={send} stop={stop} reconnect={connect} reply={reply}/>
-          {if uncertain!=undefined{<text value={"Uncertain send in "+uncertain.sessionID}/><button label="I checked this session; allow another send" disabled={uncertain.base!=base || uncertain.sessionID!=selected || selectedInfo==undefined || !ready || connection!="Live"} onActivate={()=>{uncertain:=undefined}}/>}}
+          {if uncertain!=undefined{<text value={"Uncertain send in "+uncertain.sessionID}/><button label="I checked this session; allow another send" disabled={!canAcknowledge} onActivate={()=>{acknowledgeUncertain()}}/>}}
         }}
       }}
     }}

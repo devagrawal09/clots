@@ -115,3 +115,54 @@ Native passing raw SHA-256:
 `12ae6cebd1e9f18ba1a8d2cebf8a1744ef1b21e79b90e037e17d8789c9ec10c4`.
 Source/fake positive and initial native structural assertion receipt:
 `28eb59454c1190aeadf3c1652fcc11884254cc0e1d706ded3dc619f094593149`.
+
+### Uncertain prompt scope
+
+Each unresolved prompt retains its captured original origin, session ID,
+attempt ID, epoch and text. The selected session alone sees and is
+blocked by its unresolved attempt; other sessions and a separate local
+server with the same session ID do not inherit it. The one ordinary
+serial worker still has at most one active prompt in this UI: a held
+prompt acknowledgement blocks another send until terminal settlement.
+A confirmed current acknowledgement clears only that attempt's unchanged
+draft. An earlier-epoch acknowledgement after reconnect or origin change,
+or a lost/uncertain acknowledgement, retains the corresponding original
+attempt and draft; repeated terminal/reconnect observations cannot erase
+other attempts or create duplicates. Explicit acknowledgement removes
+only the selected original attempt, not its draft, and is not a send.
+Only a later separate Send activation can issue another POST.
+The host accepts canonical numeric loopback origins only: nonzero port,
+decimal digits, no leading zero. Alternate spellings cannot create a
+second usable scope for the same server. The exact native alias probe
+tests both valid bounds and rejected alias.
+The expanded native two-origin oracle first observed actual red: A's
+lost ACK disabled a distinct B session; an alternate leading-zero port
+also passed the adapter's old origin check. The initial scope correction
+exposed a second draft-loss race. In the explicit ACK-first arm, the new
+origin's real SSE headers arrive but its first item remains held. The old
+ordinary ACK is actually consumed in App before the stream yields. The
+previous guard reads committed base/epoch/uncertainty while connection
+intent is held; the original O2/B draft was cleared. The inverse order
+(first item accepted, old ACK still pending) passed. The correction reads
+`latest` base, epoch and uncertainty ledger for command authority; it does
+not change native hold/publication semantics or special-case a session.
+
+Run `node --conditions=browser examples/opencode/build-uncertainty.mjs all`.
+Both actual deterministic orders passed 23 checkpoints each (O1 27 GET,
+3 POST; O2 21 GET, 2 POST; 2 streams opened/closed per origin), plus
+independent native alias control. All output/field/guard/wire assertions
+unchanged between the deterministic red and green; no extra POST. The
+four earlier actual loopback regressions also passed. No guarantee of
+transport exactly-once, persistence across process restart, arbitrary
+interleavings, model execution or real user server.
+
+Raw receipts SHA-256: initial scope and alias red
+`e8ed217d9300b157fb097a9c03b8725e656356ce54648f8e2d1cb2b73b77abd8`;
+intermittent first scope correction (20 of 22, field assertion)
+`68e9a2a8a6c31abb7d85b9f1183b043713acd8925beddf31dae9cf922041e24b`;
+deterministic ACK-first actual empty draft vs expected preserved, inverse
+green `03524999dfadf6e111eb44b7abcf9f74997d526ecdb04ace9f014a8601ff1160`;
+fixed both orders and alias
+`cbeee23e805358a769c9e00426c6ecbdf31836f408d31b041f23d85032a444ec`;
+four-mode regression
+`a7e63c443170bde72f839114d71c72ecad3e07f70f35d19c3d42c8e02c578068`.

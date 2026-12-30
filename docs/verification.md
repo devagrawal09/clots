@@ -363,3 +363,20 @@ source, native baselines and actual compiled mutants separately, including
 startup/combined shutdown, independent loopback application and both
 actual public builds/no-window startup checks. A terminal exit of every
 command is required for a new combined-gate checkpoint.
+
+### OpenCode scoped uncertainty
+
+The independent scope/alias negative baseline was actual native red. After
+the first correction passed the initial session-isolation issue, an old ACK
+intermittently cleared the original draft during origin change. The explicit
+post-header/first-item gate made it deterministic: old request consumed
+while new stream had not yielded, then new item release and fresh O2/B
+history showed empty Prompt instead of the original draft. In the inverse
+order the first new item was accepted while the old ACK was still pending,
+and the complete trace passed. The app's latest requested authority guard
+passes both 23-checkpoint orders, with exactly 3+2 intended POSTs, four
+actual open/closed SSE connections per run, no unsolicited resend and
+original drafts retained through scoped user acknowledgment. The
+independent canonical alias control and earlier four native loopback modes
+also passed. This is bounded synthetic loopback and attached native records,
+not arbitrary interleavings, a real OpenCode service or OS window.

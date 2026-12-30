@@ -15,3 +15,9 @@ export fn initialPart(e:Event):ClientPart => {id:partKey(e),kind:partKind(e),tex
 export fn updatePart(p:ClientPart,e:Event):ClientPart => isDelta(e) ? (p.anchored && p.state=="streaming" ? {...p,text:p.text+e.text} : p) : isEnding(e) ? (p.kind=="tool" && (p.state=="complete"||p.state=="error") ? p : {...p,text:e.text,state:e.kind=="toolFailed"?"error":"complete",anchored:false}) : e.kind=="toolInputEnd" && p.state=="streaming" ? {...p,text:e.text} : e.kind=="toolCalled" && (p.state=="streaming"||p.state=="unavailable") ? {...p,text:e.text,state:"running",anchored:false} : e.kind=="toolProgress" && p.state=="running" ? {...p,text:e.text} : p
 export fn updateMessage(m:ClientMessage,e:Event):ClientMessage => {...m,parts:isStart(e) ? (m.parts.some(p=>p.id==partKey(e)) ? m.parts : [...m.parts,initialPart(e)]) : m.parts.map(p=>p.id==partKey(e)?updatePart(p,e):p)}
 export fn updateDraft(drafts:Draft[],base:string,id:string,text:string):Draft[] => drafts.some(d=>d.id==id&&d.base==base) ? drafts.map(d=>d.id==id&&d.base==base?{...d,text:text}:d) : [...drafts,{base:base,id:id,text:text}]
+
+// Preserve each captured unresolved attempt; reconnect/disconnect and its
+// eventual terminal callback may both observe the same attempt.
+export fn sameIntent(a:Intent,b:Intent):boolean => a.id==b.id && a.base==b.base && a.sessionID==b.sessionID
+export fn rememberUncertain(rows:Intent[],attempt:Intent):Intent[] => rows.some(row=>sameIntent(row,attempt)) ? rows : [...rows,attempt]
+export fn clearUncertain(rows:Intent[],attempt:Intent):Intent[] => rows.filter(row=>!sameIntent(row,attempt))

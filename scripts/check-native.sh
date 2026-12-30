@@ -70,3 +70,6 @@ node --conditions=browser examples/opencode/build-loopback.mjs all
 # Actual public native command in both capability modes; no window is opened.
 node tests/native-stream-cli/check-build.mjs local
 node tests/native-stream-cli/check-build.mjs network
+# Independent OpenCode two-origin scope and both ordering proofs; no external server.
+node examples/opencode/check-uncertainty-fake.mjs
+node --conditions=browser examples/opencode/build-uncertainty.mjs all

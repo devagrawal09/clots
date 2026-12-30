@@ -83,9 +83,18 @@ priv fn replay_selected(r:clots.Records,directory:str,id:str) {
     replay_text(r,"Workspace: ${directory}")
     replay_text(r,"Session ID: ${id}")
 }
-priv fn replay_value(r:clots.Records,name:str,want:str){
+priv fn replay_value(r:clots.Records,name:str,want:str) needs {std.sys.Stdio} {
     let id=replay_node(r,name)
-    assert replay_string(r,r.nodes[id.slot.to_u64()-1].value)==want
+    let actual=replay_string(r,r.nodes[id.slot.to_u64()-1].value)
+    if actual!=want {
+        let expected_json=std.json.encode(want)
+        let actual_json=std.json.encode(actual)
+        let _=try {std.sys.Stdio.write_out("VALUE_MISMATCH label=${name} id=${id.slot}:${id.generation} expected=${expected_json} actual=${actual_json}\n")?;true} catch {_=>false}
+        for root in r.instances[r.root.slot.to_u64()-1].roots {
+            let _=try {replay_dump_under(r,root)?;true} catch {_=>false}
+        }
+    }
+    assert actual==want
 }
 priv fn replay_dump_under(r:clots.Records,id:clots.Handle) needs {std.sys.Stdio} fails {std.sys.IoError}{
     let n=r.nodes[id.slot.to_u64()-1]
@@ -204,7 +213,7 @@ priv fn replay_press(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,name:
     assert routed==allowed
     replay_drain(mut app,mut w,c)
 }
-priv fn replay_edit(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,name:str,content:str) needs {ui.WindowHost}{
+priv fn replay_edit(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,name:str,content:str) needs {ui.WindowHost,std.sys.Stdio}{
     let id=replay_node(w.r,name)
     let key=w.r.nodes[id.slot.to_u64()-1].key.bits
     let out=clots.Events {}

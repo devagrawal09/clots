@@ -13,8 +13,11 @@ const text=t=>({type:'text',text:t});
 const tool=(id,name)=>({type:'tool',id,name,state:{status:'completed',input:{},content:[text('fixture result')]},time:{created:1,completed:2}});
 const permission=(id,sessionID,action,resource,message)=>({id,sessionID,action,resources:[resource],message});
 
-export async function createFake({scenario='main',gateMs=2500}={}) {
-  assert.ok(['main','loss','invalid','picker'].includes(scenario));
+export async function createFake({scenario='main',gateMs=2500,promptPlan=[]}={}) {
+  assert.ok(['main','loss','invalid','picker','uncertainty'].includes(scenario));
+  assert.equal(Array.isArray(promptPlan),true);
+  if(scenario!=='uncertainty')assert.equal(promptPlan.length,0);
+  let promptAt=0;
   const bus=new EventEmitter();
   const journal=[], errors=[], gates=new Map(), streams=new Map(), sockets=new Set();
   const live=new Set(), histories=new Map([['A',[user('A-old','A history v1')]],['B',[user('B-old','B history v1')]]]);
@@ -108,6 +111,8 @@ export async function createFake({scenario='main',gateMs=2500}={}) {
         res.on('close',()=>{conn.closed=true;log('stream-close',{stream,request:number})});
         log('stream-open',{stream,request:number,status:200});
         res.write(': fixture heartbeat\r\n\r\n');
+        // Optional gate after actual response headers but before first semantic item.
+        await pause({...record,method:'SSE_AFTER_HEADERS'});
         emit('server.connected',{stream:'fixture-'+stream},{stream,split:true});return;
       }
       const body=await readBody(req), record=log('request',{request:number,method,path,query:url.search,body});
@@ -152,15 +157,28 @@ export async function createFake({scenario='main',gateMs=2500}={}) {
       assert.equal(method,'POST');
       let match=/^\/api\/session\/([^/]+)\/prompt$/.exec(path);
       if(match){
-        const id=decodeURIComponent(match[1]);assert.equal(id,'A');assert.equal(url.search,'');
-        assert.deepEqual(body,{text:scenario==='loss'?'lost prompt':scenario==='picker'?'retained picker draft':'first prompt'});
-        assert.equal(journal.filter(r=>r.kind==='request'&&r.method==='POST'&&r.path.endsWith('/prompt')).length,1,'prompt duplicated');
+        const id=decodeURIComponent(match[1]);assert.equal(url.search,'');
+        let inboxID,drop;
+        if(scenario==='uncertainty'){
+          const expected=promptPlan[promptAt++];
+          assert.ok(expected,'unsolicited or repeated prompt');
+          assert.equal(id,expected.session);
+          assert.deepEqual(body,{text:expected.text});
+          assert.ok(['ack','drop'].includes(expected.outcome));
+          inboxID=expected.inbox;
+          drop=expected.outcome==='drop';
+        }else{
+          assert.equal(id,'A');
+          assert.deepEqual(body,{text:scenario==='loss'?'lost prompt':scenario==='picker'?'retained picker draft':'first prompt'});
+          assert.equal(journal.filter(r=>r.kind==='request'&&r.method==='POST'&&r.path.endsWith('/prompt')).length,1,'prompt duplicated');
+          inboxID=scenario==='loss'?'inbox-loss':'inbox-1';
+          drop=scenario==='loss';
+        }
         // Accept server-side before acknowledgement, not a real model run.
-        const inboxID=scenario==='loss'?'inbox-loss':'inbox-1';
         setHistory(id,[...histories.get(id),user(inboxID,body.text)]);
         log('prompt-accepted',{request:number,session:id,inboxID});
         await pause(record);
-        if(scenario==='loss'){log('lost-ack',{request:number});res.destroy();return}
+        if(drop){log('lost-ack',{request:number});res.destroy();return}
         json(res,200,{data:{id:inboxID,sessionID:id,type:'user',time:{created:2},payload:{text:body.text},delivery:'queue'}},number);
         return;
       }
