@@ -1,0 +1,78 @@
+namespace clots_app
+
+// Each experiment places only one specific retaining edge from the root
+// to the child, then an ordinary child-to-grandchild edge. The independent
+// expected graph is root -> child -> grandchild, never the decoy.
+// This is an internal tracer law (not proof of App root enumeration).
+priv fn edge_case(edge: u64) -> bool {
+    let h=Heap {}
+    let root=allocate(mut h,.List)
+    let child=allocate(mut h,.List)
+    let grand=allocate(mut h,.List)
+    let decoy=allocate(mut h,.List)
+    put(mut h,child,0,grand)
+    let i=root.ref_id
+    match edge {
+        0 => h.objects[i].fields.push(Cell {value:child,next:Value {}}),
+        1 => h.objects[i].fields.push(Cell {value:Value {},next:child}),
+        2 => h.objects[i].fields.push(Cell {value:Value {},next:Value {},guess:child,guessed:true}),
+        3 => h.objects[i].observed=child.ref_id,
+        4 => h.objects[i].memo=Callback {site:1,saved:[child]},
+        5 => h.objects[i].memo_reads.push(Read {at:Place {owner:child.ref_id,index:0},version:0}),
+        6 => h.objects[i].memo_reads.push(Read {at:Place {owner:0,index:0},version:0,seen:child}),
+        7 => h.objects[i].memo_reads.push(Read {at:Place {owner:0,index:0},version:0,failure:child.ref_id}),
+        8 => h.objects[i].forecast=Forecast {valid:true,value:child},
+        9 => h.objects[i].forecast=Forecast {valid:true,failure:child},
+        10 => h.objects[i].forecast=Forecast {valid:true,reads:[Read {at:Place {owner:child.ref_id,index:0},version:0}]},
+        11 => h.objects[i].forecast=Forecast {valid:true,reads:[Read {at:Place {owner:0,index:0},version:0,seen:child}]},
+        12 => h.objects[i].forecast=Forecast {valid:true,reads:[Read {at:Place {owner:0,index:0},version:0,failure:child.ref_id}]},
+        13 => h.objects[i].inputs.push(QuestionInput {at:Place {owner:child.ref_id,index:0},read:Value {},extent:false}),
+        14 => h.objects[i].inputs.push(QuestionInput {at:Place {owner:0,index:0},read:child,extent:false}),
+        _ => h.objects[i].forecast=Forecast {valid:false,value:child},
+    }
+    h.roots.push(i)
+    collect(mut h)
+    let retain=edge!=15
+    if h.objects[i].vacant || h.objects[decoy.ref_id].vacant==false { return false }
+    if h.objects[child.ref_id].vacant==retain || h.objects[grand.ref_id].vacant==retain { return false }
+    if h.free.len() != (if retain {1u64}else{3u64}) { return false }
+    // Re-root and run a second collection. Live references cannot expire
+    // just because the mark bits were cleared after the previous cycle.
+    h.roots.push(i)
+    collect(mut h)
+    if h.objects[i].vacant || h.objects[child.ref_id].vacant==retain || h.objects[grand.ref_id].vacant==retain { return false }
+    if h.free.len() != (if retain {1u64}else{3u64}) { return false }
+    // Drop root. All slots now reclaimable exactly once.
+    collect(mut h)
+    if h.free.len()!=4 { return false }
+    let seen:Vec<u64>=[]
+    for _ in 0..4 {
+        let v=allocate(mut h,.List)
+        if v.ref_id==0 || v.ref_id>4 { return false }
+        for prior in seen { if prior==v.ref_id { return false } }
+        seen.push(v.ref_id)
+    }
+    true
+}
+
+priv const EXPECT_GC_MUTANT:bool=false
+pub fn main() -> u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemStdio} {
+        let failures=0u64
+        for edge in 0u64..16u64 {
+            if !edge_case(edge) {
+                std.sys.Stdio.write_out("HEAP_EDGE_VIOLATION ${edge}\n")?
+                if !EXPECT_GC_MUTANT || edge!=1 { return 1 }
+                failures+=1
+            }
+        }
+        if EXPECT_GC_MUTANT {
+            assert failures==1
+            std.sys.Stdio.write_out("Caught actual draft reference omission\n")?
+        } else {
+            assert failures==0
+            std.sys.Stdio.write_out("16 independent heap edge cases passed through three collections\n")?
+        }
+        0u8
+    }
+}
