@@ -32,3 +32,4 @@ node tests/controls/check.mjs "$out/controls-direction-mutant" --hostless --muta
 node tests/compiler-styles/check.mjs
 node tests/native-heap-edges/check.mjs
 node tests/native-verify-owners/check.mjs
+node tests/native-verify-effects/check.mjs

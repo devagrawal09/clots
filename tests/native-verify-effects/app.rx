@@ -1,0 +1,44 @@
+export default component App() {
+  source a := 0
+  source b := 0
+  source phase := 0
+  source reversed := false
+  source journalA := 0
+  source journalB := 0
+
+  all = [{id: "A", sample: a}, {id: "B", sample: b}]
+  rows key id = (reversed ? all.toReversed() : all).filter(row => row.id != "A" || phase != 1)
+
+  <box>
+    <button label="Change A" disabled={a == 1} onActivate={() => { a := 1 }} />
+    <button label="Change B" disabled={b == 1} onActivate={() => { b := 1 }} />
+    <button label="Move" disabled={reversed} onActivate={() => { reversed := true }} />
+    <button label="Hide A" disabled={phase != 0} onActivate={() => { phase := 1 }} />
+    <button label="Show A" disabled={phase != 1} onActivate={() => { phase := 2 }} />
+    <button label="Same A" onActivate={() => { a := a }} />
+    <button label="Same B" onActivate={() => { b := b }} />
+    <text value={"A input:" + str(a)} />
+    <text value={"B input:" + str(b)} />
+    <text value={"Phase:" + str(phase)} />
+    <text value={reversed ? "Reverse:yes" : "Reverse:no"} />
+    <text value={"Journal A:" + str(journalA)} />
+    <text value={"Journal B:" + str(journalB)} />
+    {for row in rows {
+      source edits := 0
+      effect (row.sample) {
+        let who = row.id
+        let code = $0 + 1
+        if (who == "A") { journalA := j => j * 10 + code }
+        else { journalB := j => j * 10 + code }
+        return () => {
+          if (who == "A") { journalA := j => j * 10 + 3 }
+          else { journalB := j => j * 10 + 3 }
+        }
+      }
+      <box>
+        <button label={"Edit " + row.id} disabled={edits == 1} onActivate={() => { edits := 1 }} />
+        <text value={row.id + " edits:" + str(edits)} />
+      </box>
+    }}
+  </box>
+}

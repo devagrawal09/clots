@@ -1,0 +1,268 @@
+namespace clots_app
+
+@derive(Copy,Eq,Hash)
+priv struct LifeWorld {
+    a:u8=0
+    b:u8=0
+    phase:u8=0 // initially present, removed, re-entered
+    reversed:bool=false
+    journal_a:u64=1 // 1=apply sample 0, 2=apply sample 1, 3=cleanup
+    journal_b:u64=1
+    edits_a:u8=0 // 255 means absent
+    edits_b:u8=0
+    mounts_a:u8=1
+    mounts_b:u8=1
+    order:u8=1 // A,B=1; B,A=2; B only=3
+    invalid:bool=false
+}
+@derive(Copy,Eq,Hash)
+priv enum LifeAct { ChangeA,ChangeB,Move,Hide,Show,SameA,SameB,EditA,EditB }
+priv struct LifeModel {}
+impl verify.Model<LifeWorld,LifeAct> for LifeModel {
+    fn init(m:Self,mut out:Vec<LifeWorld>) {out.push(LifeWorld {})}
+    fn actions(m:Self,s:LifeWorld,mut out:Vec<LifeAct>) {
+        out.push(.ChangeA);out.push(.ChangeB);out.push(.Move);out.push(.Hide)
+        out.push(.Show);out.push(.SameA);out.push(.SameB);out.push(.EditA);out.push(.EditB)
+    }
+    fn step(m:Self,s:LifeWorld,a:LifeAct)->Option<LifeWorld> {
+        let next=s
+        match a {
+            .ChangeA=>{
+                if s.a==1 {return .None}
+                next.a=1
+                // cleanup then apply, and only for a currently live owner.
+                if s.phase!=1 {next.journal_a=s.journal_a*100u64+32u64}
+            },
+            .ChangeB=>{
+                if s.b==1 {return .None}
+                next.b=1
+                next.journal_b=s.journal_b*100u64+32u64
+            },
+            .Move=>{
+                if s.reversed {return .None}
+                next.reversed=true
+                if s.phase!=1 {next.order=2}
+                // Retained keyed move is neither change of sample nor disposal.
+            },
+            .Hide=>{
+                if s.phase!=0 {return .None}
+                next.phase=1;next.order=3
+                next.journal_a=s.journal_a*10u64+3u64
+                next.edits_a=255
+            },
+            .Show=>{
+                if s.phase!=1 {return .None}
+                next.phase=2;next.edits_a=0;next.mounts_a+=1
+                next.order=if s.reversed {2u8} else {1u8}
+                // A new lifetime applies its then-current settled sample once.
+                next.journal_a=s.journal_a*10u64+s.a.to_u64()+1u64
+            },
+            .SameA|.SameB=>{},
+            .EditA=>{
+                if s.phase==1 || s.edits_a==1 {return .None}
+                next.edits_a=1
+            },
+            .EditB=>{
+                if s.edits_b==1 {return .None}
+                next.edits_b=1
+            },
+        }
+        .Some(next)
+    }
+    fn check(m:Self,s:LifeWorld,mut bad:Vec<verify.FailureId>) {
+        let last_a=if s.phase==1 {3u64} else {s.a.to_u64()+1u64}
+        if s.journal_a%10u64!=last_a || s.journal_b%10u64!=s.b.to_u64()+1u64 {
+            bad.push(verify.FailureId.invariant("effect-lifetime",.Custom("wrong-final-job")))
+        }
+        if s.mounts_b!=1 || s.mounts_a!=(if s.phase==2 {2u8} else {1u8}) ||
+           (s.phase==1)!=(s.edits_a==255u8) {
+            bad.push(verify.FailureId.invariant("owner-lifetime",.Custom("unexpected-mount-or-dispose")))
+        }
+    }
+}
+impl verify.Named<LifeAct> for LifeModel {
+    fn action_name(m:Self,a:LifeAct)->str {
+        match a {
+            .ChangeA=>"change A",.ChangeB=>"change B",.Move=>"move",.Hide=>"hide A",
+            .Show=>"show A",.SameA=>"same A",.SameB=>"same B",.EditA=>"edit A",.EditB=>"edit B",
+        }
+    }
+}
+
+priv struct LifeSut {
+    app:App=App.new()
+    records:clots.Records=clots.Records.new()
+    catalog:clots.Catalog=app_catalog()
+    owner_a:clots.Handle=clots.Handle {}
+    owner_b:clots.Handle=clots.Handle {}
+    mounts_a:u8=0
+    mounts_b:u8=0
+    invalid:bool=false
+}
+priv fn life_find(r:clots.Records,at:clots.Handle,title:str)->Option<clots.Handle> {
+    let n=r.nodes[at.slot.to_u64()-1u64]
+    let sid=n.access_name ?? n.text
+    if sid.slot!=0 {
+        let text=std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1u64].bytes.view_of())
+        if text==title {return .Some(at)}
+    }
+    let child=n.first
+    while child.slot!=0 {
+        if life_find(r,child,title) is .Some(found) {return .Some(found)}
+        child=r.nodes[child.slot.to_u64()-1u64].next
+    }
+    .None
+}
+priv fn life_named(r:clots.Records,title:str)->Option<clots.Handle> {
+    for root in r.instances[r.root.slot.to_u64()-1u64].roots {
+        if life_find(r,root,title) is .Some(found) {return .Some(found)}
+    }
+    .None
+}
+priv fn life_scan(r:clots.Records,at:clots.Handle,prefix:str,mut seen:u64,mut value:u64) {
+    let n=r.nodes[at.slot.to_u64()-1u64]
+    if n.text.slot!=0 {
+        let bytes=r.strings[n.text.slot.to_u64()-1u64].bytes.view_of()
+        let text=std.text.from_utf8_lossy(bytes)
+        if text.starts_with(prefix) {
+            seen+=1
+            let end=prefix.len()
+            if end>bytes.len {value=999999u64;return}
+            let parsed=std.bytes.parse_u64(bytes,10u8,mut end) catch {_=>999999u64}
+            value=if end==bytes.len {parsed} else {999999u64}
+        }
+    }
+    let child=n.first
+    while child.slot!=0 {
+        life_scan(r,child,prefix,mut seen,mut value)
+        child=r.nodes[child.slot.to_u64()-1u64].next
+    }
+}
+priv fn life_scalar(r:clots.Records,prefix:str)->u64 {
+    let seen=0u64
+    let value=999999u64
+    for root in r.instances[r.root.slot.to_u64()-1u64].roots {
+        life_scan(r,root,prefix,mut seen,mut value)
+    }
+    if seen==1 {value} else {999999u64}
+}
+priv fn small(r:clots.Records,prefix:str)->u8 {
+    let n=life_scalar(r,prefix)
+    if n<255 {n.to_u8()} else {255u8}
+}
+priv fn life_order(r:clots.Records,at:clots.Handle,mut out:Vec<u8>) {
+    let n=r.nodes[at.slot.to_u64()-1u64]
+    let sid=n.access_name ?? n.text
+    if sid.slot!=0 {
+        let text=std.text.from_utf8_lossy(r.strings[sid.slot.to_u64()-1u64].bytes.view_of())
+        if text=="Edit A" {out.push(1u8)}
+        if text=="Edit B" {out.push(2u8)}
+    }
+    let child=n.first
+    while child.slot!=0 {
+        life_order(r,child,mut out)
+        child=r.nodes[child.slot.to_u64()-1u64].next
+    }
+}
+priv fn actual_order(r:clots.Records)->u8 {
+    let out:Vec<u8> = []
+    for root in r.instances[r.root.slot.to_u64()-1u64].roots {life_order(r,root,mut out)}
+    if out==[1u8,2u8] {1u8} else if out==[2u8,1u8] {2u8} else if out==[2u8] {3u8} else {0u8}
+}
+priv fn retain_lifetimes(mut sut:LifeSut) {
+    let a=life_named(sut.records,"Edit A") ?? clots.Handle {}
+    let b=life_named(sut.records,"Edit B") ?? clots.Handle {}
+    if a.slot!=0 && a!=sut.owner_a {sut.mounts_a+=1}
+    if b.slot!=0 && b!=sut.owner_b {sut.mounts_b+=1}
+    sut.owner_a=a;sut.owner_b=b
+    if b.slot==0 {sut.invalid=true}
+}
+// Apply each actual produced tape and drive the actual due-effect work until
+// no more. Count handle replacements even on intermediate settled passes.
+priv fn life_settle(mut sut:LifeSut,mut tape:clots.Tape) {
+    for _ in 0..32u64 {
+        if tape.sealed_revision()!=0 {
+            let changes=clots.Changes {}
+            assert sut.records.apply(sut.catalog,tape,mut changes) is .Ok
+            retain_lifetimes(mut sut)
+        }
+        if !sut.app.more() {return}
+        tape=clots.Tape.new()
+        assert sut.app.emit(mut tape)
+    }
+    assert false
+}
+impl verify.Sut<LifeWorld,LifeAct> for LifeSut {
+    fn reset(mut sut:Self) {
+        sut.app=App.new();sut.records=clots.Records.new();sut.catalog=app_catalog()
+        sut.owner_a=clots.Handle {};sut.owner_b=clots.Handle {}
+        sut.mounts_a=0;sut.mounts_b=0;sut.invalid=false
+        let tape=clots.Tape.new()
+        sut.app.start(mut tape)
+        life_settle(mut sut,mut tape)
+    }
+    fn apply(mut sut:Self,a:LifeAct) fails {verify.Refused} {
+        let label=match a {
+            .ChangeA=>"Change A",.ChangeB=>"Change B",.Move=>"Move",.Hide=>"Hide A",
+            .Show=>"Show A",.SameA=>"Same A",.SameB=>"Same B",.EditA=>"Edit A",.EditB=>"Edit B",
+        }
+        let .Some(target)=life_named(sut.records,label) else {fail verify.Refused {}}
+        let tape=clots.Tape.new()
+        if !sut.app.click(sut.records,target,mut tape) {
+            if tape.sealed_revision()!=0 {sut.invalid=true;life_settle(mut sut,mut tape)}
+            fail verify.Refused {}
+        }
+        life_settle(mut sut,mut tape)
+    }
+    fn observe(sut:Self)->LifeWorld {
+        let yes=life_named(sut.records,"Reverse:yes") is .Some(_)
+        let no=life_named(sut.records,"Reverse:no") is .Some(_)
+        LifeWorld {
+            a:small(sut.records,"A input:"),b:small(sut.records,"B input:"),
+            phase:small(sut.records,"Phase:"),reversed:yes,
+            journal_a:life_scalar(sut.records,"Journal A:"),
+            journal_b:life_scalar(sut.records,"Journal B:"),
+            edits_a:small(sut.records,"A edits:"),edits_b:small(sut.records,"B edits:"),
+            mounts_a:sut.mounts_a,mounts_b:sut.mounts_b,
+            order:actual_order(sut.records),invalid:sut.invalid || yes==no,
+        }
+    }
+}
+priv const EXPECT_MUTATION:bool = false
+pub fn main()->u8 fails {std.sys.IoError} {
+    provide {std.sys.SystemStdio} {
+        let sp=verify.spec<LifeModel,LifeWorld,LifeAct>(LifeModel {})
+        let found=sp.try_explore(.{name:"native-effect-lifetime",max_states:.Some(4096u64)})
+        if found.verdict is verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}} {
+            std.sys.Stdio.write_out("MODEL Proved: ${states} states, ${edges} legal edges, depth ${depth}\n")?
+        } else {std.sys.Stdio.write_out("MODEL not Proved\n")?;return 1}
+        let offered:Vec<LifeAct> = []
+        let refused=0u64
+        let legal=0u64
+        for i in 0..found.space.states_len() {
+            let .Some(state)=found.space.get_cloned(i) else {return 1}
+            offered.clear()
+            verify.Model.actions(LifeModel {},state,mut offered)
+            for act in offered {
+                if verify.Model.step(LifeModel {},state,act) is .None {refused+=1}
+                else {legal+=1}
+            }
+        }
+        assert legal==found.space.generated_edges()
+        std.sys.Stdio.write_out("MODEL offered: ${legal} legal, ${refused} refused edges\n")?
+        let sut=LifeSut {}
+        let outcome=sp.try_conform(found.space,mut sut,.{name:"native-effect-lifetime"})
+        match outcome {
+            verify.Proof.Proved {stats:verify.ProofStats.Graph {states,edges,depth,..}}=>{
+                std.sys.Stdio.write_out("CONFORM Proved: ${states} states, ${edges} checked edges, depth ${depth}\n")?
+                if EXPECT_MUTATION {1} else {0}
+            },
+            verify.Proof.Violated {id,detail,witness:verify.Witness.Edge {steps,..},..}=>{
+                std.sys.Stdio.write_out("CONFORM Violated: ${id.text()} ${detail}\n")?
+                for step in steps {std.sys.Stdio.write_out("  ${verify.Named.action_name(LifeModel {},step)}\n")?}
+                if EXPECT_MUTATION && id.kind is verify.FailureKind.ConformDrift {0} else {1}
+            },
+            _=>{std.sys.Stdio.write_out("CONFORM not Proved\n")?;1},
+        }
+    }
+}
