@@ -82,3 +82,5 @@ node --conditions=browser examples/notes/check.mjs
 node tests/native-stream-cli/check-build.mjs notes
 # Actual pending origin command authority, two independently gated native arms.
 node --conditions=browser examples/opencode/build-pending-origin.mjs all
+# Native inline preferences validation and retired-control checks.
+node --conditions=browser examples/settings/check.mjs

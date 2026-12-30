@@ -1,0 +1,65 @@
+import {theme} from "clots"
+
+export default component Settings(){
+  source savedName := "Home"
+  source savedAlerts := false
+  source draftName := "Home"
+  source draftAlerts := false
+  source confirming := false
+  source writes := 0
+  source status := "No changes"
+  normalized = draftName.trim()
+  valid = normalized.length>=3 && normalized.length<=24
+  dirty = draftName!=savedName || draftAlerts!=savedAlerts
+  action cancelEdits(){
+    if (!confirming){
+      draftName:=savedName
+      draftAlerts:=savedAlerts
+      status:="Edits discarded"
+    }
+  }
+  action save(){
+    if (!confirming && valid && dirty){
+      savedName:=normalized
+      savedAlerts:=draftAlerts
+      draftName:=normalized
+      writes:=n=>n+1
+      status:="Settings saved"
+    }
+  }
+  action resetDefaults(){
+    if (confirming){
+      savedName:="Home"
+      savedAlerts:=false
+      draftName:="Home"
+      draftAlerts:=false
+      writes:=n=>n+1
+      confirming:=false
+      status:="Defaults restored"
+    }
+  }
+  <box label="Settings" style={{gap:8,pad:12,w:"fill",h:"fill",bg:theme.bg}}>
+    <text value="Local preferences" style={{font:{size:20,face:"bold"}}}/>
+    <box label="Current values" style={{gap:4,pad:6}}>
+      <text value={"Saved name: "+savedName}/>
+      <text value={"Saved alerts: "+str(savedAlerts)}/>
+      <text value={"Writes: "+str(writes)}/>
+    </box>
+    <box label="Edit preferences" disabled={confirming} style={{gap:8,pad:6,border:theme.border,borderWidth:1}}>
+      <field label="Display name" value={draftName} onEdit={value=>{draftName:=value}} />
+      {if !valid{<text value="Name must contain 3 to 24 characters after trimming."/>}}
+      <toggle label="Alerts" checked={draftAlerts} onToggle={checked=>{draftAlerts:=checked}}/>
+      <button label="Save changes" disabled={!valid || !dirty} onActivate={()=>{save()}}/>
+      <button label="Discard edits" disabled={!dirty} onActivate={()=>{cancelEdits()}}/>
+      <button label="Restore defaults" onActivate={()=>{confirming:=true}}/>
+    </box>
+    {if confirming{
+      <box label="Restore confirmation" style={{gap:8,pad:10,border:theme.accent,borderWidth:1}}>
+        <text value="Restore saved defaults and discard unsaved edits?"/>
+        <button label="Cancel restore" onActivate={()=>{confirming:=false;status:="Restore canceled"}}/>
+        <button label="Confirm restore" onActivate={()=>{resetDefaults()}}/>
+      </box>
+    }}
+    <text value={status}/>
+  </box>
+}
