@@ -1,0 +1,183 @@
+namespace clots_app
+
+// The authored tool box contains exactly a heading and its preview.
+// Match the preview attached beside this heading, not another tool's text.
+priv fn tool_preview_value(r:clots.Records,label:str)->(clots.Handle,str) {
+    assert replay_count(r,label)==1u64
+    let id=replay_node(r,label)
+    let n=r.nodes[id.slot.to_u64()-1]
+    assert n.id==id && n.kind is .Text && n.next.slot!=0
+    let preview=r.nodes[n.next.slot.to_u64()-1]
+    assert preview.id==n.next && preview.parent==n.parent && preview.kind is .Text
+    (id,replay_string(r,preview.text))
+}
+priv fn tool_preview(r:clots.Records,label:str,want:str)->clots.Handle {
+    let (id,value)=tool_preview_value(r,label)
+    assert value==want
+    id
+}
+
+// Source runner calls this on every actually accepted tape in replay_drain.
+// Only fixture sentinels, not arbitrary live raw input, are prohibited.
+priv fn tool_clean_string(value:str){
+    assert !value.contains("HIDDEN-") && !value.contains("STALE-") && !value.contains("must-not-fetch")
+}
+priv fn tool_clean_under(r:clots.Records,id:clots.Handle){
+    let n=r.nodes[id.slot.to_u64()-1]
+    assert n.id==id
+    tool_clean_string(replay_string(r,n.text))
+    tool_clean_string(replay_string(r,n.access_name??n.text))
+    tool_clean_string(replay_string(r,n.value))
+    let child=n.first
+    while child.slot!=0 {
+        tool_clean_under(r,child)
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+}
+priv fn tool_clean_frame(r:clots.Records){
+    for root in r.instances[r.root.slot.to_u64()-1].roots {tool_clean_under(r,root)}
+}
+
+priv fn tool_history_ok(r:clots.Records,large_count:u64) needs {std.sys.Stdio} fails {std.sys.IoError}{
+    let named=true
+    for label in ["Tool history-stream: streaming","Tool history-run: running","Tool history-complete: complete","Tool history-error: error","Tool history-file: complete","Tool history-large: complete"] {
+        if replay_find(r,label) is .None {named=false}
+    }
+    std.sys.Stdio.write_out("TOOL_HISTORY_ORACLE named=${named}\n")?
+    assert named
+    let _=tool_preview(r,"Tool history-stream: streaming","")
+    let _=tool_preview(r,"Tool history-run: running","")
+    let _=tool_preview(r,"Tool history-complete: complete","history α\n[File result not displayed]\nhistory ω")
+    let _=tool_preview(r,"Tool history-error: error","Tool error: historical denial\nhistory partial")
+    let _=tool_preview(r,"Tool history-file: complete","[File result not displayed]")
+    let _=tool_preview(r,"Tool history-large: complete","Tool output exceeds local preview limit.")
+    assert replay_count(r,"Tool output exceeds local preview limit.")==large_count
+}
+priv fn tool_live_ok(r:clots.Records,one:clots.Handle,two:clots.Handle,large:clots.Handle,canonical:bool){
+    assert replay_node(r,"Tool live-read: complete")==one
+    assert replay_node(r,"Tool live-fail: error")==two
+    assert replay_node(r,"Tool live-large: complete")==large
+    assert one!=two && one!=large && two!=large
+    if canonical {
+        assert tool_preview(r,"Tool live-read: complete","canonical α\n[File result not displayed]\ncanonical ω")==one
+        assert tool_preview(r,"Tool live-fail: error","Tool error: canonical denial\ncanonical partial")==two
+        replay_absent(r,"live α\n[File result not displayed]\nlive ω")
+        replay_absent(r,"Tool error: synthetic denial\nlive partial")
+    }else{
+        assert tool_preview(r,"Tool live-read: complete","live α\n[File result not displayed]\nlive ω")==one
+        assert tool_preview(r,"Tool live-fail: error","Tool error: synthetic denial\nlive partial")==two
+    }
+    assert tool_preview(r,"Tool live-large: complete","Tool output exceeds local preview limit.")==large
+    assert replay_count(r,"Tool output exceeds local preview limit.")==2u64
+}
+priv fn tool_success_raw(content:str)->str {
+    "{\"id\":\"fixture-cap\",\"type\":\"session.tool.success\",\"data\":{\"sessionID\":\"A\",\"assistantMessageID\":\"msg_tool_codec\",\"id\":\"X\",\"executed\":true,\"content\":$content}}"
+}
+priv fn tool_text_content(value:str)->str {
+    let encoded=std.json.encode(value)
+    "[{\"type\":\"text\",\"text\":$encoded}]"
+}
+priv fn tool_codec_eq(raw:str,kind:str,want:str){
+    let e=try {decode_event(raw,1.0,1.0)?} catch {_=>{assert false;return}}
+    assert e.kind==kind && e.text==want && e.partID=="X"
+}
+priv fn tool_codec_bad(raw:str){
+    let rejected=try {let _=decode_event(raw,1.0,1.0)?;false} catch {_=>true}
+    assert rejected
+}
+priv fn tool_codec_limits(){
+    let exact=""
+    for _ in 0..4096u64 {exact.push("é")}
+    assert exact.len==8192u64
+    tool_codec_eq(tool_success_raw(tool_text_content(exact)),"toolSuccess",exact)
+    exact.push("x")
+    let over="Tool output exceeds local preview limit."
+    tool_codec_eq(tool_success_raw(tool_text_content(exact)),"toolSuccess",over)
+    let parts="["
+    let expected=""
+    for k in 0..64u64 {
+        if k!=0 {parts.push(",");expected.push("\n")}
+        parts.push("{\"type\":\"text\",\"text\":\"x\"}")
+        expected.push("x")
+    }
+    let sixtyfour=parts.clone()
+    sixtyfour.push("]")
+    tool_codec_eq(tool_success_raw(sixtyfour),"toolSuccess",expected)
+    parts.push(",{\"type\":\"text\",\"text\":\"x\"}]")
+    tool_codec_eq(tool_success_raw(parts),"toolSuccess",over)
+    let failed="{\"id\":\"fixture-fail\",\"type\":\"session.tool.failed\",\"data\":{\"sessionID\":\"A\",\"assistantMessageID\":\"msg_tool_codec\",\"id\":\"X\",\"executed\":true,\"error\":{\"type\":\"fixture\",\"message\":\"failure without content\",\"response\":{\"body\":\"HIDDEN-ERROR-BODY\"}}}}"
+    tool_codec_eq(failed,"toolFailed","Tool error: failure without content")
+    tool_codec_bad(tool_success_raw("[]"))
+    tool_codec_bad(tool_success_raw("[{\"type\":\"text\",\"text\":7}]"))
+    tool_codec_bad(tool_success_raw("[{\"type\":\"unknown\"}]"))
+    let malformedHistory="{\"data\":[{\"id\":\"msg_tool_codec\",\"type\":\"assistant\",\"content\":[{\"type\":\"tool\",\"id\":\"X\",\"name\":\"fixture\",\"time\":{\"created\":1},\"state\":{\"status\":\"other\"}}]}],\"cursor\":{}}"
+    let rejected=try {let _=decode_history(malformedHistory)?;false} catch {_=>true}
+    assert rejected
+}
+pub fn opencode_tools(move app:StreamWindow,move c:clots.Catalog)->u8
+    needs {std.sys.Env,std.sys.Clock,std.sys.Stdio,ui.WindowHost} fails {std.sys.IoError}{
+    let .Some(base)=std.sys.Env.arg(0) else {assert false;return 2u8}
+    let w=clots.Loop.new()
+    replay_drain(mut app,mut w,c)
+    replay_edit(mut app,mut w,c,"Local server",base)
+    replay_press(mut app,mut w,c,"Connect")
+    let a="[A] Shared session [running] | /fixture/one/shared | ID A"
+    let b="[B] Shared session [running] | /fixture/two/shared | ID B"
+    replay_wait(mut app,mut w,c,a)?
+    replay_press(mut app,mut w,c,a)
+    replay_wait(mut app,mut w,c,"Tool history ready")?
+    replay_selected(w.r,"/fixture/one/shared","A")
+    checkpoint(w,"HEAD_READY")?
+    tool_history_ok(w.r,1u64)?
+    checkpoint(w,"HISTORY_TYPED")?
+    replay_wait(mut app,mut w,c,"Tool live-read: streaming")?
+    let one=replay_node(w.r,"Tool live-read: streaming")
+    checkpoint(w,"LIVE_STREAM")?
+    replay_wait(mut app,mut w,c,"Live progress drained")?
+    assert replay_node(w.r,"Tool live-read: running")==one
+    checkpoint(w,"LIVE_RUNNING")?
+    // Observe successful terminal status before testing its attached text. In
+    // the mutant, the heading arrives but the missing content must trap here,
+    // not make a text wait expire or be mistaken for transport loss.
+    replay_wait(mut app,mut w,c,"Tool live-read: complete")?
+    let (success_id,success_preview)=tool_preview_value(w.r,"Tool live-read: complete")
+    let matched=success_preview=="live α\n[File result not displayed]\nlive ω"
+    let empty=success_preview==""
+    let retained=success_id==one
+    std.sys.Stdio.write_out("TOOL_SUCCESS_ORACLE matched=${matched} empty=${empty} retained=${retained}\n")?
+    assert matched && retained
+    checkpoint(w,"LIVE_SUCCESS")?
+    replay_wait(mut app,mut w,c,"Tool live-fail: streaming")?
+    let two=replay_node(w.r,"Tool live-fail: streaming")
+    assert two!=one
+    checkpoint(w,"SECOND_STREAM")?
+    replay_wait(mut app,mut w,c,"Tool live-large: complete")?
+    let large=replay_node(w.r,"Tool live-large: complete")
+    tool_live_ok(w.r,one,two,large,false)
+    checkpoint(w,"TERMINALS")?
+    replay_wait(mut app,mut w,c,"A stale events drained")?
+    tool_live_ok(w.r,one,two,large,false)
+    checkpoint(w,"STALE_DRAINED")?
+    replay_press(mut app,mut w,c,"Refresh history")
+    replay_wait(mut app,mut w,c,"Canonical tool reconciliation")?
+    tool_history_ok(w.r,2u64)?
+    tool_live_ok(w.r,one,two,large,true)
+    checkpoint(w,"CANONICAL")?
+    replay_wait(mut app,mut w,c,"Unknown tool repair")?
+    tool_live_ok(w.r,one,two,large,true)
+    checkpoint(w,"UNKNOWN_REPAIRED")?
+    replay_press(mut app,mut w,c,b)
+    replay_wait(mut app,mut w,c,"B tool ready")?
+    replay_selected(w.r,"/fixture/two/shared","B")
+    let b_tool=tool_preview(w.r,"Tool B-only: complete","B tool result")
+    replay_absent(w.r,"Tool live-read: complete")
+    checkpoint(w,"B_READY")?
+    replay_wait(mut app,mut w,c,"B stale A event drained")?
+    assert tool_preview(w.r,"Tool B-only: complete","B tool result")==b_tool
+    replay_absent(w.r,"Tool live-read: complete")
+    checkpoint(w,"B_DRAINED")?
+    tool_codec_limits()
+    std.sys.Stdio.write_out("TOOL_CODEC_LIMITS_OK\n")?
+    std.sys.Stdio.write_out("NATIVE_TOOLS_OK\n")?
+    0u8
+}

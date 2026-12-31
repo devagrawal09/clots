@@ -816,4 +816,56 @@ auth core and extras also exit0 on 8253bce, raw SHA
 cursor-cycle handling, full transcript or scroll-anchor proof, arbitrary
 arrival order, exact stock server or physical OS surface. Existing 96
 gate commands retained; two distinct pagination commands appended for
-98 total. Focused evidence only; combined 98-entry regression pending.
+98 total. The actual complete 98-command regression then passed on exact
+e22be399e0ee2fc01535d9be4029f5b694ebe44f/tree
+c59257d97d6b7acb3dcd0764e2891213efef07c8, subsequently published as
+0dd028542339dbad5fec508c9a8244cd9885ed72 with the same tree. An earlier
+attempt was interrupted after 49 passes, not a product failure. The
+replacement ran all 98 original commands from the start in seven
+ordered, individually receipted ranges (01–16,17–32,33–49,50–60,
+61–76,77–92,93–98); every range exited 0 with clean tracked/cached
+diffs and 98 distinct ordered actual pass markers. No skipped commands
+or claim of a single uninterrupted invocation.
+
+## OpenCode typed tool names, status and terminal previews (focused native)
+
+Independent test-only f4b6a76 at an actual hydrated native history
+reached HEAD_READY with six GETs (zero POST); named history=false and
+unavailable tool cards trapped101. Raw SHA-256
+`e5601ee65acd09ce30e29a1aa8e2715f93fabeef721e115640a427d211f88c09`.
+On 76c26f7/tree f7d3099f, the actual pinned native release and all 12
+checkpoints pass, 15 GETs, zero POSTs. Names survive typed history,
+snapshot and older-page conversion; historical streaming/running
+preview empty; common terminal decoder handles complete text/error
+message and partial text, file placeholder without resolution, byte
+limit8192 including prefix/separators and entry limit64 with fixed
+whole-preview marker. Active live input behavior remains. No
+historical input, native/metadata fields or structured error body in
+the preview, and no generic redaction claim.
+
+The proof checks exact attached sibling preview for each unique
+heading, retains tool handle at live terminal and canonical repair,
+separate message-scoped same-ID tools, stale and wrong-session data,
+unknown-tool repair, selected B with a reused ID, and fixture-only
+hidden/obsolete marker absence on every accepted tape. Direct codec
+controls cover exact UTF-8/entry boundaries, malformed consumed
+content and unknown historical state. Raw native SHA-256
+`2b4a3a8a602bc90332e25ac65a3bef6a568cea2371493afae3e666029d01b4bf`.
+
+Exact test-only 4972c4e checks the ordinary successful heading and
+attached preview, then separately compiles a temporary Host with only
+the successful terminal preview emptied. Actual delivered success is
+witnessed, prior four checkpoints succeed; complete heading retains
+its handle, but the oracle prints matched=false empty=true retained=true
+and traps101. The mutation runner exits0 only for this semantic
+failure, not a compile failure, timeout or transport error.
+
+Existing nine neighboring source/fake/reducer/full loopback,
+uncertainty, pending-origin, auth core/extras and older-page controls
+also pass on exact 76c26f7, raw SHA-256
+`d32b55b3db7c7eacfbfd7ffc18c00985cbab3984c80131d95a91dac64b162678`.
+No general schedule/wire proof, rich Markdown/code/attachment
+rendering, server-supplied text redaction, stock OpenCode/model or
+physical OS-surface evidence. Existing 98 gate commands are retained;
+two distinct tool-result commands appended for 100 total. Combined
+100-entry regression pending.

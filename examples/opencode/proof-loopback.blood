@@ -237,7 +237,7 @@ priv fn codec_identity(){
     let raw="{\"id\":\"evt-tool\",\"type\":\"session.tool.input.started\",\"data\":{\"sessionID\":\"A\",\"assistantMessageID\":\"M\",\"id\":\"X\",\"name\":\"shell\"}}"
     let event=try {decode_event(raw,1.0,1.0)?} catch {_=>{assert false;return}}
     assert event.kind=="toolStart" && event.partID=="X" && event.name=="shell"
-    let history="{\"data\":[{\"id\":\"M\",\"type\":\"assistant\",\"content\":[{\"type\":\"tool\",\"id\":\"X\",\"name\":\"shell\"}]}],\"cursor\":{\"next\":null,\"previous\":null}}"
+    let history="{\"data\":[{\"id\":\"M\",\"type\":\"assistant\",\"content\":[{\"type\":\"tool\",\"id\":\"X\",\"name\":\"shell\",\"state\":{\"status\":\"streaming\",\"input\":\"\"},\"time\":{\"created\":1}}]}],\"cursor\":{\"next\":null,\"previous\":null}}"
     let (rows,next,previous)=try {decode_history(history)?} catch {_=>{assert false;return}}
     assert rows.len()==1u64 && next=="" && previous==""
     assert rows[0u64].role=="Assistant" && rows[0u64].parts.len()==1u64
@@ -318,7 +318,7 @@ priv fn replay_main(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs
     replay_wait(mut app,mut w,c,"Permission A P")?
     replay_text(w.r,"A-only-resource")
     replay_absent(w.r,"B-only-resource")
-    replay_text(w.r,"Tool completed (result details not rendered)")
+    replay_text(w.r,"fixture output")
     replay_absent(w.r,"LATE-TOOL")
     replay_wait_flag(mut app,mut w,c,"Stop",false)?
     replay_flag(w.r,"Send",true)
@@ -342,9 +342,9 @@ priv fn replay_main(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs
     replay_wait_flag(mut app,mut w,c,"Send",false)?
     replay_flag(w.r,"Stop",true)
     replay_absent(w.r,"Hello canonical!")
-    replay_text(w.r,"Tool shell (historical details not rendered)")
+    replay_text(w.r,"fixture result")
     // Same message id and actual tool id, through stream to canonical history.
-    assert replay_node(w.r,"Tool: unavailable")==live_tool
+    assert replay_node(w.r,"Tool shell: complete")==live_tool
     replay_value(w.r,"Prompt","fresh draft")
     checkpoint(w,"A_FINAL")?
     replay_wait(mut app,mut w,c,"[B] Shared session [idle] | /fixture/two/shared | ID B")?

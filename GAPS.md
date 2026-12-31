@@ -30,7 +30,11 @@ by name rather than silently approximated.
   current window). No complete/automatic history crawling, all cursor-cycle
   handling or scroll-anchor guarantee. Stock server compatibility, TLS/remote
   origins, credential UI/vault, and model/provider execution are outside the
-  measured slice.
+  measured slice. Tool cards show the typed historical/live name and status,
+  and bounded terminal plain text (8192 UTF-8 bytes including separators,
+  up to 64 content entries). Files are placeholders only; no rich Markdown,
+  code/media rendering or fetched file results, no historical input/metadata
+  rendering, and no general redaction guarantee for server-supplied text.
 - Native windows and live IME need platform tests. Linux headless checks
   exercise the retained UI, but do not establish desktop presentation.
 - Notes' native editor and filesystem host pass a headless workflow with

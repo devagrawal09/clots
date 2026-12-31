@@ -152,6 +152,52 @@ priv fn known_text(c:std.json.Cursor,key:str)->str fails {std.json.Bad,WireError
 priv fn optional_text(c:std.json.Cursor,key:str)->str fails {std.json.Bad,WireError} {
     bounded(c.opt_str(key)? ?? "",TEXT_MAX)?
 }
+// The local preview is bounded independently from the wire body. Validate
+// every consumed entry even when the final presentation is the limit marker.
+// Files are never resolved or opened here; only their static placeholder is shown.
+priv const TOOL_PREVIEW_MAX:u64 = 8192
+priv const TOOL_PREVIEW_ENTRIES:u64 = 64
+priv fn tool_content_preview(c:std.json.Cursor,prefix:str)->str fails {std.json.Bad,WireError} {
+    let arr=c
+    let result=prefix.clone()
+    let count=0u64
+    let overflow=result.len>TOOL_PREVIEW_MAX
+    while arr.next_elem()? is .Some(entry) {
+        object(entry)?
+        let kind=entry.field("type")?.as_str()?
+        let piece=if kind=="text" {
+            entry.field("text")?.as_str()?
+        } else if kind=="file" {
+            let _=entry.field("uri")?.as_str()?
+            let _=entry.field("mime")?.as_str()?
+            let _=entry.opt_str("name")?
+            "[File result not displayed]"
+        } else {
+            fail WireError {reason:"Unknown OpenCode tool content type"}
+        }
+        let separator=if count!=0 || prefix!="" {1u64} else {0u64}
+        count+=1
+        if count>TOOL_PREVIEW_ENTRIES || result.len+separator+piece.len>TOOL_PREVIEW_MAX {overflow=true}
+        if !overflow {
+            if separator!=0 {result.push("\n")}
+            result.push(piece)
+        }
+    }
+    if count==0 {fail WireError {reason:"Empty OpenCode tool content"}}
+    if overflow {"Tool output exceeds local preview limit."} else {result}
+}
+priv fn tool_error_preview(c:std.json.Cursor)->str fails {std.json.Bad,WireError} {
+    let error=c.field("error")?
+    object(error)?
+    let _=error.field("type")?.as_str()?
+    let message=error.field("message")?.as_str()?
+    let prefix="Tool error: $message"
+    if c.get_field("content")? is .Some(content) {
+        tool_content_preview(content,prefix)?
+    } else if prefix.len>TOOL_PREVIEW_MAX {
+        "Tool output exceeds local preview limit."
+    } else {prefix}
+}
 priv fn ordinal(c:std.json.Cursor)->f64 fails {std.json.Bad,WireError} {
     let n=c.field("ordinal")?.as_u64()?
     if n>SAFE_INT {fail WireError {reason:"OpenCode ordinal is not a safe integer"}}
@@ -252,7 +298,7 @@ priv fn decode_history(text:str)->(Vec<LoadHistoryResultMessagesItem>,str,str) f
         let parts:Vec<LoadHistoryResultMessagesItemPartsItem>=[]
         if role=="user" {
             parts.push(LoadHistoryResultMessagesItemPartsItem {id:"text:0",kind:"text",
-                text:known_text(row,"text")?,state:"complete",ordinal:0.0})
+                text:known_text(row,"text")?,state:"complete",ordinal:0.0,name:""})
         } else if role=="assistant" {
             let content=row.field("content")?
             let texts=0u64
@@ -265,24 +311,33 @@ priv fn decode_history(text:str)->(Vec<LoadHistoryResultMessagesItem>,str,str) f
                     let n=if kind=="text" {texts} else {reasons}
                     if kind=="text" {texts+=1}else{reasons+=1}
                     parts.push(LoadHistoryResultMessagesItemPartsItem {id:"$kind:$n",kind,text:known_text(part,"text")?,
-                        state:"complete",ordinal:n.to_f64()})
+                        state:"complete",ordinal:n.to_f64(),name:""})
                 } else if kind=="tool" {
                     let tool=known_id(part,"id")?
                     let name=known_text(part,"name")?
                     let part_id="tool:$tool"
                     for old in parts {if old.id==part_id {fail WireError {reason:"Duplicate OpenCode tool part ID"}}}
-                    // Do not guess structured historical tool state/content.
+                    let state=part.field("state")?
+                    object(state)?
+                    let status=state.field("status")?.as_str()?
+                    let (shown_status,preview)=if status=="streaming" || status=="running" {
+                        (status.clone(),"")
+                    } else if status=="completed" {
+                        ("complete",tool_content_preview(state.field("content")?,"")?)
+                    } else if status=="error" {
+                        ("error",tool_error_preview(state)?)
+                    } else {fail WireError {reason:"Unknown historical OpenCode tool state"}}
                     parts.push(LoadHistoryResultMessagesItemPartsItem {id:part_id,kind:"tool",
-                        text:"Tool $name (historical details not rendered)",state:"unavailable",ordinal:0.0})
+                        text:preview,state:shown_status,ordinal:0.0,name})
                 } else {
                     let n=parts.len()
                     parts.push(LoadHistoryResultMessagesItemPartsItem {id:"unsupported:$n",kind:"unsupported",
-                        text:"Unsupported content type: $kind",state:"unavailable",ordinal:0.0})
+                        text:"Unsupported content type: $kind",state:"unavailable",ordinal:0.0,name:""})
                 }
             }
         } else {
             parts.push(LoadHistoryResultMessagesItemPartsItem {id:"unsupported:0",kind:"unsupported",
-                text:"Unsupported message type: $role",state:"unavailable",ordinal:0.0})
+                text:"Unsupported message type: $role",state:"unavailable",ordinal:0.0,name:""})
         }
         let shown_role=if role=="user" {"User"} else if role=="assistant" {"Assistant"} else {role.clone()}
         out.push(LoadHistoryResultMessagesItem {id,role:shown_role,parts:move parts})
@@ -338,7 +393,7 @@ pub fn Host.loadOlder(mut host:Host,base:str,sessionID:str,cursor:str)->Result<L
         for m in decoded {
             let parts:Vec<LoadOlderResultMessagesItemPartsItem>=[]
             for p in m.parts {
-                parts.push(LoadOlderResultMessagesItemPartsItem {id:p.id.clone(),kind:p.kind.clone(),text:p.text.clone(),state:p.state.clone(),ordinal:p.ordinal})
+                parts.push(LoadOlderResultMessagesItemPartsItem {id:p.id.clone(),kind:p.kind.clone(),text:p.text.clone(),state:p.state.clone(),ordinal:p.ordinal,name:p.name.clone()})
             }
             messages.push(LoadOlderResultMessagesItem {id:m.id.clone(),role:m.role.clone(),parts:move parts})
         }
@@ -482,9 +537,9 @@ priv fn decode_event(text:str,seq:f64,epoch:f64)->EventsStreamItem fails {std.js
         } else if typ=="session.tool.progress" {
             out.kind="toolProgress";out.state="running"
         } else if typ=="session.tool.success" {
-            out.kind="toolSuccess";out.state="complete";out.text="Tool completed (result details not rendered)"
+            out.kind="toolSuccess";out.state="complete";out.text=tool_content_preview(data.field("content")?,"")?
         } else {
-            out.kind="toolFailed";out.state="failed";out.text="Tool failed (details not rendered)"
+            out.kind="toolFailed";out.state="error";out.text=tool_error_preview(data)?
         }
         return out
     }

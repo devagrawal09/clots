@@ -5,7 +5,7 @@ export type OlderIntent = {id:number;base:string;sessionID:string;epoch:number;h
 export type Draft = {base:string;id:string;text:string}
 export type Intent = {id:number;sessionID:string;epoch:number;base:string;text:string;requestID:string;decision:string}
 
-export fn snapshotMessage(m:Message): ClientMessage => {id:m.id,role:m.role,parts:m.parts.map(p=>({...p,anchored:false,name:""}))}
+export fn snapshotMessage(m:Message): ClientMessage => {id:m.id,role:m.role,parts:m.parts.map(p=>({...p,anchored:false}))}
 export fn partKind(e:Event):string => e.kind.startsWith("text") ? "text" : e.kind.startsWith("reasoning") ? "reasoning" : "tool"
 export fn partKey(e:Event):string => partKind(e)=="tool" ? "tool:"+e.partID : partKind(e)+":"+str(e.ordinal)
 export fn isStart(e:Event):boolean => e.kind=="textStart" || e.kind=="reasoningStart" || e.kind=="toolStart"

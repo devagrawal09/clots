@@ -2,7 +2,7 @@ import {Event,Message} from "./api"
 import {ClientMessage,snapshotMessage,updateMessage} from "./model.rx"
 export default component App(){
   fn ev(kind:string,ordinal:number,partID:string,text:string,name:string):Event=>{seq:0,epoch:1,id:"fixture",kind,sessionID:"A",messageID:"M",ordinal,partID,text,name,state:"",permission:undefined}
-  source message:ClientMessage := snapshotMessage({id:"M",role:"Assistant",parts:[{id:"text:0",kind:"text",text:"prefix",state:"complete",ordinal:0}]})
+  source message:ClientMessage := snapshotMessage({id:"M",role:"Assistant",parts:[{id:"text:0",kind:"text",text:"prefix",state:"complete",ordinal:0,name:""}]})
   source events:Event[] := [
     ev("textDelta",0,"","-ambiguous",""),
     ev("textEnd",0,"","canonical",""),

@@ -2,7 +2,7 @@
 
 Native RX client source and typed Blood loopback wire adapter. The ordinary host ABI and standing-stream item type names are checked by source generation. The adapter uses the typed standing stream producer ABI (produce_events with EventsStreamSink). The actual generated network-enabled app passed the independent synthetic loopback replay on pinned Blood 0.0.25 and the public native build/startup smoke.
 
-No real user server or credentials, model API or outside network are used in these checks. Only a canonical numeric loopback origin entered explicitly in the UI is accepted. The authored adapter supports optional scoped launch Basic authentication; no TLS, remote origin, or general credential UI. The session list loads only its first page. History starts with up to 50 newest messages; Check older messages explicitly loads a bounded older window. The event stream has no automatic replay/reconnect, and uncertain commands must not be retried automatically. See WORKFLOW.md for the intended acceptance contract and the measured scope below.
+No real user server or credentials, model API or outside network are used in these checks. Only a canonical numeric loopback origin entered explicitly in the UI is accepted. The authored adapter supports optional scoped launch Basic authentication; no TLS, remote origin, or general credential UI. The session list loads only its first page. History starts with up to 50 newest messages; Check older messages explicitly loads a bounded older window. Tool cards display names, typed status and bounded terminal plain previews; historical input/metadata are not displayed, and file results are placeholders only. The event stream has no automatic replay/reconnect, and uncertain commands must not be retried automatically. See WORKFLOW.md for the intended acceptance contract and the measured scope below.
 
 Source-only reducer: `node --conditions=browser examples/opencode/check-reducer.mjs --source-only` (the condition selects the pinned RX package entry; no browser). Native reducer: omit `--source-only` to build and verify the 20 observed states.
 Source-only full app and generated ABI: `node --conditions=browser examples/opencode/check-source.mjs`. This also checks the ordinary host signatures via the real build helper; it cannot establish Blood type correctness or network capability propagation.
@@ -194,6 +194,67 @@ failure). Original five-arm test tip 8253bce receipt
 `c88f87f4a7b2ac27380691e8219ebbb86e06090376a3dacf22040f2d5a217de5`;
 repeated on final expanded 3a8d127, raw SHA-256
 `edc52cf7a1a4b17c08375d2424d13f733243970baab696a0d9565ff8b8bf590b`.
+
+### Typed tool results
+
+Historical streaming and running cards retain their name/status with an
+empty preview, rather than guessing from stored input. Completed/error
+history and delivered live terminal events share the same bounded decoder:
+ordered text content separated by newlines; error message prefixed
+"Tool error: " and optional partial content; file entries displayed as
+"[File result not displayed]" with no URI resolution, file fetch or
+display of file details. Text, prefix and separators count toward the
+8192 UTF-8 byte limit; up to 64 content entries. Over either limit the
+whole preview is replaced with a fixed limit notice (status retained);
+malformed consumed fields, empty required content and unknown historical
+status/content kinds are refused. Active live streaming input fragments
+retain the existing behavior. Historical input, structured metadata,
+native data and structured error bodies do not become display text.
+This is not Markdown/code rendering, rich media or general secret
+redaction: ordinary server-supplied text and error.message are visible.
+
+Run on the pinned Blood toolchain:
+
+```sh
+node --conditions=browser examples/opencode/build-tools.mjs all
+node --conditions=browser examples/opencode/build-tools.mjs mutant-terminal-preview
+```
+
+The independent test-only baseline f4b6a76 built the release binary,
+received actual successful history and reached HEAD_READY (six GETs,
+zero POST), but showed the tools as unavailable. Named history
+oracle=false trapped101. Raw SHA-256
+`e5601ee65acd09ce30e29a1aa8e2715f93fabeef721e115640a427d211f88c09`.
+Product 76c26f7/tree f7d3099f passes 12 actual native checkpoints,
+15 GETs and zero POSTs, with source signatures, codec bounds and
+native terminal independently checked. The attached sibling of each
+unique heading carries its own exact preview, not another card's
+text. Both history and live terminals cover complete/error, file
+placeholder, whole-preview limit and held tool handle reconciliation;
+stale terminal/delta, wrong session/message and unknown tool repair
+are exercised before canonical history; B selection remains independent.
+Fixture-only hidden/obsolete sentinels are checked at each accepted
+native tape, not just checkpoint dumps. Neither the fixture nor client
+requests a file result. Codec witnesses exact 8192 and one byte over,
+64 entries and one entry over, malformed empty/unknown/non-string
+content and optional absent partial error content. Raw SHA-256
+`2b4a3a8a602bc90332e25ac65a3bef6a568cea2371493afae3e666029d01b4bf`.
+
+The exact 4972c4e test-only variant retains terminal decoding, complete
+status and identity but empties the delivered success preview in its
+temporary compiled Host. At the retained success heading the oracle
+observes matched=false, empty=true, retained=true; the real delivered
+event is recorded, the native process traps101 at that assertion and
+the mutation runner exits 0. The ordinary pair checks the same heading
+and attached preview with matched=true.
+
+On 76c26f7 the nine existing neighboring checks (source, fake, reducer,
+loopback all, uncertainty all, pending-origin all, auth all/extras,
+pagination all) independently completed exit0; raw SHA-256
+`d32b55b3db7c7eacfbfd7ffc18c00985cbab3984c80131d95a91dac64b162678`.
+The tool fixture covers scoped synthetic loopback frames, not every
+ordering, arbitrary wire structures, real server/model output, rich
+file rendering or physical platform behavior.
 
 ### Uncertain prompt scope
 

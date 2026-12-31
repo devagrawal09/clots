@@ -125,3 +125,7 @@ node --conditions=browser examples/opencode/build-auth.mjs mutant-stream
 # Explicit bounded older history with actual held replies and overlap fault.
 node --conditions=browser examples/opencode/build-pagination.mjs all
 node --conditions=browser examples/opencode/build-pagination.mjs mutant-overlap
+
+# Typed tool history and live terminal previews; exact compiled preview-loss fault.
+node --conditions=browser examples/opencode/build-tools.mjs all
+node --conditions=browser examples/opencode/build-tools.mjs mutant-terminal-preview
