@@ -1,0 +1,89 @@
+[
+  {
+    "i": 0,
+    "kind": "start",
+    "frames": [
+      {
+        "frame": "Selected 0Open 2Pending []Status 1:nobody2:alex3:nobody4:alex",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 1,
+    "kind": "handler",
+    "value": "selected:=1",
+    "frames": [
+      {
+        "frame": "Selected 1Open 2Pending []Status 1:nobody2:alex3:nobody4:alex",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 2,
+    "kind": "handler",
+    "value": "claim(1)",
+    "frames": [
+      {
+        "frame": "Selected 1Open 2Pending [1]Status 1:nobody2:alex3:nobody4:alex",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 3,
+    "kind": "handler",
+    "value": "remove(1)",
+    "frames": [
+      {
+        "frame": "Selected 0Open 1Pending [1]Status 2:alex3:nobody4:alex",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 4,
+    "kind": "handler",
+    "value": "add()",
+    "frames": [
+      {
+        "frame": "Selected 5Open 2Pending [1]Status 2:alex3:nobody4:alex5:nobody",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 5,
+    "kind": "land",
+    "value": "sam",
+    "frames": [
+      {
+        "frame": "Selected 5Open 2Pending []Status Assigned #12:alex3:nobody4:alex5:nobody",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 6,
+    "kind": "handler",
+    "value": "claim(3)",
+    "frames": [
+      {
+        "frame": "Selected 5Open 2Pending [3]Status Assigned #12:alex3:nobody4:alex5:nobody",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 7,
+    "kind": "land3",
+    "value": "sam",
+    "frames": [
+      {
+        "frame": "Selected 5Open 1Pending []Status Assigned #32:alex3:sam4:alex5:nobody",
+        "effects": []
+      }
+    ]
+  }
+]

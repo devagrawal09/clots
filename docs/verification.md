@@ -968,4 +968,35 @@ record workflow, not a specific shipped application's defect or browser UI
 parity. Cyclic aggregates, held/latest serialization histories, arbitrary
 aggregate graph schedules, and physical desktop rendering are outside this test.
 The preceding 103 gate commands remain unchanged; two new commands extend
-the gate to 105. Combined regression pending.
+the gate to 105. All 105 passed on the exact tested tree
+343da049ae3b3ddc5af67701cf40fad615a1b2e3, published as f42416f. The
+checks were run in serial segments; one interrupted check was rerun, no
+gate commands skipped.
+
+
+### Root-owned Tracker assignment after row retirement (E16)
+
+The actual Tracker can retain a root-owned pending assignment while deleting
+the initiating keyed row and adding a new issue. The functional update uses
+the current collection, not the pre-await snapshot. The original response
+must settle once without resurrecting the deleted issue or replacing the
+new one.
+
+An independent pinned RX interpreter fixture uses the unchanged Tracker
+declarations and actions, replacing only the native host and visual surface
+with a synthetic flight and text projection. All eight observations match.
+The compiled native app uses its actual typed host codec, action replay,
+native event routing and the retained records. It verifies the original
+request and full generational identities, survivor order and open counts,
+root and new row retention, completion state, duplicate response refusal
+without a new tape or revision, and a fresh successful claim on issue 3.
+The matching native run on test-only ad9df90 passed along with the preceding
+Tracker checks. Raw SHA-256
+`52be06fc21cc2f6a24397168fbe67760446d3cfdbaecd0ef13d8dfa4be16d4df`.
+Numeric owner slots can be reused; generation distinguishes the retired
+row from the new instance.
+
+Run the existing `node examples/tracker/check.mjs NEW_OUT` gate. No product
+change or new defect was needed. This case does not independently test a
+compiled mutant, physical host cancellation, all interleavings or OS input;
+existing action and ownership mutations cover distinct contracts.

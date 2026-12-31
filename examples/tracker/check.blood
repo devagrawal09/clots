@@ -121,6 +121,101 @@ fn tracker_reply(mut app: App, mut host: Host, mut w: clots.Loop, c: clots.Catal
     assert app.requests.is_empty()
 }
 
+fn tracker_inst_live(r:clots.Records,id:clots.Inst)->bool{
+    id.slot!=0 && id.generation!=0 && id.slot.to_u64()<=r.instances.len() && r.instances[id.slot.to_u64()-1].id==id
+}
+fn tracker_retired_assignment() needs {ui.WindowHost,std.sys.Fs,std.sys.Clock,std.sys.Stdio}{
+    // This is a fresh real Tracker. The root action remains live even when
+    // the row whose button invoked it has gone away.
+    let app=App.new()
+    let host=Host {}
+    let c=app_catalog()
+    let w=clots.Loop.new()
+    let t=clots.Tape.new()
+    app.start(mut t)
+    tracker_settle(mut app,mut w,c,mut t)
+    let root=w.r.root
+    let one=tracker_node(w.r,"Issue 1")
+    let two=tracker_node(w.r,"Task 2")
+    let three=tracker_node(w.r,"Issue 3")
+    let four=tracker_node(w.r,"Task 4")
+    let original=w.r.nodes[one.slot.to_u64()-1].instance
+    assert original!=root && tracker_inst_live(w.r,original)
+    let original_owner=w.r.instances[original.slot.to_u64()-1].owner
+    let _=tracker_node(w.r,"2 open")
+    tracker_press(mut app,mut w,c,"Issue 1")
+    let _=tracker_node(w.r,"Selected #1")
+    tracker_press(mut app,mut w,c,"Take #1")
+    let _=tracker_node(w.r,"Assigning #1")
+    assert app.requests.len()==1
+    let req=app.requests[0]
+    let held_id=req.id
+    assert held_id!=0
+    let call=to_call(mut app.heap,req)
+    if call is .AssignIssue(issued){assert issued==1.0}else{assert false}
+    std.sys.Stdio.eprintln("TRACKER_HELD request=$held_id owner=$original_owner")
+    // Retire the actual keyed row while its root action is awaiting a reply.
+    tracker_press(mut app,mut w,c,"Delete #1")
+    assert tracker_find(w.r,"Issue 1") is .None && tracker_find(w.r,"Take #1") is .None
+    assert tracker_find(w.r,"Assigning #1") is .None && !tracker_inst_live(w.r,original)
+    let _=tracker_node(w.r,"No issue selected")
+    let _=tracker_node(w.r,"1 open")
+    assert app.requests.len()==1 && app.requests[0].id==held_id
+    // Add a fresh issue while the original physical request is still held.
+    tracker_press(mut app,mut w,c,"New issue")
+    let five=tracker_node(w.r,"Issue 5")
+    let fresh=w.r.nodes[five.slot.to_u64()-1].instance
+    let fresh_owner=w.r.instances[fresh.slot.to_u64()-1].owner
+    // Numeric owner slots can be reused; full generations define lifetime.
+    assert five!=one && fresh!=original && tracker_inst_live(w.r,fresh)
+    assert !tracker_inst_live(w.r,original) && w.r.root==root
+    assert app.requests.len()==1 && app.requests[0].id==held_id
+    let _=tracker_node(w.r,"Selected #5")
+    let _=tracker_node(w.r,"Owner #5: nobody")
+    let _=tracker_node(w.r,"2 open")
+    assert tracker_node(w.r,"Task 2")==two && tracker_node(w.r,"Issue 3")==three && tracker_node(w.r,"Task 4")==four
+    assert tracker_before(w.r,"Task 2","Issue 3") && tracker_before(w.r,"Issue 3","Task 4") && tracker_before(w.r,"Task 4","Issue 5")
+    std.sys.Stdio.eprintln("TRACKER_RETIRED owner=$original_owner new_owner=$fresh_owner request_still_held=$held_id")
+    // The actual synthetic Host succeeds. The root continuation reports
+    // Assigned #1; a functional map over the current rows cannot resurrect
+    // #1 or overwrite the independent addition.
+    tracker_reply(mut app,mut host,mut w,c,1.0)
+    let _=tracker_node(w.r,"Assigned #1")
+    let _=tracker_node(w.r,"Selected #5")
+    let _=tracker_node(w.r,"2 open")
+    let _=tracker_node(w.r,"Owner #2: alex")
+    let _=tracker_node(w.r,"Owner #3: nobody")
+    let _=tracker_node(w.r,"Owner #4: alex")
+    let _=tracker_node(w.r,"Owner #5: nobody")
+    assert tracker_find(w.r,"Issue 1") is .None && tracker_find(w.r,"Assigning #1") is .None
+    assert !tracker_inst_live(w.r,original) && w.r.root==root
+    assert tracker_node(w.r,"Issue 5")==five && w.r.nodes[five.slot.to_u64()-1].instance==fresh
+    assert tracker_node(w.r,"Task 2")==two && tracker_node(w.r,"Issue 3")==three && tracker_node(w.r,"Task 4")==four
+    assert tracker_before(w.r,"Task 2","Issue 3") && tracker_before(w.r,"Issue 3","Task 4") && tracker_before(w.r,"Task 4","Issue 5")
+    // A duplicate offered reply is not a second physical host call. It
+    // must be refused without a tape or another root mutation.
+    let duplicate=clots.Tape.new()
+    let revision=app.revision
+    assert !app.accept(held_id,.AssignIssue(.Ok("duplicate")),mut duplicate)
+    assert duplicate.sealed_revision()==0 && app.revision==revision && app.requests.is_empty()
+    let _=tracker_node(w.r,"Assigned #1")
+    let _=tracker_node(w.r,"Owner #5: nobody")
+    // Positive subsequent assignment demonstrates current action authority.
+    tracker_press(mut app,mut w,c,"Take #3")
+    let _=tracker_node(w.r,"Assigning #3")
+    assert app.requests.len()==1 && app.requests[0].id!=held_id
+    tracker_reply(mut app,mut host,mut w,c,3.0)
+    let _=tracker_node(w.r,"Assigned #3")
+    let _=tracker_node(w.r,"Owner #3: sam")
+    let _=tracker_node(w.r,"Owner #5: nobody")
+    let _=tracker_node(w.r,"Selected #5")
+    let _=tracker_node(w.r,"1 open")
+    assert tracker_find(w.r,"Issue 1") is .None && tracker_find(w.r,"Assigning #3") is .None
+    assert tracker_node(w.r,"Issue 5")==five && tracker_node(w.r,"Issue 3")==three
+    assert !tracker_inst_live(w.r,original) && w.r.root==root && app.requests.is_empty()
+    std.sys.Stdio.eprintln("PASS actual Tracker root assignment after retired row: accepted old once, fresh list preserved")
+}
+
 pub fn main() -> u8 {
     provide { ui.WindowHost, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio } {
         let app = App.new()
@@ -172,6 +267,7 @@ pub fn main() -> u8 {
         tracker_press(mut app,mut w,c,"Delete #5")
         assert tracker_find(w.r,"Issue 5") is .None
         let _ = tracker_node(w.r,"No issue selected")
+        tracker_retired_assignment()
     }
     0
 }
