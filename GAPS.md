@@ -26,8 +26,11 @@ by name rather than silently approximated.
   supported. Number formatting toFixed/toString is not lowered.
   See the [operation table](frontend/reader/operations.ts).
 - OpenCode is a synthetic-tested canonical loopback adapter with optional launch-scoped
-  Basic authentication. Stock server compatibility, TLS/remote origins, credential UI/vault,
-  and model/provider execution are outside the measured slice.
+  Basic authentication and explicit older history (five nonempty pages per
+  current window). No complete/automatic history crawling, all cursor-cycle
+  handling or scroll-anchor guarantee. Stock server compatibility, TLS/remote
+  origins, credential UI/vault, and model/provider execution are outside the
+  measured slice.
 - Native windows and live IME need platform tests. Linux headless checks
   exercise the retained UI, but do not establish desktop presentation.
 - Notes' native editor and filesystem host pass a headless workflow with

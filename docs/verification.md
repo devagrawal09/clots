@@ -343,7 +343,8 @@ that the enlarged gate has already passed.
   POST. That fake negative is not a production-code mutation. No real
   user's OpenCode server, model service, credentials, TLS, pagination,
   arbitrary network events, platform compositor or screen reader were
-  tested. No general exactly-once/replay claim is made.
+  tested in those original replays. Explicit older history has a separate
+  later focused gate below. No general exactly-once/replay claim is made.
 
 Actual public command smoke on combined `cd3e6a6374d4f9fad105af8c9e3f18e42d220f8e`
 (tree `1623bc299511ca026dd876691ccc23f9c073499c`) built the local-stream
@@ -760,5 +761,59 @@ arbitrary reconnect schedule, real server, provider or OS-surface proof.
 
 The prior 92 command lines are retained; four distinct commands are
 appended (all ten, five extras, finite omission, SSE omission) for 96
-total. Combined 96-entry regression remains pending on the integrated
-modal/auth tree.
+total. The actual combined modal/auth 96-entry regression exited 0 on
+85fde210db3d3b669e6086385c66e53d1c549960, tree
+1dc2855826a6253a601482949dbd2a33c42cd7f3, subsequently published as
+d0e56481275aaf911d3858dc198dabd99f953f13 with the same tree. Raw SHA-256
+`950d71a4bd5a72ee71f9a93aa8e7270046a9e82efdada57d519e08da376acfd1`.
+
+## OpenCode explicit older-history windows (focused native)
+
+The independent test-only baseline 5c039a3 reached actual HEAD_READY with
+50 ordered newest rows, original selected ID and draft, six GETs including
+one newest history, and zero cursor GET/POST. The actual older control was
+absent (trap101), raw
+`50a08771cd4d4ee3500831c4e98cd809db23d3eea0c899d6a2df8f865aac17aa`.
+Initial typed result conversion compile-only failure was corrected by
+owning six strings; native 1451f67 all five cases then exit0:
+`7d0195041ea17f7ff73ef61d6e15d3585ebbe5aef2222c50e0a777a5f74e63b0`.
+
+The actual generated App, ordinary typed host and independent stream
+worker now use an explicit opaque cursor with limit50 (no order when
+cursor supplied), no automatic requests or retry, current/live values
+win on overlap, and a five-nonempty-page bound per accepted current
+history. The bound covers at most 250 older additions, not all live
+transcript state. Captured base/session/epoch/window/attempt authority
+prevents retired replies from merging; fresh newest history resets the
+older window. The source guard is not a universal proof of every schedule.
+
+Expanded exact 3a8d127/tree ad663ca48a9d1d08a16ed41076061eb6f1285c25
+native all seven exit0: main6/11GET, 503 retry3/8, repeated cursor2/7,
+retired selection6/10, retired epoch7/13, retired same-epoch refresh6/10,
+budget7/14 (checkpoints/GETs). Total 73 GETs, zero POSTs. Main attests
+all50 head identities, actual stream progress and same live handle
+while older finite response held, retained draft, unique prepended older
+rows, no stale overlap, explicit empty and refresh. Retired cases witness
+old transport terminal, held new finite response, inspected current
+native frames without obsolete publication, and subsequent fresh history.
+Alternating cursor budget case uses one new row per page, five accepted
+pages then no sixth activation and actual fresh-window reset. Raw SHA
+`fd71d3002d7810b12046b054a2c4503e312edb6859929bad98ada55771c744bd`.
+
+The exact compiled overlap fault removes only the filter guarding current
+message IDs before prepend. The actual older GET returned 200; the native
+fixture observed stale=1/current=1 instead of stale=0/current=1 and trapped
+101. The mutation runner exited 0 after checking this witness (not build
+failure). Original five-arm test tip 8253bce receipt
+`c88f87f4a7b2ac27380691e8219ebbb86e06090376a3dacf22040f2d5a217de5`;
+repeated on final expanded 3a8d127, raw SHA-256
+`edc52cf7a1a4b17c08375d2424d13f733243970baab696a0d9565ff8b8bf590b`.
+
+Previous source, native four-mode replay, uncertainty, pending origin,
+auth core and extras also exit0 on 8253bce, raw SHA
+`40bc5c8275c5ec47c01e925588279da79c2f20d6aa564793c0aab92bd5345775`.
+3a8d127 adds only independent pagination test coverage. No exhaustive
+cursor-cycle handling, full transcript or scroll-anchor proof, arbitrary
+arrival order, exact stock server or physical OS surface. Existing 96
+gate commands retained; two distinct pagination commands appended for
+98 total. Focused evidence only; combined 98-entry regression pending.

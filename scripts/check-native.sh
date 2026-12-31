@@ -121,3 +121,7 @@ node --conditions=browser examples/opencode/build-auth.mjs all
 node --conditions=browser examples/opencode/build-auth.mjs extras
 node --conditions=browser examples/opencode/build-auth.mjs mutant-finite
 node --conditions=browser examples/opencode/build-auth.mjs mutant-stream
+
+# Explicit bounded older history with actual held replies and overlap fault.
+node --conditions=browser examples/opencode/build-pagination.mjs all
+node --conditions=browser examples/opencode/build-pagination.mjs mutant-overlap

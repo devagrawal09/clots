@@ -325,6 +325,29 @@ pub fn Host.loadHistory(mut host:Host,base:str,sessionID:str)->Result<LoadHistor
         std.json.Bad {..}=>.Err("Invalid OpenCode history/permission/active response"),
     }
 }
+// A cursor carries the server's ordering. Do not combine it with order=desc.
+pub fn Host.loadOlder(mut host:Host,base:str,sessionID:str,cursor:str)->Result<LoadOlderResult,str>
+    needs {std.sys.Net,std.sys.Poll,std.sys.Clock,http.HostLookup} {
+    try {
+        let id=segment(sessionID)?
+        if cursor.len==0 || cursor.len>ID_MAX {fail WireError {reason:"Invalid OpenCode history cursor"}}
+        let encoded=""
+        std.url.encode_component(mut encoded,cursor)
+        let (decoded,next,_)=decode_history(rpc(host.launch,base,"/api/session/$id/message?limit=50&cursor=$encoded",.Get,.None,200u16)?)?
+        let messages:Vec<LoadOlderResultMessagesItem>=[]
+        for m in decoded {
+            let parts:Vec<LoadOlderResultMessagesItemPartsItem>=[]
+            for p in m.parts {
+                parts.push(LoadOlderResultMessagesItemPartsItem {id:p.id.clone(),kind:p.kind.clone(),text:p.text.clone(),state:p.state.clone(),ordinal:p.ordinal})
+            }
+            messages.push(LoadOlderResultMessagesItem {id:m.id.clone(),role:m.role.clone(),parts:move parts})
+        }
+        .Ok(LoadOlderResult {messages:move messages,next})
+    } catch {
+        WireError {reason}=>.Err(reason),
+        std.json.Bad {..}=>.Err("Invalid OpenCode older history response"),
+    }
+}
 @derive(std.Json)
 priv struct PromptBody {text:str}
 @derive(std.Json)

@@ -1,0 +1,251 @@
+namespace clots_app
+
+// Independent native records oracle: existing app, not a miniature
+// pagination reducer. The original whole-client proof remains unchanged.
+priv fn older_control(r:clots.Records)->bool {
+    replay_find(r,"Check older messages") is .Some(_)
+}
+priv fn older_stopped(r:clots.Records)->bool {
+    if replay_find(r,"Check older messages") is .Some(id) {
+        (r.nodes[id.slot.to_u64()-1].flags & ui.DISABLED)!=0
+    } else {true}
+}
+priv fn older_order(r:clots.Records,labels:Vec<str>){
+    let handles:Vec<clots.Handle>=[]
+    for root in r.instances[r.root.slot.to_u64()-1].roots {replay_named_order(r,root,mut handles)}
+    let at=0u64
+    for h in handles {
+        if at<labels.len() && h==replay_node(r,labels[at]) {at+=1}
+    }
+    assert at==labels.len()
+}
+priv fn older_wait_absent(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog,name:str)
+    needs {ui.WindowHost,std.sys.Clock}{
+    let deadline=std.sys.Clock.now()+5_000_000_000u64
+    for _ in 0..48u64 {
+        replay_drain(mut app,mut w,c)
+        if replay_find(w.r,name) is .None {return}
+        if !replay_signal(app,deadline) {assert false;return}
+    }
+    assert false
+}
+priv fn head_label(k:u64)->str {
+    let n=k+3u64
+    if n<10u64 {"A current 0${n}"} else {"A current ${n}"}
+}
+priv fn capture_head(r:clots.Records)->Vec<clots.Handle> {
+    let labels:Vec<str>=[]
+    let ids:Vec<clots.Handle>=[]
+    for k in 0..50u64 {
+        let label=head_label(k)
+        assert replay_count(r,label)==1u64
+        ids.push(replay_node(r,label))
+        labels.push(move label)
+    }
+    older_order(r,labels)
+    move ids
+}
+priv fn older_preserved(r:clots.Records,head:Vec<clots.Handle>) needs {std.sys.Stdio}{
+    replay_value(r,"Prompt","paging draft")
+    assert head.len()==50u64
+    let actual=capture_head(r)
+    for k in 0..50u64 {assert actual[k]==head[k]}
+    replay_absent(r,"STALE OVERLAP")
+}
+priv fn older_once(r:clots.Records){
+    assert replay_count(r,"A older 01")==1u64 && replay_count(r,"A older 02")==1u64
+    replay_absent(r,"STALE OVERLAP")
+}
+priv fn old_history_absent(r:clots.Records){
+    for k in 0..50u64 {replay_absent(r,head_label(k))}
+    replay_absent(r,"A older 01")
+    replay_absent(r,"A older 02")
+    replay_absent(r,"STALE OVERLAP")
+    replay_absent(r,"Live while older held")
+}
+priv fn no_retired_page(r:clots.Records){
+    replay_absent(r,"A older 01")
+    replay_absent(r,"A older 02")
+    replay_absent(r,"STALE OVERLAP")
+    replay_absent(r,"Older history loaded.")
+}
+priv fn paging_guarded_drain(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog) needs {ui.WindowHost}{
+    let limits=clots.Constraints {width:1200.0,height:1600.0,host:0}
+    for _ in 0..128u64 {
+        let t=clots.Tape.new()
+        if app.emit_window(mut t) {
+            if t.sealed_revision()!=0 {assert w.turn(c,t,limits,false) is .Ok;no_retired_page(w.r)}
+        }
+        let refs=w.take_ref_events()
+        for e in refs.items {let _=app.route_window(w.r,e,refs.bytes)}
+        if !app.more_window() && refs.items.is_empty() {assert w.ready();no_retired_page(w.r);return}
+    }
+    assert false
+}
+priv fn fresh_job_posted(win:StreamWindow)->bool{
+    for req in win.app.requests {if req.method=="loadHistory" && req.id<=win.sent {return true}}
+    false
+}
+priv fn paging_fresh_barrier(mut app:StreamWindow,mut w:clots.Loop,c:clots.Catalog)
+    needs {ui.WindowHost,std.sys.Clock,std.sys.Stdio} fails {std.sys.IoError}{
+    let deadline=std.sys.Clock.now()+5_000_000_000u64
+    let posted=false
+    for _ in 0..48u64 {
+        paging_guarded_drain(mut app,mut w,c)
+        if fresh_job_posted(app){posted=true;break}
+        if !replay_signal(app,deadline){assert false;return}
+    }
+    assert posted
+    checkpoint(w,"FRESH_DISPATCHED")?
+    paging_guarded_drain(mut app,mut w,c)
+    no_retired_page(w.r)
+    checkpoint(w,"FRESH_HELD")?
+}
+pub fn opencode_pagination(move app:StreamWindow,move c:clots.Catalog)->u8
+    needs {std.sys.Env,std.sys.Clock,std.sys.Stdio,ui.WindowHost} fails {std.sys.IoError}{
+    let .Some(base)=std.sys.Env.arg(0) else {assert false;return 2u8}
+    let .Some(arm)=std.sys.Env.arg(1) else {assert false;return 2u8}
+    let w=clots.Loop.new()
+    replay_drain(mut app,mut w,c)
+    replay_edit(mut app,mut w,c,"Local server",base)
+    replay_press(mut app,mut w,c,"Connect")
+    let status=if arm=="main" {"running"} else {"idle"}
+    let a="[A] Shared session [${status}] | /fixture/one/shared | ID A"
+    let b="[B] Shared session [idle] | /fixture/two/shared | ID B"
+    replay_wait(mut app,mut w,c,a)?
+    replay_press(mut app,mut w,c,a)
+    replay_wait(mut app,mut w,c,"A current 52")?
+    replay_text(w.r,"A current 03")
+    replay_selected(w.r,"/fixture/one/shared","A")
+    let head=capture_head(w.r)
+    replay_edit(mut app,mut w,c,"Prompt","paging draft")
+    checkpoint(w,"HEAD_READY")?
+    let present=older_control(w.r)
+    std.sys.Stdio.write_out("PAGING_CONTROL present=${present}\n")?
+    assert present
+    replay_wait_flag(mut app,mut w,c,"Check older messages",false)?
+    replay_press(mut app,mut w,c,"Check older messages")
+    if arm=="main"{
+        checkpoint(w,"OLDER_HELD")?
+        replay_wait(mut app,mut w,c,"Live while older held")?
+        older_preserved(w.r,head)
+        replay_absent(w.r,"A older 01")
+        replay_absent(w.r,"A older 02")
+        assert replay_count(w.r,"Live while older held")==1u64
+        let live=replay_node(w.r,"Live while older held")
+        // A disabled or absent button cannot route another page click.
+        // Keep no UI-published second request while first is outstanding.
+        assert older_stopped(w.r)
+        if older_control(w.r){replay_press(mut app,mut w,c,"Check older messages",false)}
+        checkpoint(w,"LIVE_WHILE_HELD")?
+        replay_wait(mut app,mut w,c,"A older 01")?
+        replay_text(w.r,"A older 02")
+        let stale=replay_count(w.r,"STALE OVERLAP")
+        let current=replay_count(w.r,"A current 03")
+        std.sys.Stdio.write_out("PAGING_OVERLAP stale=${stale} current=${current}\n")?
+        assert stale==0u64 && current==1u64
+        older_preserved(w.r,head)
+        older_once(w.r)
+        assert replay_count(w.r,"Live while older held")==1u64
+        assert replay_node(w.r,"Live while older held")==live
+        older_order(w.r,["A older 01","A older 02","A current 03","A current 52","Live while older held"])
+        replay_wait_flag(mut app,mut w,c,"Check older messages",false)?
+        checkpoint(w,"OLDER_APPLIED")?
+        replay_press(mut app,mut w,c,"Check older messages")
+        replay_wait(mut app,mut w,c,"No older messages found in this history window.")?
+        assert older_stopped(w.r)
+        older_preserved(w.r,head)
+        older_once(w.r)
+        assert replay_count(w.r,"Live while older held")==1u64
+        assert replay_node(w.r,"Live while older held")==live
+        checkpoint(w,"EMPTY_PAGE")?
+        replay_press(mut app,mut w,c,"Refresh history")
+        replay_wait(mut app,mut w,c,"Fresh newest reload")?
+        old_history_absent(w.r)
+        replay_value(w.r,"Prompt","paging draft")
+        replay_wait_flag(mut app,mut w,c,"Check older messages",false)?
+        checkpoint(w,"LATEST_RESET")?
+    }else if arm=="error"{
+        replay_wait(mut app,mut w,c,"Older history failed: Unexpected OpenCode HTTP status 503")?
+        older_preserved(w.r,head)
+        replay_absent(w.r,"A older 01")
+        replay_absent(w.r,"A older 02")
+        replay_wait_flag(mut app,mut w,c,"Check older messages",false)?
+        checkpoint(w,"OLDER_ERROR")?
+        replay_press(mut app,mut w,c,"Check older messages")
+        replay_wait(mut app,mut w,c,"A older 01")?
+        older_preserved(w.r,head)
+        older_once(w.r)
+        older_order(w.r,["A older 01","A older 02","A current 03","A current 52"])
+        checkpoint(w,"RETRY_APPLIED")?
+    }else if arm=="same-cursor"{
+        replay_wait(mut app,mut w,c,"Older history cursor did not advance; refresh history.")?
+        older_preserved(w.r,head)
+        replay_absent(w.r,"A older 01")
+        replay_absent(w.r,"A older 02")
+        assert older_stopped(w.r)
+        checkpoint(w,"CURSOR_REFUSED")?
+    }else if arm=="retired-selection"{
+        checkpoint(w,"OLDER_HELD")?
+        replay_press(mut app,mut w,c,b)
+        replay_selected(w.r,"/fixture/two/shared","B")
+        checkpoint(w,"B_SELECTED_HELD")?
+        paging_fresh_barrier(mut app,mut w,c)?
+        replay_wait(mut app,mut w,c,"B fresh history")?
+        replay_selected(w.r,"/fixture/two/shared","B")
+        old_history_absent(w.r)
+        replay_value(w.r,"Prompt","")
+        checkpoint(w,"B_READY")?
+    }else if arm=="retired-epoch"{
+        checkpoint(w,"OLDER_HELD")?
+        replay_press(mut app,mut w,c,"Reconnect")
+        let pending="Connecting to: ${base}"
+        replay_wait(mut app,mut w,c,pending)?
+        checkpoint(w,"CONNECTING_HELD")?
+        older_wait_absent(mut app,mut w,c,pending)
+        replay_wait(mut app,mut w,c,"Live")?
+        checkpoint(w,"NEW_EPOCH_COMMITTED")?
+        paging_fresh_barrier(mut app,mut w,c)?
+        replay_wait(mut app,mut w,c,"A fresh reconnect")?
+        replay_selected(w.r,"/fixture/one/shared","A")
+        old_history_absent(w.r)
+        replay_value(w.r,"Prompt","paging draft")
+        checkpoint(w,"RECONNECTED_READY")?
+    }else if arm=="retired-refresh"{
+        checkpoint(w,"OLDER_HELD")?
+        replay_press(mut app,mut w,c,"Refresh history")
+        checkpoint(w,"REFRESH_CLICKED")?
+        paging_fresh_barrier(mut app,mut w,c)?
+        replay_wait(mut app,mut w,c,"A fresh refresh")?
+        replay_selected(w.r,"/fixture/one/shared","A")
+        old_history_absent(w.r)
+        replay_value(w.r,"Prompt","paging draft")
+        replay_wait_flag(mut app,mut w,c,"Check older messages",false)?
+        checkpoint(w,"REFRESH_READY")?
+    }else if arm=="budget"{
+        for k in 1..6u64 {
+            replay_wait(mut app,mut w,c,"Budget page ${k}")?
+            older_preserved(w.r,head)
+            for j in 1..(k+1u64) {assert replay_count(w.r,"Budget page ${j}")==1u64}
+            if k<5u64 {
+                replay_wait_flag(mut app,mut w,c,"Check older messages",false)?
+                checkpoint(w,"BUDGET_PAGE")?
+                replay_press(mut app,mut w,c,"Check older messages")
+            }else{
+                replay_wait(mut app,mut w,c,"Older history window limit reached; refresh history.")?
+                assert older_stopped(w.r)
+                if older_control(w.r){replay_press(mut app,mut w,c,"Check older messages",false)}
+                checkpoint(w,"BUDGET_PAGE")?
+            }
+        }
+        replay_press(mut app,mut w,c,"Refresh history")
+        replay_wait(mut app,mut w,c,"A budget fresh head")?
+        old_history_absent(w.r)
+        for k in 1..6u64 {replay_absent(w.r,"Budget page ${k}")}
+        replay_value(w.r,"Prompt","paging draft")
+        replay_wait_flag(mut app,mut w,c,"Check older messages",false)?
+        checkpoint(w,"BUDGET_RESET")?
+    }else{assert false}
+    std.sys.Stdio.write_out("NATIVE_PAGINATION_OK\n")?
+    0u8
+}

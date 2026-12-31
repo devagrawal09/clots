@@ -17,6 +17,7 @@ assert.deepEqual(hosts,[
  {name:'interrupt',params:['str','str'],reply:'Result<bool, str>'},
  {name:'listSessions',params:['str'],reply:'Result<Vec<ListSessionsResultItem>, str>'},
  {name:'loadHistory',params:['str','str'],reply:'Result<LoadHistoryResult, str>'},
+ {name:'loadOlder',params:['str','str','str'],reply:'Result<LoadOlderResult, str>'},
  {name:'replyPermission',params:['str','str','str','str'],reply:'Result<(), str>'},
  {name:'sendPrompt',params:['str','str','str'],reply:'Result<str, str>'}
 ]);

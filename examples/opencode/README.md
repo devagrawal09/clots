@@ -2,7 +2,7 @@
 
 Native RX client source and typed Blood loopback wire adapter. The ordinary host ABI and standing-stream item type names are checked by source generation. The adapter uses the typed standing stream producer ABI (produce_events with EventsStreamSink). The actual generated network-enabled app passed the independent synthetic loopback replay on pinned Blood 0.0.25 and the public native build/startup smoke.
 
-No real user server or credentials, model API or outside network are used in these checks. Only a canonical numeric loopback origin entered explicitly in the UI is accepted. The authored adapter supports optional scoped launch Basic authentication; no TLS, remote origin, or general credential UI. Session list/history are limited to the newest page. The event stream has no automatic replay/reconnect, and uncertain commands must not be retried automatically. See WORKFLOW.md for the intended acceptance contract and the measured scope below.
+No real user server or credentials, model API or outside network are used in these checks. Only a canonical numeric loopback origin entered explicitly in the UI is accepted. The authored adapter supports optional scoped launch Basic authentication; no TLS, remote origin, or general credential UI. The session list loads only its first page. History starts with up to 50 newest messages; Check older messages explicitly loads a bounded older window. The event stream has no automatic replay/reconnect, and uncertain commands must not be retried automatically. See WORKFLOW.md for the intended acceptance contract and the measured scope below.
 
 Source-only reducer: `node --conditions=browser examples/opencode/check-reducer.mjs --source-only` (the condition selects the pinned RX package entry; no browser). Native reducer: omit `--source-only` to build and verify the 20 observed states.
 Source-only full app and generated ABI: `node --conditions=browser examples/opencode/check-source.mjs`. This also checks the ordinary host signatures via the real build helper; it cannot establish Blood type correctness or network capability propagation.
@@ -51,8 +51,9 @@ inside each full replay. Actual public CLI local/network build and
 Linux `app check settle tree` returned 1 because the available pinned
 Blood build has no Wayland/XCB/xkbcommon native or offscreen surface.
 The Loop proof is not a real window, paint or platform keyboard test.
-No actual OpenCode server, account or real credentials, TLS, pagination,
-automatic reconnect/replay or general exactly-once claim.
+These initial three replays did not test pagination (see the later
+explicit older-history cases below), actual OpenCode servers, accounts,
+real credentials, TLS, automatic reconnect/replay or general exactly-once.
 
 Successful raw receipts (SHA-256): source/fake
 `74fb9409e385fb05d2f503f4081ebadc4993bb4e454b83d90d8b11377c463895`
@@ -104,16 +105,14 @@ codec controls reject missing/empty workspace and unexpected archive.
 
 The pinned V2 message list produces an opaque pagination cursor for any
 nonempty page; a cursor alone does not tell the client that older rows
-exist. The adapter still decodes the typed cursor, but the UI no longer
-uses it as an assertion about history completeness. A separate neutral
-label says "History request: up to 50 newest messages; older availability
-not checked." This does not alter command status text or add a network
-request. Pagination remains unsupported. Pinned release source
+exist. The UI starts with the neutral label "History request: up to 50
+newest messages; older availability not checked." The cursor alone is
+never described as proof of unseen history. Pinned release source
 message.ts:52–60 at immutable commit [0bca64a](https://github.com/anomalyco/opencode/commit/0bca64a044e2313bc4120aabb9b7eef995dcee1c)
-was reviewed for cursor behavior; the synthetic test represents a one-row
-page with a nonempty next cursor and an independent empty page with no
-cursor. Source proof and Node fake passed. The pinned actual native release
-ran all four scenarios: main 29 checkpoints/43 requests/4 POST/3 streams;
+was reviewed for cursor behavior; the initial synthetic test represents a
+one-row page with a nonempty next cursor and an independent empty page
+with no cursor. Source proof and Node fake passed. The historical native
+release (before explicit older paging) ran all four scenarios: main 29 checkpoints/43 requests/4 POST/3 streams;
 loss 6/10/1/1; invalid 2/3/0/1; picker 6/18/1/3. Every process exited 0
 and every opened SSE closed; stderr empty. The picker retained the draft
 across an actual held and malformed list, refused unsafe controls, then
@@ -130,6 +129,71 @@ Native passing raw SHA-256:
 `12ae6cebd1e9f18ba1a8d2cebf8a1744ef1b21e79b90e037e17d8789c9ec10c4`.
 Source/fake positive and initial native structural assertion receipt:
 `28eb59454c1190aeadf3c1652fcc11884254cc0e1d706ded3dc619f094593149`.
+
+### Explicit older history
+
+Choose **Check older messages** after a history window is ready. The
+newest request remains `limit=50&order=desc`; an explicit older request
+sends only `limit=50&cursor=<percent-encoded opaque token>`, since the
+server cursor already carries order. The older request does not reload
+permissions, active status or the newest history. It never sends a POST.
+A nonempty page is reversed into chronological order and prepended only
+for previously unseen message IDs; current/live rows win on overlap.
+Each current window allows five nonempty older pages, at most 250
+additional older messages. This is not a global cap on live transcript
+growth. A failed request can be explicitly retried with the same cursor;
+an empty page, an immediately repeated cursor, or the page budget stops
+the control with a separate status. No automatic request or retry.
+Refreshing authoritative history restarts the older window; selection,
+connection and history-window changes retire previous page authority.
+This is not a promise about every server cursor cycle, scroll-anchor
+preservation, complete history or stock OpenCode/OS behavior.
+
+Run the independent native replay and exact semantic fault:
+
+```sh
+node --conditions=browser examples/opencode/build-pagination.mjs all
+node --conditions=browser examples/opencode/build-pagination.mjs mutant-overlap
+```
+
+The test-only baseline at 5c039a3 reached HEAD_READY with all 50 newest
+rows in order, draft and selection intact, six GETs including one newest
+history, and no cursor GET or POST. The absent older action was positively
+observed and trapped101; raw SHA-256
+`50a08771cd4d4ee3500831c4e98cd809db23d3eea0c899d6a2df8f865aac17aa`.
+The initial product compile refused six borrowed-string escapes from the
+typed reply conversion; only ownership copies were added before all five
+native arms passed at 1451f67 (raw
+`7d0195041ea17f7ff73ef61d6e15d3585ebbe5aef2222c50e0a777a5f74e63b0`).
+
+Expanded exact 3a8d127 (tree ad663ca4) passes seven actual native replays:
+main 6 checkpoints/11 GETs; 503/retry 3/8; repeated token 2/7;
+retired selection 6/10; retired epoch 7/13; retired same-epoch refresh
+6/10; bounded window 7/14. Total 73 GETs and zero POSTs. The main replay
+keeps all 50 head row handles, preserves the live row and draft through
+a physically held page, refuses a duplicate activation, discards a
+stale overlapping row, prepends two unseen IDs, and stops on an empty
+page. The three retired-authority replays hold the next fresh finite
+response after the old page physically answers and verify no intervening
+obsolete publication at their positive checkpoints. The budget case
+uses alternating opaque tokens with one new row per reply, stops after
+the fifth nonempty page, and resets after fresh history. This establishes
+the tested bounds and transitions, not all possible interleavings.
+Raw SHA-256
+`fd71d3002d7810b12046b054a2c4503e312edb6859929bad98ada55771c744bd`.
+Existing source/loopback, uncertainty, pending-origin and both auth suites
+also passed on 8253bce (raw
+`40bc5c8275c5ec47c01e925588279da79c2f20d6aa564793c0aab92bd5345775`);
+expanded 3a8d127 changed only the pagination test runner/oracle.
+
+The exact compiled overlap fault removes only the filter guarding current
+message IDs before prepend. The actual older GET returned 200; the native
+fixture observed stale=1/current=1 instead of stale=0/current=1 and trapped
+101. The mutation runner exited 0 after checking this witness (not build
+failure). Original five-arm test tip 8253bce receipt
+`c88f87f4a7b2ac27380691e8219ebbb86e06090376a3dacf22040f2d5a217de5`;
+repeated on final expanded 3a8d127, raw SHA-256
+`edc52cf7a1a4b17c08375d2424d13f733243970baab696a0d9565ff8b8bf590b`.
 
 ### Uncertain prompt scope
 

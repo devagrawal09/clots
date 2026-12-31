@@ -13,8 +13,9 @@ const text=t=>({type:'text',text:t});
 const tool=(id,name)=>({type:'tool',id,name,state:{status:'completed',input:{},content:[text('fixture result')]},time:{created:1,completed:2}});
 const permission=(id,sessionID,action,resource,message)=>({id,sessionID,action,resources:[resource],message});
 
-export async function createFake({scenario='main',gateMs=2500,promptPlan=[]}={}) {
-  assert.ok(['main','loss','invalid','picker','uncertainty'].includes(scenario));
+export async function createFake({scenario='main',gateMs=2500,promptPlan=[],historyPaging=null}={}) {
+  assert.ok(['main','loss','invalid','picker','uncertainty','paging'].includes(scenario));
+  assert.equal(typeof historyPaging==='function',scenario==='paging');
   assert.equal(Array.isArray(promptPlan),true);
   if(scenario!=='uncertainty')assert.equal(promptPlan.length,0);
   let promptAt=0;
@@ -142,6 +143,27 @@ export async function createFake({scenario='main',gateMs=2500,promptPlan=[]}={})
           assert.ok(match,'unexpected GET '+path);
           const id=decodeURIComponent(match[1]);assert.ok(histories.has(id),'unknown session '+id);
           if(match[2]==='message'){
+            if(historyPaging){
+              const keys=[...url.searchParams.keys()];
+              assert.equal(url.searchParams.get('limit'),'50');
+              const token=url.searchParams.get('cursor');
+              if(token===null){
+                assert.equal(url.searchParams.get('order'),'desc');
+                assert.deepEqual(keys.slice().sort(),['limit','order']);
+              }else{
+                // The opaque cursor itself carries the pinned server order.
+                assert.equal(url.searchParams.has('order'),false);
+                assert.deepEqual(keys.slice().sort(),['cursor','limit']);
+              }
+              const response=structuredClone(historyPaging({session:id,cursor:token,history:histories.get(id)}));
+              assert.ok(response.status===200||response.status===503);
+              if(response.status===200){
+                assert.ok(Array.isArray(response.body.data)&&response.body.data.length<=50);
+                log('paging-page',{request:number,session:id,cursor:token,ids:response.body.data.map(m=>m.id),next:response.body.cursor.next});
+              }
+              await pause(record);
+              json(res,response.status,response.body,number);return;
+            }
             assert.equal(url.search,'?limit=50&order=desc');
             const rows=[...histories.get(id)].reverse();
             // Pinned V2 returns an opaque next cursor on ANY nonempty page;

@@ -1,6 +1,7 @@
 import {Part,Message,Event} from "./api"
 export type ClientPart = {id:string;kind:string;text:string;state:string;ordinal:number;anchored:boolean;name:string}
 export type ClientMessage = {id:string;role:string;parts:ClientPart[]}
+export type OlderIntent = {id:number;base:string;sessionID:string;epoch:number;historySerial:number;cursor:string}
 export type Draft = {base:string;id:string;text:string}
 export type Intent = {id:number;sessionID:string;epoch:number;base:string;text:string;requestID:string;decision:string}
 
