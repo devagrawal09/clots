@@ -129,3 +129,8 @@ node --conditions=browser examples/opencode/build-pagination.mjs mutant-overlap
 # Typed tool history and live terminal previews; exact compiled preview-loss fault.
 node --conditions=browser examples/opencode/build-tools.mjs all
 node --conditions=browser examples/opencode/build-tools.mjs mutant-terminal-preview
+
+# Ordinary typed hosts and bundled images; exact native texture and early-preflight faults.
+node --conditions=browser tests/native-host-images/check.mjs all
+node --conditions=browser tests/native-host-images/check.mjs wrong-image
+node --conditions=browser tests/native-host-images/check.mjs mutant-preflight

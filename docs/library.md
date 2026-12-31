@@ -136,6 +136,14 @@ With `host: 0` in `Constraints` the library runs without a window. The checks us
 `build-app.mjs` adds the same [small entry point](../examples/window/main.blood) to each app.
 The entry point creates the app and its `Catalog`, adapts its methods to `clots.WindowApp`,
 and calls `clots.run_window(app, catalog, options)`. An app can use the same window by hand.
+The [ordinary hosted entry](../examples/window/hosted.blood) constructs its catalog and calls
+`clots.asset_preflight_exit(catalog)` before starting its mailbox. On the compiled
+`--validate-assets` command with a nonempty catalog, the shared function validates immutable
+bytes with the pinned decoder and returns the exit code instead of running app-owned host
+code or opening a window. On normal startup it returns None and does not decode. Hand-authored
+hosted entries should run the same preflight before starting workers; the later
+`run_window` fallback alone cannot avoid an already executed constructor.
+Standing-stream apps with packaged images remain explicitly unsupported.
 
 | App method | Contract |
 |---|---|

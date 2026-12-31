@@ -172,12 +172,18 @@ pub fn live_resize(host: u64, ev: ui.engine.HostEvent, context: u64) -> u64 need
     if ok { 1 } else { 0 }
 }
 
+// Asset validation is a build preflight, not application execution. Hosted
+// entry points must call it before constructing or starting their workers.
+pub fn asset_preflight_exit(catalog: Catalog) -> Option<u8>
+    needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    if (std.sys.Env.arg(0) ?? "") != "--validate-assets" || catalog.assets.is_empty() { return .None }
+    if catalog.image_error() is .Some(error) { return .Some(window_error(error)?) }
+    .Some(0u8)
+}
+
 pub fn run_window<A: WindowApp>(move app: A, move catalog: Catalog, move options: WindowOptions = WindowOptions {})
     -> u8 needs { std.sys.Env, std.sys.Stdio, ui.WindowHost, AppearanceHost } fails { std.sys.IoError } {
-    if (std.sys.Env.arg(0) ?? "") == "--validate-assets" && !catalog.assets.is_empty(){
-        if catalog.image_error() is .Some(error) { return window_error(error)? }
-        return 0
-    }
+    if asset_preflight_exit(catalog)? is .Some(code) { return code }
     if (std.sys.Env.arg(0) ?? "") == "check" {
         check_window(move app, move catalog, move options)?
     } else {

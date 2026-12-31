@@ -868,4 +868,65 @@ No general schedule/wire proof, rich Markdown/code/attachment
 rendering, server-supplied text redaction, stock OpenCode/model or
 physical OS-surface evidence. Existing 98 gate commands are retained;
 two distinct tool-result commands appended for 100 total. Combined
-100-entry regression pending.
+100-entry regression then passed on exact
+5a1582589bc6e0853b02697f60a78c5bd8a1f22d/tree
+4cfa4ed0d67a244300e5b78aafa80478cce9a8b4, subsequently published as
+f78a08d99b6f850a3a504e21e49bcb52e7e63b3b with the same tree. All 100
+distinct commands passed in seven separately receipted ordered ranges
+(01–16,17–32,33–49,50–60,61–76,77–92,93–100), each with clean tracked
+and cached diffs and zero exits. An interrupted first attempt at the
+last range was excluded; that full range was rerun. No skipped commands
+or single uninterrupted invocation claim.
+
+## Ordinary typed host and packaged immutable image composition
+
+The independent test-only corrected 5b6a89d checked the actual separate
+Gallery and ordinary typed host sources, then received the intended
+named combined refusal. This was an explicit feature gap, not a native
+runtime mismatch. Raw SHA-256
+`b58eba4f1a8c274e660ba67e426db210d5268aa71bfd6439b0db0ead9a8a4b9b`.
+
+Exact product 8c5c8b6/tree b65e4009 passed checked generation and native
+release first attempt. The actual ordinary mailbox worker returned the
+typed tall result; the proof driver held its acceptance while wide
+remained the current exact texture and an unrelated caption committed.
+Accepting tall preserved the generated image handle and published the
+new exact texture, centered contain geometry and native AX image name.
+Rejected reply retained current image; unknown packaged key published
+the explicit unavailable image, then wide recovered without extra
+uploads. No physical worker/transport delay measurement: the controlled
+gate holds an actual completed response. Raw SHA-256
+`1e3a1eafd74368b2fdfe39df86f81e2ad7092a53cd73aca9c06611367439a567`.
+
+The three separate actual 8c5c8b6 controls (public, wrong-image,
+late-validation-control) passed, checked exit0 and clean source. Public
+CLI builds and validates valid local bytes and direct validation returns
+zero with no synthetic Host.open marker; malformed bytes run the actual
+decoder, name tall and remove the failed binary, also without marker.
+Normal no-window check-help startup writes the exact marker, proving
+the observer is independent of the validation path. The exact wrong
+image compiled mutant receives the tall result but selects wide; after
+the actual held-wide checkpoint the texture oracle reports expected2
+got1 and traps101. A separate synthetic former-order control starts the
+real worker before decoder validation and observes the marker even
+though valid validation exits0. Raw SHA-256
+`a724ae2e90aa7fbcc41acb70a57f6be52753da9e4e04b8b0bfdf603ebf8a0027`.
+
+Exact test-only 10307fe/tree b6b06f62 retains a separately checked
+ordinary-host-free stream worker source, and adding one valid packaged
+image is refused by name in both direct and worker generation. The
+compiled early-preflight deletion changes only the production hosted
+wrapper's early check in its disposable copy; the unchanged library
+fallback still validates valid bytes. It exits0 with the real Host.open
+marker in a fresh temporary HOME, while the ordinary public validation
+path leaves that marker absent. This is an actual semantic negative
+control, not a compiler or transport failure. Raw SHA-256
+`cd2b79e02ded043d52311efea70bbc7fcd30372ad1b3a2fb6660648197b8f15a`.
+
+Scope: ordinary typed Host with immutable packaged local keys only; no
+standing-stream combination, arbitrary host/file/URL image source,
+runtime-supplied encoded data, GPU pixels, physical desktop or general schedule proof.
+The checked source can return a dynamic *key*, not dynamic image bytes.
+The existing 100 gate commands are retained verbatim; three appended
+commands run the ordinary native+public proof, wrong-image fault, and
+early-preflight deletion fault (103 total). Combined regression pending.

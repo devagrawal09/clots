@@ -1,0 +1,26 @@
+import { pickAsset } from "./api"
+export default component HostedGallery(){
+  source asset := "wide"
+  source status = "Ready wide"
+  source caption := 0
+  action choose(name:string){
+    optimistic status := "Pending "+name
+    try {
+      let key = await pickAsset(name)
+      asset := key
+      status := "Ready "+key
+    } catch (error) {
+      status := "Failure"
+    }
+  }
+  <box style={{gap:8,pad:8,w:"fill",h:"fill"}}>
+    <button label="Choose tall" onActivate={()=>{choose("tall")}}/>
+    <button label="Choose wide" onActivate={()=>{choose("wide")}}/>
+    <button label="Choose unknown" onActivate={()=>{choose("unknown")}}/>
+    <button label="Choose failure" onActivate={()=>{choose("failure")}}/>
+    <button label="Caption" onActivate={()=>{caption:=n=>n+1}}/>
+    <text value={status}/>
+    <text value={"Caption "+str(caption)}/>
+    <image source={asset} label="Asset" style={{w:120,h:120}}/>
+  </box>
+}

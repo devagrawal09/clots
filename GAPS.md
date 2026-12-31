@@ -14,10 +14,11 @@ by name rather than silently approximated.
   arbitrary backdrop actions, and platform window/accessibility/IME validation remain outside the slice.
 - Drag is an internal native string-payload gesture between dedicated leaves; no
   external/OS drag, arbitrary payload, drag preview, automatic scrolling or generic pointer callback.
-- Packaged images are a hostless static slice with explicit local manifest,
-  numeric width/height and centered contain. Combining even a bundled local
-  image with imported host calls or standing streams is currently refused. No URL/runtime file/host image
-  sources, animation, arbitrary payload or generic media.
+- Packaged images are a static slice with explicit local manifest,
+  numeric width/height and centered contain. Ordinary typed host apps may
+  select immutable packaged keys; asset validation runs before the host
+  starts. Standing-stream combinations are refused by name. No URL/runtime
+  file/host image sources, animation, arbitrary payload or generic media.
 - Native styles use Blood box and style properties; there are no CSS
   selectors, ARIA relationships or DOM objects.
 - Strings: split, replace, replaceAll, padStart, padEnd, repeat,

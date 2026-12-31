@@ -145,9 +145,12 @@ The packaged image leaf is noninteractive; its explicit label uses the native Im
 role. Use a string key from the app's `image-assets.json` mapping to a bounded app-relative regular
 file, e.g. `<image source={chosen} label="Photo" style={{w:120,h:120}} />`.
 The build embeds immutable local bytes and validates them with the actual pinned Blood decoder
-before reporting success. Static build source/manifest files must be trusted and stable; this is
-not a race-proof sandbox. No URL, runtime filesystem, host capability, arbitrary media or
-animation. The initial slice accepts hostless apps only. Centered contain preserves aspect ratio.
+before reporting success. For ordinary typed host apps, the shared asset preflight runs before
+starting the mailbox or constructing its Host; validation does not execute app-owned host code.
+Host replies may select packaged string keys, not supply image bytes or paths. Standing-stream
+apps with packaged images are refused by name. Static build source/manifest files must be trusted
+and stable; this is not a race-proof sandbox. No URL, runtime filesystem image resolution,
+arbitrary media or animation. Centered contain preserves aspect ratio.
 A missing dynamic key or invalid dynamic dimension produces visible/AX unavailable state with
 no selected texture. Invalid dimensions use an explicit bounded 120×32 placeholder; an ordinary
 valid change can restore the image. Literal unknown asset keys are refused. Direct malformed

@@ -5,7 +5,7 @@ node scripts/build-app.mjs examples/gallery/app.rx OUT
 OUT/app
 ```
 
-The hostless `image` is a noninteractive native leaf with required
+The `image` is a noninteractive native leaf with required
 `source: string`, explicit accessible `label: string`, and a checked
 `style={{w:120,h:120}}` (numeric dimensions only). Actual positive finite
 values select the image; invalid dynamic dimensions publish an explicit
@@ -14,7 +14,11 @@ No children, DOM/CSS, URL, host file reads, callbacks, animation,
 arbitrary styling, or generic media layer. Other app controls select,
 resize, relabel or hide the image. The aspect-fit policy is centered
 contain using the presented box and current inherited clip; no crop/
-object-fit variants. This first static slice refuses image+host apps.
+object-fit variants. The Gallery itself is hostless. Ordinary typed host apps
+can also select packaged image keys, with the same immutable catalog and
+retained native image identity. The separate
+[hosted image proof](../../tests/native-host-images/check.mjs) tests this
+composition; standing-stream combinations remain refused by name.
 
 The app-local `image-assets.json` maps ASCII keys (1–64 characters,
 letters/digits/underscore/hyphen) to local relative regular files. Paths
@@ -26,7 +30,8 @@ pixels and 4,096 chunks per asset. Only the declared immutable bytes
 are embedded, sorted by key. The pinned Blood 0.0.25 `image.decode`
 validates every asset in a compiled no-window command before a public
 build reports success; a malformed asset names its key and the
-failed binary is removed. `--print` is source-only and does not claim
+failed binary is removed. For ordinary typed host apps this validation
+runs before mailbox/Host startup, including on the malformed path. `--print` is source-only and does not claim
 decoder validation. Literal absent keys refuse at generation; a dynamic
 unknown selection produces visible “Image unavailable” and its explicit
 AX image label with that suffix, not the previous asset. No network

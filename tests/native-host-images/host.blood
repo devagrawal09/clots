@@ -1,0 +1,19 @@
+namespace clots_app
+
+pub struct Host {}
+
+pub fn Host.open(home: Option<str>) -> Host needs { std.sys.Fs } {
+    let .Some(base) = home else { assert false; return Host {} }
+    std.sys.Fs.write(std.path.join(base,".clots-host-images-open"),std.bytes.of_str("fixture host opened")) catch { _ => { assert false; return Host {} } }
+    Host {}
+}
+
+pub fn Host.pickAsset(mut host: Host, name: str) -> Result<str, str> {
+    match name {
+        "tall" => .Ok("tall"),
+        "wide" => .Ok("wide"),
+        "unknown" => .Ok("unlisted"),
+        "failure" => .Err("fixture failure"),
+        _ => .Err("unrecognized fixture choice")
+    }
+}

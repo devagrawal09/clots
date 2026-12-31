@@ -315,7 +315,7 @@ export function generate(plan, options={}) {
 
   const {hosts, streams, code:hostCode} = hostPrelude(plan,emit,options);
   const hasStreams = streams.length !== 0;
-  if(hasImages&&(hosts.length||hasStreams))throw Error("packaged static images currently require a hostless app");
+  if(hasImages&&hasStreams)throw Error("packaged static images currently do not support standing streams");
   const streamRuntime = hasStreams ? readFileSync(new URL('stream.blood',import.meta.url),'utf8').replace(/^namespace clots_app\n/, '') : '';
   const worker = hasStreams && options.streamWorker;
   if(options.network && !worker) throw Error('networked host generation requires explicit standing stream worker');

@@ -1,0 +1,95 @@
+namespace clots_app
+
+priv fn take_image_reply(links:u64)->HostMessage{
+    std.hot.with_box<HostLinks, HostMessage>(links,|ports|{
+        let .Ok(message)=ports.replies.recv_timeout(2_000_000_000u64) else{
+            assert false
+            return HostMessage {id:0,reply:.InvalidHostCall("timeout")}
+        }
+        move message
+    })
+}
+
+priv fn request_image(mut win:MailboxWindow,mut w:clots.Loop,c:clots.Catalog,button:str,name:str)->HostMessage
+    needs {ui.WindowHost}{
+    press(mut win.app,mut w,c,button)
+    assert win.app.requests.len()==1
+    let req=win.app.requests[0]
+    let call=to_call(mut win.app.heap,req)
+    assert call is .PickAsset(actual) && actual==name
+    let id=req.id
+    submit_jobs(mut win.app,win.links,.None,mut win.sent)
+    let result=take_image_reply(win.links)
+    assert result.id==id && win.app.requests.len()==1
+    move result
+}
+
+priv fn publish_image(mut win:MailboxWindow,mut w:clots.Loop,c:clots.Catalog,move message:HostMessage)
+    needs {ui.WindowHost}{
+    let t=clots.Tape.new()
+    assert mailbox_apply(mut win,move message,mut t)
+    settle(mut win.app,mut w,c,mut t)
+    assert win.app.requests.is_empty() && poll_reply(win.links) is .None
+}
+
+pub fn main()->u8 fails {std.sys.IoError}{
+    provide {std.sys.SystemEnv,std.sys.SystemStdio,std.sys.SystemProcess,std.sys.Threads.Live,std.sys.SystemFs,std.sys.Clock.Live,
+        ui.WindowHost,clots.WindowWakeHost,GalleryHost}{
+        let (links,thread)=start_mailbox()?
+        defer {drain_host(links,move thread);close_mailbox(links)}
+        let win=MailboxWindow {app:App.new(),links}
+        let w=clots.Loop.new()
+        defer {w.release_images();assert GalleryHost.metric(0)==0}
+        let c=app_catalog()
+        assert c.image_error() is .None
+        let t=clots.Tape.new()
+        assert win.emit_window(mut t)
+        settle(mut win.app,mut w,c,mut t)
+        let leaf=image_frame(w,"Asset",1,120.0,120.0,120.0,60.0)
+        let _=node(w.r,"Ready wide")
+        assert win.app.requests.is_empty() && GalleryHost.metric(2)==1
+
+        // The real worker reply is ready and held by this proof driver.
+        // Inspect accepted frames before explicitly delivering it to App.
+        let tall=request_image(mut win,mut w,c,"Choose tall","tall")
+        match tall.reply { .PickAsset(.Ok(key)) => assert key=="tall", _ => assert false }
+        let _=node(w.r,"Pending tall")
+        assert image_frame(w,"Asset",1,120.0,120.0,120.0,60.0)==leaf
+        assert GalleryHost.metric(2)==1
+        press(mut win.app,mut w,c,"Caption")
+        let _=node(w.r,"Caption 1")
+        assert image_frame(w,"Asset",1,120.0,120.0,120.0,60.0)==leaf
+        assert win.app.requests.len()==1
+        std.sys.Stdio.eprintln("HOST_IMAGE_HELD actual reply tall received, still wide")
+        publish_image(mut win,mut w,c,move tall)
+        let _=node(w.r,"Ready tall")
+        assert image_frame(w,"Asset",2,120.0,120.0,60.0,120.0)==leaf
+        assert GalleryHost.metric(2)==2
+        let _=node(w.r,"Caption 1")
+
+        let failure=request_image(mut win,mut w,c,"Choose failure","failure")
+        match failure.reply { .PickAsset(.Err(reason)) => assert reason=="fixture failure", _ => assert false }
+        publish_image(mut win,mut w,c,move failure)
+        let _=node(w.r,"Failure")
+        assert image_frame(w,"Asset",2,120.0,120.0,60.0,120.0)==leaf
+        assert GalleryHost.metric(2)==2
+
+        let missing=request_image(mut win,mut w,c,"Choose unknown","unknown")
+        match missing.reply { .PickAsset(.Ok(key)) => assert key=="unlisted", _ => assert false }
+        publish_image(mut win,mut w,c,move missing)
+        let _=node(w.r,"Ready unlisted")
+        assert node(w.r,"Asset")==leaf
+        assert string_at(w.r,w.r.nodes[leaf.slot.to_u64()-1].text)=="Image unavailable"
+        assert ax_named(w,"Asset (image unavailable)",leaf)
+        assert GalleryHost.metric(5)==0 && GalleryHost.metric(2)==2 && GalleryHost.metric(8)==0
+
+        let wide=request_image(mut win,mut w,c,"Choose wide","wide")
+        match wide.reply { .PickAsset(.Ok(key)) => assert key=="wide", _ => assert false }
+        publish_image(mut win,mut w,c,move wide)
+        let _=node(w.r,"Ready wide")
+        assert image_frame(w,"Asset",1,120.0,120.0,120.0,60.0)==leaf
+        assert GalleryHost.metric(2)==2
+        std.sys.Stdio.eprintln("PASS native hosted Gallery typed replies, retained leaf, exact texture/geometry and unknown-key recovery")
+        0u8
+    }
+}

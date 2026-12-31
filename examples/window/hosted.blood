@@ -4,8 +4,10 @@ pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Threads.Live,
         std.sys.SystemFs, std.sys.Clock.Live,
         ui.WindowHost, clots.AppearanceHost, clots.WindowWakeHost } {
+        let catalog = app_catalog()
+        if clots.asset_preflight_exit(catalog)? is .Some(code) { return code }
         let (links, thread) = start_mailbox()?
         defer { drain_host(links, move thread); close_mailbox(links) }
-        clots.run_window(MailboxWindow { app: App.new(), links }, app_catalog())?
+        clots.run_window(MailboxWindow { app: App.new(), links }, move catalog)?
     }
 }
