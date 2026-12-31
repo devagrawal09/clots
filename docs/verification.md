@@ -929,4 +929,43 @@ runtime-supplied encoded data, GPU pixels, physical desktop or general schedule 
 The checked source can return a dynamic *key*, not dynamic image bytes.
 The existing 100 gate commands are retained verbatim; three appended
 commands run the ordinary native+public proof, wrong-image fault, and
-early-preflight deletion fault (103 total). Combined regression pending.
+early-preflight deletion fault (103 total). All 103 passed in eight serial segments on exact tested tree ce04b892b52fbda92d846196d49305552aa5e8ec, published as 8bc0be4; no skipped commands.
+
+
+### Aggregate serialization dependencies (H06)
+
+A named RX memo converting an aggregate to text must observe the fields and
+extent it actually serializes, rather than relying only on root object identity.
+The same rule applies to aggregate template interpolation. The ordinary
+reactive reads, including draft views where applicable, now drive the recursive
+serializer; typed host codecs are unchanged.
+
+The pinned RX interpreter provides independent exact values. The test-only
+baseline f6e3e9b compiled successfully: root replacement and unrelated writes
+worked, but a nested record update made the direct scalar 3 while the serialized
+text still contained b:2. The actual native app trapped on that precise
+mismatch. Baseline raw SHA-256
+`7b7be2420daddcd19aa1631c16d53d7428771c97debb61a1185f2ae66a1e155b`.
+The general product fix fde5443 passed all ten corresponding native observations
+and retained text handles. Its raw SHA-256
+`208c21ea7382a03a9c67eedd21214c5126577367a37cff1c28d438040f43be8e`.
+
+The compiled mutant cad3b71 removes only serializer field tracking, retaining
+extent tracking and text formatting. Control observations still pass; the native
+nested write again reports the old b:2 text with fresh scalar 3 and traps 101.
+Raw SHA-256
+`31709f9bcefbcf5cc5edece4e41645773659dd6a01a8f150c635146405eb1c62`.
+The expanded test-only 61ece2a passed all fourteen pinned reference observations
+and corresponding native frame checks, including same-source list append,
+slice replacement, template interpolation, and adding and omitting an optional
+record key. Previous nested settings remain correct, and text handles retain
+identity. Expanded raw SHA-256
+`251a013e3b657ed314b055d29fccf12bfee8622f18ed7292150951754a11d049`.
+
+Run `node --conditions=browser tests/native-serialized-memo/check.mjs native`
+and the same command with `mutant-read`. This verifies a synthetic settings and
+record workflow, not a specific shipped application's defect or browser UI
+parity. Cyclic aggregates, held/latest serialization histories, arbitrary
+aggregate graph schedules, and physical desktop rendering are outside this test.
+The preceding 103 gate commands remain unchanged; two new commands extend
+the gate to 105. Combined regression pending.

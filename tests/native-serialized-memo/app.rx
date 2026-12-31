@@ -1,0 +1,42 @@
+export default component App(){
+  source record := {a:1, child:{b:2}}
+  source other := 0
+  summary = str(record)
+  source prefs := {appearance:{theme:"dark"}, notifications:["build","reply"]}
+  settingsSummary = str(prefs)
+  source extentRows: number[] := [1,2]
+  extentSummary = str(extentRows)
+  extentTemplate = `Template ${extentRows}`
+  source optionalRecord: {a:number,b?:number} := {a:1}
+  optionalSummary = str(optionalRecord)
+  action appendExtent(){extentRows[2] := 3}
+  action shrinkExtent(){extentRows := extentRows.slice(0,1)}
+  action addOptional(){optionalRecord.b := 2}
+  action omitOptional(){optionalRecord.b := undefined}
+  action nested(){record.child.b := record.child.b+1}
+  action otherStep(){other := other+1}
+  action rootStep(){record := {a:2,child:{b:4}}}
+  action themeStep(){prefs.appearance.theme := "light"}
+  action notificationStep(){prefs.notifications[1] := "done"}
+  <box>
+    <button label="Nested" onActivate={()=>{nested()}}/>
+    <button label="Other" onActivate={()=>{otherStep()}}/>
+    <button label="Root" onActivate={()=>{rootStep()}}/>
+    <button label="Theme" onActivate={()=>{themeStep()}}/>
+    <button label="Notification" onActivate={()=>{notificationStep()}}/>
+    <text value={"Snapshot "+summary}/>
+    <text value={"Scalar "+str(record.child.b)}/>
+    <text value={"Other "+str(other)}/>
+    <text value={"Settings "+settingsSummary}/>
+    <text value={"Theme "+prefs.appearance.theme}/>
+    <text value={"Notification "+prefs.notifications[1]}/>
+    <button label="AppendExtent" onActivate={()=>{appendExtent()}}/>
+    <button label="ShrinkExtent" onActivate={()=>{shrinkExtent()}}/>
+    <button label="AddOptional" onActivate={()=>{addOptional()}}/>
+    <button label="OmitOptional" onActivate={()=>{omitOptional()}}/>
+    <text value={"Extent "+extentSummary}/>
+    <text value={extentTemplate}/>
+    <text value={"Optional "+optionalSummary}/>
+    <text value={"Length "+str(extentRows.length)}/>
+  </box>
+}

@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,rmSync,writeFileSync,copyFileSync,existsSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync,copyFileSync,existsSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createHash} from 'node:crypto';
 import {generate} from '../../scripts/blood.mjs';
 import {generateStreamApp} from '../../scripts/stream-build.mjs';
 
@@ -21,7 +20,7 @@ const run=(entry,flags=[])=>{
 function success(r,code){assert.equal(r.status,0,r.stderr);assert.equal(r.stderr,'');assert.equal(r.stdout,code)}
 function refused(r,match){assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,'');assert.match(r.stderr,match)}
 const ordinary=await generate(todo);
-assert.equal(createHash('sha256').update(ordinary.code).digest('hex'),'cec8735012ef29bd2e91b079ea21dc95483c6f9de8285d5054efc68ba5164bd4');
+assert.equal(ordinary.code,readFileSync(join(root,'examples/todo/generated.blood'),'utf8'),'ordinary Todo generated source must match the checked-in golden');
 success(run(todo),ordinary.code);
 if(mode==='--current'){
  for(const app of [local,opencode])refused(run(app),/standing stream worker integration is not yet available/);

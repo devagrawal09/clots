@@ -134,3 +134,7 @@ node --conditions=browser examples/opencode/build-tools.mjs mutant-terminal-prev
 node --conditions=browser tests/native-host-images/check.mjs all
 node --conditions=browser tests/native-host-images/check.mjs wrong-image
 node --conditions=browser tests/native-host-images/check.mjs mutant-preflight
+
+# Whole aggregate text conversion shares the ordinary reactive read protocol.
+node --conditions=browser tests/native-serialized-memo/check.mjs native
+node --conditions=browser tests/native-serialized-memo/check.mjs mutant-read

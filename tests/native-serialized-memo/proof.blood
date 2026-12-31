@@ -1,0 +1,120 @@
+namespace clots_app
+
+fn prefix_text(r:clots.Records,at:clots.Handle,prefix:str)->Option<clots.Handle>{
+    let n=r.nodes[at.slot.to_u64()-1]
+    assert n.id==at
+    if string_at(r,n.text).starts_with(prefix){return .Some(at)}
+    let child=n.first
+    while child.slot!=0{
+        if prefix_text(r,child,prefix) is .Some(found){return .Some(found)}
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+fn text_handle(r:clots.Records,prefix:str)->clots.Handle{
+    for root in r.instances[r.root.slot.to_u64()-1].roots{
+        if prefix_text(r,root,prefix) is .Some(id){return id}
+    }
+    assert false
+    clots.Handle {}
+}
+fn value_at(r:clots.Records,id:clots.Handle)->str{
+    let n=r.nodes[id.slot.to_u64()-1]
+    assert n.id==id
+    string_at(r,n.text)
+}
+fn handles(r:clots.Records)->Vec<clots.Handle>{
+    [text_handle(r,"Snapshot "),text_handle(r,"Scalar "),text_handle(r,"Other "),
+        text_handle(r,"Settings "),text_handle(r,"Theme "),text_handle(r,"Notification ")]
+}
+fn observe(app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str,a:str,b:str,other:str,prefs:str,theme:str,notice:str)
+    needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    let current=handles(w.r)
+    assert current.len()==old.len()
+    for i in 0..old.len(){assert current[i]==old[i]}
+    let values=Vec.new<str>()
+    for id in current {values.push(value_at(w.r,id))}
+    let recordMemo=app.heap.objects[app.root.s3.ref_id]
+    let prefsMemo=app.heap.objects[app.root.s5.ref_id]
+    std.sys.Stdio.eprintln("CHECKPOINT $phase revision=${app.revision} recordReads=${recordMemo.memo_reads.len()} recordVersion=${recordMemo.fields[0].version} settingsReads=${prefsMemo.memo_reads.len()} settingsVersion=${prefsMemo.fields[0].version}")
+    for i in 0..values.len(){std.sys.Stdio.eprintln(values[i])}
+    // Independently require direct scalar fields and unrelated state before
+    // comparing memo text. A bad scalar or missing render is not our red.
+    assert values[1]==b && values[2]==other && values[4]==theme && values[5]==notice
+    if values[0]!=a||values[3]!=prefs{
+        std.sys.Stdio.eprintln("SERIALIZED_MEMO_MISMATCH $phase")
+        if phase=="Nested" && values[0]=="Snapshot {\"a\":1,\"child\":{\"b\":2}}" && values[1]=="Scalar 3"{
+            std.sys.Stdio.eprintln("STALE_NESTED_RECORD exact old serialized memo while scalar is fresh")
+        }
+        assert false
+    }
+}
+fn extent_handles(r:clots.Records)->Vec<clots.Handle>{
+    [text_handle(r,"Extent "),text_handle(r,"Template "),text_handle(r,"Optional "),text_handle(r,"Length ")]
+}
+fn observe_extent(app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str,list:str,template:str,optional:str,length:str)
+    needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    let current=extent_handles(w.r)
+    assert current.len()==old.len()
+    for i in 0..old.len(){assert current[i]==old[i]}
+    std.sys.Stdio.eprintln("EXTENT CHECKPOINT $phase revision=${app.revision}")
+    for id in current {std.sys.Stdio.eprintln(value_at(w.r,id))}
+    assert value_at(w.r,current[3])==length
+    assert value_at(w.r,current[0])==list && value_at(w.r,current[1])==template
+    assert value_at(w.r,current[2])==optional
+}
+const P0:str="Settings {\"appearance\":{\"theme\":\"dark\"},\"notifications\":[\"build\",\"reply\"]}"
+const P1:str="Settings {\"appearance\":{\"theme\":\"light\"},\"notifications\":[\"build\",\"reply\"]}"
+const P2:str="Settings {\"appearance\":{\"theme\":\"light\"},\"notifications\":[\"build\",\"done\"]}"
+const S0:str="Snapshot {\"a\":1,\"child\":{\"b\":2}}"
+const S1:str="Snapshot {\"a\":1,\"child\":{\"b\":3}}"
+const S2:str="Snapshot {\"a\":2,\"child\":{\"b\":4}}"
+const S3:str="Snapshot {\"a\":2,\"child\":{\"b\":5}}"
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let mode=std.sys.Env.arg(0)??"nested"
+        assert mode=="controls" || mode=="nested"
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let old=handles(w.r)
+        let extent=extent_handles(w.r)
+        observe_extent(app,w,extent,"Mount","Extent [1,2]","Template [1,2]","Optional {\"a\":1}","Length 2")
+        let button=node(w.r,"Nested")
+        observe(app,w,old,"Mount",S0,"Scalar 2","Other 0",P0,"Theme dark","Notification reply")
+        if mode=="nested"{
+            press(mut app,mut w,c,"Nested")
+            observe(app,w,old,"Nested",S1,"Scalar 3","Other 0",P0,"Theme dark","Notification reply")
+        }
+        press(mut app,mut w,c,"Other")
+        if mode=="nested"{observe(app,w,old,"Other",S1,"Scalar 3","Other 1",P0,"Theme dark","Notification reply")}
+        else{observe(app,w,old,"Other",S0,"Scalar 2","Other 1",P0,"Theme dark","Notification reply")}
+        press(mut app,mut w,c,"Root")
+        observe(app,w,old,"Root",S2,"Scalar 4","Other 1",P0,"Theme dark","Notification reply")
+        if mode=="nested"{
+            press(mut app,mut w,c,"Nested")
+            observe(app,w,old,"NestedAgain",S3,"Scalar 5","Other 1",P0,"Theme dark","Notification reply")
+            press(mut app,mut w,c,"Theme")
+            observe(app,w,old,"Theme",S3,"Scalar 5","Other 1",P1,"Theme light","Notification reply")
+            press(mut app,mut w,c,"Notification")
+            observe(app,w,old,"Notification",S3,"Scalar 5","Other 1",P2,"Theme light","Notification done")
+            press(mut app,mut w,c,"AppendExtent")
+            observe_extent(app,w,extent,"Append","Extent [1,2,3]","Template [1,2,3]","Optional {\"a\":1}","Length 3")
+            press(mut app,mut w,c,"ShrinkExtent")
+            observe_extent(app,w,extent,"Shrink","Extent [1]","Template [1]","Optional {\"a\":1}","Length 1")
+            press(mut app,mut w,c,"AddOptional")
+            observe_extent(app,w,extent,"AddOptional","Extent [1]","Template [1]","Optional {\"a\":1,\"b\":2}","Length 1")
+            press(mut app,mut w,c,"OmitOptional")
+            observe_extent(app,w,extent,"OmitOptional","Extent [1]","Template [1]","Optional {\"a\":1}","Length 1")
+            observe(app,w,old,"AfterExtent",S3,"Scalar 5","Other 1",P2,"Theme light","Notification done")
+        }
+        assert node(w.r,"Nested")==button
+        std.sys.Stdio.eprintln("PASS native serialized memo $mode retained handles and exact values")
+        0u8
+    }
+}

@@ -1,0 +1,156 @@
+[
+  {
+    "arm": "nested",
+    "i": 0,
+    "action": null,
+    "frames": [
+      {
+        "frame": "Snapshot {\"a\":1,\"child\":{\"b\":2}}Scalar 2Other 0Settings {\"appearance\":{\"theme\":\"dark\"},\"notifications\":[\"build\",\"reply\"]}Theme darkNotification replyExtent [1,2]Template [1,2]Optional {\"a\":1}Length 2",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested",
+    "i": 1,
+    "action": "nested()",
+    "frames": [
+      {
+        "frame": "Snapshot {\"a\":1,\"child\":{\"b\":3}}Scalar 3Other 0Settings {\"appearance\":{\"theme\":\"dark\"},\"notifications\":[\"build\",\"reply\"]}Theme darkNotification replyExtent [1,2]Template [1,2]Optional {\"a\":1}Length 2",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested",
+    "i": 2,
+    "action": "otherStep()",
+    "frames": [
+      {
+        "frame": "Snapshot {\"a\":1,\"child\":{\"b\":3}}Scalar 3Other 1Settings {\"appearance\":{\"theme\":\"dark\"},\"notifications\":[\"build\",\"reply\"]}Theme darkNotification replyExtent [1,2]Template [1,2]Optional {\"a\":1}Length 2",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested",
+    "i": 3,
+    "action": "rootStep()",
+    "frames": [
+      {
+        "frame": "Snapshot {\"a\":2,\"child\":{\"b\":4}}Scalar 4Other 1Settings {\"appearance\":{\"theme\":\"dark\"},\"notifications\":[\"build\",\"reply\"]}Theme darkNotification replyExtent [1,2]Template [1,2]Optional {\"a\":1}Length 2",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested",
+    "i": 4,
+    "action": "nested()",
+    "frames": [
+      {
+        "frame": "Snapshot {\"a\":2,\"child\":{\"b\":5}}Scalar 5Other 1Settings {\"appearance\":{\"theme\":\"dark\"},\"notifications\":[\"build\",\"reply\"]}Theme darkNotification replyExtent [1,2]Template [1,2]Optional {\"a\":1}Length 2",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested",
+    "i": 5,
+    "action": "themeStep()",
+    "frames": [
+      {
+        "frame": "Snapshot {\"a\":2,\"child\":{\"b\":5}}Scalar 5Other 1Settings {\"appearance\":{\"theme\":\"light\"},\"notifications\":[\"build\",\"reply\"]}Theme lightNotification replyExtent [1,2]Template [1,2]Optional {\"a\":1}Length 2",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested",
+    "i": 6,
+    "action": "notificationStep()",
+    "frames": [
+      {
+        "frame": "Snapshot {\"a\":2,\"child\":{\"b\":5}}Scalar 5Other 1Settings {\"appearance\":{\"theme\":\"light\"},\"notifications\":[\"build\",\"done\"]}Theme lightNotification doneExtent [1,2]Template [1,2]Optional {\"a\":1}Length 2",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested",
+    "i": 7,
+    "action": "appendExtent()",
+    "frames": [
+      {
+        "frame": "Snapshot {\"a\":2,\"child\":{\"b\":5}}Scalar 5Other 1Settings {\"appearance\":{\"theme\":\"light\"},\"notifications\":[\"build\",\"done\"]}Theme lightNotification doneExtent [1,2,3]Template [1,2,3]Optional {\"a\":1}Length 3",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested",
+    "i": 8,
+    "action": "shrinkExtent()",
+    "frames": [
+      {
+        "frame": "Snapshot {\"a\":2,\"child\":{\"b\":5}}Scalar 5Other 1Settings {\"appearance\":{\"theme\":\"light\"},\"notifications\":[\"build\",\"done\"]}Theme lightNotification doneExtent [1]Template [1]Optional {\"a\":1}Length 1",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested",
+    "i": 9,
+    "action": "addOptional()",
+    "frames": [
+      {
+        "frame": "Snapshot {\"a\":2,\"child\":{\"b\":5}}Scalar 5Other 1Settings {\"appearance\":{\"theme\":\"light\"},\"notifications\":[\"build\",\"done\"]}Theme lightNotification doneExtent [1]Template [1]Optional {\"a\":1,\"b\":2}Length 1",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested",
+    "i": 10,
+    "action": "omitOptional()",
+    "frames": [
+      {
+        "frame": "Snapshot {\"a\":2,\"child\":{\"b\":5}}Scalar 5Other 1Settings {\"appearance\":{\"theme\":\"light\"},\"notifications\":[\"build\",\"done\"]}Theme lightNotification doneExtent [1]Template [1]Optional {\"a\":1}Length 1",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "controls",
+    "i": 0,
+    "action": null,
+    "frames": [
+      {
+        "frame": "Snapshot {\"a\":1,\"child\":{\"b\":2}}Scalar 2Other 0Settings {\"appearance\":{\"theme\":\"dark\"},\"notifications\":[\"build\",\"reply\"]}Theme darkNotification replyExtent [1,2]Template [1,2]Optional {\"a\":1}Length 2",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "controls",
+    "i": 1,
+    "action": "otherStep()",
+    "frames": [
+      {
+        "frame": "Snapshot {\"a\":1,\"child\":{\"b\":2}}Scalar 2Other 1Settings {\"appearance\":{\"theme\":\"dark\"},\"notifications\":[\"build\",\"reply\"]}Theme darkNotification replyExtent [1,2]Template [1,2]Optional {\"a\":1}Length 2",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "controls",
+    "i": 2,
+    "action": "rootStep()",
+    "frames": [
+      {
+        "frame": "Snapshot {\"a\":2,\"child\":{\"b\":4}}Scalar 4Other 1Settings {\"appearance\":{\"theme\":\"dark\"},\"notifications\":[\"build\",\"reply\"]}Theme darkNotification replyExtent [1,2]Template [1,2]Optional {\"a\":1}Length 2",
+        "effects": []
+      }
+    ]
+  }
+]

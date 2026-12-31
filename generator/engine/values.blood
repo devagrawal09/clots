@@ -137,21 +137,22 @@ priv fn same_store_value(h: Heap, a: Value, b: Value) -> bool {
 }
 // The pinned RX runtime uses JSON formatting for a non-string read or
 // str(value). JavaScript + uses ordinary String conversion instead.
-priv fn json_value(h: Heap, v: Value) -> str {
+priv fn json_value(mut h: Heap, v: Value) -> str {
     if v.tag is .String { return std.json.encode(h.objects[v.ref_id].string) }
     if v.tag is .Missing || (v.tag is .Number && !v.d.is_finite()) { return "null" }
     if !(v.tag is .List | .Record) { return display(h, v) }
     let list = v.tag is .List
     let out: str = if list { "[" } else { "{" }
     let comma = false
-    for i in 0..size(h, v) {
-        let c = h.objects[v.ref_id].fields[i]
-        let item = if v.draft { c.next } else { c.value }
+    // Serialization reads the aggregate, not only its root identity.
+    for i in 0..read_size(mut h, v) {
+        let key = h.objects[v.ref_id].fields[i].key
+        let item = fetch(mut h, offset(v, i), false)
         if !list && item.tag is .Missing { continue }
         if comma { out.push_byte(44) }
         comma = true
-        if !list { out.push(std.json.encode(field_name(c.key))); out.push_byte(58) }
-        out.push(json_value(h, item))
+        if !list { out.push(std.json.encode(field_name(key))); out.push_byte(58) }
+        out.push(json_value(mut h, item))
     }
     out.push_byte(if list { 93u8 } else { 125u8 })
     move out
@@ -418,7 +419,7 @@ priv fn length(mut h: Heap, v: Value) -> Value {
 }
 priv fn to_text(mut h: Heap, v: Value) -> Value {
     if v.tag is .String { return v }
-    let s = if v.tag is .Missing { "undefined" } else { json_value(h, v) }
+    let s = if v.tag is .Missing { "undefined" } else { json_value(mut h, v) }
     string_value(mut h, s)
 }
 priv fn compare_values(h: Heap, a: Value, b: Value) -> i64 {
