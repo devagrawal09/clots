@@ -1000,3 +1000,100 @@ Run the existing `node examples/tracker/check.mjs NEW_OUT` gate. No product
 change or new defect was needed. This case does not independently test a
 compiled mutant, physical host cancellation, all interleavings or OS input;
 existing action and ownership mutations cover distinct contracts.
+
+### Imperative failed question snapshots (T12)
+
+The pinned RX R-f-7 contract is that an imperative snapshot of an error throws
+at the read. An enclosing ordinary catch receives that failure; this differs
+from a graph read that carries an error value. The caller must not evaluate a
+later expression, write a success value or dispatch a host operation using the
+failed result. Previous ordinary writes retain their existing settlement.
+
+The test-only expanded baseline on tree
+`55f0b1957fa9e6ba0bc95344ae4c69c518a7ac0c` produced four exact native
+semantic reds, not source refusals or compile errors: a rejected standing
+question still showed its error while Inspect reported Value undefined;
+a nested call executed the success ledger (101101 instead of 100111);
+a failed host argument queued a ping; and a read following an actually
+accepted ping reply took the wrong success branch. Healthy reads, the old
+committed value during a held refresh and the expression catch control worked.
+Raw SHA-256 `4027460b9c2a6808f8192a764f5941b526cee45f8d0e511dcaaccaa369faaf2c`.
+
+The compiler now emits an explicit imperative failure scope with a checked
+Blood SnapshotFailure at the named read. Lexical catches and already
+suspended action continuations use their own catch destination; a failed
+argument does not create a host request. The normal graph evaluation and
+question/hold machinery are separate and unchanged by this topic.
+
+The first corrected four cases passed, but a top-level assertion trapped on
+admitted plain handlers and named reads in an effect. Independent pinned RX
+observations show that the invocation ends while its earlier ordinary write
+survives. Both native traps were positively reproduced before the correction
+(raw `80c5a34ea2418f85bea8900bf0e8e08d376b27f6d72204f74401d72cd8319295`).
+The native invocation boundary now terminates that body without trapping the
+frame, and the normal publication and next event proceed. An uncaught explicit
+action still receives the named UNCAUGHT_ACTION_FAILURE source refusal.
+
+The final focused product/test tree
+`0dd7f7fb562164e5f2ae443e83a3a40e1e7005de` passed nine actual compiled
+native arms against an independent RX recording of 49 checkpoints (52
+recorded frames, including intermediate effect instants; the native proof
+checks the relevant completed frames, request IDs, retained handles, writes,
+and branch-specific observations). Nearest catch produced ledger 100111;
+failed arguments dispatched no ping; a genuine ping 9 reply was delivered
+before the named read, and its catch and tail produced ledger 111 exactly.
+A plain callback retained Marker 1 and subsequently reached 102 after
+recovery. A named effect read retained Marker 1, then a caught invocation
+reached 11, then a new successful invocation after recovery reached 53.
+Imperative latest/peek carry the failed message and later successful 42;
+the pending verdict reports false in these observed failed/healthy states.
+The native core raw SHA-256 is
+`5df11347a4bf012cf68c5425a47bb00f610b1050fea06c8473e9ee20c1cdf969`.
+The pinned reference JSON SHA-256 is
+`206f3ef439fabceb50458ca92343397403ed253fc0e7670e701427fdc75e63a9`.
+
+The compiled mutation keeps the typed failure row and latest path but
+disables failure transfer for an ordinary snapshot. Its healthy and held
+controls passed; actual failed Inspect again published Value undefined with
+Count 1 and the error fallback still present, then trapped at the specific
+asserted observation. Mutant raw SHA-256
+`088f624fee730e6eb128922ba6f3a00eda535d32fdcbf906c06bf9fd62a89df3`.
+No compile failure or timeout counts as detection.
+
+Eight focused commands (ten native compilations) also passed on that exact
+tree: actions conformance 32 states/64 edges; joined action 40/84;
+optimistic 58/119; both inner and outer boundary cases 18/23 each;
+writes 16/25 with both stale/eager semantic mutants caught; standing stream
+36 checkpoints; and the retained keyed-owner/peek proof. The two writes
+mutants still witness the same wrong draft/committed selection against the
+new ordinary snapshot entry point. Concatenated raw logs in that order
+SHA-256 `d7df4d0440670115f14cd3316744b83aecd2deab09af1b36ba211e4221d0c691`.
+
+A **separate existing graph gap**, not a regression introduced here, was
+isolated from an optional graph probe. On both the untouched prior native
+generator at 117bf8a5 and this candidate, the same authored memo
+`graphTick>=0 ? (peek(data) catch(error)=>-8) : 0` initially displays
+Peek graph undefined and keeps it through the first rejected answer; the
+pinned RX interpreter instead retains Peek pending until the tracked tick.
+All six actual native graph samples were byte-identical across the two
+generators, and the other four matched the pinned reference (explicit tick
+gives -8, recovery retains it, next tick gives 42; ordinary graph catch and
+latest results also match). This open graph issue is excluded from the
+imperative conformance test, not declared green. The two native diagnostic
+receipts are
+`b75b790a1f4777adee5f1f6f4385f093b58ca783e0a1f4115c73bfb69ec5b2c5`
+(prior) and
+`cb7cbe4b4d0ab2f9dfe9e1d71ae97a475777bdc2b2c32830e395ef2246d76db2`
+(candidate); raw evidence is kept outside the repository. No graph fix is
+introduced by this topic.
+
+Run `node --conditions=browser tests/native-imperative-snapshot/check.mjs native`
+and the same with `mutant-read`. The previous 105 gate commands remain
+unchanged, and these two extend the gate to 107; aggregate execution is
+separate from the focused evidence above. This is finite synthetic native
+conformance, not all possible catch/ownership histories, pending before the
+first answer, effect parameter error-value representation, cleanup order,
+typed classes/finally/explicit throws, external error reporting, physical
+host transport or desktop presentation. A two-question case whose inner
+catch itself awaits again was checker-admitted and evaluated by the pinned
+reference, but its native execution is deferred and no conformance is claimed.

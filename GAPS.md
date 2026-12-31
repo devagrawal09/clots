@@ -26,6 +26,13 @@ by name rather than silently approximated.
   are not lowered. Explicitly seeded reduce and one-level flatMap are
   supported. Number formatting toFixed/toString is not lowered.
   See the [operation table](frontend/reader/operations.ts).
+- Ordinary imperative failed reads have an untyped catch path; typed catches, finally,
+  explicit throw lowering and external uncaught/panic reporting policy remain outside
+  the measured slice. The initial pending snapshot without a committed value is not
+  tested by this contract. Separately, the existing graph memo with an untracked peek
+  of an initially pending question can display undefined rather than remain pending
+  until a tracked guard changes; this was observed on both the previous and new
+  generator. See the imperative snapshot verification entry; no graph fix is claimed.
 - OpenCode is a synthetic-tested canonical loopback adapter with optional launch-scoped
   Basic authentication and explicit older history (five nonempty pages per
   current window). No complete/automatic history crawling, all cursor-cycle

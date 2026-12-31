@@ -1,0 +1,2 @@
+export pure fn readNotebook(): Promise<number>
+export pure fn ping(value:number): Promise<number>

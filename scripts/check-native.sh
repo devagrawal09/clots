@@ -138,3 +138,7 @@ node --conditions=browser tests/native-host-images/check.mjs mutant-preflight
 # Whole aggregate text conversion shares the ordinary reactive read protocol.
 node --conditions=browser tests/native-serialized-memo/check.mjs native
 node --conditions=browser tests/native-serialized-memo/check.mjs mutant-read
+
+# Failed imperative snapshots: independent RX conformance and exact compiled fault.
+node --conditions=browser tests/native-imperative-snapshot/check.mjs native
+node --conditions=browser tests/native-imperative-snapshot/check.mjs mutant-read

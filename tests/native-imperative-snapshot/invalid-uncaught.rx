@@ -1,0 +1,7 @@
+import {readNotebook} from "./api"
+export default component App(){
+ source data:number=await readNotebook()
+ source marker:=0
+ action bad(){marker:=1;let item=data;marker:=2}
+ <box><button label="Bad" onActivate={()=>{bad()}}/><text value={str(marker)}/>{errored fallback(e){<text value={e.message}/>}{loading fallback{<text value="Loading"/>}{<text value={str(data)}/>}}}</box>
+}

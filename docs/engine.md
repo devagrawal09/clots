@@ -315,6 +315,25 @@ then keeps content on refresh. With `loading on(key)` a new run of the key expre
 unless an ordinary outside reader holds the change. The child keeps its state while out of view.
 Errors reach the nearest boundary with their frame and remain through retry until recovery.
 
+An ordinary imperative snapshot of a failed named value raises its failure at the read
+(RX R-f-7). Blood's checked failure path transfers control to the enclosing ordinary
+RX statement or expression catch, including a read in a called function or a host
+argument. Earlier writes remain subject to the original action settlement; later
+expressions, writes and host dispatches on the failed path do not run. A committed
+value during a quiet refresh remains available to an ordinary snapshot. The explicit
+imperative latest and peek reads carry failure, while pending? is a verdict, not a
+failed snapshot. The graph's ordinary failure values and reactive catches retain
+their own read protocol.
+
+An explicit action whose failure is not caught is refused by the pinned checker.
+For an admitted plain callback or effect apply, an uncaught named snapshot failure
+ends the current imperative invocation and retains earlier ordinary writes for
+publication; native event admission is not a claim that its body succeeded.
+This follows the observed pinned interpreter run semantics, without specifying
+external error reporting or panic handling. An effect's delivered input is not a
+new named snapshot read. Typed catches, finally, explicit throw and the complete
+set of pending/ownership histories are outside this evidence.
+
 ### Standing typed streams
 
 A standing imported `AsyncIterable<T>` can be consumed with `await*` in a source.
@@ -417,7 +436,7 @@ These are the native question and action contracts; neither host method names no
 - **Visibility:** An optimistic write publishes immediately on the displayed layer, and a functional guess applies to the preceding displayed guess rather than to held truth.
 - **Joining:** Changes which share a pending write or meet through dependent computation settle together, while an unrelated write can still publish.
 - **Rebasing:** On resumption a functional truth setter uses the current truth draft, including earlier resumed setters, so a map over a deleted item cannot restore it.
-- **Failure:** A rejected call enters the matching RX catch with the error and continues after that block, rather than dropping the action or replacing its other writes.
+- **Failure:** A rejected call or failed imperative snapshot enters the matching ordinary RX catch at its await or read, then continues after that block, rather than dropping the action or replacing its earlier writes.
 - **Settlement:** When the last wait of the joined change ends, discard its guesses and reveal truth, including catch writes, in one retained frame.
 
 ## Checks

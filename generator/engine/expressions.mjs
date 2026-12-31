@@ -43,7 +43,27 @@ export function emitter(plan) {
     out.push(`let ${id} = ${code}`);
     return id;
   };
-  function apply({def, env}, args, out, draft, active) {
+  // The imperative failure scope belongs to generated control flow, not
+  // heap.tracking (a graph read can also be untracked). A child catch
+  // consumes only the failures emitted in its own protected body.
+  const failureScope = () => ({possible:false});
+  const catchFailure = (body, handler) =>
+    `try ${block(body)} catch { SnapshotFailure {reason} => ${block(handler)} }`;
+  function boundary(body, failure) {
+    // An uncaught imperative read ends this invocation; keep prior staged
+    // writes for the normal publication and do not run the remaining body.
+    // Checked actions reject uncaught failures at source. The pinned plain
+    // handler/apply interpreter ends its run without a process trap; native
+    // reporting of uncaught handler errors is not specified here.
+    return failure.possible ? [`try ${block(body)} catch { SnapshotFailure { .. } => () }`] : body;
+  }
+  function bindFailure(name, env, out, reason) {
+    if (!name) return;
+    const err = letVar(out, 'allocate(mut app.heap, .Record)');
+    out.push(`put(mut app.heap, ${err}, ${key('message')}, ${reason})`);
+    env.set(name, {value:err});
+  }
+  function apply({def, env}, args, out, draft, active, failure) {
     need(!active.has(def), `recursive-call ${def.name}`);
     active = new Set(active).add(def);
     const inner = new Map(env);
@@ -51,17 +71,17 @@ export function emitter(plan) {
     if (def.k === 'fn' && def.tail) {
       for (const d of def.decls.toSorted((a,b) => plan.order.get(a) - plan.order.get(b))) {
         need(d.k === 'eq', `${syntax(d)} inside function ${def.name} (line ${d.line})`);
-        inner.set(d.name, {value: expr(d.e, inner, out, draft, active)});
+        inner.set(d.name, {value: expr(d.e, inner, out, draft, active, failure)});
       }
-      return expr(def.tail, inner, out, draft, active);
+      return expr(def.tail, inner, out, draft, active, failure);
     }
-    if (def.k === 'fn' && !def.stmts) return expr(def.body, inner, out, draft, active);
+    if (def.k === 'fn' && !def.stmts) return expr(def.body, inner, out, draft, active, failure);
     const body = [];
     if (def.k === 'action' || (def.k === 'fn' && def.stmts && actionInference(def.stmts).trigger)) {
       out.push('enter_action(mut app.heap)');
     }
     const result = letVar(out, 'Value {}');
-    steps(def.stmts ?? def.body, inner, body, active, result, undefined, undefined, draft);
+    steps(def.stmts ?? def.body, inner, body, active, result, undefined, undefined, draft, failure);
     out.push(`while true ${block([...body, 'break'])}`);
     return result;
   }
@@ -70,8 +90,8 @@ export function emitter(plan) {
     while (type?.kind === 'optional') type = type.item;
     return type?.kind;
   }
-  function expr(e, env, out, draft = false, active = new Set()) {
-    const sub = (x, lines = out) => expr(x, env, lines, draft, active);
+  function expr(e, env, out, draft = false, active = new Set(), failure) {
+    const sub = (x, lines = out) => expr(x, env, lines, draft, active, failure);
     const emit = code => letVar(out, code);
     // Optional access guards every following member, call and index of
     // this chain. Evaluate each receiver once and keep arguments lazy.
@@ -83,30 +103,51 @@ export function emitter(plan) {
     }
     if (guard) {
       const value = sub(guard), inner = new Map(env).set(guard,{value}), lines = [];
-      lines.push(expr(e,inner,lines,draft,active));
+      lines.push(expr(e,inner,lines,draft,active,failure));
       return emit(`if ${value}.tag is .Missing | .Null { Value {} } else ${block(lines)}`);
     }
     const b = binding(e, env);
-    if (b?.source) return emit(draft === 'birth' ? `initial_read(mut app, ${b.source})` : draft === 'latest'
-      ? `latest_source(mut app, ${b.source})`
-      : `fetch(mut app.heap, offset(${b.source}, 0), ${draft})`);
+    if (b?.source) {
+      if (failure) {
+        failure.possible = true;
+        return emit(`snapshot_read(mut app, ${b.source}, ${draft === true}, ${draft === 'latest'})?`);
+      }
+      return emit(draft === 'birth' ? `initial_read(mut app, ${b.source})` : draft === 'latest'
+        ? `latest_source(mut app, ${b.source})`
+        : `fetch(mut app.heap, offset(${b.source}, 0), ${draft})`);
+    }
     if (b?.value) return b.value;
-    if (b?.expr) return expr(b.expr, b.env, out, draft, active);
+    if (b?.expr) return expr(b.expr, b.env, out, draft, active, failure);
     // A checked callback prop can itself be the condition of a guard.
     if (b?.def && ['fn','action'].includes(b.def.k)) return emit('flag(true)');
     if (b?.palette) return emit('theme_values(mut app.heap)');
     switch (e.k) {
-      case 'latest': return expr(e.e,env,out,'latest',active);
+      case 'latest': return expr(e.e,env,out,'latest',active,failure);
       case 'pending': {
         const prior = emit('app.heap.pending_read');
         out.push('app.heap.pending_read = false');
-        sub(e.e);
+        if (failure) {
+          // A verdict probe is not an imperative snapshot of its error.
+          const priorFailure = emit('app.heap.failure');
+          expr(e.e,env,out,draft,active);
+          out.push(`app.heap.failure = ${priorFailure}`);
+        } else sub(e.e);
         const test = emit('flag(app.heap.pending_read)');
         out.push(`app.heap.pending_read = ${prior} || app.heap.pending_read`);
         return test;
       }
       case 'catch': {
         need(!e.classes?.length, 'typed catch expression');
+        if (failure) {
+          const body = [], local = failureScope();
+          const value = expr(e.e,env,body,draft,active,local);
+          if (!local.possible) { out.push(...body); return value; }
+          body.push(value);
+          const fallback = [], inner = new Map(env);
+          bindFailure(e.name,inner,fallback,'reason');
+          fallback.push(expr(e.alt,inner,fallback,draft,active,failure));
+          return emit(catchFailure(body,fallback));
+        }
         const prior = emit('app.heap.failure'), start = emit('app.heap.reads.len()');
         out.push('app.heap.failure = Value {}');
         const value = sub(e.e), reason = emit('app.heap.failure');
@@ -122,6 +163,8 @@ export function emitter(plan) {
         return emit(`if ${reason}.ref_id == 0 { ${value} } else ${block(fallback)}`);
       }
       case 'peek': {
+        // Imperative expressions already read without subscriptions.
+        if (failure) return sub(e.e);
         const tracking = emit('app.heap.tracking');
         out.push('app.heap.tracking = false');
         const value = sub(e.e);
@@ -192,7 +235,7 @@ export function emitter(plan) {
         // The reader checks optional calls at their definition, including
         // guards. There is no callback body to expand at an omitted site.
         if (callee?.omitted) return emit('Value {}');
-        if (callee?.def) return apply(callee, e.args.map(x => sub(x)), out, draft, active);
+        if (callee?.def) return apply(callee, e.args.map(x => sub(x)), out, draft, active, failure);
         const method = e.f.k === 'member', name = method ? e.f.p : e.f.name;
         const [seq, ...args] = method ? [e.f.o,...e.args] : e.args;
         if (!method && name === 'str') return emit(`to_text(mut app.heap, ${sub(seq)})`);
@@ -239,7 +282,7 @@ export function emitter(plan) {
           const acc = emit(sub(args[1])), len = emit(`read_size(mut app.heap, ${xs})`);
           const i = temp(), body = [];
           const item = letVar(body, `fetch(mut app.heap, offset(${xs}, ${i}), ${!!draft})`);
-          const v = apply(fn, [acc, item, `number(${i}.to_f64())`, xs], body, draft, active);
+          const v = apply(fn, [acc, item, `number(${i}.to_f64())`, xs], body, draft, active, failure);
           body.push(`${acc} = ${v}`);
           out.push(`for ${i} in 0..${len} ${block(body)}`);
           return acc;
@@ -258,7 +301,7 @@ export function emitter(plan) {
           need(fn?.def || !args.length || args[0]?.k === 'lit' && args[0].v === undefined, 'expected sort callback');
           const j = temp(), compare = [], prev = letVar(compare, `fetch(mut app.heap, offset(${result}, ${j}-1), false)`);
           compare.push(`if ${row}.tag is .Missing { break }`, `if ${prev}.tag is .Missing { ${j} -= 1; continue }`);
-          const greater = fn ? `${apply(fn, [prev,row], compare, draft, active)}.d > 0.0`
+          const greater = fn ? `${apply(fn, [prev,row], compare, draft, active, failure)}.d > 0.0`
             : `lexical_order(mut app.heap, ${prev}, ${row}) > 0`;
           compare.push(`if !(${greater}) { break }`, `${j} -= 1`);
           body.push(`let ${j} = ${i}`, `while ${j} > 0 ${block(compare)}`,
@@ -271,7 +314,7 @@ export function emitter(plan) {
         } else {
           const fn = binding(args[0], env);
           need(fn?.def, `expected ${name} callback`);
-          const v = apply(fn, [row, `number(${i}.to_f64())`, xs], body, draft, active);
+          const v = apply(fn, [row, `number(${i}.to_f64())`, xs], body, draft, active, failure);
           if (name === 'every') body.push(`if !truth(app.heap, ${v}) { ${result} = flag(false); break }`);
           else if (search) body.push(`if truth(app.heap, ${v}) { ${result} = ${name === 'some' ? 'flag(true)' : ['find','findLast'].includes(name) ? row : `number(${i}.to_f64())`}; break }`);
           else if (name === 'filter') body.push(`if truth(app.heap, ${v}) { put(mut app.heap, ${result}, 0, ${row}) }`);
@@ -324,10 +367,10 @@ export function emitter(plan) {
   }
   function callback(def, env) {
     const before = [], {saved,scope} = captures(before), body = [];
-    const inner = scope(env);
-    if (def.k === 'effect') steps(def.body, inner, body, new Set(), 'cleanup');
-    else apply({def,env:inner}, [], body, false, new Set());
-    const site = jobs.push(`${jobs.length+1} => ${block(body)}`);
+    const inner = scope(env), failure = failureScope();
+    if (def.k === 'effect') steps(def.body, inner, body, new Set(), 'cleanup', undefined, undefined, false, failure);
+    else apply({def,env:inner}, [], body, false, new Set(), failure);
+    const site = jobs.push(`${jobs.length+1} => ${block(boundary(body,failure))}`);
     const code = `Callback { site: ${site}, saved: [${[...saved.keys()].join(', ')}] }`;
     return before.length ? block([...before,code]) : code;
   }
@@ -337,53 +380,74 @@ export function emitter(plan) {
     const site = memos.push(`${memos.length+1} => ${block(body)}`);
     return `Callback { site: ${site}, saved: [${[...saved.keys()].join(', ')}] }`;
   }
-  function suspend(s, rest, env, out, active, tail, error) {
+  function suspend(s, rest, env, out, active, tail, error, failure) {
     const call = s.e.e, target = call.k === 'call' && binding(call.f,env), host = target?.host;
     need(host, 'action await expects an imported host call');
     need(!s.e.stream && target.mode !== 'stream', 'await-stream: action and plain await on AsyncIterable are unsupported');
-    const args = call.args.map(a=>expr(a,env,out));
+    const args = call.args.map(a=>expr(a,env,out,false,active,failure));
     const {saved,scope,frame} = captures(out);
     const yes = [], no = [], inner = new Map(scope(env));
     if (s.k === 'let') inner.set(s.name, {value:'answer'});
     else need(s.k === 'expr', `await in ${syntax(s)}`);
+    const resumed = failureScope();
     function resume(f, lines) {
-      for (; f; f = f.tail) steps(f.stmts,new Map(f.env),lines,active,'returned',f.tail,f.error);
+      if (!f) return;
+      const body = [], local = failureScope();
+      steps(f.stmts,new Map(f.env),body,active,'returned',f.tail,f.error,false,local);
+      if (f.error && local.possible) {
+        const handler = [], caught = {...f.error,env:new Map(f.error.env)};
+        bindFailure(caught.name,caught.env,handler,'reason');
+        resume(caught,handler);
+        // Its continuation is the catch's tail, not the protected body's
+        // normal tail. Leave this resumed run after that path.
+        handler.push('break');
+        lines.push(catchFailure(body,handler));
+      } else {
+        if (local.possible) resumed.possible = true;
+        lines.push(...body);
+      }
+      resume(f.tail,lines);
     }
     resume({stmts:rest,env:inner,tail:frame(tail),error:frame(error)},yes);
     if (error) {
       const caught = frame(error);
       caught.env = new Map(caught.env);
-      if (caught.name) {
-        const reason = letVar(no, 'allocate(mut app.heap, .Record)');
-        no.push(`put(mut app.heap, ${reason}, ${key('message')}, answer)`);
-        caught.env.set(caught.name, {value:reason});
-      }
+      bindFailure(caught.name,caught.env,no,'answer');
       resume(caught,no);
     }
     const site = continuations.length + 1;
-    continuations.push(`${site} => ${block([`if ok ${block(yes)} else ${block(no)}`])}`);
+    continuations.push(`${site} => ${block(boundary([`if ok ${block(yes)} else ${block(no)}`],resumed))}`);
     out.push(`suspend_action(mut app, ${site}, ${quote(host)}, [${args.join(', ')}], [${[...saved.keys()].join(', ')}])`, 'break');
   }
-  function steps(stmts, env, out, active, result, tail, error, draft = false) {
-    const sub = e => expr(e, env, out, draft, active);
+  function steps(stmts, env, out, active, result, tail, error, draft = false, failure) {
+    const sub = e => expr(e, env, out, draft, active, failure);
     for (const [index,s] of stmts.entries()) {
       const after = () => ({stmts:stmts.slice(index+1),env:new Map(env),tail,error});
       if (s.e?.k === 'await') {
-        suspend(s,stmts.slice(index+1),env,out,active,tail,error);
+        suspend(s,stmts.slice(index+1),env,out,active,tail,error,failure);
         break;
       }
       if (s.k === 'try') {
         need(!s.fin && !s.catchClasses, 'typed catch or finally');
         const next = after();
         const caught = s.handler ? {stmts:s.handler,name:s.catchName,env:new Map(env),tail:next,error} : error;
-        steps(s.body,new Map(env),out,active,result,next,caught,draft);
+        if (failure && s.handler) {
+          const body = [], local = failureScope();
+          steps(s.body,new Map(env),body,active,result,next,caught,draft,local);
+          if (local.possible) {
+            const handler = [], inner = new Map(env);
+            bindFailure(s.catchName,inner,handler,'reason');
+            steps(s.handler,inner,handler,active,result,next,error,draft,failure);
+            out.push(catchFailure(body,handler));
+          } else out.push(...body);
+        } else steps(s.body,new Map(env),out,active,result,next,caught,draft,failure);
       } else if (s.k === 'refresh') {
         const b = env.get(s.name);
         need(b?.question, `refresh ${s.name}`);
         ask(b.question.e,b.question.env,b.source,out);
       } else if (s.k === 'let') env.set(s.name, {value: sub(s.e)});
       else if (s.k === 'expr') sub(s.e);
-      else if (s.k === 'action') apply({def:{...s,params:[]},env}, [], out, false, active);
+      else if (s.k === 'action') apply({def:{...s,params:[]},env}, [], out, false, active, failure);
       else if (s.k === 'return' && result === 'cleanup') {
         if (s.e) {
           const fn = binding(s.e,env);
@@ -394,8 +458,8 @@ export function emitter(plan) {
       } else if (s.k === 'return') { if (s.e) out.push(`${result} = ${sub(s.e)}`); out.push('break'); break; }
       else if (s.k === 'sif') {
         const yes = [], no = [], condition = sub(s.c);
-        steps(s.t, new Map(env), yes, active, result, after(), error, draft);
-        steps(s.f, new Map(env), no, active, result, after(), error, draft);
+        steps(s.t, new Map(env), yes, active, result, after(), error, draft, failure);
+        steps(s.f, new Map(env), no, active, result, after(), error, draft, failure);
         out.push(`if truth(app.heap, ${condition}) ${block(yes)} else ${block(no)}`);
       } else if (s.k === 'write' || s.k === 'optimistic') {
         const root = env.get(s.target.name)?.source;
@@ -408,7 +472,7 @@ export function emitter(plan) {
         }
         const guess = s.k === 'optimistic';
         const previous = guess ? `preview(app.heap, ${place})` : `fetch(mut app.heap, ${place}, true)`;
-        const value = s.e.k === 'fn' ? apply(binding(s.e, env), [letVar(out, previous)], out, false, active) : sub(s.e);
+        const value = s.e.k === 'fn' ? apply(binding(s.e, env), [letVar(out, previous)], out, false, active, failure) : sub(s.e);
         out.push(`stage(mut app.heap, ${place}, ${value}, ${guess})`);
       } else need(false, `unsupported statement: ${syntax(s)}`);
     }
@@ -428,6 +492,8 @@ export function emitter(plan) {
     const args = kind === 'Field' ? [letVar(out, 'string_value(mut app.heap, std.text.from_utf8_lossy(bytes.view_of()[event.value.at..event.value.at+event.value.len]))')]
       : kind === 'Checked' ? ['flag(event.checked)']
       : kind === 'Drop' ? [letVar(out, 'unit_string(mut app.heap, move payload)')] : [];
-    apply(fn, args, out, false, new Set());
+    const body = [], failure = failureScope();
+    apply(fn, args, body, false, new Set(), failure);
+    out.push(...boundary(body,failure));
   }};
 }

@@ -128,6 +128,19 @@ priv fn latest_source(mut app: App, source: Value) -> Value {
     value
 }
 
+// Imperative snapshots carry the error at the exact named read. Keep the
+// graph's failure latch private to the read and preserve its committed/latest
+// selection, rather than changing the meaning of fetch for every evaluator.
+priv struct SnapshotFailure { reason: Value }
+priv fn snapshot_read(mut app: App, source: Value, draft: bool, latest: bool) -> Value fails { SnapshotFailure } {
+    let prior = app.heap.failure
+    app.heap.failure = Value {}
+    let value = if latest { latest_source(mut app, source) } else { fetch(mut app.heap, offset(source, 0), draft) }
+    let failure = app.heap.failure
+    app.heap.failure = prior
+    if failure.ref_id != 0 { fail SnapshotFailure { reason: failure } }
+    value
+}
 // If ordinary evaluation now observes the same inputs, keep the already
 // exposed record/list identity rather than publishing an equal fresh object.
 priv fn promote_forecast(mut h: Heap, source: Value, value: Value) -> Value {

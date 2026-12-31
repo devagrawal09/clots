@@ -1,0 +1,79 @@
+import {readNotebook,ping} from "./api"
+export default component App(){
+  source data: number = await readNotebook()
+  source status := "idle"
+  source count := 0
+  source ledger := 0
+  source branch := "idle"
+  source runMarker := 0
+  source effectMode := "idle"
+  effect (effectMode) {
+    if ($0=="uncaught") {
+      runMarker:=n=>n+1
+      let item=data
+      runMarker:=n=>n+100
+    } else if ($0=="caught") {
+      try {let item=data;runMarker:=n=>n+100}
+      catch(error){runMarker:=n=>n+10;branch:="Effect caught "+error.message}
+    } else if ($0=="healthy") {
+      let item=data
+      runMarker:=n=>n+item
+    }
+  }
+  action probeLatest(){try{let item=latest data;branch:="Latest "+str(item)}catch(error){branch:="Latest caught "+error.message}}
+  action probePeek(){try{let item=peek(data);branch:="Peek "+str(item)}catch(error){branch:="Peek caught "+error.message}}
+  action probePending(){branch:="Pending "+str(pending? data)}
+  fn nestedRead():number => data+3
+  action nearest(){
+    ledger:=n=>n+1
+    try {
+      try {let n=nestedRead();ledger:=n=>n+1000;branch:="Wrong "+str(n)}
+      catch(error){branch:="Inner "+error.message;ledger:=n=>n+10}
+      ledger:=n=>n+100
+    } catch(error){branch:="Outer "+error.message;ledger:=n=>n+10000}
+    ledger:=n=>n+100000
+  }
+  action argument(){
+    try {let n=await ping(data);branch:="Wrong "+str(n)}
+    catch(error){branch:="Arg "+error.message}
+  }
+  action afterAwait(){
+    ledger:=n=>n+1
+    try {let token=await ping(9);let n=data;ledger:=n=>n+1000;branch:="Wrong "+str(n)}
+    catch(error){branch:="After "+error.message;ledger:=n=>n+10}
+    ledger:=n=>n+100
+  }
+  action expressionCatch(){
+    let n=data catch(error)=>-9
+    branch:="Expr "+str(n)
+  }
+  action inspect(){
+    try {let item=data;status:="Value "+str(item)}
+    catch(error){status:="Caught "+error.message}
+    count:=count+1
+  }
+  action retry(){refresh data}
+  <box>
+    <button label="Inspect" onActivate={()=>{inspect()}}/>
+    <button label="Retry" onActivate={()=>{retry()}}/>
+    <text value={"Status "+status}/>
+    <text value={"Count "+str(count)}/>
+    <text value={"Ledger "+str(ledger)}/>
+    <text value={"Branch "+branch}/>
+    <text value={"Marker "+str(runMarker)}/>
+    <button label="Plain" onActivate={()=>{runMarker:=n=>n+1;let item=data;runMarker:=n=>n+100}}/>
+    <button label="EffectUncaught" onActivate={()=>{effectMode:="uncaught"}}/>
+    <button label="EffectCaught" onActivate={()=>{effectMode:="caught"}}/>
+    <button label="EffectHealthy" onActivate={()=>{effectMode:="healthy"}}/>
+    <button label="ProbeLatest" onActivate={()=>{probeLatest()}}/>
+    <button label="ProbePeek" onActivate={()=>{probePeek()}}/>
+    <button label="ProbePending" onActivate={()=>{probePending()}}/>
+    <button label="Nearest" onActivate={()=>{nearest()}}/>
+    <button label="Argument" onActivate={()=>{argument()}}/>
+    <button label="AfterAwait" onActivate={()=>{afterAwait()}}/>
+    <button label="ExpressionCatch" onActivate={()=>{expressionCatch()}}/>
+    {errored fallback(err){<text value={"Error "+err.message}/>}{
+      {loading fallback{<text value="Loading"/>}{<text value={"Data "+str(data)}/>}}
+    }}
+  </box>
+}

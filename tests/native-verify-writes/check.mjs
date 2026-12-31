@@ -13,11 +13,11 @@ assert.equal(hosts.length,0);
 // The frontend must reject direct stale-own-source reads, while admitting
 // the legal captured source read in a functional setter.
 await assert.rejects(generate(join(import.meta.dirname,'invalid.rx')), /STALE_OWN_READ/);
-const original='let v101 = fetch(mut app.heap, offset(app.root.s1, 0), true)\n            let v102 = fetch(mut app.heap, offset(app.root.s1, 0), false)';
+const original='let v101 = fetch(mut app.heap, offset(app.root.s1, 0), true)\n                let v102 = snapshot_read(mut app, app.root.s1, false, false)?';
 assert.equal(code.split(original).length,2,'mutation must target exactly one actual lowered scalar updater/capture pair');
 const mutants={
   stale:original.replace('0), true)','0), false)'),
-  eager:original.replace('0), false)','0), true)'),
+  eager:original.replace('app.root.s1, false, false','app.root.s1, true, false'),
 };
 const versions=process.argv[2]?[process.argv[2]]:['baseline','stale','eager'];
 assert.ok(versions.every(v=>['baseline','stale','eager'].includes(v)));

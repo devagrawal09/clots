@@ -1,0 +1,195 @@
+namespace clots_app
+
+fn pending(mut app:App)->u64{
+    assert app.requests.len()==1
+    let req=app.requests[0]
+    assert req.site==0
+    assert to_call(mut app.heap,req) is .ReadNotebook
+    req.id
+}
+fn deliver(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:u64,failed:bool,value:f64)
+    needs {ui.WindowHost}{
+    let reply:HostReply=if failed {.ReadNotebook(.Err("unavailable"))} else {.ReadNotebook(.Ok(value))}
+    let t=clots.Tape.new()
+    assert app.accept(id,move reply,mut t)
+    settle(mut app,mut w,c,mut t)
+    assert app.requests.is_empty()
+}
+fn observe(app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str,status:str,count:str,view:str)
+    needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    assert text_handle(w.r,"Status ")==old[0]
+    assert text_handle(w.r,"Count ")==old[1]
+    assert node(w.r,"Inspect")==old[2] && node(w.r,"Retry")==old[3]
+    let actual=value_at(w.r,old[0])
+    let calls=value_at(w.r,old[1])
+    std.sys.Stdio.eprintln("CHECKPOINT $phase revision=${app.revision} requests=${app.requests.len()}")
+    std.sys.Stdio.eprintln(actual)
+    std.sys.Stdio.eprintln(calls)
+    let _=node(w.r,view)
+    std.sys.Stdio.eprintln(view)
+    assert calls==count
+    if view!="Loading"{assert find(w.r,"Loading") is .None}
+    if view!="Error unavailable"{assert find(w.r,"Error unavailable") is .None}
+    if view!="Data 42"{assert find(w.r,"Data 42") is .None}
+    if view!="Data 7"{assert find(w.r,"Data 7") is .None}
+    if view!="Data 8"{assert find(w.r,"Data 8") is .None}
+    if actual!=status{
+        if phase=="InspectFailed" && actual=="Status Value undefined" && calls=="Count 1" && view=="Error unavailable"{
+            std.sys.Stdio.eprintln("WRONG_SUCCESS_BRANCH failed question retained; success path ran; catch did not")
+        }
+        assert false
+    }
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let arm=std.sys.Env.arg(0)??"failure"
+        assert arm=="failure" || arm=="control" || arm=="nearest" || arm=="argument" || arm=="after-await" || arm=="expression" || arm=="plain" || arm=="effect" || arm=="probes"
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let old: Vec<clots.Handle> = [text_handle(w.r,"Status "),text_handle(w.r,"Count "),node(w.r,"Inspect"),node(w.r,"Retry")]
+        let first=pending(mut app)
+        assert first!=0
+        observe(app,w,old,"Mount","Status idle","Count 0","Loading")
+        if arm=="control"{
+            deliver(mut app,mut w,c,first,false,7.0)
+            observe(app,w,old,"Healthy","Status idle","Count 0","Data 7")
+            press(mut app,mut w,c,"Inspect")
+            assert app.requests.is_empty()
+            observe(app,w,old,"InspectHealthy","Status Value 7","Count 1","Data 7")
+            press(mut app,mut w,c,"Retry")
+            let held=pending(mut app)
+            assert held!=first && held!=0
+            observe(app,w,old,"HealthyHeld","Status Value 7","Count 1","Data 7")
+            press(mut app,mut w,c,"Inspect")
+            assert pending(mut app)==held
+            observe(app,w,old,"InspectHeld","Status Value 7","Count 2","Data 7")
+            deliver(mut app,mut w,c,held,false,8.0)
+            observe(app,w,old,"HealthyLanded","Status Value 7","Count 2","Data 8")
+            press(mut app,mut w,c,"Inspect")
+            assert app.requests.is_empty()
+            observe(app,w,old,"InspectNew","Status Value 8","Count 3","Data 8")
+        }else if arm=="failure"{
+            deliver(mut app,mut w,c,first,true,0.0)
+            observe(app,w,old,"Failed","Status idle","Count 0","Error unavailable")
+            press(mut app,mut w,c,"Inspect")
+            assert app.requests.is_empty()
+            observe(app,w,old,"InspectFailed","Status Caught unavailable","Count 1","Error unavailable")
+            press(mut app,mut w,c,"Retry")
+            let next=pending(mut app)
+            assert next!=0 && next!=first
+            observe(app,w,old,"RetryHeld","Status Caught unavailable","Count 1","Error unavailable")
+            deliver(mut app,mut w,c,next,false,42.0)
+            observe(app,w,old,"Recovered","Status Caught unavailable","Count 1","Data 42")
+            press(mut app,mut w,c,"Inspect")
+            assert app.requests.is_empty()
+            observe(app,w,old,"InspectRecovered","Status Value 42","Count 2","Data 42")
+        }else{
+            deliver(mut app,mut w,c,first,true,0.0)
+            observe(app,w,old,"Failed","Status idle","Count 0","Error unavailable")
+            let ledger=text_handle(w.r,"Ledger ")
+            let branch=text_handle(w.r,"Branch ")
+            if arm=="nearest"{
+                press(mut app,mut w,c,"Nearest")
+                let l=value_at(w.r,ledger)
+                let b=value_at(w.r,branch)
+                std.sys.Stdio.eprintln("NEAREST_ACTUAL $l | $b")
+                assert app.requests.is_empty()
+                observe(app,w,old,"Nearest","Status idle","Count 0","Error unavailable")
+                assert l=="Ledger 100111" && b=="Branch Inner unavailable"
+            }else if arm=="argument"{
+                press(mut app,mut w,c,"Argument")
+                if !app.requests.is_empty(){
+                    let req=app.requests[0]
+                    std.sys.Stdio.eprintln("ARGUMENT_REQUEST method=${req.method} site=${req.site} count=${app.requests.len()}")
+                    assert false
+                }
+                let b=value_at(w.r,branch)
+                std.sys.Stdio.eprintln("ARGUMENT_ACTUAL $b")
+                assert b=="Branch Arg unavailable"
+                observe(app,w,old,"Argument","Status idle","Count 0","Error unavailable")
+            }else if arm=="after-await"{
+                press(mut app,mut w,c,"AfterAwait")
+                assert app.requests.len()==1
+                let req=app.requests[0]
+                let id=req.id
+                assert id!=first && id!=0 && req.site!=0
+                let call=to_call(mut app.heap,req)
+                if call is .Ping(value){assert value==9.0}else{assert false}
+                assert value_at(w.r,branch)=="Branch idle" && value_at(w.r,ledger)=="Ledger 0"
+                observe(app,w,old,"AfterAwaitHeld","Status idle","Count 0","Error unavailable")
+                let reply=clots.Tape.new()
+                assert app.accept(id,.Ping(.Ok(9.0)),mut reply)
+                settle(mut app,mut w,c,mut reply)
+                assert app.requests.is_empty()
+                let b=value_at(w.r,branch)
+                std.sys.Stdio.eprintln("AFTER_AWAIT_ACTUAL $b")
+                observe(app,w,old,"AfterAwait","Status idle","Count 0","Error unavailable")
+                assert b=="Branch After unavailable" && value_at(w.r,ledger)=="Ledger 111"
+            }else if arm=="plain" || arm=="effect"{
+                let marker=text_handle(w.r,"Marker ")
+                assert value_at(w.r,marker)=="Marker 0"
+                std.sys.Stdio.eprintln("UNCAUGHT_INPUT arm=$arm requests=${app.requests.len()} revision=${app.revision}")
+                press(mut app,mut w,c,if arm=="plain" {"Plain"}else{"EffectUncaught"})
+                assert app.requests.is_empty()
+                assert text_handle(w.r,"Marker ")==marker
+                let actual=value_at(w.r,marker)
+                std.sys.Stdio.eprintln("UNCAUGHT_ACTUAL $actual")
+                observe(app,w,old,"Uncaught","Status idle","Count 0","Error unavailable")
+                assert actual=="Marker 1"
+                if arm=="effect"{
+                    press(mut app,mut w,c,"EffectCaught")
+                    assert value_at(w.r,marker)=="Marker 11"
+                    assert value_at(w.r,branch)=="Branch Effect caught unavailable"
+                    observe(app,w,old,"EffectCaught","Status idle","Count 0","Error unavailable")
+                }
+                press(mut app,mut w,c,"Retry")
+                let retry=pending(mut app)
+                assert retry!=0 && retry!=first
+                deliver(mut app,mut w,c,retry,false,42.0)
+                observe(app,w,old,"UncaughtRecovered","Status idle","Count 0","Data 42")
+                press(mut app,mut w,c,if arm=="plain" {"Plain"}else{"EffectHealthy"})
+                assert app.requests.is_empty()
+                assert text_handle(w.r,"Marker ")==marker
+                assert value_at(w.r,marker)==if arm=="plain" {"Marker 102"}else{"Marker 53"}
+                std.sys.Stdio.eprintln("UNCAUGHT_RECOVERY ${value_at(w.r,marker)}")
+            }else if arm=="probes"{
+                press(mut app,mut w,c,"ProbeLatest")
+                assert value_at(w.r,branch)=="Branch Latest caught unavailable"
+                press(mut app,mut w,c,"ProbePeek")
+                assert value_at(w.r,branch)=="Branch Peek caught unavailable"
+                press(mut app,mut w,c,"ProbePending")
+                assert value_at(w.r,branch)=="Branch Pending false"
+                observe(app,w,old,"Probes","Status idle","Count 0","Error unavailable")
+                press(mut app,mut w,c,"Retry")
+                let next=pending(mut app)
+                assert next!=0 && next!=first
+                deliver(mut app,mut w,c,next,false,42.0)
+                observe(app,w,old,"ProbeRecovery","Status idle","Count 0","Data 42")
+                assert value_at(w.r,branch)=="Branch Pending false"
+                press(mut app,mut w,c,"ProbeLatest")
+                assert value_at(w.r,branch)=="Branch Latest 42"
+                press(mut app,mut w,c,"ProbePeek")
+                assert value_at(w.r,branch)=="Branch Peek 42"
+                press(mut app,mut w,c,"ProbePending")
+                assert value_at(w.r,branch)=="Branch Pending false"
+                assert app.requests.is_empty()
+                std.sys.Stdio.eprintln("PASS imperative latest/peek/pending failure and healthy probes")
+            }else{
+                press(mut app,mut w,c,"ExpressionCatch")
+                assert app.requests.is_empty()
+                let b=value_at(w.r,branch)
+                std.sys.Stdio.eprintln("EXPRESSION_ACTUAL $b")
+                assert b=="Branch Expr -9"
+                observe(app,w,old,"ExpressionCatch","Status idle","Count 0","Error unavailable")
+            }
+            assert text_handle(w.r,"Ledger ")==ledger && text_handle(w.r,"Branch ")==branch
+        }
+        std.sys.Stdio.eprintln("PASS native imperative snapshot $arm retained shell and exact branch")
+        0u8
+    }
+}

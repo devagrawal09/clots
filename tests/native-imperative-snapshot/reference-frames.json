@@ -1,0 +1,608 @@
+[
+  {
+    "arm": "failure",
+    "i": 0,
+    "method": "start",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Loading",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "failure",
+    "i": 1,
+    "method": "land",
+    "value": "unavailable",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "failure",
+    "i": 2,
+    "method": "handler",
+    "value": "inspect()",
+    "frames": [
+      {
+        "frame": "Status Caught unavailableCount 1Ledger 0Branch idleMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "failure",
+    "i": 3,
+    "method": "handler",
+    "value": "retry()",
+    "frames": [
+      {
+        "frame": "Status Caught unavailableCount 1Ledger 0Branch idleMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "failure",
+    "i": 4,
+    "method": "land",
+    "value": 42,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Status Caught unavailableCount 1Ledger 0Branch idleMarker 0Data 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "failure",
+    "i": 5,
+    "method": "handler",
+    "value": "inspect()",
+    "frames": [
+      {
+        "frame": "Status Value 42Count 2Ledger 0Branch idleMarker 0Data 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "control",
+    "i": 0,
+    "method": "start",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Loading",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "control",
+    "i": 1,
+    "method": "land",
+    "value": 7,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Data 7",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "control",
+    "i": 2,
+    "method": "handler",
+    "value": "inspect()",
+    "frames": [
+      {
+        "frame": "Status Value 7Count 1Ledger 0Branch idleMarker 0Data 7",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "control",
+    "i": 3,
+    "method": "handler",
+    "value": "retry()",
+    "frames": [
+      {
+        "frame": "Status Value 7Count 1Ledger 0Branch idleMarker 0Data 7",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "control",
+    "i": 4,
+    "method": "handler",
+    "value": "inspect()",
+    "frames": [
+      {
+        "frame": "Status Value 7Count 2Ledger 0Branch idleMarker 0Data 7",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "control",
+    "i": 5,
+    "method": "land",
+    "value": 8,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Status Value 7Count 2Ledger 0Branch idleMarker 0Data 8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "control",
+    "i": 6,
+    "method": "handler",
+    "value": "inspect()",
+    "frames": [
+      {
+        "frame": "Status Value 8Count 3Ledger 0Branch idleMarker 0Data 8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nearest",
+    "i": 0,
+    "method": "start",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Loading",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nearest",
+    "i": 1,
+    "method": "land",
+    "value": "unavailable",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nearest",
+    "i": 2,
+    "method": "handler",
+    "value": "nearest()",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 100111Branch Inner unavailableMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "argument",
+    "i": 0,
+    "method": "start",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Loading",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "argument",
+    "i": 1,
+    "method": "land",
+    "value": "unavailable",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "argument",
+    "i": 2,
+    "method": "handler",
+    "value": "argument()",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Arg unavailableMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "after-await",
+    "i": 0,
+    "method": "start",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Loading",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "after-await",
+    "i": 1,
+    "method": "land",
+    "value": "unavailable",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "after-await",
+    "i": 2,
+    "method": "handler",
+    "value": "afterAwait()",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "after-await",
+    "i": 3,
+    "method": "ping",
+    "value": 9,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 111Branch After unavailableMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "expression",
+    "i": 0,
+    "method": "start",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Loading",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "expression",
+    "i": 1,
+    "method": "land",
+    "value": "unavailable",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "expression",
+    "i": 2,
+    "method": "handler",
+    "value": "expressionCatch()",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Expr -9Marker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "plain",
+    "i": 0,
+    "method": "start",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Loading",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "plain",
+    "i": 1,
+    "method": "land",
+    "value": "unavailable",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "plain",
+    "i": 2,
+    "method": "handler",
+    "value": "runMarker:=n=>n+1;let item=data;runMarker:=n=>n+100",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 1Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "plain",
+    "i": 3,
+    "method": "handler",
+    "value": "retry()",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 1Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "plain",
+    "i": 4,
+    "method": "land",
+    "value": 42,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 1Data 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "plain",
+    "i": 5,
+    "method": "handler",
+    "value": "runMarker:=n=>n+1;let item=data;runMarker:=n=>n+100",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 102Data 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "effect",
+    "i": 0,
+    "method": "start",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Loading",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "effect",
+    "i": 1,
+    "method": "land",
+    "value": "unavailable",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "effect",
+    "i": 2,
+    "method": "handler",
+    "value": "effectMode:=\"uncaught\"",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Error unavailable",
+        "effects": []
+      },
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 1Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "effect",
+    "i": 3,
+    "method": "handler",
+    "value": "effectMode:=\"caught\"",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 1Error unavailable",
+        "effects": []
+      },
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Effect caught unavailableMarker 11Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "effect",
+    "i": 4,
+    "method": "handler",
+    "value": "retry()",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Effect caught unavailableMarker 11Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "effect",
+    "i": 5,
+    "method": "land",
+    "value": 42,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Effect caught unavailableMarker 11Data 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "effect",
+    "i": 6,
+    "method": "handler",
+    "value": "effectMode:=\"healthy\"",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Effect caught unavailableMarker 11Data 42",
+        "effects": []
+      },
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Effect caught unavailableMarker 53Data 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "probes",
+    "i": 0,
+    "method": "start",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Loading",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "probes",
+    "i": 1,
+    "method": "land",
+    "value": "unavailable",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch idleMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "probes",
+    "i": 2,
+    "method": "handler",
+    "value": "probeLatest()",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Latest caught unavailableMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "probes",
+    "i": 3,
+    "method": "handler",
+    "value": "probePeek()",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Peek caught unavailableMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "probes",
+    "i": 4,
+    "method": "handler",
+    "value": "probePending()",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Pending falseMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "probes",
+    "i": 5,
+    "method": "handler",
+    "value": "retry()",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Pending falseMarker 0Error unavailable",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "probes",
+    "i": 6,
+    "method": "land",
+    "value": 42,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Pending falseMarker 0Data 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "probes",
+    "i": 7,
+    "method": "handler",
+    "value": "probeLatest()",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Latest 42Marker 0Data 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "probes",
+    "i": 8,
+    "method": "handler",
+    "value": "probePeek()",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Peek 42Marker 0Data 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "probes",
+    "i": 9,
+    "method": "handler",
+    "value": "probePending()",
+    "frames": [
+      {
+        "frame": "Status idleCount 0Ledger 0Branch Pending falseMarker 0Data 42",
+        "effects": []
+      }
+    ]
+  }
+]

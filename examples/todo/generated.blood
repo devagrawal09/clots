@@ -991,6 +991,19 @@ priv fn latest_source(mut app: App, source: Value) -> Value {
     value
 }
 
+// Imperative snapshots carry the error at the exact named read. Keep the
+// graph's failure latch private to the read and preserve its committed/latest
+// selection, rather than changing the meaning of fetch for every evaluator.
+priv struct SnapshotFailure { reason: Value }
+priv fn snapshot_read(mut app: App, source: Value, draft: bool, latest: bool) -> Value fails { SnapshotFailure } {
+    let prior = app.heap.failure
+    app.heap.failure = Value {}
+    let value = if latest { latest_source(mut app, source) } else { fetch(mut app.heap, offset(source, 0), draft) }
+    let failure = app.heap.failure
+    app.heap.failure = prior
+    if failure.ref_id != 0 { fail SnapshotFailure { reason: failure } }
+    value
+}
 // If ordinary evaluation now observes the same inputs, keep the already
 // exposed record/list identity rather than publishing an equal fresh object.
 priv fn promote_forecast(mut h: Heap, source: Value, value: Value) -> Value {
@@ -2253,44 +2266,46 @@ priv fn App.dispatch(mut app: App, records: clots.Records, event: clots.Routed, 
         owner = h.instance
         if app.root.child2[i2].id != n.instance { return false }
         begin_change(mut app.heap)
-        let v41 = Value {}
-        while true {
-            let v42 = fetch(mut app.heap, offset(app.root.s1, 0), false)
-            let v43 = member(app.heap, v42, 37)
-            let v44 = fetch(mut app.heap, v43, false)
-            let v45 = read_size(mut app.heap, v44)
-            let v46 = number(-1.0)
-            for v47 in 0..v45 {
-                let v48 = fetch(mut app.heap, offset(v44, v47), false)
-                let v49 = member(app.heap, v48, 38)
-                let v50 = fetch(mut app.heap, v49, false)
-                let v51 = member(app.heap, app.root.child2[i2].item, 38)
-                let v52 = fetch(mut app.heap, v51, false)
-                let v53 = flag(same(app.heap, v50, v52))
-                if truth(app.heap, v53) { v46 = number(v47.to_f64()); break }
+        try {
+            let v41 = Value {}
+            while true {
+                let v42 = snapshot_read(mut app, app.root.s1, false, false)?
+                let v43 = member(app.heap, v42, 37)
+                let v44 = fetch(mut app.heap, v43, false)
+                let v45 = read_size(mut app.heap, v44)
+                let v46 = number(-1.0)
+                for v47 in 0..v45 {
+                    let v48 = fetch(mut app.heap, offset(v44, v47), false)
+                    let v49 = member(app.heap, v48, 38)
+                    let v50 = fetch(mut app.heap, v49, false)
+                    let v51 = member(app.heap, app.root.child2[i2].item, 38)
+                    let v52 = fetch(mut app.heap, v51, false)
+                    let v53 = flag(same(app.heap, v50, v52))
+                    if truth(app.heap, v53) { v46 = number(v47.to_f64()); break }
+                }
+                let v54 = snapshot_read(mut app, app.root.s1, false, false)?
+                let v55 = member(app.heap, v54, 37)
+                let v56 = fetch(mut app.heap, v55, false)
+                let v57 = index_value(mut app.heap, v56, v46)
+                let v58 = Value {}
+                let v59 = flag(!same(app.heap, v57, v58))
+                if truth(app.heap, v59) {
+                    adopt_place(mut app.heap, offset(app.root.s1, 0))
+                    let v60 = fetch(mut app.heap, offset(app.root.s1, 0), true)
+                    let v61 = member(app.heap, v60, 37)
+                    adopt_place(mut app.heap, v61)
+                    let v62 = fetch(mut app.heap, v61, true)
+                    let v63 = index_place(v62, v46)
+                    adopt_place(mut app.heap, v63)
+                    let v64 = fetch(mut app.heap, v63, true)
+                    let v65 = member(app.heap, v64, 40)
+                    stage(mut app.heap, v65, flag(event.checked), false)
+                } else {
+                    
+                }
+                break
             }
-            let v54 = fetch(mut app.heap, offset(app.root.s1, 0), false)
-            let v55 = member(app.heap, v54, 37)
-            let v56 = fetch(mut app.heap, v55, false)
-            let v57 = index_value(mut app.heap, v56, v46)
-            let v58 = Value {}
-            let v59 = flag(!same(app.heap, v57, v58))
-            if truth(app.heap, v59) {
-                adopt_place(mut app.heap, offset(app.root.s1, 0))
-                let v60 = fetch(mut app.heap, offset(app.root.s1, 0), true)
-                let v61 = member(app.heap, v60, 37)
-                adopt_place(mut app.heap, v61)
-                let v62 = fetch(mut app.heap, v61, true)
-                let v63 = index_place(v62, v46)
-                adopt_place(mut app.heap, v63)
-                let v64 = fetch(mut app.heap, v63, true)
-                let v65 = member(app.heap, v64, 40)
-                stage(mut app.heap, v65, flag(event.checked), false)
-            } else {
-                
-            }
-            break
-        }
+        } catch { SnapshotFailure { .. } => () }
     }
     2 => {
         if n.local != 5 || !(event.kind is .Activate) { return false }
@@ -2300,28 +2315,30 @@ priv fn App.dispatch(mut app: App, records: clots.Records, event: clots.Routed, 
         owner = h.instance
         if app.root.child2[i2].id != n.instance { return false }
         begin_change(mut app.heap)
-        let v66 = Value {}
-        while true {
-            adopt_place(mut app.heap, offset(app.root.s1, 0))
-            let v67 = fetch(mut app.heap, offset(app.root.s1, 0), true)
-            let v68 = member(app.heap, v67, 37)
-            let v69 = fetch(mut app.heap, offset(app.root.s1, 0), false)
-            let v70 = member(app.heap, v69, 37)
-            let v71 = fetch(mut app.heap, v70, false)
-            let v72 = read_size(mut app.heap, v71)
-            let v73 = allocate(mut app.heap, .List)
-            for v74 in 0..v72 {
-                let v75 = fetch(mut app.heap, offset(v71, v74), false)
-                let v76 = member(app.heap, v75, 38)
-                let v77 = fetch(mut app.heap, v76, false)
-                let v78 = member(app.heap, app.root.child2[i2].item, 38)
-                let v79 = fetch(mut app.heap, v78, false)
-                let v80 = flag(!same(app.heap, v77, v79))
-                if truth(app.heap, v80) { put(mut app.heap, v73, 0, v75) }
+        try {
+            let v66 = Value {}
+            while true {
+                adopt_place(mut app.heap, offset(app.root.s1, 0))
+                let v67 = fetch(mut app.heap, offset(app.root.s1, 0), true)
+                let v68 = member(app.heap, v67, 37)
+                let v69 = snapshot_read(mut app, app.root.s1, false, false)?
+                let v70 = member(app.heap, v69, 37)
+                let v71 = fetch(mut app.heap, v70, false)
+                let v72 = read_size(mut app.heap, v71)
+                let v73 = allocate(mut app.heap, .List)
+                for v74 in 0..v72 {
+                    let v75 = fetch(mut app.heap, offset(v71, v74), false)
+                    let v76 = member(app.heap, v75, 38)
+                    let v77 = fetch(mut app.heap, v76, false)
+                    let v78 = member(app.heap, app.root.child2[i2].item, 38)
+                    let v79 = fetch(mut app.heap, v78, false)
+                    let v80 = flag(!same(app.heap, v77, v79))
+                    if truth(app.heap, v80) { put(mut app.heap, v73, 0, v75) }
+                }
+                stage(mut app.heap, v68, v73, false)
+                break
             }
-            stage(mut app.heap, v68, v73, false)
-            break
-        }
+        } catch { SnapshotFailure { .. } => () }
     }
     _ => return false
 }
