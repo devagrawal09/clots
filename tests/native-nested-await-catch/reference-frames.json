@@ -1,0 +1,267 @@
+[
+  {
+    "arm": "both-fail",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Ledger 0Inner idleOuter idleData pendingOther pending",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readA",
+      "readB"
+    ]
+  },
+  {
+    "arm": "both-fail",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "value": "A",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Ledger 0Inner idleOuter idleData error AOther pending",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readB"
+    ]
+  },
+  {
+    "arm": "both-fail",
+    "i": 2,
+    "op": "land",
+    "target": "other",
+    "value": "B",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Ledger 0Inner idleOuter idleData error AOther error B",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "arm": "both-fail",
+    "i": 3,
+    "op": "handler",
+    "target": "nested()",
+    "frames": [
+      {
+        "frame": "Ledger 0Inner idleOuter idleData error AOther error B",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "ping:9"
+    ]
+  },
+  {
+    "arm": "both-fail",
+    "i": 4,
+    "op": "land",
+    "target": "\"ping:9\"",
+    "value": 9,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Ledger 0Inner idleOuter idleData error AOther error B",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "ping:10"
+    ]
+  },
+  {
+    "arm": "both-fail",
+    "i": 5,
+    "op": "land",
+    "target": "\"ping:10\"",
+    "value": 10,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Ledger 1100011Inner AOuter BData error AOther error B",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "arm": "second-healthy",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Ledger 0Inner idleOuter idleData pendingOther pending",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readA",
+      "readB"
+    ]
+  },
+  {
+    "arm": "second-healthy",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "value": "A",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Ledger 0Inner idleOuter idleData error AOther pending",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readB"
+    ]
+  },
+  {
+    "arm": "second-healthy",
+    "i": 2,
+    "op": "land",
+    "target": "other",
+    "value": 7,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Ledger 0Inner idleOuter idleData error AOther 7",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "arm": "second-healthy",
+    "i": 3,
+    "op": "handler",
+    "target": "nested()",
+    "frames": [
+      {
+        "frame": "Ledger 0Inner idleOuter idleData error AOther 7",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "ping:9"
+    ]
+  },
+  {
+    "arm": "second-healthy",
+    "i": 4,
+    "op": "land",
+    "target": "\"ping:9\"",
+    "value": 9,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Ledger 0Inner idleOuter idleData error AOther 7",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "ping:10"
+    ]
+  },
+  {
+    "arm": "second-healthy",
+    "i": 5,
+    "op": "land",
+    "target": "\"ping:10\"",
+    "value": 10,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Ledger 1010111Inner AOuter idleData error AOther 7",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "arm": "first-healthy",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Ledger 0Inner idleOuter idleData pendingOther pending",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readA",
+      "readB"
+    ]
+  },
+  {
+    "arm": "first-healthy",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "value": 5,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Ledger 0Inner idleOuter idleData 5Other pending",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readB"
+    ]
+  },
+  {
+    "arm": "first-healthy",
+    "i": 2,
+    "op": "land",
+    "target": "other",
+    "value": "B",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Ledger 0Inner idleOuter idleData 5Other error B",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "arm": "first-healthy",
+    "i": 3,
+    "op": "handler",
+    "target": "nested()",
+    "frames": [
+      {
+        "frame": "Ledger 0Inner idleOuter idleData 5Other error B",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "ping:9"
+    ]
+  },
+  {
+    "arm": "first-healthy",
+    "i": 4,
+    "op": "land",
+    "target": "\"ping:9\"",
+    "value": 9,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Ledger 1001101Inner idleOuter idleData 5Other error B",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  }
+]

@@ -1,0 +1,100 @@
+namespace clots_app
+
+fn read_id(mut app:App,which:str)->u64{
+    let found=0u64
+    for req in app.requests{
+        let call=to_call(mut app.heap,req)
+        if (which=="A" && call is .ReadA) || (which=="B" && call is .ReadB){
+            assert req.site==0
+            assert found==0
+            found=req.id
+        }
+    }
+    assert found!=0
+    found
+}
+fn ping_id(mut app:App,expected:f64)->u64{
+    assert app.requests.len()==1
+    let req=app.requests[0]
+    assert req.site!=0 && req.id!=0
+    let call=to_call(mut app.heap,req)
+    if call is .Ping(value){assert value==expected}else{assert false}
+    req.id
+}
+fn land(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:u64,move reply:HostReply)
+    needs {ui.WindowHost,std.sys.Stdio}{
+    std.sys.Stdio.eprintln("LAND id=$id")
+    let tape=clots.Tape.new()
+    assert app.accept(id,move reply,mut tape)
+    settle(mut app,mut w,c,mut tape)
+}
+fn observe(app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str,l:str,i:str,o:str,a:str,b:str)
+    needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    assert text_handle(w.r,"Ledger ")==old[0] && text_handle(w.r,"Inner ")==old[1] && text_handle(w.r,"Outer ")==old[2]
+    assert node(w.r,"Nested")==old[3]
+    let ledger=value_at(w.r,old[0])
+    let inner=value_at(w.r,old[1])
+    let outer=value_at(w.r,old[2])
+    let data=value_at(w.r,text_handle(w.r,"Data "))
+    let other=value_at(w.r,text_handle(w.r,"Other "))
+    std.sys.Stdio.eprintln("CHECKPOINT $phase revision=${app.revision} requests=${app.requests.len()}")
+    std.sys.Stdio.eprintln("$ledger | $inner | $outer | $data | $other")
+    if ledger!=l || inner!=i || outer!=o || data!=a || other!=b {
+        std.sys.Stdio.eprintln("FRAME_MISMATCH $phase expected=$l | $i | $o | $a | $b")
+        assert false
+    }
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let arm=std.sys.Env.arg(0)??"both-fail"
+        assert arm=="both-fail" || arm=="second-healthy" || arm=="first-healthy"
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        assert app.requests.len()==2
+        let a=read_id(mut app,"A")
+        let b=read_id(mut app,"B")
+        assert a!=b
+        std.sys.Stdio.eprintln("INITIAL requests A=$a B=$b arm=$arm")
+        let old:Vec<clots.Handle>=[text_handle(w.r,"Ledger "),text_handle(w.r,"Inner "),text_handle(w.r,"Outer "),node(w.r,"Nested")]
+        observe(app,w,old,"Mount","Ledger 0","Inner idle","Outer idle","Data pending","Other pending")
+        let dataLabel=if arm=="first-healthy"{"Data 5"}else{"Data error A"}
+        let otherLabel=if arm=="second-healthy"{"Other 7"}else{"Other error B"}
+        let ar:HostReply=if arm=="first-healthy"{.ReadA(.Ok(5.0))}else{.ReadA(.Err("A"))}
+        land(mut app,mut w,c,a,move ar)
+        assert app.requests.len()==1 && read_id(mut app,"B")==b
+        observe(app,w,old,"DataLanded","Ledger 0","Inner idle","Outer idle",dataLabel,"Other pending")
+        let br:HostReply=if arm=="second-healthy"{.ReadB(.Ok(7.0))}else{.ReadB(.Err("B"))}
+        land(mut app,mut w,c,b,move br)
+        assert app.requests.is_empty()
+        observe(app,w,old,"OtherLanded","Ledger 0","Inner idle","Outer idle",dataLabel,otherLabel)
+        press(mut app,mut w,c,"Nested")
+        let nine=ping_id(mut app,9.0)
+        assert nine!=a && nine!=b
+        std.sys.Stdio.eprintln("PING_HELD value=9 id=$nine")
+        observe(app,w,old,"Ping9Held","Ledger 0","Inner idle","Outer idle",dataLabel,otherLabel)
+        land(mut app,mut w,c,nine,.Ping(.Ok(9.0)))
+        if arm=="first-healthy"{
+            assert app.requests.is_empty()
+            observe(app,w,old,"Final","Ledger 1001101","Inner idle","Outer idle",dataLabel,otherLabel)
+        }else{
+            let ten=ping_id(mut app,10.0)
+            assert ten!=a && ten!=b && ten!=nine
+            std.sys.Stdio.eprintln("PING_HELD value=10 id=$ten")
+            observe(app,w,old,"Ping10Held","Ledger 0","Inner idle","Outer idle",dataLabel,otherLabel)
+            land(mut app,mut w,c,ten,.Ping(.Ok(10.0)))
+            assert app.requests.is_empty()
+            if arm=="both-fail"{
+                observe(app,w,old,"Final","Ledger 1100011","Inner A","Outer B",dataLabel,otherLabel)
+            }else{
+                observe(app,w,old,"Final","Ledger 1010111","Inner A","Outer idle",dataLabel,otherLabel)
+            }
+        }
+        std.sys.Stdio.eprintln("PASS native nested catch $arm")
+        0u8
+    }
+}

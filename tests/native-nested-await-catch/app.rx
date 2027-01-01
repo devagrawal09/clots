@@ -1,0 +1,41 @@
+import {readA,readB,ping} from "./api"
+export default component App(){
+  source data: number = await readA()
+  source other: number = await readB()
+  source ledger := 0
+  source innerMsg := "idle"
+  source outerMsg := "idle"
+  action nested(){
+    ledger:=n=>n+1
+    try{
+      try{
+        let token=await ping(9)
+        let a=data
+        ledger:=n=>n+1000
+      }catch(error){
+        innerMsg:=error.message
+        ledger:=n=>n+10
+        let token2=await ping(10)
+        let b=other
+        ledger:=n=>n+10000
+      }
+      ledger:=n=>n+100
+    }catch(error){
+      outerMsg:=error.message
+      ledger:=n=>n+100000
+    }
+    ledger:=n=>n+1000000
+  }
+  <box>
+    <button label="Nested" onActivate={()=>{nested()}}/>
+    <text value={"Ledger "+str(ledger)}/>
+    <text value={"Inner "+innerMsg}/>
+    <text value={"Outer "+outerMsg}/>
+    {errored fallback(err){<text value={"Data error "+err.message}/>}{
+      {loading fallback{<text value="Data pending"/>}{<text value={"Data "+str(data)}/>}}
+    }}
+    {errored fallback(err){<text value={"Other error "+err.message}/>}{
+      {loading fallback{<text value="Other pending"/>}{<text value={"Other "+str(other)}/>}}
+    }}
+  </box>
+}

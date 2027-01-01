@@ -1160,3 +1160,21 @@ The original optional graph diagnostic was not a shipped-app regression;
 the current synthetic native contract does not claim all pending verdicts,
 speculative availability and all mixed tracked/peek orderings. See
 tests/native-graph-peek/README.md for reproduction and explicit exclusions.
+
+### Nested resumed catch continuation (T12)
+
+On published product 8b3146e1, a new general lexical composition fixture
+already passed: after a successful awaited ping, failed named input A enters
+its inner catch, suspends on a second actual ping, then reads named input B.
+A failed B transfers to the enclosing catch and the final tail runs once.
+Each ping has a distinct real request ID. The independently pinned interpreter
+and native readouts agree at all 17 checkpoints across three arms, including
+unchanged ledger 0 / inner idle / outer idle during both holds. Healthy A
+skips the second ping and yields 1001101; failed A with healthy B yields
+1010111 / A / idle; both fail yields 1100011 / A / B. The exact compiled
+mutation deletes the terminating transfer from the resumed enclosing catch;
+both controls and all earlier frames match, but the caught branch's ordinary
+tail repeats, yielding 2100111 / A / B. The runner accepts only this precise
+witness, not an arbitrary nonzero status. See tests/native-nested-await-catch.
+This adds conformance and mutation coverage, not a product fix or a claim
+about a reported app mismatch; other nested action histories remain open.

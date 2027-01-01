@@ -147,3 +147,7 @@ node --conditions=browser tests/native-imperative-snapshot/check.mjs mutant-read
 node --conditions=browser tests/native-graph-peek/check.mjs all
 node --conditions=browser tests/native-graph-peek/check.mjs mutant-loading
 node --conditions=browser tests/native-graph-peek/check.mjs mutant-late
+
+# Nested resumed catch reaches enclosing catch and executes the tail once.
+node --conditions=browser tests/native-nested-await-catch/check.mjs native
+node --conditions=browser tests/native-nested-await-catch/check.mjs mutant-tail

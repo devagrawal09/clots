@@ -30,8 +30,9 @@ expanded-baseline and boundary-baseline were historical red controls against
 their corresponding earlier implementations, not passing gate modes on
 the corrected product.
 
-This is finite snapshot/ordinary catch coverage, not all nested await and
-owner histories, the first pending read without a committed value, typed
+The separate native-nested-await-catch suite covers one nested resumed catch
+composition. This remains finite snapshot/ordinary catch coverage, not all
+nested await and owner histories, the first pending read without a committed value, typed
 classes, finally, explicit throw, effect cleanup/error-parameter semantics,
 external reporting or desktop/physical transport. The separate old graph
 peek/pending gap is documented in docs/verification.md; it is not hidden
