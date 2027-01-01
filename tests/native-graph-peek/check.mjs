@@ -23,7 +23,7 @@ process.stdout.write(refMixed.stdout??'');process.stderr.write(refMixed.stderr??
 assert.ifError(refMixed.error);assert.equal(refMixed.signal,null);assert.equal(refMixed.status,0);
 checkSetup();
 let failures=0;
-for(const arm of selected==='all'?[...core,...extra,'tracked-left','unconsumed']:selected==='extra'?extra:selected==='core'?core:selected==='mixed'?mixedArms:selected==='mutant-loading'?['peek-tick']:selected==='mutant-late'?['tracked-left']:[selected]){
+for(const arm of selected==='all'?[...core,...extra,'tracked-left','unconsumed','peek-seeded']:selected==='extra'?extra:selected==='core'?core:selected==='mixed'?mixedArms:selected==='mutant-loading'?['peek-tick']:selected==='mutant-late'?['tracked-left']:[selected]){
  const entry=join(here,'fixtures',arm,'app.rx');
  const out=mkdtempSync(join(tmpdir(),'clots-graph-peek-'));
  console.log('ARM',arm);

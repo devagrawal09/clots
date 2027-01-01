@@ -1,0 +1,11 @@
+import {readRows} from "./api"
+export default component App(){
+ rows key id = await readRows() -> [{id: 1, label: "seed"+"!"}, {id: 1+1, label: "two"}]
+ <box>
+ <button label="Retry" onActivate={()=>{refresh rows}}/>
+ {errored fallback(err){<text value={"Rows error "+err.message}/>}{ {loading fallback{<text value="Rows pending"/>}{
+   <text value={"Count "+str(rows.length)}/>
+   {for row in rows {<text value={"Row "+str(row.id)+":"+row.label}/>}}
+ }} }}
+ </box>
+}

@@ -1,0 +1,130 @@
+namespace clots_app
+
+fn request_id(mut app:App,arg:f64,prior:u64=0,count:u64=1)->u64{
+    assert app.requests.len()==count
+    let found=0u64
+    for req in app.requests{
+        assert req.site==0 && req.id!=0
+        let call=to_call(mut app.heap,req)
+        if call is .ReadData(actual){
+            if actual==arg{
+                assert found==0 && req.id>prior
+                found=req.id
+            }
+        }else{assert false}
+    }
+    assert found!=0
+    found
+}
+fn deliver(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:u64,error:str,value:f64)
+    needs {ui.WindowHost,std.sys.Stdio}{
+    std.sys.Stdio.eprintln("LAND id=$id")
+    let reply:HostReply=if error!=""{.ReadData(.Err(error.clone()))}else{.ReadData(.Ok(value))}
+    let t=clots.Tape.new()
+    assert app.accept(id,move reply,mut t)
+    settle(mut app,mut w,c,mut t)
+    assert app.requests.is_empty()
+}
+fn observe(mut app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str,expected:f64,id:u64,stale:u64=0)
+    needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    assert text_handle(w.r,"Tick ")==old[0] && text_handle(w.r,"Query ")==old[1]
+    assert node(w.r,"Tick")==old[2] && node(w.r,"Retry")==old[3] && node(w.r,"Next")==old[4]
+    let tick=value_at(w.r,old[0])
+    let query=value_at(w.r,old[1])
+    let probe=value_at(w.r,text_handle(w.r,"Probe "))
+    let direct=value_at(w.r,text_handle(w.r,"Direct "))
+    let data=value_at(w.r,text_handle(w.r,"Data "))
+    let derived=value_at(w.r,text_handle(w.r,"Derived "))
+    if id==0{assert app.requests.is_empty()}else{
+        let count=if stale==0{1u64}else{2u64}
+        assert request_id(mut app,expected,0,count)==id
+        if stale!=0{
+            assert request_id(mut app,1.0,0,count)==stale
+            std.sys.Stdio.eprintln("STALE_PENDING phase=$phase id=$stale arg=1.0")
+        }
+        std.sys.Stdio.eprintln("REQUEST phase=$phase id=$id arg=$expected")
+    }
+    std.sys.Stdio.eprintln("FRAME $phase | $tick | $query | $probe | $direct | $data | $derived | requests=${app.requests.len()}")
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let arm=std.sys.Env.arg(0)??"healthy-first"
+        assert arm=="healthy-first" || arm=="failure-first" || arm=="supersession"
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let old:Vec<clots.Handle>=[text_handle(w.r,"Tick "),text_handle(w.r,"Query "),node(w.r,"Tick"),node(w.r,"Retry"),node(w.r,"Next")]
+        let id=request_id(mut app,1.0)
+        observe(mut app,w,old,"Initial",1.0,id)
+        if arm=="healthy-first"{
+            press(mut app,mut w,c,"Tick")
+            observe(mut app,w,old,"FirstHeldTick",1.0,id)
+            deliver(mut app,mut w,c,id,"",42.0)
+            observe(mut app,w,old,"FirstLanded",0.0,0)
+            press(mut app,mut w,c,"Retry")
+            id=request_id(mut app,1.0,id)
+            observe(mut app,w,old,"QuietHeld",1.0,id)
+            press(mut app,mut w,c,"Tick")
+            observe(mut app,w,old,"QuietHeldTick",1.0,id)
+            deliver(mut app,mut w,c,id,"bad",0.0)
+            observe(mut app,w,old,"QuietFailed",0.0,0)
+            press(mut app,mut w,c,"Next")
+            id=request_id(mut app,2.0,id)
+            observe(mut app,w,old,"InputHeld",2.0,id)
+            press(mut app,mut w,c,"Tick")
+            observe(mut app,w,old,"InputHeldTick",2.0,id)
+            deliver(mut app,mut w,c,id,"",9.0)
+            observe(mut app,w,old,"Recovered",0.0,0)
+            press(mut app,mut w,c,"Next")
+            id=request_id(mut app,3.0,id)
+            observe(mut app,w,old,"InputHeldAgain",3.0,id)
+            deliver(mut app,mut w,c,id,"",11.0)
+            observe(mut app,w,old,"Final",0.0,0)
+        }else if arm=="supersession"{
+            let stale=id
+            press(mut app,mut w,c,"Next")
+            id=request_id(mut app,2.0,stale,2)
+            observe(mut app,w,old,"SupersededHeld",2.0,id,stale)
+            press(mut app,mut w,c,"Tick")
+            observe(mut app,w,old,"SupersededHeldTick",2.0,id,stale)
+            let oldRevision=app.revision
+            let tape=clots.Tape.new()
+            assert !app.accept(stale,.ReadData(.Ok(99.0)),mut tape)
+            assert tape.sealed_revision()==0 && app.revision==oldRevision && w.revision==oldRevision
+            std.sys.Stdio.eprintln("STALE_REPLY id=$stale accepted=false revision=$oldRevision")
+            observe(mut app,w,old,"StaleIgnored",2.0,id)
+            deliver(mut app,mut w,c,id,"",7.0)
+            observe(mut app,w,old,"EqualSeedAccepted",0.0,0)
+            press(mut app,mut w,c,"Next")
+            id=request_id(mut app,3.0,id)
+            observe(mut app,w,old,"AfterFirstAnswerHeld",3.0,id)
+            deliver(mut app,mut w,c,id,"",11.0)
+            observe(mut app,w,old,"Final",0.0,0)
+        }else{
+            deliver(mut app,mut w,c,id,"bad",0.0)
+            observe(mut app,w,old,"FirstFailed",0.0,0)
+            press(mut app,mut w,c,"Retry")
+            id=request_id(mut app,1.0,id)
+            observe(mut app,w,old,"QuietHeld",1.0,id)
+            press(mut app,mut w,c,"Tick")
+            observe(mut app,w,old,"QuietHeldTick",1.0,id)
+            deliver(mut app,mut w,c,id,"",9.0)
+            observe(mut app,w,old,"Recovered",0.0,0)
+            press(mut app,mut w,c,"Next")
+            id=request_id(mut app,2.0,id)
+            observe(mut app,w,old,"InputHeld",2.0,id)
+            deliver(mut app,mut w,c,id,"bad2",0.0)
+            observe(mut app,w,old,"InputFailed",0.0,0)
+            press(mut app,mut w,c,"Retry")
+            id=request_id(mut app,2.0,id)
+            observe(mut app,w,old,"QuietHeldAgain",2.0,id)
+            deliver(mut app,mut w,c,id,"",11.0)
+            observe(mut app,w,old,"Final",0.0,0)
+        }
+        0u8
+    }
+}

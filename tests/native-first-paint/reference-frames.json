@@ -1,0 +1,868 @@
+[
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Query 1Probe falseDirect falseData 7Derived 14",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 1,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Query 1Probe falseDirect falseData 7Derived 14",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 2,
+    "op": "land",
+    "target": "data",
+    "value": 42,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 1Query 1Probe falseDirect falseData 42Derived 84",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 3,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Query 1Probe falseDirect falseData 42Derived 84",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 4,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Query 1Probe falseDirect falseData 42Derived 84",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 5,
+    "op": "land",
+    "target": "data",
+    "value": "bad",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Tick 2Query 1Probe falseDirect falseData error badDerived error bad",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 6,
+    "op": "handler",
+    "target": "query:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Query 2Probe trueDirect trueData error badDerived error bad",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:2"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 7,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 3Query 2Probe trueDirect trueData error badDerived error bad",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:2"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 8,
+    "op": "land",
+    "target": "data",
+    "value": 9,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 3Query 2Probe falseDirect falseData 9Derived 18",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 9,
+    "op": "handler",
+    "target": "query:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 3Query 2Probe trueDirect trueData 9Derived 18",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:3"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 10,
+    "op": "land",
+    "target": "data",
+    "value": 11,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 3Query 3Probe falseDirect falseData 11Derived 22",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Query 1Probe falseDirect falseData 7Derived 14",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "value": "bad",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Tick 0Query 1Probe falseDirect falseData error badDerived error bad",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 2,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 0Query 1Probe falseDirect falseData error badDerived error bad",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 3,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Query 1Probe falseDirect falseData error badDerived error bad",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 4,
+    "op": "land",
+    "target": "data",
+    "value": 9,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 1Query 1Probe falseDirect falseData 9Derived 18",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 5,
+    "op": "handler",
+    "target": "query:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Query 1Probe trueDirect trueData 9Derived 18",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:2"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 6,
+    "op": "land",
+    "target": "data",
+    "value": "bad2",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Tick 1Query 2Probe falseDirect falseData error bad2Derived error bad2",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 7,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Query 2Probe falseDirect falseData error bad2Derived error bad2",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:2"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 8,
+    "op": "land",
+    "target": "data",
+    "value": 11,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 1Query 2Probe falseDirect falseData 11Derived 22",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "seeded",
+    "arm": "supersession",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Query 1Probe falseDirect falseData 7Derived 14",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "supersession",
+    "i": 1,
+    "op": "handler",
+    "target": "query:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 0Query 1Probe falseDirect falseData 7Derived 14",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1",
+      "readData:2"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "supersession",
+    "i": 2,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Query 1Probe falseDirect falseData 7Derived 14",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1",
+      "readData:2"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "supersession",
+    "i": 3,
+    "op": "land",
+    "target": "\"readData:1\"",
+    "value": 99,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 1Query 1Probe falseDirect falseData 7Derived 14",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:2"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "supersession",
+    "i": 4,
+    "op": "land",
+    "target": "data",
+    "value": 7,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 1Query 2Probe falseDirect falseData 7Derived 14",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "seeded",
+    "arm": "supersession",
+    "i": 5,
+    "op": "handler",
+    "target": "query:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Query 2Probe trueDirect trueData 7Derived 14",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:3"
+    ]
+  },
+  {
+    "seed": "seeded",
+    "arm": "supersession",
+    "i": 6,
+    "op": "land",
+    "target": "data",
+    "value": 11,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 1Query 3Probe falseDirect falseData 11Derived 22",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Query 1Probe pendingDirect pendingData pendingDerived pending",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 1,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Query 1Probe pendingDirect pendingData pendingDerived pending",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 2,
+    "op": "land",
+    "target": "data",
+    "value": 42,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 1Query 1Probe falseDirect falseData 42Derived 84",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 3,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Query 1Probe falseDirect falseData 42Derived 84",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 4,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Query 1Probe falseDirect falseData 42Derived 84",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 5,
+    "op": "land",
+    "target": "data",
+    "value": "bad",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Tick 2Query 1Probe falseDirect falseData error badDerived error bad",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 6,
+    "op": "handler",
+    "target": "query:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Query 2Probe trueDirect trueData error badDerived error bad",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:2"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 7,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 3Query 2Probe trueDirect trueData error badDerived error bad",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:2"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 8,
+    "op": "land",
+    "target": "data",
+    "value": 9,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 3Query 2Probe falseDirect falseData 9Derived 18",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 9,
+    "op": "handler",
+    "target": "query:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 3Query 2Probe trueDirect trueData 9Derived 18",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:3"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 10,
+    "op": "land",
+    "target": "data",
+    "value": 11,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 3Query 3Probe falseDirect falseData 11Derived 22",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Query 1Probe pendingDirect pendingData pendingDerived pending",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "value": "bad",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Tick 0Query 1Probe falseDirect falseData error badDerived error bad",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 2,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 0Query 1Probe falseDirect falseData error badDerived error bad",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 3,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Query 1Probe falseDirect falseData error badDerived error bad",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 4,
+    "op": "land",
+    "target": "data",
+    "value": 9,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 1Query 1Probe falseDirect falseData 9Derived 18",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 5,
+    "op": "handler",
+    "target": "query:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Query 1Probe trueDirect trueData 9Derived 18",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:2"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 6,
+    "op": "land",
+    "target": "data",
+    "value": "bad2",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Tick 1Query 2Probe falseDirect falseData error bad2Derived error bad2",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 7,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Query 2Probe falseDirect falseData error bad2Derived error bad2",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:2"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 8,
+    "op": "land",
+    "target": "data",
+    "value": 11,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 1Query 2Probe falseDirect falseData 11Derived 22",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "unseeded",
+    "arm": "supersession",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Query 1Probe pendingDirect pendingData pendingDerived pending",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "supersession",
+    "i": 1,
+    "op": "handler",
+    "target": "query:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 0Query 2Probe pendingDirect pendingData pendingDerived pending",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1",
+      "readData:2"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "supersession",
+    "i": 2,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Query 2Probe pendingDirect pendingData pendingDerived pending",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:1",
+      "readData:2"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "supersession",
+    "i": 3,
+    "op": "land",
+    "target": "\"readData:1\"",
+    "value": 99,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 1Query 2Probe pendingDirect pendingData pendingDerived pending",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:2"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "supersession",
+    "i": 4,
+    "op": "land",
+    "target": "data",
+    "value": 7,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 1Query 2Probe falseDirect falseData 7Derived 14",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  },
+  {
+    "seed": "unseeded",
+    "arm": "supersession",
+    "i": 5,
+    "op": "handler",
+    "target": "query:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Query 2Probe trueDirect trueData 7Derived 14",
+        "effects": []
+      }
+    ],
+    "pendingFlights": [
+      "readData:3"
+    ]
+  },
+  {
+    "seed": "unseeded",
+    "arm": "supersession",
+    "i": 6,
+    "op": "land",
+    "target": "data",
+    "value": 11,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Tick 1Query 3Probe falseDirect falseData 11Derived 22",
+        "effects": []
+      }
+    ],
+    "pendingFlights": []
+  }
+]

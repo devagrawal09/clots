@@ -1178,3 +1178,47 @@ tail repeats, yielding 2100111 / A / B. The runner accepts only this precise
 witness, not an arbitrary nonzero status. See tests/native-nested-await-catch.
 This adds conformance and mutation coverage, not a product fix or a claim
 about a reported app mismatch; other nested action histories remain open.
+
+### Standing one-shot first-paint value (T14)
+
+R-7 distinguishes an available initial value from an accepted answer. The
+old product fb50c26e generated the same seeded/unseeded question code and
+ignored its checked default. Test-only 061a6d0 completed 40 actual reference
+and native checkpoints; expanded 4c140ed completed 54, including direct
+verdict and initial supersession. Seven seed-only differences (initial
+pending instead of 7/14, and premature query publication during a first
+replacement) were observed. The remaining 22 full-frame differences were
+identical between seeded and unseeded: named/direct pending verdict defects
+on failure and named memo during input-driven holds. Raw expanded baseline
+SHA-256 `d11a6cd541a5486fe44579bfa1ffe1e24018dc73e4efd1ca5eedf7292ecefe4d`.
+
+Product 22258ca adds one checked first-paint status beside existing pending,
+ready and failed question states. The checked closed seed initializes the
+value slot once; a first-paint question can hold changed inputs without an
+exposed pending verdict. Actual Request.change and ticket authority are
+unchanged, and accepted landing already ends the initial state. The regular
+value emitter handles closed expressions; dynamic seed bindings/calls are
+named refusals because their dependency contract is not established
+(the pinned interpreter and compiler's untracked loadingValue differ in
+treatment of reactive defaults). Existing seeded-stream refusal remains.
+
+Actual 54 native checkpoints resolved exactly the seven initial differences,
+no new mismatch; unseeded request/landing/frame lines identical. All
+primary Data/Derived/Query/Tick fields, real typed IDs/arguments/request
+counts, stale denial and later accepted results match. The first replacement
+answer equal to seed 7 still ends the first-paint status, and the next input
+hold has Direct true. Raw candidate SHA-256
+`35efbe40fe7cc14d6bf480892c048f61e4286973f02376bd47062d58415007ee`.
+The 22 prior probe-only differences are explicitly preserved by exact
+expected diagnostic strings; no complete pending conformance claim.
+
+An actual six-frame keyed aggregate test supplies computed literal
+record/list defaults, retains both native row handles across the accepted
+reverse reply, and preserves quiet error/recovery. A six-frame explicit
+rearm test on a writable standing source with a computed record-field seed
+shows the initial value, Waiting on a new key, stale denial, retained child
+on equal-value acceptance and later new-key recovery. The old graph-peek
+seeded diagnostic is also six native/reference frames green and joins the
+positive graph suite. This is a general default-value rule, not a reported
+app mismatch or held write-back change. See tests/native-first-paint for
+the exact compiled seed omission probe, source contracts, and finite scope.

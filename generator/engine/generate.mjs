@@ -40,8 +40,9 @@ function emitCell(r, cell, emit) {
   const {id, source, env, e, memo, key} = cell;
   const body = [];
   if (e.k === 'await') {
-    body.push(`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`, `put(mut app.heap, ${source}, 0, Value {})`,
-      `put(mut app.heap, ${source}, 0, number(1.0))`, `put(mut app.heap, ${source}, 0, Value {})`);
+    const initial = e.init ? emit.expr(e.init,env,body) : 'Value {}';
+    body.push(`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`, `put(mut app.heap, ${source}, 0, ${initial})`,
+      `put(mut app.heap, ${source}, 0, number(${e.init ? 'QUESTION_FIRST_PAINT' : 'QUESTION_PENDING'}))`, `put(mut app.heap, ${source}, 0, Value {})`);
     if (key) body.push(`app.heap.objects[${source}.ref_id].projection = ${emit.key(key)}`);
     if (e.stream) body.push(`register_stream(mut app, ${r.path}.id, ${source})`);
     emit.ask(e,env,source,body);

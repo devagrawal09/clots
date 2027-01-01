@@ -151,3 +151,9 @@ node --conditions=browser tests/native-graph-peek/check.mjs mutant-late
 # Nested resumed catch reaches enclosing catch and executes the tail once.
 node --conditions=browser tests/native-nested-await-catch/check.mjs native
 node --conditions=browser tests/native-nested-await-catch/check.mjs mutant-tail
+
+# Standing one-shot first paint: initial value, authority, composite and rearm.
+node --conditions=browser tests/native-first-paint/check.mjs native
+node --conditions=browser tests/native-first-paint/check.mjs mutant-seed
+node --conditions=browser tests/native-first-paint/check-composite.mjs
+node --conditions=browser tests/native-first-paint/check-rearm.mjs

@@ -1,0 +1,19 @@
+import {readData} from "./api"
+export default component App(){
+ source tick := 0
+ source query := 1
+ data = await readData(query) -> 7
+ derived = data*2
+ probed = pending? data
+ <box>
+ <button label="Tick" onActivate={()=>{tick:=n=>n+1}}/>
+ <button label="Retry" onActivate={()=>{refresh data}}/>
+ <button label="Next" onActivate={()=>{query:=n=>n+1}}/>
+ <text value={"Tick "+str(tick)}/>
+ <text value={"Query "+str(query)}/>
+ {errored fallback(err){<text value={"Probe error "+err.message}/>}{ {loading fallback{<text value="Probe pending"/>}{<text value={"Probe "+str(probed)}/>}} }}
+ {errored fallback(err){<text value={"Direct error "+err.message}/>}{ {loading fallback{<text value="Direct pending"/>}{<text value={"Direct "+str(pending? data)}/>}} }}
+ {errored fallback(err){<text value={"Data error "+err.message}/>}{ {loading fallback{<text value="Data pending"/>}{<text value={"Data "+str(data)}/>}} }}
+ {errored fallback(err){<text value={"Derived error "+err.message}/>}{ {loading fallback{<text value="Derived pending"/>}{<text value={"Derived "+str(derived)}/>}} }}
+ </box>
+}

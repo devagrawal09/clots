@@ -91,14 +91,23 @@ priv fn capture_question_inputs(mut app: App, target: Value) {
         app.heap.objects[target.ref_id].inputs.push(QuestionInput { at: r.at, read, extent: r.extent })
     }
 }
+// The value slot and request authority are independent. A first-paint
+// value is available before any answer and may hold changed request inputs,
+// but does not expose a pending verdict until the first actual answer.
+priv const QUESTION_PENDING: f64 = 1.0
+priv const QUESTION_FIRST_PAINT: f64 = 2.0
+priv const QUESTION_READY: f64 = 0.0
+priv const QUESTION_FAILED: f64 = -1.0
 priv fn question_wait(mut app: App, target: Value, group: u64) -> u64 {
+    let status = fetch(mut app.heap, offset(target, 1), false).d
+    let first_paint = status == QUESTION_FIRST_PAINT
     let change = group
-    if fetch(mut app.heap, offset(target, 1), false).d != 0.0 { change = 0 }
+    if status != QUESTION_READY && !first_paint { change = 0 }
     let fallback = app.heap.objects[target.ref_id].loading
     if fallback { change = 0 }
     if change != 0 { app.heap.changes[change].waiting += 1 }
-    app.heap.objects[target.ref_id].waiting = change != 0
-    app.heap.objects[target.ref_id].loading = fallback || app.heap.objects[target.ref_id].fields[1].value.d > 0.0
+    app.heap.objects[target.ref_id].waiting = change != 0 && !first_paint
+    app.heap.objects[target.ref_id].loading = fallback || status == QUESTION_PENDING
     change
 }
 priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>, group: u64) {
@@ -135,7 +144,7 @@ priv fn land_question(mut app: App, target: Value, ok: bool, value: Value, mut t
         let answer = if key == 0 { value } else { project(mut app.heap, old, value, key) }
         store(mut app.heap, offset(target, 0), answer)
     }
-    store(mut app.heap, offset(target, 1), number(if ok { 0.0 } else { -1.0 }))
+    store(mut app.heap, offset(target, 1), number(if ok { QUESTION_READY } else { QUESTION_FAILED }))
     reconsider_1(mut app)
     publish(mut app.heap)
     render(mut app, mut t)

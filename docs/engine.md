@@ -315,6 +315,18 @@ then keeps content on refresh. With `loading on(key)` a new run of the key expre
 unless an ordinary outside reader holds the change. The child keeps its state while out of view.
 Errors reach the nearest boundary with their frame and remain through retry until recovery.
 
+A standing one-shot question with a checked literal-based first-paint expression
+(`await e -> v`, RX R-7) stores that initial value without fabricating a host
+answer. A changed question can hold its input while the first value remains
+available and its exposed pending verdict is false; only a real accepted
+success or failure ends first paint, even when the answer equals the seed.
+Quiet retry never reinstalls the seed, stale replies remain inert, and
+explicit loading re-arm retains its ordinary policy. The initial expression
+uses the normal value emitter. Forms with bindings or calls in the default
+are named `await-first-paint` refusals pending a dynamic initializer contract;
+stream defaults retain the existing `await-stream` refusal. This does not
+implement the separate broader named/composite pending verdict gaps.
+
 An ordinary imperative snapshot of a failed named value raises its failure at the read
 (RX R-f-7). Blood's checked failure path transfers control to the enclosing ordinary
 RX statement or expression catch, including a read in a called function or a host
@@ -331,7 +343,7 @@ tracked input reevaluates the memo; landing the sampled question alone does not
 invalidate it. An unhandled sampled error is retained and rooted like a value,
 while a lexical catch discharges its own sampled failure. A later sampled
 pending operand does not mask an earlier lexical failure. This finite contract
-does not implement every mixed tracked/sample absence order, first-paint default
+does not implement every mixed tracked/sample absence order
 or composite pending verdict (see current limits).
 
 An explicit action whose failure is not caught is refused by the pinned checker.

@@ -1,0 +1,10 @@
+import {readData} from "./api"
+export default component App(){
+ source query := 1
+ source data: number = await readData(query) -> ({n: 3+4, xs: [1,2]}).n
+ <box>
+ <button label="Next" onActivate={()=>{query:=n=>n+1}}/>
+ <text value={"Query "+str(query)}/>
+ {errored fallback(err){<text value={"Data error "+err.message}/>}{ {loading on(query) fallback{<text value="Waiting"/>}{<text value={"Data "+str(data)}/>}} }}
+ </box>
+}

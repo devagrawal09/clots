@@ -1,0 +1,88 @@
+[
+  {
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Query 1Data 7",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:1"
+    ]
+  },
+  {
+    "i": 1,
+    "op": "handler",
+    "k": "query:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Query 2Waiting",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:1",
+      "readData:2"
+    ]
+  },
+  {
+    "i": 2,
+    "op": "land",
+    "k": "\"readData:1\"",
+    "v": 99,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Query 2Waiting",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:2"
+    ]
+  },
+  {
+    "i": 3,
+    "op": "land",
+    "k": "data",
+    "v": 7,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Query 2Data 7",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "i": 4,
+    "op": "handler",
+    "k": "query:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Query 3Waiting",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:3"
+    ]
+  },
+  {
+    "i": 5,
+    "op": "land",
+    "k": "data",
+    "v": 11,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Query 3Data 11",
+        "effects": []
+      }
+    ],
+    "pending": []
+  }
+]

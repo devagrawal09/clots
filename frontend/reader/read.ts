@@ -682,13 +682,35 @@ function validate(entry: string, p: Program) {
   const refuse = (feature: string, name?: string) => {
     throw new Error(`${entry}:${line}: unsupported ${feature}${name ? `: ${name}` : ""}`);
   };
+  // The closed seed can be evaluated once at question-owner creation.
+  // Reactive/dynamic defaults require a separate dependency contract; do
+  // not admit them only to ignore their reads.
+  const firstPaintValue = (e: Expr): boolean => {
+    switch (e.k) {
+      case "lit": return true;
+      case "un": case "spread": return firstPaintValue(e.e);
+      case "bin": return firstPaintValue(e.l) && firstPaintValue(e.r);
+      case "if": return firstPaintValue(e.c) && firstPaintValue(e.t) && firstPaintValue(e.f);
+      case "tpl": return e.parts.every(p => typeof p === "string" || firstPaintValue(p));
+      case "arr": return e.items.every(firstPaintValue);
+      case "rec": return e.fields.every(f => firstPaintValue("spread" in f ? f.spread : f.v));
+      case "member": return firstPaintValue(e.o);
+      case "index": return firstPaintValue(e.o) && firstPaintValue(e.i);
+      default: return false;
+    }
+  };
   const expr = (e: Expr): void => {
     switch (e.k) {
       case "lit": case "id": break;
       case "un": case "peek": case "spread": case "latest": case "pending": case "throw": expr(e.e); break;
       case "await":
         if (e.stream) refuse("await-stream");
-        expr(e.e); if (e.init) expr(e.init); break;
+        expr(e.e);
+        if (e.init) {
+          if (!firstPaintValue(e.init)) refuse("await-first-paint", "requires a closed literal-based value expression; bindings and calls are not supported");
+          expr(e.init);
+        }
+        break;
       case "catch": expr(e.e); expr(e.alt); break;
       case "bin": expr(e.l); expr(e.r); break;
       case "if": expr(e.c); expr(e.t); expr(e.f); break;

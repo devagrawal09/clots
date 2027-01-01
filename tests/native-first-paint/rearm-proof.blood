@@ -1,0 +1,47 @@
+namespace clots_app
+
+fn rearm_frame(mut app:App,w:clots.Loop,control:clots.Handle,phase:str,arg:f64,id:u64,stale:u64=0) needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready() && node(w.r,"Next")==control
+    let query=value_at(w.r,text_handle(w.r,"Query "))
+    let count=if id==0{0u64}else{if stale==0{1u64}else{2u64}}
+    assert app.requests.len()==count
+    if id!=0{assert request_id(mut app,arg,0,count)==id}
+    if stale!=0{assert request_id(mut app,1.0,0,count)==stale}
+    let view=if find(w.r,"Waiting") is .Some(_){ "Waiting" }else{ value_at(w.r,text_handle(w.r,"Data ")) }
+    std.sys.Stdio.eprintln("REARM_FRAME $phase | $query | $view | requests=$count id=$id stale=$stale")
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio}{
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let tape=clots.Tape.new()
+        app.start(mut tape)
+        settle(mut app,mut w,c,mut tape)
+        let control=node(w.r,"Next")
+        let id=request_id(mut app,1.0)
+        rearm_frame(mut app,w,control,"Initial",1.0,id)
+        let stale=id
+        let first=node(w.r,"Data 7")
+        press(mut app,mut w,c,"Next")
+        id=request_id(mut app,2.0,stale,2)
+        rearm_frame(mut app,w,control,"Superseded",2.0,id,stale)
+        let revision=app.revision
+        let staleTape=clots.Tape.new()
+        assert !app.accept(stale,.ReadData(.Ok(99.0)),mut staleTape)
+        assert staleTape.sealed_revision()==0 && app.revision==revision && w.revision==revision
+        std.sys.Stdio.eprintln("STALE_REPLY id=$stale accepted=false revision=$revision")
+        rearm_frame(mut app,w,control,"StaleIgnored",2.0,id)
+        deliver(mut app,mut w,c,id,"",7.0)
+        rearm_frame(mut app,w,control,"EqualSeedAccepted",0.0,0)
+        assert node(w.r,"Data 7")==first
+        press(mut app,mut w,c,"Next")
+        id=request_id(mut app,3.0,id)
+        rearm_frame(mut app,w,control,"AfterAnswerHeld",3.0,id)
+        deliver(mut app,mut w,c,id,"",11.0)
+        rearm_frame(mut app,w,control,"Final",0.0,0)
+        assert node(w.r,"Data 11")==first
+        std.sys.Stdio.eprintln("PASS explicit loading rearm retained seeded child")
+        0u8
+    }
+}

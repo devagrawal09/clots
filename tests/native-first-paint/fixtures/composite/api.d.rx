@@ -1,0 +1,2 @@
+export type Row = { id:number; label:string }
+export pure fn readRows(): Promise<Row[]>

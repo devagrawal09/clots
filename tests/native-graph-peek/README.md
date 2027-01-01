@@ -24,8 +24,9 @@ frame must match. No compile refusal, trap or timeout counts as a mutation
 detection. The two compiled mutations require precise sample discrepancies,
 not a generic nonzero exit.
 
-The 90 reference checkpoints include 17 intentionally nonconforming diagnostic
-frames. The 10 positive arms compare 73 actual checkpoints: initial pending,
+The 90 reference checkpoints include 11 intentionally nonconforming diagnostic
+frames. The 11 positive arms compare 79 checkpoints (73 prior positive, six
+seeded now independently verified by native-first-paint): initial pending,
 no subscription, independently triggered reevaluation, healthy-first,
 uncaught/caught errors, nested lexical ordering despite reversed response
 order, downstream memo and latest consumer, mixed tracked-left failure with
@@ -35,16 +36,13 @@ an unrelated readout. The two mutations execute 17 further native checkpoints.
 ## Explicit open diagnostics
 
     node --conditions=browser tests/native-graph-peek/check.mjs sampled-left
-    node --conditions=browser tests/native-graph-peek/check.mjs peek-seeded
 
-These intentionally return nonzero on the observed prior defects; they are
-not part of the positive all command. The first has one prior discrepancy:
+This intentionally returns nonzero on the observed prior defect; it is
+not part of the positive all command. It has one prior discrepancy:
 when an independent Tick samples the failed left operand and a tracked right
 operand remains in its initial load, native still shows pending instead of
-the caught A. The second has two discrepancies because the native question's
-initial value omits the authored first-paint default 7: the independent Data
-control is wrong, as well as the sample. The fix preserves the unavailable
-sample as pending rather than undefined; it does not implement the seed.
-All diagnostic arms were actually rerun. Other combinations of pending?,
+the caught A. The formerly diagnostic first-paint seed now matches all six
+checkpoints after the separate standing-question value fix; it is included
+in all. Other combinations of pending?,
 speculative/latest forecasts, and arbitrary first-absence ordering remain
 outside this finite proof. No held write-back or OS presentation claim.

@@ -1,0 +1,234 @@
+[
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 0,
+    "phase": "FRAME Initial",
+    "expected": "Tick 0Query 1Probe falseDirect falseData 7Derived 14",
+    "actual": "Tick 0Query 1Probe pendingDirect pendingData pendingDerived pending"
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 1,
+    "phase": "FRAME FirstHeldTick",
+    "expected": "Tick 1Query 1Probe falseDirect falseData 7Derived 14",
+    "actual": "Tick 1Query 1Probe pendingDirect pendingData pendingDerived pending"
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 5,
+    "phase": "FRAME QuietFailed",
+    "expected": "Tick 2Query 1Probe falseDirect falseData error badDerived error bad",
+    "actual": "Tick 2Query 1Probe error badDirect error badData error badDerived error bad"
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 6,
+    "phase": "FRAME InputHeld",
+    "expected": "Tick 2Query 2Probe trueDirect trueData error badDerived error bad",
+    "actual": "Tick 2Query 2Probe error badDirect error badData error badDerived error bad"
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 7,
+    "phase": "FRAME InputHeldTick",
+    "expected": "Tick 3Query 2Probe trueDirect trueData error badDerived error bad",
+    "actual": "Tick 3Query 2Probe error badDirect error badData error badDerived error bad"
+  },
+  {
+    "seed": "seeded",
+    "arm": "healthy-first",
+    "i": 9,
+    "phase": "FRAME InputHeldAgain",
+    "expected": "Tick 3Query 2Probe trueDirect trueData 9Derived 18",
+    "actual": "Tick 3Query 2Probe falseDirect trueData 9Derived 18"
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 0,
+    "phase": "FRAME Initial",
+    "expected": "Tick 0Query 1Probe falseDirect falseData 7Derived 14",
+    "actual": "Tick 0Query 1Probe pendingDirect pendingData pendingDerived pending"
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 1,
+    "phase": "FRAME FirstFailed",
+    "expected": "Tick 0Query 1Probe falseDirect falseData error badDerived error bad",
+    "actual": "Tick 0Query 1Probe error badDirect error badData error badDerived error bad"
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 2,
+    "phase": "FRAME QuietHeld",
+    "expected": "Tick 0Query 1Probe falseDirect falseData error badDerived error bad",
+    "actual": "Tick 0Query 1Probe error badDirect error badData error badDerived error bad"
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 3,
+    "phase": "FRAME QuietHeldTick",
+    "expected": "Tick 1Query 1Probe falseDirect falseData error badDerived error bad",
+    "actual": "Tick 1Query 1Probe error badDirect error badData error badDerived error bad"
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 5,
+    "phase": "FRAME InputHeld",
+    "expected": "Tick 1Query 1Probe trueDirect trueData 9Derived 18",
+    "actual": "Tick 1Query 1Probe falseDirect trueData 9Derived 18"
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 6,
+    "phase": "FRAME InputFailed",
+    "expected": "Tick 1Query 2Probe falseDirect falseData error bad2Derived error bad2",
+    "actual": "Tick 1Query 2Probe error bad2Direct error bad2Data error bad2Derived error bad2"
+  },
+  {
+    "seed": "seeded",
+    "arm": "failure-first",
+    "i": 7,
+    "phase": "FRAME QuietHeldAgain",
+    "expected": "Tick 1Query 2Probe falseDirect falseData error bad2Derived error bad2",
+    "actual": "Tick 1Query 2Probe error bad2Direct error bad2Data error bad2Derived error bad2"
+  },
+  {
+    "seed": "seeded",
+    "arm": "supersession",
+    "i": 0,
+    "phase": "FRAME Initial",
+    "expected": "Tick 0Query 1Probe falseDirect falseData 7Derived 14",
+    "actual": "Tick 0Query 1Probe pendingDirect pendingData pendingDerived pending"
+  },
+  {
+    "seed": "seeded",
+    "arm": "supersession",
+    "i": 1,
+    "phase": "FRAME SupersededHeld",
+    "expected": "Tick 0Query 1Probe falseDirect falseData 7Derived 14",
+    "actual": "Tick 0Query 2Probe pendingDirect pendingData pendingDerived pending"
+  },
+  {
+    "seed": "seeded",
+    "arm": "supersession",
+    "i": 2,
+    "phase": "FRAME SupersededHeldTick",
+    "expected": "Tick 1Query 1Probe falseDirect falseData 7Derived 14",
+    "actual": "Tick 1Query 2Probe pendingDirect pendingData pendingDerived pending"
+  },
+  {
+    "seed": "seeded",
+    "arm": "supersession",
+    "i": 3,
+    "phase": "FRAME StaleIgnored",
+    "expected": "Tick 1Query 1Probe falseDirect falseData 7Derived 14",
+    "actual": "Tick 1Query 2Probe pendingDirect pendingData pendingDerived pending"
+  },
+  {
+    "seed": "seeded",
+    "arm": "supersession",
+    "i": 5,
+    "phase": "FRAME AfterFirstAnswerHeld",
+    "expected": "Tick 1Query 2Probe trueDirect trueData 7Derived 14",
+    "actual": "Tick 1Query 2Probe falseDirect trueData 7Derived 14"
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 5,
+    "phase": "FRAME QuietFailed",
+    "expected": "Tick 2Query 1Probe falseDirect falseData error badDerived error bad",
+    "actual": "Tick 2Query 1Probe error badDirect error badData error badDerived error bad"
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 6,
+    "phase": "FRAME InputHeld",
+    "expected": "Tick 2Query 2Probe trueDirect trueData error badDerived error bad",
+    "actual": "Tick 2Query 2Probe error badDirect error badData error badDerived error bad"
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 7,
+    "phase": "FRAME InputHeldTick",
+    "expected": "Tick 3Query 2Probe trueDirect trueData error badDerived error bad",
+    "actual": "Tick 3Query 2Probe error badDirect error badData error badDerived error bad"
+  },
+  {
+    "seed": "unseeded",
+    "arm": "healthy-first",
+    "i": 9,
+    "phase": "FRAME InputHeldAgain",
+    "expected": "Tick 3Query 2Probe trueDirect trueData 9Derived 18",
+    "actual": "Tick 3Query 2Probe falseDirect trueData 9Derived 18"
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 1,
+    "phase": "FRAME FirstFailed",
+    "expected": "Tick 0Query 1Probe falseDirect falseData error badDerived error bad",
+    "actual": "Tick 0Query 1Probe error badDirect error badData error badDerived error bad"
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 2,
+    "phase": "FRAME QuietHeld",
+    "expected": "Tick 0Query 1Probe falseDirect falseData error badDerived error bad",
+    "actual": "Tick 0Query 1Probe error badDirect error badData error badDerived error bad"
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 3,
+    "phase": "FRAME QuietHeldTick",
+    "expected": "Tick 1Query 1Probe falseDirect falseData error badDerived error bad",
+    "actual": "Tick 1Query 1Probe error badDirect error badData error badDerived error bad"
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 5,
+    "phase": "FRAME InputHeld",
+    "expected": "Tick 1Query 1Probe trueDirect trueData 9Derived 18",
+    "actual": "Tick 1Query 1Probe falseDirect trueData 9Derived 18"
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 6,
+    "phase": "FRAME InputFailed",
+    "expected": "Tick 1Query 2Probe falseDirect falseData error bad2Derived error bad2",
+    "actual": "Tick 1Query 2Probe error bad2Direct error bad2Data error bad2Derived error bad2"
+  },
+  {
+    "seed": "unseeded",
+    "arm": "failure-first",
+    "i": 7,
+    "phase": "FRAME QuietHeldAgain",
+    "expected": "Tick 1Query 2Probe falseDirect falseData error bad2Derived error bad2",
+    "actual": "Tick 1Query 2Probe error bad2Direct error bad2Data error bad2Derived error bad2"
+  },
+  {
+    "seed": "unseeded",
+    "arm": "supersession",
+    "i": 5,
+    "phase": "FRAME AfterFirstAnswerHeld",
+    "expected": "Tick 1Query 2Probe trueDirect trueData 7Derived 14",
+    "actual": "Tick 1Query 2Probe falseDirect trueData 7Derived 14"
+  }
+]

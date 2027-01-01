@@ -1,0 +1,69 @@
+namespace clots_app
+
+fn request_row_id(mut app:App,prior:u64=0)->u64{
+    assert app.requests.len()==1
+    let req=app.requests[0]
+    assert req.site==0 && req.id>prior && to_call(mut app.heap,req) is .ReadRows
+    req.id
+}
+fn row_land(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:u64,move reply:HostReply)
+    needs {ui.WindowHost,std.sys.Stdio}{
+    let tape=clots.Tape.new()
+    std.sys.Stdio.eprintln("LAND id=$id")
+    assert app.accept(id,move reply,mut tape)
+    settle(mut app,mut w,c,mut tape)
+    assert app.requests.is_empty()
+}
+fn collect_rows(r:clots.Records,at:clots.Handle,mut values:Vec<str>){
+    let n=r.nodes[at.slot.to_u64()-1]
+    assert n.id==at
+    let value=string_at(r,n.text)
+    if value.starts_with("Count ") || value.starts_with("Row ") || value.starts_with("Rows "){values.push(value)}
+    let child=n.first
+    while child.slot!=0{
+        collect_rows(r,child,mut values)
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+}
+fn row_frame(mut app:App,w:clots.Loop,control:clots.Handle,phase:str,id:u64)
+    needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready() && node(w.r,"Retry")==control
+    if id==0{assert app.requests.is_empty()}else{assert request_row_id(mut app)==id}
+    let values=Vec.new<str>()
+    for root in w.r.instances[w.r.root.slot.to_u64()-1].roots{
+        collect_rows(w.r,root,mut values)
+    }
+    std.sys.Stdio.eprintln("COMPOSITE_FRAME $phase requests=${app.requests.len()}")
+    for value in values{std.sys.Stdio.eprintln(value)}
+    std.sys.Stdio.eprintln("FRAME_END")
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio}{
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let control=node(w.r,"Retry")
+        let id=request_row_id(mut app)
+        row_frame(mut app,w,control,"Initial",id)
+        let first=node(w.r,"Row 1:seed!")
+        let second=node(w.r,"Row 2:two")
+        row_land(mut app,mut w,c,id,.ReadRows(.Ok([ReadRowsResultItem{id:2.0,label:"second"},ReadRowsResultItem{id:1.0,label:"first"}])))
+        row_frame(mut app,w,control,"FirstLanded",0)
+        assert node(w.r,"Row 1:first")==first && node(w.r,"Row 2:second")==second
+        std.sys.Stdio.eprintln("PASS keyed first-paint rows kept through accepted reply reorder")
+        press(mut app,mut w,c,"Retry")
+        id=request_row_id(mut app,id)
+        row_frame(mut app,w,control,"QuietHeld",id)
+        row_land(mut app,mut w,c,id,.ReadRows(.Err("bad")))
+        row_frame(mut app,w,control,"Failed",0)
+        press(mut app,mut w,c,"Retry")
+        id=request_row_id(mut app,id)
+        row_frame(mut app,w,control,"RetryHeld",id)
+        row_land(mut app,mut w,c,id,.ReadRows(.Ok([ReadRowsResultItem{id:2.0,label:"recovered"}])))
+        row_frame(mut app,w,control,"Final",0)
+        0u8
+    }
+}
