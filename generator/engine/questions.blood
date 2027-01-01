@@ -98,7 +98,31 @@ priv const QUESTION_PENDING: f64 = 1.0
 priv const QUESTION_FIRST_PAINT: f64 = 2.0
 priv const QUESTION_READY: f64 = 0.0
 priv const QUESTION_FAILED: f64 = -1.0
-priv fn question_wait(mut app: App, target: Value, group: u64) -> u64 {
+
+// A standing question's pending verdict is an ordinary signal of its own.
+// Its edge must not subscribe to the retained data's error, value or hold.
+// The owning question roots it in the metadata slot after value/state/error.
+priv const QUESTION_VERDICT_SLOT: u64 = 3
+priv fn initialize_question_verdict(mut h: Heap, target: Value) {
+    assert h.objects[target.ref_id].fields.len() == QUESTION_VERDICT_SLOT
+    let loading = h.objects[target.ref_id].fields[1].value.d == QUESTION_PENDING
+    let cell = allocate(mut h, .Record)
+    h.objects[cell.ref_id].signal = true
+    h.objects[cell.ref_id].loading = loading
+    put(mut h, cell, 0, if loading { Value {} } else { flag(false) })
+    put(mut h, target, 0, cell)
+}
+priv fn write_question_verdict(mut h: Heap, target: Value, loading: bool, pending: bool) {
+    let cell = h.objects[target.ref_id].fields[QUESTION_VERDICT_SLOT].value
+    h.objects[cell.ref_id].loading = loading
+    store(mut h, offset(cell, 0), if loading { Value {} } else { flag(pending) })
+}
+priv fn read_question_verdict(mut h: Heap, target: Value) -> Value {
+    let cell = h.objects[target.ref_id].fields[QUESTION_VERDICT_SLOT].value
+    let value = fetch(mut h, offset(cell, 0), false)
+    flag(truth(h, value))
+}
+priv fn question_wait(mut app: App, target: Value, group: u64, dependency: bool) -> u64 {
     let status = fetch(mut app.heap, offset(target, 1), false).d
     let first_paint = status == QUESTION_FIRST_PAINT
     let change = group
@@ -108,9 +132,14 @@ priv fn question_wait(mut app: App, target: Value, group: u64) -> u64 {
     if change != 0 { app.heap.changes[change].waiting += 1 }
     app.heap.objects[target.ref_id].waiting = change != 0 && !first_paint
     app.heap.objects[target.ref_id].loading = fallback || status == QUESTION_PENDING
+    // An input-driven new question has a pending verdict after its first
+    // answer, even if there is no healthy committed value to hold. An
+    // explicit quiet re-ask has a false verdict even if it transfers a hold.
+    write_question_verdict(mut app.heap, target, status == QUESTION_PENDING,
+        dependency && (status == QUESTION_READY || status == QUESTION_FAILED))
     change
 }
-priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>, group: u64) {
+priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>, group: u64, dependency: bool) {
     capture_question_inputs(mut app, target)
     // Superseding a request transfers its hold, not its right to answer.
     let change = group
@@ -121,7 +150,7 @@ priv fn ask(mut app: App, target: Value, method: str, move args: Vec<Value>, gro
         app.requests[i].change = 0
         change = join_changes(mut app.heap, change, old)
     }
-    change = question_wait(mut app, target, change)
+    change = question_wait(mut app, target, change, dependency)
     app.serial += 1
     app.requests.push(Request { id: app.serial, method: method.clone(), args: move args, target, change })
     app.heap.objects[target.ref_id].ticket = app.serial
@@ -145,6 +174,7 @@ priv fn land_question(mut app: App, target: Value, ok: bool, value: Value, mut t
         store(mut app.heap, offset(target, 0), answer)
     }
     store(mut app.heap, offset(target, 1), number(if ok { QUESTION_READY } else { QUESTION_FAILED }))
+    write_question_verdict(mut app.heap, target, false, false)
     reconsider_1(mut app)
     publish(mut app.heap)
     render(mut app, mut t)

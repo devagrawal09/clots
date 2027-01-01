@@ -1,0 +1,167 @@
+namespace clots_app
+
+fn check_verdict_request(mut app:App,arg:f64,id:u64,count:u64){
+    assert app.requests.len()==count
+    let matches=0u64
+    for req in app.requests{
+        assert req.site==0
+        if req.id==id{
+            let call=to_call(mut app.heap,req)
+            if call is .ReadData(actual){assert actual==arg}else{assert false}
+            matches+=1
+        }
+    }
+    assert matches==1
+}
+fn observe_verdict(mut app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str,arg:f64,id:u64,stale:u64=0,staleArg:f64=0.0)
+    needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    assert text_handle(w.r,"Query ")==old[0] && text_handle(w.r,"Tick ")==old[1]
+    assert node(w.r,"Second")==old[2] && node(w.r,"Retry")==old[3] && node(w.r,"Tick")==old[4]
+    let query=value_at(w.r,old[0])
+    let tick=value_at(w.r,old[1])
+    let direct=value_at(w.r,text_handle(w.r,"Direct "))
+    let memo=value_at(w.r,text_handle(w.r,"Memo "))
+    let data=value_at(w.r,text_handle(w.r,"Data "))
+    let count=if id==0{0u64}else{if stale==0{1u64}else{2u64}}
+    assert app.requests.len()==count
+    if id!=0{check_verdict_request(mut app,arg,id,count)}
+    if stale!=0{check_verdict_request(mut app,staleArg,stale,count)}
+    std.sys.Stdio.eprintln("FRAME $phase | $query | $tick | $direct | $memo | $data | requests=$count id=$id arg=$arg stale=$stale")
+    // This fixture has query, tick, standing data and the named verdict
+    // in that declaration order. Observe the actual graph edge, not a
+    // substitute test signal. The compiled old-value mutant must read
+    // the data owner instead of the separately owned status signal.
+    let dataOwner=app.root.s3.ref_id
+    let memoOwner=app.root.s4.ref_id
+    let statusOwner=app.heap.objects[dataOwner].fields[QUESTION_VERDICT_SLOT].value.ref_id
+    assert app.heap.objects[memoOwner].memo_reads.len()==1
+    let read=app.heap.objects[memoOwner].memo_reads[0]
+    std.sys.Stdio.eprintln("VERDICT_EDGE phase=$phase data=$dataOwner status=$statusOwner read=${read.at.owner} index=${read.at.index}")
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let arm=std.sys.Env.arg(0)??"held-superseded"
+        assert arm=="held-superseded" || arm=="failure-first" || arm=="quiet-held" || arm=="rearm"
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let tape=clots.Tape.new()
+        app.start(mut tape)
+        settle(mut app,mut w,c,mut tape)
+        let old:Vec<clots.Handle>=[text_handle(w.r,"Query "),text_handle(w.r,"Tick "),node(w.r,"Second"),node(w.r,"Retry"),node(w.r,"Tick")]
+        let id=request_id(mut app,1.0)
+        observe_verdict(mut app,w,old,"Initial",1.0,id)
+        if arm=="held-superseded"{
+            deliver(mut app,mut w,c,id,"",10.0)
+            observe_verdict(mut app,w,old,"First",0.0,0)
+            press(mut app,mut w,c,"Second")
+            id=request_id(mut app,2.0,id)
+            observe_verdict(mut app,w,old,"SecondHeld",2.0,id)
+            press(mut app,mut w,c,"Tick")
+            observe_verdict(mut app,w,old,"SecondTick",2.0,id)
+            let stale=id
+            press(mut app,mut w,c,"Third")
+            id=request_id(mut app,3.0,id,2)
+            observe_verdict(mut app,w,old,"ThirdHeld",3.0,id,stale,2.0)
+            let rev=app.revision
+            let staleTape=clots.Tape.new()
+            assert !app.accept(stale,.ReadData(.Ok(999.0)),mut staleTape)
+            assert staleTape.sealed_revision()==0 && app.revision==rev && w.revision==rev
+            std.sys.Stdio.eprintln("STALE_REPLY id=$stale accepted=false revision=$rev")
+            observe_verdict(mut app,w,old,"StaleIgnored",3.0,id)
+            deliver(mut app,mut w,c,id,"A",0.0)
+            observe_verdict(mut app,w,old,"ThirdFailed",0.0,0)
+            press(mut app,mut w,c,"Retry")
+            id=request_id(mut app,3.0,id)
+            observe_verdict(mut app,w,old,"FailedQuiet",3.0,id)
+            deliver(mut app,mut w,c,id,"",10.0)
+            observe_verdict(mut app,w,old,"Recovered",0.0,0)
+            press(mut app,mut w,c,"Fourth")
+            id=request_id(mut app,4.0,id)
+            observe_verdict(mut app,w,old,"FourthHeld",4.0,id)
+            deliver(mut app,mut w,c,id,"",10.0)
+            observe_verdict(mut app,w,old,"EqualAccepted",0.0,0)
+            press(mut app,mut w,c,"Fifth")
+            id=request_id(mut app,5.0,id)
+            observe_verdict(mut app,w,old,"FifthHeld",5.0,id)
+            deliver(mut app,mut w,c,id,"B",0.0)
+            observe_verdict(mut app,w,old,"FifthFailed",0.0,0)
+            press(mut app,mut w,c,"Sixth")
+            id=request_id(mut app,6.0,id)
+            observe_verdict(mut app,w,old,"ErrorInputHeld",6.0,id)
+            press(mut app,mut w,c,"Tick")
+            observe_verdict(mut app,w,old,"ErrorInputTick",6.0,id)
+            deliver(mut app,mut w,c,id,"",11.0)
+            observe_verdict(mut app,w,old,"ErrorInputRecovered",0.0,0)
+            press(mut app,mut w,c,"Retry")
+            id=request_id(mut app,6.0,id)
+            observe_verdict(mut app,w,old,"HealthyQuiet",6.0,id)
+            deliver(mut app,mut w,c,id,"",12.0)
+            observe_verdict(mut app,w,old,"Final",0.0,0)
+        }else if arm=="quiet-held" || arm=="rearm"{
+            deliver(mut app,mut w,c,id,"",10.0)
+            observe_verdict(mut app,w,old,"First",0.0,0)
+            press(mut app,mut w,c,"Second")
+            id=request_id(mut app,2.0,id)
+            observe_verdict(mut app,w,old,"SecondHeld",2.0,id)
+            if arm=="quiet-held"{
+                let stale=id
+                press(mut app,mut w,c,"Retry")
+                assert app.requests.len()==2
+                let current=0u64
+                for req in app.requests{
+                    if req.id!=stale{assert current==0 && req.id>stale; current=req.id}
+                }
+                assert current!=0
+                id=current
+                observe_verdict(mut app,w,old,"QuietHeldPhysical",2.0,id,stale,2.0)
+                let revision=app.revision
+                let staleTape=clots.Tape.new()
+                assert !app.accept(stale,.ReadData(.Ok(999.0)),mut staleTape)
+                assert staleTape.sealed_revision()==0 && app.revision==revision && w.revision==revision
+                std.sys.Stdio.eprintln("QUIET_STALE_REPLY id=$stale accepted=false revision=$revision")
+                observe_verdict(mut app,w,old,"QuietHeld",2.0,id)
+            }
+            deliver(mut app,mut w,c,id,"",11.0)
+            observe_verdict(mut app,w,old,"SecondLanded",0.0,0)
+            if arm=="quiet-held"{
+                press(mut app,mut w,c,"Third")
+                id=request_id(mut app,3.0,id)
+                observe_verdict(mut app,w,old,"ThirdHeld",3.0,id)
+                deliver(mut app,mut w,c,id,"",11.0)
+                observe_verdict(mut app,w,old,"Final",0.0,0)
+            }else{
+                press(mut app,mut w,c,"Retry")
+                id=request_id(mut app,2.0,id)
+                observe_verdict(mut app,w,old,"QuietHeld",2.0,id)
+                deliver(mut app,mut w,c,id,"",12.0)
+                observe_verdict(mut app,w,old,"Final",0.0,0)
+            }
+        }else{
+            deliver(mut app,mut w,c,id,"A",0.0)
+            observe_verdict(mut app,w,old,"FirstFailed",0.0,0)
+            press(mut app,mut w,c,"Second")
+            id=request_id(mut app,2.0,id)
+            observe_verdict(mut app,w,old,"ErrorInputHeld",2.0,id)
+            deliver(mut app,mut w,c,id,"",4.0)
+            observe_verdict(mut app,w,old,"ErrorInputRecovered",0.0,0)
+            press(mut app,mut w,c,"Retry")
+            id=request_id(mut app,2.0,id)
+            observe_verdict(mut app,w,old,"HealthyQuiet",2.0,id)
+            deliver(mut app,mut w,c,id,"B",0.0)
+            observe_verdict(mut app,w,old,"QuietFailed",0.0,0)
+            press(mut app,mut w,c,"Retry")
+            id=request_id(mut app,2.0,id)
+            observe_verdict(mut app,w,old,"FailedQuiet",2.0,id)
+            deliver(mut app,mut w,c,id,"",4.0)
+            observe_verdict(mut app,w,old,"Recovered",0.0,0)
+            press(mut app,mut w,c,"Third")
+            id=request_id(mut app,3.0,id)
+            observe_verdict(mut app,w,old,"ThirdHeld",3.0,id)
+            deliver(mut app,mut w,c,id,"",4.0)
+            observe_verdict(mut app,w,old,"EqualAccepted",0.0,0)
+        }
+        0u8
+    }
+}

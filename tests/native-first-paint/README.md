@@ -24,17 +24,16 @@ by ordinary value generation remain refused normally.
   pending verdict discrepancies per seed variant. Both release builds and
   all real host request ID/argument/physical result checks completed. Old
   stale result 99 was already ignored; it is not a new fix.
-- Product 22258ca: all seven seed-only discrepancies resolved, unseeded raw
-  frame/request/landing records identical, 22 prior probe discrepancies
-  unchanged. The runner requires the *exact* known discrepancy strings from
-  baseline-mismatches.json and validates that they differ only in the
-  separately observed Probe/Direct fields. It does not declare them RX
-  conformance. Any new or altered mismatch fails. All Data, Derived, Query,
-  Tick, root handles, request authority and held/successful direct-probe
-  controls match. In seeded supersession, original 1 and replacement 2 are
-  real distinct requests; stale 99 cannot publish; a replacement answer
-  equal to the seed ends first paint and the next dependency refresh shows
-  the actual pending verdict.
+- Product 22258ca resolved all seven seed-only differences; the 22 prior
+  probe-only discrepancies remained exact at that stage. The separate
+  standing-question verdict product b987239 then closed all 22, so the
+  normal runner now requires all 54 complete frames to match the reference.
+  Historical rows remain in baseline-mismatches.json, not an allowed
+  normal-output discrepancy list. All Data, Derived, Query, Tick, actual
+  probes, root handles and request authority match. In seeded supersession,
+  original 1 and replacement 2 are real distinct requests; stale 99 cannot
+  publish; a replacement answer equal to the seed ends first paint and the
+  next dependency refresh shows the actual pending verdict.
 - Composite: six complete native and independent reference frames with a
   literal-based list of record values, computed id and label. Initial two
   rows become reversed accepted rows with both native keyed handles retained;
@@ -46,10 +45,10 @@ by ordinary value generation remain refused normally.
 - The previous graph peek seeded diagnostic independently became six green
   native/reference checkpoints and joins the positive graph suite.
 
-The original direct probe after failure can still expose the old error;
-named pending memo can miss an input-driven hold. These are prior defects
-outside this default-value fix and are kept visible, with the exact raw
-baseline/candidate records. Broader pending propagation, dynamic defaults,
+The former direct failure probe and named memo hold defects are resolved
+for admitted named standing questions by the separate native-standing-verdict
+suite. Their exact raw historical records remain. Broader composite/derived
+pending propagation, dynamic defaults,
 seeded streams, writes into seeded questions, arbitrary owner histories,
 physical transport and OS presentation are not proved here.
 
@@ -65,8 +64,8 @@ With pinned setup from scripts/setup.sh and Blood v0.0.25:
 The compiled seed-omission mutation changes only the checked generated
 question's stored initial value and initial status, while leaving request
 authority and real host gates intact. It must reproduce the seven exact
-original seed-only mismatches, preserving the other eleven prior probe
-differences and all later primary controls. An arbitrary trap, timeout or
+original seed-only mismatches, with all other probe and later controls
+now conforming. An arbitrary trap, timeout or
 compile refusal is not a successful mutation. The unseeded control runs
 unchanged in the normal command.
 

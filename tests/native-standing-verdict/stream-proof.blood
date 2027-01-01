@@ -1,0 +1,78 @@
+namespace clots_app
+
+fn opened(mut app:App,arg:f64,prior:u64,owner:Option<clots.Inst>)->(u64,clots.Inst){
+    assert app.requests.is_empty() && app.streams.len()==1 && app.stream_owners.len()==1
+    let s=app.streams[0]
+    assert s.id>prior && s.next==1 && !s.yielded
+    assert app.stream_owners[0].owner==s.owner && app.stream_owners[0].target.ref_id==s.target.ref_id
+    if owner is .Some(expected){assert expected==s.owner}
+    if to_stream_call(mut app.heap,s) is .Feed(actual){assert actual==arg}else{assert false}
+    (s.id,s.owner)
+}
+fn cancellation(mut app:App,expected:u64){
+    let stops=take_stream_cancels(mut app)
+    if expected==0{assert stops.is_empty()}else{assert stops.len()==1 && stops[0]==expected}
+}
+fn receive_verdict(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:u64,seq:u64,move reply:HostStreamReply)
+    needs {ui.WindowHost,std.sys.Stdio}{
+    let t=clots.Tape.new()
+    assert app.accept_stream(id,seq,move reply,mut t)
+    settle(mut app,mut w,c,mut t)
+    std.sys.Stdio.eprintln("STREAM_PACKET id=$id seq=$seq accepted=true")
+}
+fn stream_frame(app:App,w:clots.Loop,control:clots.Handle,phase:str,id:u64)
+    needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready() && node(w.r,"Retry")==control
+    assert app.requests.is_empty()
+    if id==0{assert app.streams.is_empty()}else{assert app.streams.len()==1 && app.streams[0].id==id}
+    let query=value_at(w.r,text_handle(w.r,"Query "))
+    let direct=value_at(w.r,text_handle(w.r,"Direct "))
+    let memo=value_at(w.r,text_handle(w.r,"Memo "))
+    let data=value_at(w.r,text_handle(w.r,"Data "))
+    std.sys.Stdio.eprintln("STREAM_FRAME $phase | $query | $direct | $memo | $data | active=${app.streams.len()} id=$id")
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio}{
+        let app=App.new()
+        let w=clots.Loop.new()
+        let c=app_catalog()
+        let tape=clots.Tape.new()
+        app.start(mut tape)
+        settle(mut app,mut w,c,mut tape)
+        let control=node(w.r,"Retry")
+        let (first,owner)=opened(mut app,1.0,0,.None)
+        cancellation(mut app,0)
+        stream_frame(app,w,control,"Initial",first)
+        receive_verdict(mut app,mut w,c,first,1,.Feed(.Item(10.0)))
+        stream_frame(app,w,control,"FirstItem",first)
+        receive_verdict(mut app,mut w,c,first,2,.Feed(.Item(11.0)))
+        stream_frame(app,w,control,"SecondItem",first)
+        press(mut app,mut w,c,"Second")
+        let (second,_)=opened(mut app,2.0,first,.Some(owner))
+        cancellation(mut app,first)
+        stream_frame(app,w,control,"SecondHeld",second)
+        let rev=app.revision
+        let stale=clots.Tape.new()
+        assert !app.accept_stream(first,3,.Feed(.Item(999.0)),mut stale)
+        assert stale.sealed_revision()==0 && app.revision==rev && w.revision==rev
+        std.sys.Stdio.eprintln("STALE_STREAM id=$first accepted=false revision=$rev")
+        stream_frame(app,w,control,"OldDenied",second)
+        receive_verdict(mut app,mut w,c,second,1,.Feed(.Item(12.0)))
+        stream_frame(app,w,control,"SecondLanded",second)
+        press(mut app,mut w,c,"Retry")
+        let (quiet,_)=opened(mut app,2.0,second,.Some(owner))
+        cancellation(mut app,second)
+        stream_frame(app,w,control,"QuietHeld",quiet)
+        receive_verdict(mut app,mut w,c,quiet,1,.Feed(.Item(13.0)))
+        stream_frame(app,w,control,"QuietLanded",quiet)
+        receive_verdict(mut app,mut w,c,quiet,2,.Feed(.Failure("bad")))
+        stream_frame(app,w,control,"Failed",0)
+        press(mut app,mut w,c,"Third")
+        let (third,_)=opened(mut app,3.0,quiet,.Some(owner))
+        cancellation(mut app,0)
+        stream_frame(app,w,control,"ErrorInputHeld",third)
+        receive_verdict(mut app,mut w,c,third,1,.Feed(.Item(14.0)))
+        stream_frame(app,w,control,"Final",third)
+        0u8
+    }
+}

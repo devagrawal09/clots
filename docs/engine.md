@@ -310,7 +310,15 @@ Keep committed state, held truth and visible guesses separate. Functional guesse
 and reveal truth with catch writes at settlement. Rejection does not undo plain writes.
 While a memo has a staged branch, the held pass keeps its actual input links alongside the published dependencies until landing. A write reaching the staged pass joins the hold: a plain read still sees the published value, while an updater receives the draft.
 `latest` reads held values and `pending?` tests for a dependency refresh of a standing question.
-More general pending propagation and `affects` are planned. Loading catches first suspension,
+For a named standing question, pending? reads its own ordinary verdict
+signal, not the retained data or its hold. A first answer may be unavailable
+or have an explicit first value; after an answer, dependency-driven work
+exposes true even if the accepted value is an error, while an explicit
+quiet re-ask exposes false even when it transfers a held ordinary change.
+Accepted success or failure clears the verdict independently of data
+equality. The probe is not an ordinary reader for loading re-arm; ordinary
+data reads retain their existing hold policy. General composite/derived
+pending propagation and `affects` remain planned. Loading catches first suspension,
 then keeps content on refresh. With `loading on(key)` a new run of the key expression reopens the fallback while waiting (even if its result repeats),
 unless an ordinary outside reader holds the change. The child keeps its state while out of view.
 Errors reach the nearest boundary with their frame and remain through retry until recovery.
@@ -325,7 +333,7 @@ explicit loading re-arm retains its ordinary policy. The initial expression
 uses the normal value emitter. Forms with bindings or calls in the default
 are named `await-first-paint` refusals pending a dynamic initializer contract;
 stream defaults retain the existing `await-stream` refusal. This does not
-implement the separate broader named/composite pending verdict gaps.
+implement broader composite/derived pending verdict propagation.
 
 An ordinary imperative snapshot of a failed named value raises its failure at the read
 (RX R-f-7). Blood's checked failure path transfers control to the enclosing ordinary

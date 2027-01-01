@@ -1,0 +1,1 @@
+export pure fn feed(query:number): AsyncIterable<number>

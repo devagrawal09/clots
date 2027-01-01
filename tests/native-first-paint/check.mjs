@@ -76,14 +76,18 @@ for(const seed of selected){
  }finally{rmSync(out,{recursive:true,force:true})}
 }
 console.log('MISMATCHES',JSON.stringify(mismatches,null,2));
-const expected=(mode==='baseline'||mode==='mutant-seed'?baseline:common).filter(x=>selected.includes(x.seed));
+// The standing-question verdict slice closes the former 22 probe-only
+// differences. Keep the old rows solely as historical baseline evidence.
+const seedOmission=baseline.filter(x=>!common.includes(x));
+assert.equal(seedOmission.length,7);
+const expected=(mode==='baseline'?baseline:mode==='mutant-seed'?seedOmission:[]).filter(x=>selected.includes(x.seed));
 assert.deepEqual(mismatches,expected);
 assert.equal(checkpointCount,selected.length*27);
 if(mode==='mutant-seed'){
- assert.equal(mismatches.length,18);
- console.log('PASS compiled seed omission reproduced seven exact first-value/initial-supersession discrepancies while preserving eleven prior probe discrepancies');
+ assert.equal(mismatches.length,7);
+ console.log('PASS compiled seed omission reproduced seven exact first-value/initial-supersession discrepancies; standing verdict stays correct');
 }else if(mode==='baseline'){
  console.log('OBSERVED exact baseline 7 seed-only discrepancies and 22 preexisting probe discrepancies');
 }else{
- console.log('PASS first-paint primary frames and request authority',checkpointCount,'; preserved prior probe diagnostics',mismatches.length);
+ console.log('PASS first-paint full frames and request authority',checkpointCount);
 }

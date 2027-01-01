@@ -124,6 +124,11 @@ export function emitter(plan) {
     switch (e.k) {
       case 'latest': return expr(e.e,env,out,'latest',active,failure);
       case 'pending': {
+        // A named standing question has a distinct verdict edge, not an
+        // ordinary read of its retained value. Composite/non-question
+        // pending expressions keep the existing general probe path.
+        const target = binding(e.e,env);
+        if (target?.question) return emit(`read_question_verdict(mut app.heap, ${target.source})`);
         const prior = emit('app.heap.pending_read');
         out.push('app.heap.pending_read = false');
         if (failure) {
@@ -485,14 +490,14 @@ export function emitter(plan) {
       } else need(false, `unsupported statement: ${syntax(s)}`);
     }
   }
-  function ask(e,env,target,out,change = 0) {
+  function ask(e,env,target,out,change = 0,dependency = false) {
     const call = e.e, producer = call.k === 'call' && binding(call.f,env), host = producer?.host;
     need(host, e.stream ? 'await-stream requires a direct imported AsyncIterable' : 'await expects an imported host call');
     need(e.stream ? producer.mode === 'stream' : producer.mode !== 'stream',
       e.stream ? 'await-stream requires imported AsyncIterable' : 'plain await of AsyncIterable is unsupported; use standing await*');
     out.push('app.heap.tracking = true');
     const args = call.args.map(a=>expr(a,env,out,true));
-    out.push('app.heap.tracking = false', `${e.stream ? 'ask_stream' : 'ask'}(mut app, ${target}, ${quote(host)}, [${args.join(', ')}], ${change})`);
+    out.push('app.heap.tracking = false', `${e.stream ? 'ask_stream' : 'ask'}(mut app, ${target}, ${quote(host)}, [${args.join(', ')}], ${change}, ${dependency})`);
   }
   return {expr, key, fields, ask, continuations, callback, jobs, memos, memo, invoke(e, env, out, kind) {
     const fn = binding(e, env);

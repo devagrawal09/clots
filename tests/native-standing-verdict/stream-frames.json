@@ -1,0 +1,123 @@
+[
+  {
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Query 1Direct pendingMemo pendingData pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "v": 10,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Query 1Direct falseMemo falseData 10",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 2,
+    "op": "land",
+    "target": "data",
+    "v": 11,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Query 1Direct falseMemo falseData 11",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 3,
+    "op": "handler",
+    "target": "query:=2",
+    "frames": [
+      {
+        "frame": "Query 2Direct trueMemo trueData pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 4,
+    "op": "land",
+    "target": "data",
+    "v": 12,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Query 2Direct falseMemo falseData 12",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 5,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Query 2Direct falseMemo falseData 12",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 6,
+    "op": "land",
+    "target": "data",
+    "v": 13,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Query 2Direct falseMemo falseData 13",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 7,
+    "op": "land",
+    "target": "data",
+    "v": "bad",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Query 2Direct falseMemo falseData error bad",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 8,
+    "op": "handler",
+    "target": "query:=3",
+    "frames": [
+      {
+        "frame": "Query 3Direct trueMemo trueData error bad",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 9,
+    "op": "land",
+    "target": "data",
+    "v": 14,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Query 3Direct falseMemo falseData 14",
+        "effects": []
+      }
+    ]
+  }
+]

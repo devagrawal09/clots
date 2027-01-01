@@ -1,0 +1,616 @@
+[
+  {
+    "arm": "held-superseded",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Query 1Tick 0Direct pendingMemo pendingData pending",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:1"
+    ]
+  },
+  {
+    "arm": "held-superseded",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "value": 10,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 1Tick 0Direct falseMemo falseData 10",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "held-superseded",
+    "i": 2,
+    "op": "handler",
+    "target": "query:=2",
+    "frames": [
+      {
+        "frame": "Query 1Tick 0Direct trueMemo trueData 10",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:2"
+    ]
+  },
+  {
+    "arm": "held-superseded",
+    "i": 3,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Query 1Tick 1Direct trueMemo trueData 10",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:2"
+    ]
+  },
+  {
+    "arm": "held-superseded",
+    "i": 4,
+    "op": "handler",
+    "target": "query:=3",
+    "frames": [
+      {
+        "frame": "Query 1Tick 1Direct trueMemo trueData 10",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:2",
+      "readData:3"
+    ]
+  },
+  {
+    "arm": "held-superseded",
+    "i": 5,
+    "op": "land",
+    "target": "\"readData:2\"",
+    "value": 999,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 1Tick 1Direct trueMemo trueData 10",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:3"
+    ]
+  },
+  {
+    "arm": "held-superseded",
+    "i": 6,
+    "op": "land",
+    "target": "data",
+    "value": "A",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Query 3Tick 1Direct falseMemo falseData error A",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "held-superseded",
+    "i": 7,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Query 3Tick 1Direct falseMemo falseData error A",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:3"
+    ]
+  },
+  {
+    "arm": "held-superseded",
+    "i": 8,
+    "op": "land",
+    "target": "data",
+    "value": 10,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 3Tick 1Direct falseMemo falseData 10",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "held-superseded",
+    "i": 9,
+    "op": "handler",
+    "target": "query:=4",
+    "frames": [
+      {
+        "frame": "Query 3Tick 1Direct trueMemo trueData 10",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:4"
+    ]
+  },
+  {
+    "arm": "held-superseded",
+    "i": 10,
+    "op": "land",
+    "target": "data",
+    "value": 10,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 4Tick 1Direct falseMemo falseData 10",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "held-superseded",
+    "i": 11,
+    "op": "handler",
+    "target": "query:=5",
+    "frames": [
+      {
+        "frame": "Query 4Tick 1Direct trueMemo trueData 10",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:5"
+    ]
+  },
+  {
+    "arm": "held-superseded",
+    "i": 12,
+    "op": "land",
+    "target": "data",
+    "value": "B",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Query 5Tick 1Direct falseMemo falseData error B",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "held-superseded",
+    "i": 13,
+    "op": "handler",
+    "target": "query:=6",
+    "frames": [
+      {
+        "frame": "Query 6Tick 1Direct trueMemo trueData error B",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:6"
+    ]
+  },
+  {
+    "arm": "held-superseded",
+    "i": 14,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Query 6Tick 2Direct trueMemo trueData error B",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:6"
+    ]
+  },
+  {
+    "arm": "held-superseded",
+    "i": 15,
+    "op": "land",
+    "target": "data",
+    "value": 11,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 6Tick 2Direct falseMemo falseData 11",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "held-superseded",
+    "i": 16,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Query 6Tick 2Direct falseMemo falseData 11",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:6"
+    ]
+  },
+  {
+    "arm": "held-superseded",
+    "i": 17,
+    "op": "land",
+    "target": "data",
+    "value": 12,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 6Tick 2Direct falseMemo falseData 12",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "failure-first",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Query 1Tick 0Direct pendingMemo pendingData pending",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:1"
+    ]
+  },
+  {
+    "arm": "failure-first",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "value": "A",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Query 1Tick 0Direct falseMemo falseData error A",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "failure-first",
+    "i": 2,
+    "op": "handler",
+    "target": "query:=2",
+    "frames": [
+      {
+        "frame": "Query 2Tick 0Direct trueMemo trueData error A",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:2"
+    ]
+  },
+  {
+    "arm": "failure-first",
+    "i": 3,
+    "op": "land",
+    "target": "data",
+    "value": 4,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 2Tick 0Direct falseMemo falseData 4",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "failure-first",
+    "i": 4,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Query 2Tick 0Direct falseMemo falseData 4",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:2"
+    ]
+  },
+  {
+    "arm": "failure-first",
+    "i": 5,
+    "op": "land",
+    "target": "data",
+    "value": "B",
+    "failed": true,
+    "frames": [
+      {
+        "frame": "Query 2Tick 0Direct falseMemo falseData error B",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "failure-first",
+    "i": 6,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Query 2Tick 0Direct falseMemo falseData error B",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:2"
+    ]
+  },
+  {
+    "arm": "failure-first",
+    "i": 7,
+    "op": "land",
+    "target": "data",
+    "value": 4,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 2Tick 0Direct falseMemo falseData 4",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "failure-first",
+    "i": 8,
+    "op": "handler",
+    "target": "query:=3",
+    "frames": [
+      {
+        "frame": "Query 2Tick 0Direct trueMemo trueData 4",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:3"
+    ]
+  },
+  {
+    "arm": "failure-first",
+    "i": 9,
+    "op": "land",
+    "target": "data",
+    "value": 4,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 3Tick 0Direct falseMemo falseData 4",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "quiet-held",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Query 1Tick 0Direct pendingMemo pendingData pending",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:1"
+    ]
+  },
+  {
+    "arm": "quiet-held",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "value": 10,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 1Tick 0Direct falseMemo falseData 10",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "quiet-held",
+    "i": 2,
+    "op": "handler",
+    "target": "query:=2",
+    "frames": [
+      {
+        "frame": "Query 1Tick 0Direct trueMemo trueData 10",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:2"
+    ]
+  },
+  {
+    "arm": "quiet-held",
+    "i": 3,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Query 1Tick 0Direct falseMemo falseData 10",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:2"
+    ]
+  },
+  {
+    "arm": "quiet-held",
+    "i": 4,
+    "op": "land",
+    "target": "data",
+    "value": 11,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 2Tick 0Direct falseMemo falseData 11",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "quiet-held",
+    "i": 5,
+    "op": "handler",
+    "target": "query:=3",
+    "frames": [
+      {
+        "frame": "Query 2Tick 0Direct trueMemo trueData 11",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:3"
+    ]
+  },
+  {
+    "arm": "quiet-held",
+    "i": 6,
+    "op": "land",
+    "target": "data",
+    "value": 11,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 3Tick 0Direct falseMemo falseData 11",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "rearm",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Query 1Tick 0Direct pendingMemo pendingData pending",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:1"
+    ]
+  },
+  {
+    "arm": "rearm",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "value": 10,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 1Tick 0Direct falseMemo falseData 10",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "rearm",
+    "i": 2,
+    "op": "handler",
+    "target": "query:=2",
+    "frames": [
+      {
+        "frame": "Query 2Tick 0Direct trueMemo trueData pending",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:2"
+    ]
+  },
+  {
+    "arm": "rearm",
+    "i": 3,
+    "op": "land",
+    "target": "data",
+    "value": 11,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 2Tick 0Direct falseMemo falseData 11",
+        "effects": []
+      }
+    ],
+    "pending": []
+  },
+  {
+    "arm": "rearm",
+    "i": 4,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Query 2Tick 0Direct falseMemo falseData 11",
+        "effects": []
+      }
+    ],
+    "pending": [
+      "readData:2"
+    ]
+  },
+  {
+    "arm": "rearm",
+    "i": 5,
+    "op": "land",
+    "target": "data",
+    "value": 12,
+    "failed": false,
+    "frames": [
+      {
+        "frame": "Query 2Tick 0Direct falseMemo falseData 12",
+        "effects": []
+      }
+    ],
+    "pending": []
+  }
+]

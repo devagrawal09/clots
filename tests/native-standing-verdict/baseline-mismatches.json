@@ -1,0 +1,149 @@
+[
+  {
+    "arm": "held-superseded",
+    "i": 2,
+    "phase": "SecondHeld",
+    "expected": "Query 1Tick 0Direct trueMemo trueData 10",
+    "actual": "Query 1Tick 0Direct trueMemo falseData 10"
+  },
+  {
+    "arm": "held-superseded",
+    "i": 3,
+    "phase": "SecondTick",
+    "expected": "Query 1Tick 1Direct trueMemo trueData 10",
+    "actual": "Query 1Tick 1Direct trueMemo falseData 10"
+  },
+  {
+    "arm": "held-superseded",
+    "i": 4,
+    "phase": "ThirdHeld",
+    "expected": "Query 1Tick 1Direct trueMemo trueData 10",
+    "actual": "Query 1Tick 1Direct trueMemo falseData 10"
+  },
+  {
+    "arm": "held-superseded",
+    "i": 5,
+    "phase": "StaleIgnored",
+    "expected": "Query 1Tick 1Direct trueMemo trueData 10",
+    "actual": "Query 1Tick 1Direct trueMemo falseData 10"
+  },
+  {
+    "arm": "held-superseded",
+    "i": 6,
+    "phase": "ThirdFailed",
+    "expected": "Query 3Tick 1Direct falseMemo falseData error A",
+    "actual": "Query 3Tick 1Direct error AMemo error AData error A"
+  },
+  {
+    "arm": "held-superseded",
+    "i": 7,
+    "phase": "FailedQuiet",
+    "expected": "Query 3Tick 1Direct falseMemo falseData error A",
+    "actual": "Query 3Tick 1Direct error AMemo error AData error A"
+  },
+  {
+    "arm": "held-superseded",
+    "i": 9,
+    "phase": "FourthHeld",
+    "expected": "Query 3Tick 1Direct trueMemo trueData 10",
+    "actual": "Query 3Tick 1Direct trueMemo falseData 10"
+  },
+  {
+    "arm": "held-superseded",
+    "i": 11,
+    "phase": "FifthHeld",
+    "expected": "Query 4Tick 1Direct trueMemo trueData 10",
+    "actual": "Query 4Tick 1Direct trueMemo falseData 10"
+  },
+  {
+    "arm": "held-superseded",
+    "i": 12,
+    "phase": "FifthFailed",
+    "expected": "Query 5Tick 1Direct falseMemo falseData error B",
+    "actual": "Query 5Tick 1Direct error BMemo error BData error B"
+  },
+  {
+    "arm": "held-superseded",
+    "i": 13,
+    "phase": "ErrorInputHeld",
+    "expected": "Query 6Tick 1Direct trueMemo trueData error B",
+    "actual": "Query 6Tick 1Direct error BMemo error BData error B"
+  },
+  {
+    "arm": "held-superseded",
+    "i": 14,
+    "phase": "ErrorInputTick",
+    "expected": "Query 6Tick 2Direct trueMemo trueData error B",
+    "actual": "Query 6Tick 2Direct error BMemo error BData error B"
+  },
+  {
+    "arm": "failure-first",
+    "i": 1,
+    "phase": "FirstFailed",
+    "expected": "Query 1Tick 0Direct falseMemo falseData error A",
+    "actual": "Query 1Tick 0Direct error AMemo error AData error A"
+  },
+  {
+    "arm": "failure-first",
+    "i": 2,
+    "phase": "ErrorInputHeld",
+    "expected": "Query 2Tick 0Direct trueMemo trueData error A",
+    "actual": "Query 2Tick 0Direct error AMemo error AData error A"
+  },
+  {
+    "arm": "failure-first",
+    "i": 5,
+    "phase": "QuietFailed",
+    "expected": "Query 2Tick 0Direct falseMemo falseData error B",
+    "actual": "Query 2Tick 0Direct error BMemo error BData error B"
+  },
+  {
+    "arm": "failure-first",
+    "i": 6,
+    "phase": "FailedQuiet",
+    "expected": "Query 2Tick 0Direct falseMemo falseData error B",
+    "actual": "Query 2Tick 0Direct error BMemo error BData error B"
+  },
+  {
+    "arm": "failure-first",
+    "i": 8,
+    "phase": "ThirdHeld",
+    "expected": "Query 2Tick 0Direct trueMemo trueData 4",
+    "actual": "Query 2Tick 0Direct trueMemo falseData 4"
+  },
+  {
+    "arm": "quiet-held",
+    "i": 2,
+    "phase": "SecondHeld",
+    "expected": "Query 1Tick 0Direct trueMemo trueData 10",
+    "actual": "Query 1Tick 0Direct trueMemo falseData 10"
+  },
+  {
+    "arm": "quiet-held",
+    "i": 3,
+    "phase": "QuietHeldPhysical",
+    "expected": "Query 1Tick 0Direct falseMemo falseData 10",
+    "actual": "Query 1Tick 0Direct trueMemo falseData 10"
+  },
+  {
+    "arm": "quiet-held",
+    "i": 4,
+    "phase": "QuietHeld",
+    "expected": "Query 1Tick 0Direct falseMemo falseData 10",
+    "actual": "Query 1Tick 0Direct trueMemo falseData 10"
+  },
+  {
+    "arm": "quiet-held",
+    "i": 6,
+    "phase": "ThirdHeld",
+    "expected": "Query 2Tick 0Direct trueMemo trueData 11",
+    "actual": "Query 2Tick 0Direct trueMemo falseData 11"
+  },
+  {
+    "arm": "rearm",
+    "i": 2,
+    "phase": "SecondHeld",
+    "expected": "Query 2Tick 0Direct trueMemo trueData pending",
+    "actual": "Query 1Tick 0Direct trueMemo falseData 10"
+  }
+]

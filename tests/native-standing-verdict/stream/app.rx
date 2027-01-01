@@ -1,0 +1,15 @@
+import {feed} from "./api"
+export default component App(){
+ source query := 1
+ source data:number = await* feed(query)
+ verdict = pending? data
+ <box>
+ <button label="Second" onActivate={()=>{query:=2}}/>
+ <button label="Third" onActivate={()=>{query:=3}}/>
+ <button label="Retry" onActivate={()=>{refresh data}}/>
+ <text value={"Query "+str(query)}/>
+ {errored fallback(err){<text value={"Direct error "+err.message}/>}{ {loading fallback{<text value="Direct pending"/>}{<text value={"Direct "+str(pending? data)}/>}} }}
+ {errored fallback(err){<text value={"Memo error "+err.message}/>}{ {loading fallback{<text value="Memo pending"/>}{<text value={"Memo "+str(verdict)}/>}} }}
+ {errored fallback(err){<text value={"Data error "+err.message}/>}{ {loading on(query) fallback{<text value="Data pending"/>}{<text value={"Data "+str(data)}/>}} }}
+ </box>
+}

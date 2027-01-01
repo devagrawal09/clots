@@ -28,7 +28,7 @@ priv fn stream_owner(app: App, target: Value) -> Option<clots.Inst> {
     }
     .None
 }
-priv fn ask_stream(mut app: App, target: Value, method: str, move args: Vec<Value>, group: u64) {
+priv fn ask_stream(mut app: App, target: Value, method: str, move args: Vec<Value>, group: u64, dependency: bool) {
     // A previously saved callback may refer to a retired source. Never
     // recreate a subscription with an arena/owner that no longer lives.
     let .Some(owner) = stream_owner(app,target) else { return }
@@ -47,7 +47,7 @@ priv fn ask_stream(mut app: App, target: Value, method: str, move args: Vec<Valu
         }
         break
     }
-    change = question_wait(mut app,target,change)
+    change = question_wait(mut app,target,change,dependency)
     app.serial += 1
     app.streams.push(Stream {id:app.serial,owner,target,method:method.clone(),args:move args,change})
     app.heap.objects[target.ref_id].ticket = app.serial

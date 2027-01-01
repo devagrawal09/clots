@@ -1222,3 +1222,80 @@ seeded diagnostic is also six native/reference frames green and joins the
 positive graph suite. This is a general default-value rule, not a reported
 app mismatch or held write-back change. See tests/native-first-paint for
 the exact compiled seed omission probe, source contracts, and finite scope.
+
+### Standing-question pending verdict (T15)
+
+R-9/H-9 and R-11 distinguish a verdict from an ordinary read of the
+retained answer. A new independent, unseeded direct-and-memo fixture
+compiled on product 09aeee5. It completed 28 reference/native checkpoints;
+16 native differences were exclusively Direct/Memo readouts, not ordinary
+Query/Tick/Data or actual typed request authority. Baseline test-only
+b3af087, raw SHA-256
+`f4c1a7889dd6fecb6da351bedb64008e65692b90f42115e2faf1f0b3063fa235`.
+
+Expanded test-only 6ef3b7e completed 41 pinned reference and 42 native
+checkpoints. A quiet re-ask during an ordinary held replacement dispatched
+a real second request with the same argument, transferred the hold, and
+incorrectly kept Direct true rather than false. The reference interpreter
+represents one named current flight; native separately denied the old
+physical reply and preserved its view without a new tape or revision.
+The explicit rearm arm also exposed an outside verdict reader incorrectly
+holding Query1/Data10 rather than Query2/Data pending. The combined
+21 differences were 20 verdict-only and one false ordinary hold in that
+rearm. Raw expanded baseline
+`fabe63cf174e10296bc20e9cc7cb6c66a76dbb613c783c057a99263e6ac413f6`.
+
+Product b987239 uses one ordinary signal cell owned by the standing
+question's existing metadata. The actual data, answered-state, failure,
+Request.change and ticket remain separate and unchanged. The status signal
+is unavailable initially without first paint, false with first paint,
+true for a dependency-driven question after a prior accepted answer, false
+for a quiet re-ask, and false on every accepted success or failure. The
+ask reason is explicit, not inferred from whether a transaction holds.
+Named pending? of a standing question reads that cell, so it cannot carry
+the retained data's failure or register its ordinary reader edge.
+Version/equality, observer and GC mechanisms are the existing ones.
+
+All 42 actual native checkpoints now agree. The actual named probe memo
+reads statusOwner4, distinct from dataOwner3, at every frame; ordinary
+query/data holding and the explicitly rearmed case both match. Actual
+stale different-argument and same-argument responses denied; equal-valued
+accepted reply clears true without relying on data inequality. Core traced
+raw SHA-256 `529700c0f626619169001ffe60a5bb656406d12b08358ff74dbbc0679610d82a`.
+The existing first-paint suite now matches all 54 complete frames, closing
+its previously preserved 22 probe-only diagnostics. Normal raw SHA-256
+`aeae5ce316018720b02051f44d83603fd41685ff92289e42ee9666f41a3884f3`.
+The baseline strings remain historical evidence, not normal allowed failures.
+The seed-omission compiled mutant now has exactly its seven original
+seed-specific discrepancies; the other probes remain conforming.
+
+The compiled old-value-edge substitution produces the actual data-owner
+read and exactly all 21 prior differences across 42 completed checkpoints,
+including the rearm misclassification. The compiled accepted-failure
+verdict omission produces exactly three wrong frames across 36 completed
+ordinary checkpoints: first rejection leaves the verdict unavailable and
+two held dependency rejections leave it true. Healthy/equal, quiet and
+stale controls remain correct. Exact hashes respectively
+`b92c1a8798ec44a13600ff5d2b5178d738e3cbdeca86eacc10cf1c5890ce8be2` and
+`a2ccde9273c8dd42bd5ae890ab85f4e87b17e4216f4fb5a4a92476c02c42e900`.
+No compile refusal or generic nonzero is a witness.
+
+This is a standing-question status read, not a generalized composite or
+derived pending algorithm. The independent reference-only case without
+any ordinary data consumer and other ownership/held-write-back histories
+remain outside this finite proof. No change to hold accounting, staging
+or publication, no app-specific expansion or reported shipped-app mismatch.
+See tests/native-standing-verdict.
+
+The supported standing-stream path has a separate typed native App proof:
+10 independent RX frame checkpoints and 11 actual native frames, including
+a canceled old packet observed independently with unchanged revision.
+Initial and later items, dependency re-arm, quiet refresh, terminal failure
+and dependency-driven recovery all match. Actual subscription identities
+and wire sequence are checked; no producer thread, network or physical
+transport claim. Raw SHA-256 `8a0f86cc7031573ca0dc92fa2112b91aea59d9c8b157e61ca84c05c5790a6a44`. Existing stream source controls,
+36 actual stream checkpoints and duplicate-packet mutation, all nine
+imperative snapshot arms (49 reference checkpoints), and six seeded graph
+peek checkpoints also passed on the same product. Strict frontend and
+regenerated public Todo golden CLI checks passed. Prior gate116 plus four
+standing-verdict commands is120; aggregate gate execution is separate.

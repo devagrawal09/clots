@@ -1,0 +1,21 @@
+import {readData} from "./api"
+export default component App(){
+ source query := 1
+ source tick := 0
+ data = await readData(query)
+ verdict = pending? data
+ <box>
+ <button label="Second" onActivate={()=>{query:=2}}/>
+ <button label="Third" onActivate={()=>{query:=3}}/>
+ <button label="Fourth" onActivate={()=>{query:=4}}/>
+ <button label="Fifth" onActivate={()=>{query:=5}}/>
+ <button label="Sixth" onActivate={()=>{query:=6}}/>
+ <button label="Retry" onActivate={()=>{refresh data}}/>
+ <button label="Tick" onActivate={()=>{tick:=n=>n+1}}/>
+ <text value={"Query "+str(query)}/>
+ <text value={"Tick "+str(tick)}/>
+ {errored fallback(err){<text value={"Direct error "+err.message}/>}{ {loading fallback{<text value="Direct pending"/>}{<text value={"Direct "+str(pending? data)}/>}} }}
+ {errored fallback(err){<text value={"Memo error "+err.message}/>}{ {loading fallback{<text value="Memo pending"/>}{<text value={"Memo "+str(verdict)}/>}} }}
+ {errored fallback(err){<text value={"Data error "+err.message}/>}{ {loading fallback{<text value="Data pending"/>}{<text value={"Data "+str(data)}/>}} }}
+ </box>
+}

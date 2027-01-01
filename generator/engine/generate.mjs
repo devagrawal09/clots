@@ -42,7 +42,8 @@ function emitCell(r, cell, emit) {
   if (e.k === 'await') {
     const initial = e.init ? emit.expr(e.init,env,body) : 'Value {}';
     body.push(`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`, `put(mut app.heap, ${source}, 0, ${initial})`,
-      `put(mut app.heap, ${source}, 0, number(${e.init ? 'QUESTION_FIRST_PAINT' : 'QUESTION_PENDING'}))`, `put(mut app.heap, ${source}, 0, Value {})`);
+      `put(mut app.heap, ${source}, 0, number(${e.init ? 'QUESTION_FIRST_PAINT' : 'QUESTION_PENDING'}))`, `put(mut app.heap, ${source}, 0, Value {})`,
+      `initialize_question_verdict(mut app.heap, ${source})`);
     if (key) body.push(`app.heap.objects[${source}.ref_id].projection = ${emit.key(key)}`);
     if (e.stream) body.push(`register_stream(mut app, ${r.path}.id, ${source})`);
     emit.ask(e,env,source,body);
@@ -105,7 +106,7 @@ function questions(r,emit,hasStreams) {
   const lines = [`if ${r.path}.id.slot == 0 { return }`];
   for (const {e,env,source} of r.cells) if (e.k === 'await') {
     const ask = [];
-    emit.ask(e,env,source,ask,'group');
+    emit.ask(e,env,source,ask,'group',true);
     lines.push(`if question_inputs(mut app.heap, ${source}) is .Some(group) ${block(ask)}`);
   }
   for (const {child,each} of r.ports) if (child) {

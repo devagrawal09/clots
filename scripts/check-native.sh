@@ -157,3 +157,9 @@ node --conditions=browser tests/native-first-paint/check.mjs native
 node --conditions=browser tests/native-first-paint/check.mjs mutant-seed
 node --conditions=browser tests/native-first-paint/check-composite.mjs
 node --conditions=browser tests/native-first-paint/check-rearm.mjs
+
+# Standing question verdict is a separate signal, including quiet and failed answers.
+node --conditions=browser tests/native-standing-verdict/check.mjs native
+node --conditions=browser tests/native-standing-verdict/check.mjs mutant-read
+node --conditions=browser tests/native-standing-verdict/check.mjs mutant-failure
+node --conditions=browser tests/native-standing-verdict/check-stream.mjs
