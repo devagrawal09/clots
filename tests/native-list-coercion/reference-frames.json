@@ -1,0 +1,92 @@
+[
+  {
+    "i": 0,
+    "action": null,
+    "frames": [
+      {
+        "frame": "Tags: draft,review,doneSuffix draft,review,done :endJoin draft,review|doneJSON [[\"draft\",\"review\"],[\"done\"]]Length 2Other 0",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 1,
+    "action": "rename()",
+    "frames": [
+      {
+        "frame": "Tags: draft,ready,doneSuffix draft,ready,done :endJoin draft,ready|doneJSON [[\"draft\",\"ready\"],[\"done\"]]Length 2Other 0",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 2,
+    "action": "innerAppend()",
+    "frames": [
+      {
+        "frame": "Tags: draft,ready,sent,doneSuffix draft,ready,sent,done :endJoin draft,ready,sent|doneJSON [[\"draft\",\"ready\",\"sent\"],[\"done\"]]Length 2Other 0",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 3,
+    "action": "append()",
+    "frames": [
+      {
+        "frame": "Tags: draft,ready,sent,done,archived,savedSuffix draft,ready,sent,done,archived,saved :endJoin draft,ready,sent|done|archived,savedJSON [[\"draft\",\"ready\",\"sent\"],[\"done\"],[\"archived\",\"saved\"]]Length 3Other 0",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 4,
+    "action": "rename()",
+    "frames": [
+      {
+        "frame": "Tags: draft,ready,sent,done,archived,savedSuffix draft,ready,sent,done,archived,saved :endJoin draft,ready,sent|done|archived,savedJSON [[\"draft\",\"ready\",\"sent\"],[\"done\"],[\"archived\",\"saved\"]]Length 3Other 0",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 5,
+    "action": "unrelated()",
+    "frames": [
+      {
+        "frame": "Tags: draft,ready,sent,done,archived,savedSuffix draft,ready,sent,done,archived,saved :endJoin draft,ready,sent|done|archived,savedJSON [[\"draft\",\"ready\",\"sent\"],[\"done\"],[\"archived\",\"saved\"]]Length 3Other 1",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 6,
+    "action": "shrink()",
+    "frames": [
+      {
+        "frame": "Tags: draft,ready,sentSuffix draft,ready,sent :endJoin draft,ready,sentJSON [[\"draft\",\"ready\",\"sent\"]]Length 1Other 1",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 7,
+    "action": "clear()",
+    "frames": [
+      {
+        "frame": "Tags: Suffix  :endJoin JSON []Length 0Other 1",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "i": 8,
+    "action": "append()",
+    "frames": [
+      {
+        "frame": "Tags: archived,savedSuffix archived,saved :endJoin archived,savedJSON [[\"archived\",\"saved\"]]Length 1Other 1",
+        "effects": []
+      }
+    ]
+  }
+]

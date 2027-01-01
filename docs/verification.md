@@ -1299,3 +1299,47 @@ imperative snapshot arms (49 reference checkpoints), and six seeded graph
 peek checkpoints also passed on the same product. Strict frontend and
 regenerated public Todo golden CLI checks passed. Prior gate116 plus four
 standing-verdict commands is120; aggregate gate execution is separate.
+
+
+### Nested list string coercion (H07)
+
+An Invoice-shaped synthetic nested tags summary deliberately uses string
+concatenation rather than JSON serialization. Independent pinned RX
+reference repeated nine frames exactly, including both operand orders,
+inner edit and append, root append/shrink/empty/reappend, idempotent edit
+and unrelated state. Baseline test-only d16d295 on published 309a0d1
+completed two actual native App/Loop traces: 18 distinct concat row
+mismatches each, all 36 other values per trace exact. `Tags: [object Object]`
+and suffix were wrong even for an empty list, while explicit `join("|")`,
+`str(lines)`, length and unrelated state remained correct. Baseline raw
+SHA-256 `e876c90c3d51af2b8bfe7747df886584acee35081572525b547060ce27485413`.
+
+Product c6f912e uses the existing ordinary `js_string` conversion on both
+operands only within the string branch of `plus`. Nested extent/element
+reads are the existing tracked recursive `join_list` path. No numeric,
+explicit JSON/append/join or held publication algorithm change. Actual
+native normal run now matches all 108 values across two fresh instances,
+retaining the same text/button handles. The precise old-path generated
+mutation compiles and reproduces all 18 exact mismatches each run,
+with all unaffected controls retained. Raw SHA-256 normal
+`20788d8ec9e47897d9a9d5c57154033558bf813915ad18f495978f91044ad7a0`;
+mutation `133d43c39d9d3c61334691febf109c8c5395dbdc0d3db06edf162cbaa65d6178`.
+
+This is a finite language-law proof in the native engine, not an existing
+shipped Invoice regression, browser parity, all coercion combinations,
+cyclic aggregates, held/latest serialization or another UI feature.
+See tests/native-list-coercion. The prior120 gate prefix plus two scoped
+commands gives122, aggregate execution separate.
+
+Focused old controls also passed: actual compiler-values normal and
+findLast fault (321 baseline values, raw SHA-256
+`63af90e0321f60babc1a07300de41ec635950b6ec077c435e6bcb64a897d0b3d`),
+native serialized memo controls and nested arm
+`b0912b1ea627d86e742c2b6de5cf470b85796bafde7a43e2e211ff4b57ba8cc8`,
+and actual Invoice
+`69ba36943866393571ce71f4dcf5d06e2970a00088eb1d258bf3d3e130aa827d`.
+The separate optional ungated compiler-values source inventory command
+failed at the exact same assertion on both the prior tree and candidate
+(missing list.flatMap/list.reduce rows); no claim of source census
+coverage or repair. Strict reader types and exact public Todo generation
+passed.

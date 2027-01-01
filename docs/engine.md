@@ -161,7 +161,9 @@ The leaf primitives cannot have children. Native view children can still be comp
 conditional regions and lists.
 
 Unsupported element and property names are rejected during reading. A checked string value is required;
-use `str` explicitly for numeric interpolation. The reader reuses the pinned RX syntax and semantic
+use `str` explicitly for numeric interpolation. A checked string `+` uses ordinary
+string conversion (lists recursively join with commas); `str(list)` and
+list interpolation use JSON instead, and `join(separator)` is explicit. The reader reuses the pinned RX syntax and semantic
 checker, but supplies its own JSX type namespace and no DOM library. The upstream compiler packages
 remain present because the pinned projection module imports them; no DOM compiler execution or
 source-map recovery is used in native generation.

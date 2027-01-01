@@ -178,8 +178,10 @@ priv fn append_value(h: Heap, v: Value, mut units: Vec<u16>) {
 priv fn plus(mut h: Heap, a: Value, b: Value) -> Value {
     if a.tag is .String || b.tag is .String {
         let units: Vec<u16> = []
-        append_value(h, a, mut units)
-        append_value(h, b, mut units)
+        let left = js_string(mut h, a)
+        let right = js_string(mut h, b)
+        append_value(h, left, mut units)
+        append_value(h, right, mut units)
         return unit_string(mut h, move units)
     }
     number(numeric(a) + numeric(b))

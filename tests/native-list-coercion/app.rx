@@ -1,0 +1,28 @@
+export default component App(){
+  source lines := [["draft","review"],["done"]]
+  source other := 0
+  summary = "Tags: " + lines
+  suffix = lines + " :end"
+  joined = lines.join("|")
+  explicit = str(lines)
+  action rename(){if(lines[0]!=undefined){lines[0][1]:="ready"}}
+  action innerAppend(){if(lines[0]!=undefined){lines[0][2]:="sent"}}
+  action append(){lines := rows => [...rows,["archived","saved"]]}
+  action shrink(){lines := rows => rows.slice(0,1)}
+  action clear(){lines := []}
+  action unrelated(){other := other+1}
+  <box>
+    <text value={summary}/>
+    <text value={"Suffix " + suffix}/>
+    <text value={"Join " + joined}/>
+    <text value={"JSON " + explicit}/>
+    <text value={"Length " + str(lines.length)}/>
+    <text value={"Other " + str(other)}/>
+    <button label="Rename" onActivate={()=>{rename()}}/>
+    <button label="InnerAppend" onActivate={()=>{innerAppend()}}/>
+    <button label="Append" onActivate={()=>{append()}}/>
+    <button label="Shrink" onActivate={()=>{shrink()}}/>
+    <button label="Clear" onActivate={()=>{clear()}}/>
+    <button label="Unrelated" onActivate={()=>{unrelated()}}/>
+  </box>
+}

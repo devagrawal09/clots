@@ -163,3 +163,7 @@ node --conditions=browser tests/native-standing-verdict/check.mjs native
 node --conditions=browser tests/native-standing-verdict/check.mjs mutant-read
 node --conditions=browser tests/native-standing-verdict/check.mjs mutant-failure
 node --conditions=browser tests/native-standing-verdict/check-stream.mjs
+
+# Nested list string concatenation uses ordinary tracked coercion, not JSON.
+node --conditions=browser tests/native-list-coercion/check.mjs native
+node --conditions=browser tests/native-list-coercion/check.mjs mutant-concat

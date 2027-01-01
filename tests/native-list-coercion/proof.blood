@@ -1,0 +1,59 @@
+namespace clots_app
+
+fn prefix_text(r:clots.Records,at:clots.Handle,prefix:str)->Option<clots.Handle>{
+    let n=r.nodes[at.slot.to_u64()-1]
+    assert n.id==at
+    if string_at(r,n.text).starts_with(prefix){return .Some(at)}
+    let child=n.first
+    while child.slot!=0{
+        if prefix_text(r,child,prefix) is .Some(found){return .Some(found)}
+        child=r.nodes[child.slot.to_u64()-1].next
+    }
+    .None
+}
+fn text_handle(r:clots.Records,prefix:str)->clots.Handle{
+    for root in r.instances[r.root.slot.to_u64()-1].roots{
+        if prefix_text(r,root,prefix) is .Some(id){return id}
+    }
+    assert false
+    clots.Handle {}
+}
+fn value_at(r:clots.Records,id:clots.Handle)->str{
+    let n=r.nodes[id.slot.to_u64()-1]
+    assert n.id==id
+    string_at(r,n.text)
+}
+fn coercion_handles(r:clots.Records)->Vec<clots.Handle>{
+    [text_handle(r,"Tags: "),text_handle(r,"Suffix "),text_handle(r,"Join "),
+     text_handle(r,"JSON "),text_handle(r,"Length "),text_handle(r,"Other ")]
+}
+fn observe(app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str) needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    let current=coercion_handles(w.r)
+    assert current.len()==old.len()
+    std.sys.Stdio.eprintln("CHECKPOINT $phase revision=${app.revision}")
+    for i in 0..old.len(){
+        assert current[i]==old[i]
+        std.sys.Stdio.eprintln("ROW ${value_at(w.r,current[i])}")
+    }
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let old=coercion_handles(w.r)
+        let rename=node(w.r,"Rename")
+        observe(app,w,old,"Mount")
+        for title in ["Rename","InnerAppend","Append","Rename","Unrelated","Shrink","Clear","Append"]{
+            press(mut app,mut w,c,title)
+            observe(app,w,old,title)
+        }
+        assert node(w.r,"Rename")==rename
+        std.sys.Stdio.eprintln("COMPLETE native list coercion observed nine checkpoints")
+        0u8
+    }
+}

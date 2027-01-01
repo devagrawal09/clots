@@ -1,0 +1,128 @@
+[
+  {
+    "i": 0,
+    "action": null,
+    "column": 0,
+    "actual": "Tags: [object Object]",
+    "expected": "Tags: draft,review,done"
+  },
+  {
+    "i": 0,
+    "action": null,
+    "column": 1,
+    "actual": "Suffix [object Object] :end",
+    "expected": "Suffix draft,review,done :end"
+  },
+  {
+    "i": 1,
+    "action": "rename()",
+    "column": 0,
+    "actual": "Tags: [object Object]",
+    "expected": "Tags: draft,ready,done"
+  },
+  {
+    "i": 1,
+    "action": "rename()",
+    "column": 1,
+    "actual": "Suffix [object Object] :end",
+    "expected": "Suffix draft,ready,done :end"
+  },
+  {
+    "i": 2,
+    "action": "innerAppend()",
+    "column": 0,
+    "actual": "Tags: [object Object]",
+    "expected": "Tags: draft,ready,sent,done"
+  },
+  {
+    "i": 2,
+    "action": "innerAppend()",
+    "column": 1,
+    "actual": "Suffix [object Object] :end",
+    "expected": "Suffix draft,ready,sent,done :end"
+  },
+  {
+    "i": 3,
+    "action": "append()",
+    "column": 0,
+    "actual": "Tags: [object Object]",
+    "expected": "Tags: draft,ready,sent,done,archived,saved"
+  },
+  {
+    "i": 3,
+    "action": "append()",
+    "column": 1,
+    "actual": "Suffix [object Object] :end",
+    "expected": "Suffix draft,ready,sent,done,archived,saved :end"
+  },
+  {
+    "i": 4,
+    "action": "rename()",
+    "column": 0,
+    "actual": "Tags: [object Object]",
+    "expected": "Tags: draft,ready,sent,done,archived,saved"
+  },
+  {
+    "i": 4,
+    "action": "rename()",
+    "column": 1,
+    "actual": "Suffix [object Object] :end",
+    "expected": "Suffix draft,ready,sent,done,archived,saved :end"
+  },
+  {
+    "i": 5,
+    "action": "unrelated()",
+    "column": 0,
+    "actual": "Tags: [object Object]",
+    "expected": "Tags: draft,ready,sent,done,archived,saved"
+  },
+  {
+    "i": 5,
+    "action": "unrelated()",
+    "column": 1,
+    "actual": "Suffix [object Object] :end",
+    "expected": "Suffix draft,ready,sent,done,archived,saved :end"
+  },
+  {
+    "i": 6,
+    "action": "shrink()",
+    "column": 0,
+    "actual": "Tags: [object Object]",
+    "expected": "Tags: draft,ready,sent"
+  },
+  {
+    "i": 6,
+    "action": "shrink()",
+    "column": 1,
+    "actual": "Suffix [object Object] :end",
+    "expected": "Suffix draft,ready,sent :end"
+  },
+  {
+    "i": 7,
+    "action": "clear()",
+    "column": 0,
+    "actual": "Tags: [object Object]",
+    "expected": "Tags: "
+  },
+  {
+    "i": 7,
+    "action": "clear()",
+    "column": 1,
+    "actual": "Suffix [object Object] :end",
+    "expected": "Suffix  :end"
+  },
+  {
+    "i": 8,
+    "action": "append()",
+    "column": 0,
+    "actual": "Tags: [object Object]",
+    "expected": "Tags: archived,saved"
+  },
+  {
+    "i": 8,
+    "action": "append()",
+    "column": 1,
+    "actual": "Suffix [object Object] :end",
+    "expected": "Suffix archived,saved :end"
+  }
+]
