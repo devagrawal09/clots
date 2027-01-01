@@ -24,25 +24,20 @@ frame must match. No compile refusal, trap or timeout counts as a mutation
 detection. The two compiled mutations require precise sample discrepancies,
 not a generic nonzero exit.
 
-The 90 reference checkpoints include 11 intentionally nonconforming diagnostic
-frames. The 11 positive arms compare 79 checkpoints (73 prior positive, six
-seeded now independently verified by native-first-paint): initial pending,
-no subscription, independently triggered reevaluation, healthy-first,
-uncaught/caught errors, nested lexical ordering despite reversed response
-order, downstream memo and latest consumer, mixed tracked-left failure with
-the later sampled question still held, and an unused memo that cannot affect
-an unrelated readout. The two mutations execute 17 further native checkpoints.
+All 90 reference checkpoints now match the 12 actual native arms after
+T16. This includes the formerly diagnostic sampled-left (all 11, specifically
+`WhileOtherHeld` catches A rather than remaining pending), and the
+separate seeded first-paint arm corrected by T14. Actual raw SHA-256
+`de84525968f01322dc3c063f53105cf9608519915d80d6bbd54eb19d8dabf530`.
+Both compiled mutations still require their identical original exact error
+witnesses on the generalized availability rule (2 and 3 wrong rows in 17
+actual mutation checkpoints), not weakened assertions.
 
-## Explicit open diagnostics
-
-    node --conditions=browser tests/native-graph-peek/check.mjs sampled-left
-
-This intentionally returns nonzero on the observed prior defect; it is
-not part of the positive all command. It has one prior discrepancy:
-when an independent Tick samples the failed left operand and a tracked right
-operand remains in its initial load, native still shows pending instead of
-the caught A. The formerly diagnostic first-paint seed now matches all six
-checkpoints after the separate standing-question value fix; it is included
-in all. Other combinations of pending?,
-speculative/latest forecasts, and arbitrary first-absence ordering remain
-outside this finite proof. No held write-back or OS presentation claim.
+The original positive and diagnostic receipts remain in docs/verification.md
+as historical evidence. See tests/native-sampled-left for the separate
+43 comparable mixed graph-availability checkpoints and one explicitly
+excluded prior A/B ownership/publication diagnostic, no-Tick B edge,
+and ordinary tracked status-only failure mutation. The latter diagnostic
+is not a passing sample. Composite/derived pending?, speculative/latest
+availability and arbitrary held/first-absence schedules remain outside the
+finite proof. No held write-back or OS presentation claim.

@@ -1,0 +1,79 @@
+[
+  {
+    "arm": "reject-first",
+    "i": 1,
+    "phase": "FRAME First",
+    "wanted": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft -8uncaught pendingtrackedUncaught error A-error",
+    "got": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught error A-error"
+  },
+  {
+    "arm": "reject-first",
+    "i": 2,
+    "phase": "FRAME FirstTick",
+    "wanted": "Tick 1A error A-errorB pendingsampledLeft -8sampledRight pendingtrackedLeft -8uncaught error A-errortrackedUncaught error A-error",
+    "got": "Tick 1A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught error A-errortrackedUncaught error A-error"
+  },
+  {
+    "arm": "pending-first",
+    "i": 1,
+    "phase": "FRAME First",
+    "wanted": "Tick 0A pendingB error B-errorsampledLeft pendingsampledRight -8trackedLeft pendinguncaught pendingtrackedUncaught pending",
+    "got": "Tick 0A pendingB error B-errorsampledLeft pendingsampledRight -8trackedLeft pendinguncaught error B-errortrackedUncaught error B-error"
+  },
+  {
+    "arm": "pending-first",
+    "i": 2,
+    "phase": "FRAME FirstTick",
+    "wanted": "Tick 1A pendingB error B-errorsampledLeft pendingsampledRight -8trackedLeft pendinguncaught pendingtrackedUncaught pending",
+    "got": "Tick 1A pendingB error B-errorsampledLeft pendingsampledRight -8trackedLeft pendinguncaught error B-errortrackedUncaught error B-error"
+  },
+  {
+    "arm": "pending-first",
+    "i": 3,
+    "phase": "FRAME Second",
+    "wanted": "Tick 1A 2B error B-errorsampledLeft pendingsampledRight -8trackedLeft -8uncaught pendingtrackedUncaught error B-error",
+    "got": "Tick 1A 2B error B-errorsampledLeft pendingsampledRight -8trackedLeft -8uncaught error B-errortrackedUncaught error B-error"
+  },
+  {
+    "arm": "no-tick-rejected-a",
+    "i": 1,
+    "phase": "FRAME First",
+    "wanted": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft -8uncaught pendingtrackedUncaught error A-error",
+    "got": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught error A-error"
+  },
+  {
+    "arm": "no-tick-rejected-b",
+    "i": 1,
+    "phase": "FRAME First",
+    "wanted": "Tick 0A pendingB error B-errorsampledLeft pendingsampledRight -8trackedLeft pendinguncaught pendingtrackedUncaught pending",
+    "got": "Tick 0A pendingB error B-errorsampledLeft pendingsampledRight -8trackedLeft pendinguncaught error B-errortrackedUncaught error B-error"
+  },
+  {
+    "arm": "no-tick-rejected-b",
+    "i": 2,
+    "phase": "FRAME Second",
+    "wanted": "Tick 0A 2B error B-errorsampledLeft pendingsampledRight -8trackedLeft -8uncaught pendingtrackedUncaught error B-error",
+    "got": "Tick 0A 2B error B-errorsampledLeft pendingsampledRight -8trackedLeft -8uncaught error B-errortrackedUncaught error B-error"
+  },
+  {
+    "arm": "caught-first-recover-a-then-b",
+    "i": 1,
+    "phase": "FRAME First",
+    "wanted": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft -8uncaught pendingtrackedUncaught error A-error",
+    "got": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught error A-error"
+  },
+  {
+    "arm": "caught-first-recover-a-then-b",
+    "i": 2,
+    "phase": "FRAME FirstTick",
+    "wanted": "Tick 1A error A-errorB pendingsampledLeft -8sampledRight pendingtrackedLeft -8uncaught error A-errortrackedUncaught error A-error",
+    "got": "Tick 1A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught error A-errortrackedUncaught error A-error"
+  },
+  {
+    "arm": "caught-first-recover-a-then-b",
+    "i": 3,
+    "phase": "FRAME RetryA",
+    "wanted": "Tick 1A error A-errorB pendingsampledLeft -8sampledRight pendingtrackedLeft -8uncaught error A-errortrackedUncaught error A-error",
+    "got": "Tick 1A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught error A-errortrackedUncaught error A-error"
+  }
+]

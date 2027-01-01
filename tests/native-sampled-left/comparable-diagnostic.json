@@ -1,0 +1,9 @@
+[
+  {
+    "arm": "caught-first-recover-a-then-b",
+    "i": 4,
+    "phase": "FRAME LandedA",
+    "wanted": "Tick 1A error A-errorB pendingsampledLeft -8sampledRight pendingtrackedLeft -8uncaught error A-errortrackedUncaught error A-error",
+    "got": "Tick 1A 2B pendingsampledLeft -8sampledRight pendingtrackedLeft pendinguncaught error A-errortrackedUncaught pending"
+  }
+]

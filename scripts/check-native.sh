@@ -167,3 +167,8 @@ node --conditions=browser tests/native-standing-verdict/check-stream.mjs
 # Nested list string concatenation uses ordinary tracked coercion, not JSON.
 node --conditions=browser tests/native-list-coercion/check.mjs native
 node --conditions=browser tests/native-list-coercion/check.mjs mutant-concat
+
+# Ordinary graph lexical availability and separate dependency authority.
+node --conditions=browser tests/native-sampled-left/check.mjs native
+node --conditions=browser tests/native-sampled-left/check.mjs mutant-order
+node --conditions=browser tests/native-sampled-left/check.mjs mutant-status

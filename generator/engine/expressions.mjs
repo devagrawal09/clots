@@ -137,11 +137,13 @@ export function emitter(plan) {
           expr(e.e,env,out,draft,active);
           out.push(`app.heap.failure = ${priorFailure}`);
         } else {
-          const sampled = emit('app.heap.sampled'), tracking = emit('app.heap.tracking');
+          const suppress = emit('app.heap.suppress_sampled');
+          // Preserve the existing composite probe's sampled-status scope.
+          // Its ordinary dependencies still report their availability; a
+          // surrounding peek of the verdict itself still samples absence.
+          out.push('if app.heap.tracking { app.heap.suppress_sampled = true }');
           sub(e.e);
-          // A graph verdict owns the inner peek's absence. A surrounding
-          // peek of the verdict itself still samples that absence.
-          out.push(`if ${tracking} { app.heap.sampled = ${sampled} }`);
+          out.push(`app.heap.suppress_sampled = ${suppress}`);
         }
         const test = emit('flag(app.heap.pending_read)');
         out.push(`app.heap.pending_read = ${prior} || app.heap.pending_read`);
@@ -159,13 +161,15 @@ export function emitter(plan) {
           fallback.push(expr(e.alt,inner,fallback,draft,active,failure));
           return emit(catchFailure(body,fallback));
         }
-        const prior = emit('app.heap.failure'), start = emit('app.heap.reads.len()');
-        const sampled = emit('app.heap.sampled');
-        out.push('app.heap.failure = Value {}', 'app.heap.sampled.failure = Value {}');
-        const value = sub(e.e), reason = emit('app.heap.failure');
-        out.push(`app.heap.failure = ${prior}`,
-          `app.heap.sampled.failure = ${sampled}.failure`, `app.heap.sampled.before = ${sampled}.before`,
-          `for i in ${start}..app.heap.reads.len() { app.heap.reads[i].caught = true }`);
+        const prior = emit('app.heap.failure');
+        const outer = emit('app.heap.availability');
+        out.push('app.heap.failure = Value {}', 'app.heap.availability = GraphAvailability {}');
+        const value = sub(e.e), local = emit('app.heap.availability');
+        const reason = emit(`if app.heap.sampling { ${local}.failure } else { app.heap.failure }`);
+        // Catch discharges only the first lexical error of its own body.
+        // Pending escapes the catch, and an earlier outer status wins.
+        out.push(`app.heap.failure = ${prior}`, `app.heap.availability = ${outer}`,
+          `graph_availability(mut app.heap, ${local}.loading, Value {})`);
         const fallback = [], inner = new Map(env);
         if (e.name) {
           const err = letVar(fallback,'allocate(mut app.heap, .Record)');

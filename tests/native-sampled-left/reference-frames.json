@@ -1,0 +1,663 @@
+[
+  {
+    "arm": "reject-first",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0A pendingB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "arm": "reject-first",
+    "i": 1,
+    "op": "land",
+    "target": "a",
+    "v": "A-error",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft -8uncaught pendingtrackedUncaught error A-error",
+        "effects": []
+      }
+    ],
+    "held": [
+      "b"
+    ]
+  },
+  {
+    "arm": "reject-first",
+    "i": 2,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1A error A-errorB pendingsampledLeft -8sampledRight pendingtrackedLeft -8uncaught error A-errortrackedUncaught error A-error",
+        "effects": []
+      }
+    ],
+    "held": [
+      "b"
+    ]
+  },
+  {
+    "arm": "reject-first",
+    "i": 3,
+    "op": "land",
+    "target": "b",
+    "v": 3,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1A error A-errorB 3sampledLeft -8sampledRight -8trackedLeft -8uncaught error A-errortrackedUncaught error A-error",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "reject-first",
+    "i": 4,
+    "op": "handler",
+    "target": "refresh a",
+    "frames": [
+      {
+        "frame": "Tick 1A error A-errorB 3sampledLeft -8sampledRight -8trackedLeft -8uncaught error A-errortrackedUncaught error A-error",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a"
+    ]
+  },
+  {
+    "arm": "reject-first",
+    "i": 5,
+    "op": "land",
+    "target": "a",
+    "v": 2,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1A 2B 3sampledLeft -8sampledRight -8trackedLeft 5uncaught error A-errortrackedUncaught 5",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "reject-first",
+    "i": 6,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2A 2B 3sampledLeft 5sampledRight 5trackedLeft 5uncaught 5trackedUncaught 5",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "pending-first",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0A pendingB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "arm": "pending-first",
+    "i": 1,
+    "op": "land",
+    "target": "b",
+    "v": "B-error",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0A pendingB error B-errorsampledLeft pendingsampledRight -8trackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a"
+    ]
+  },
+  {
+    "arm": "pending-first",
+    "i": 2,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1A pendingB error B-errorsampledLeft pendingsampledRight -8trackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a"
+    ]
+  },
+  {
+    "arm": "pending-first",
+    "i": 3,
+    "op": "land",
+    "target": "a",
+    "v": 2,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1A 2B error B-errorsampledLeft pendingsampledRight -8trackedLeft -8uncaught pendingtrackedUncaught error B-error",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "pending-first",
+    "i": 4,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2A 2B error B-errorsampledLeft -8sampledRight -8trackedLeft -8uncaught error B-errortrackedUncaught error B-error",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "pending-first",
+    "i": 5,
+    "op": "handler",
+    "target": "refresh b",
+    "frames": [
+      {
+        "frame": "Tick 2A 2B error B-errorsampledLeft -8sampledRight -8trackedLeft -8uncaught error B-errortrackedUncaught error B-error",
+        "effects": []
+      }
+    ],
+    "held": [
+      "b"
+    ]
+  },
+  {
+    "arm": "pending-first",
+    "i": 6,
+    "op": "land",
+    "target": "b",
+    "v": 3,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 2A 2B 3sampledLeft 5sampledRight 5trackedLeft 5uncaught 5trackedUncaught 5",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "pending-first",
+    "i": 7,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 3A 2B 3sampledLeft 5sampledRight 5trackedLeft 5uncaught 5trackedUncaught 5",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "healthy-first",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0A pendingB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "arm": "healthy-first",
+    "i": 1,
+    "op": "land",
+    "target": "a",
+    "v": 2,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 0A 2B pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "b"
+    ]
+  },
+  {
+    "arm": "healthy-first",
+    "i": 2,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1A 2B pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "b"
+    ]
+  },
+  {
+    "arm": "healthy-first",
+    "i": 3,
+    "op": "land",
+    "target": "b",
+    "v": 3,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1A 2B 3sampledLeft 5sampledRight 5trackedLeft 5uncaught 5trackedUncaught 5",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "healthy-first",
+    "i": 4,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2A 2B 3sampledLeft 5sampledRight 5trackedLeft 5uncaught 5trackedUncaught 5",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "healthy-reverse",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0A pendingB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "arm": "healthy-reverse",
+    "i": 1,
+    "op": "land",
+    "target": "b",
+    "v": 3,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 0A pendingB 3sampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a"
+    ]
+  },
+  {
+    "arm": "healthy-reverse",
+    "i": 2,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1A pendingB 3sampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a"
+    ]
+  },
+  {
+    "arm": "healthy-reverse",
+    "i": 3,
+    "op": "land",
+    "target": "a",
+    "v": 2,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1A 2B 3sampledLeft pendingsampledRight pendingtrackedLeft 5uncaught pendingtrackedUncaught 5",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "healthy-reverse",
+    "i": 4,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2A 2B 3sampledLeft 5sampledRight 5trackedLeft 5uncaught 5trackedUncaught 5",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "no-tick-healthy",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0A pendingB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "arm": "no-tick-healthy",
+    "i": 1,
+    "op": "land",
+    "target": "a",
+    "v": 2,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 0A 2B pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "b"
+    ]
+  },
+  {
+    "arm": "no-tick-healthy",
+    "i": 2,
+    "op": "land",
+    "target": "b",
+    "v": 3,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 0A 2B 3sampledLeft 5sampledRight 5trackedLeft 5uncaught 5trackedUncaught 5",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "no-tick-healthy",
+    "i": 3,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1A 2B 3sampledLeft 5sampledRight 5trackedLeft 5uncaught 5trackedUncaught 5",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "no-tick-rejected-a",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0A pendingB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "arm": "no-tick-rejected-a",
+    "i": 1,
+    "op": "land",
+    "target": "a",
+    "v": "A-error",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft -8uncaught pendingtrackedUncaught error A-error",
+        "effects": []
+      }
+    ],
+    "held": [
+      "b"
+    ]
+  },
+  {
+    "arm": "no-tick-rejected-a",
+    "i": 2,
+    "op": "land",
+    "target": "b",
+    "v": 3,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 0A error A-errorB 3sampledLeft -8sampledRight -8trackedLeft -8uncaught error A-errortrackedUncaught error A-error",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "no-tick-rejected-a",
+    "i": 3,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1A error A-errorB 3sampledLeft -8sampledRight -8trackedLeft -8uncaught error A-errortrackedUncaught error A-error",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "no-tick-rejected-b",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0A pendingB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "arm": "no-tick-rejected-b",
+    "i": 1,
+    "op": "land",
+    "target": "b",
+    "v": "B-error",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0A pendingB error B-errorsampledLeft pendingsampledRight -8trackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a"
+    ]
+  },
+  {
+    "arm": "no-tick-rejected-b",
+    "i": 2,
+    "op": "land",
+    "target": "a",
+    "v": 2,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 0A 2B error B-errorsampledLeft pendingsampledRight -8trackedLeft -8uncaught pendingtrackedUncaught error B-error",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "no-tick-rejected-b",
+    "i": 3,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1A 2B error B-errorsampledLeft -8sampledRight -8trackedLeft -8uncaught error B-errortrackedUncaught error B-error",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "caught-first-recover-a-then-b",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0A pendingB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "arm": "caught-first-recover-a-then-b",
+    "i": 1,
+    "op": "land",
+    "target": "a",
+    "v": "A-error",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft -8uncaught pendingtrackedUncaught error A-error",
+        "effects": []
+      }
+    ],
+    "held": [
+      "b"
+    ]
+  },
+  {
+    "arm": "caught-first-recover-a-then-b",
+    "i": 2,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1A error A-errorB pendingsampledLeft -8sampledRight pendingtrackedLeft -8uncaught error A-errortrackedUncaught error A-error",
+        "effects": []
+      }
+    ],
+    "held": [
+      "b"
+    ]
+  },
+  {
+    "arm": "caught-first-recover-a-then-b",
+    "i": 3,
+    "op": "handler",
+    "target": "refresh a",
+    "frames": [
+      {
+        "frame": "Tick 1A error A-errorB pendingsampledLeft -8sampledRight pendingtrackedLeft -8uncaught error A-errortrackedUncaught error A-error",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "arm": "caught-first-recover-a-then-b",
+    "i": 4,
+    "op": "land",
+    "target": "a",
+    "v": 2,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1A error A-errorB pendingsampledLeft -8sampledRight pendingtrackedLeft -8uncaught error A-errortrackedUncaught error A-error",
+        "effects": []
+      }
+    ],
+    "held": [
+      "b"
+    ]
+  },
+  {
+    "arm": "caught-first-recover-a-then-b",
+    "i": 5,
+    "op": "land",
+    "target": "b",
+    "v": 3,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1A 2B 3sampledLeft 5sampledRight 5trackedLeft 5uncaught 5trackedUncaught 5",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "caught-first-recover-a-then-b",
+    "i": 6,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2A 2B 3sampledLeft 5sampledRight 5trackedLeft 5uncaught 5trackedUncaught 5",
+        "effects": []
+      }
+    ],
+    "held": []
+  }
+]

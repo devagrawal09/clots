@@ -23,7 +23,7 @@ process.stdout.write(refMixed.stdout??'');process.stderr.write(refMixed.stderr??
 assert.ifError(refMixed.error);assert.equal(refMixed.signal,null);assert.equal(refMixed.status,0);
 checkSetup();
 let failures=0;
-for(const arm of selected==='all'?[...core,...extra,'tracked-left','unconsumed','peek-seeded']:selected==='extra'?extra:selected==='core'?core:selected==='mixed'?mixedArms:selected==='mutant-loading'?['peek-tick']:selected==='mutant-late'?['tracked-left']:[selected]){
+for(const arm of selected==='all'?[...core,...extra,'tracked-left','sampled-left','unconsumed','peek-seeded']:selected==='extra'?extra:selected==='core'?core:selected==='mixed'?mixedArms:selected==='mutant-loading'?['peek-tick']:selected==='mutant-late'?['tracked-left']:[selected]){
  const entry=join(here,'fixtures',arm,'app.rx');
  const out=mkdtempSync(join(tmpdir(),'clots-graph-peek-'));
  console.log('ARM',arm);
@@ -40,12 +40,12 @@ for(const arm of selected==='all'?[...core,...extra,'tracked-left','unconsumed',
   const helpers=[events.split('fn owner(')[0],text.split('fn handles(')[0]].map(s=>s.replace(/^namespace clots_app\n/,'')).join('\n');
   const proof=read(join(here,nested?'nested-proof.blood':'proof.blood')).replace(/^namespace clots_app\n/,'');
   let generated=code;
-  const guard='if h.failure.ref_id == 0 { h.sampled.loading = h.sampled.loading || loading }';
+  const guard='if h.availability.loading || h.availability.failure.ref_id != 0 { return }';
   if(selected.startsWith('mutant-')){
    assert.equal(generated.split(guard).length,2);
    generated=generated.replace(guard,selected==='mutant-loading'
-    ?'if h.failure.ref_id == 0 { h.sampled.loading = h.sampled.loading || false }'
-    :'h.sampled.loading = h.sampled.loading || loading');
+    ?'if loading && !h.tracking { return }\n    '+guard
+    :'if loading && !h.tracking && h.availability.failure.ref_id != 0 { h.availability = GraphAvailability { loading: true }; return }\n    '+guard);
   }
   writeFileSync(join(app,'generated.blood'),generated+'\n'+helpers+'\n'+proof);
   build(out,'clots_app',binary);

@@ -51,27 +51,16 @@ priv fn adopt_place(mut h: Heap, at: Place) {
 }
 priv fn watch(mut h: Heap, output: Value) {
     let c = Computation { output: output.ref_id }
-    let sampled = h.objects[output.ref_id].sampled
-    let loading = sampled.loading
-    let failure = Value {}
+    let availability = h.objects[output.ref_id].availability
     let waiting = false
-    for i in 0..h.objects[output.ref_id].memo_reads.len() {
-        let r = h.objects[output.ref_id].memo_reads[i]
-        if failure.ref_id == 0 && sampled.failure.ref_id != 0 && sampled.before <= i {
-            failure = sampled.failure
-        }
+    for r in h.objects[output.ref_id].memo_reads {
         if !r.latest && !r.draft { c.inputs.push(r.at) }
         if r.at.index != 0 { continue }
         let o = h.objects[r.at.owner]
-        loading = loading || o.loading
         waiting = waiting || (!r.latest && o.waiting)
-        if !r.caught && failure.ref_id == 0 {
-            failure = if r.latest { Value { tag: .String, ref_id: r.failure } } else { o.failure }
-        }
     }
-    if failure.ref_id == 0 { failure = sampled.failure }
-    h.objects[output.ref_id].loading = loading
-    h.objects[output.ref_id].failure = failure
+    h.objects[output.ref_id].loading = availability.loading
+    h.objects[output.ref_id].failure = availability.failure
     h.objects[output.ref_id].waiting = waiting
     h.computations.push(move c)
 }

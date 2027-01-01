@@ -1,0 +1,24 @@
+import {readData,readOther} from "./api"
+export default component App(){
+ source tick := 0
+ a = await readData()
+ b = await readOther()
+ sampledLeft = tick>=0 ? ((peek(a)+b) catch(e)=>-8) : 0
+ sampledRight = tick>=0 ? ((b+peek(a)) catch(e)=>-8) : 0
+ trackedLeft = tick>=0 ? ((a+b) catch(e)=>-8) : 0
+ uncaught = tick>=0 ? (peek(a)+b) : 0
+ trackedUncaught = tick>=0 ? (a+b) : 0
+ <box>
+ <button label="Tick" onActivate={()=>{tick:=n=>n+1}}/>
+ <button label="RetryA" onActivate={()=>{refresh a}}/>
+ <button label="RetryB" onActivate={()=>{refresh b}}/>
+ <text value={"Tick "+str(tick)}/>
+ {errored fallback(e){<text value={"A error "+e.message}/>}{ {loading fallback{<text value="A pending"/>}{<text value={"A "+str(a)}/>}} }}
+ {errored fallback(e){<text value={"B error "+e.message}/>}{ {loading fallback{<text value="B pending"/>}{<text value={"B "+str(b)}/>}} }}
+ {errored fallback(e){<text value={"sampledLeft error "+e.message}/>}{ {loading fallback{<text value="sampledLeft pending"/>}{<text value={"sampledLeft "+str(sampledLeft)}/>}} }}
+ {errored fallback(e){<text value={"sampledRight error "+e.message}/>}{ {loading fallback{<text value="sampledRight pending"/>}{<text value={"sampledRight "+str(sampledRight)}/>}} }}
+ {errored fallback(e){<text value={"trackedLeft error "+e.message}/>}{ {loading fallback{<text value="trackedLeft pending"/>}{<text value={"trackedLeft "+str(trackedLeft)}/>}} }}
+ {errored fallback(e){<text value={"uncaught error "+e.message}/>}{ {loading fallback{<text value="uncaught pending"/>}{<text value={"uncaught "+str(uncaught)}/>}} }}
+ {errored fallback(e){<text value={"trackedUncaught error "+e.message}/>}{ {loading fallback{<text value="trackedUncaught pending"/>}{<text value={"trackedUncaught "+str(trackedUncaught)}/>}} }}
+ </box>
+}

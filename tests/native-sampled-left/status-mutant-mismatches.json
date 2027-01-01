@@ -1,0 +1,44 @@
+[
+  {
+    "arm": "reject-first",
+    "i": 1,
+    "phase": "FRAME First",
+    "wanted": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft -8uncaught pendingtrackedUncaught error A-error",
+    "got": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending"
+  },
+  {
+    "arm": "pending-first",
+    "i": 1,
+    "phase": "FRAME First",
+    "wanted": "Tick 0A pendingB error B-errorsampledLeft pendingsampledRight -8trackedLeft pendinguncaught pendingtrackedUncaught pending",
+    "got": "Tick 0A pendingB error B-errorsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending"
+  },
+  {
+    "arm": "no-tick-rejected-a",
+    "i": 1,
+    "phase": "FRAME First",
+    "wanted": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft -8uncaught pendingtrackedUncaught error A-error",
+    "got": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending"
+  },
+  {
+    "arm": "no-tick-rejected-b",
+    "i": 1,
+    "phase": "FRAME First",
+    "wanted": "Tick 0A pendingB error B-errorsampledLeft pendingsampledRight -8trackedLeft pendinguncaught pendingtrackedUncaught pending",
+    "got": "Tick 0A pendingB error B-errorsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending"
+  },
+  {
+    "arm": "no-tick-rejected-b",
+    "i": 2,
+    "phase": "FRAME Second",
+    "wanted": "Tick 0A 2B error B-errorsampledLeft pendingsampledRight -8trackedLeft -8uncaught pendingtrackedUncaught error B-error",
+    "got": "Tick 0A 2B error B-errorsampledLeft pendingsampledRight pendingtrackedLeft -8uncaught pendingtrackedUncaught error B-error"
+  },
+  {
+    "arm": "caught-first-recover-a-then-b",
+    "i": 1,
+    "phase": "FRAME First",
+    "wanted": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft -8uncaught pendingtrackedUncaught error A-error",
+    "got": "Tick 0A error A-errorB pendingsampledLeft pendingsampledRight pendingtrackedLeft pendinguncaught pendingtrackedUncaught pending"
+  }
+]

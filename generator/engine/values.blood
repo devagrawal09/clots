@@ -10,8 +10,8 @@ priv struct Value { tag: Tag = .Missing, n: i64 = 0, d: f64 = 0.0, ref_id: u64 =
 priv struct Place { owner: u64, index: u64, key: u64 = 0, draft: bool = false }
 @derive(Copy)
 priv struct Read {
-    at: Place, version: u64, caught: bool = false, failure: u64 = 0, extent: bool = false, absent: bool = false,
-    draft: bool = false, latest: bool = false, seen: Value = Value {}
+    at: Place, version: u64, failure: u64 = 0, extent: bool = false, absent: bool = false,
+    draft: bool = false, latest: bool = false, seen: Value = Value {}, loading: bool = false
 }
 @derive(Copy)
 priv struct Cell {
@@ -29,12 +29,12 @@ priv struct Cell {
     guessed: bool = false
     guess: Value = Value {}
 }
-// The availability of a snapshot is part of its value, not a subscription.
+// A graph expression retains its first unavailable read in lexical order.
+// The input list remains independent: sampled reads add no edge.
 @derive(Copy)
-priv struct SampledStatus {
+priv struct GraphAvailability {
     loading: bool = false
     failure: Value = Value {}
-    before: u64 = 0
 }
 priv struct Object {
     string: str = ""
@@ -54,7 +54,7 @@ priv struct Object {
     failure: Value = Value {}
     memo: Callback = Callback {}
     memo_reads: Vec<Read> = []
-    sampled: SampledStatus = SampledStatus {}
+    availability: GraphAvailability = GraphAvailability {}
     forecast: Forecast = Forecast {}
     live: bool = false
     vacant: bool = false
@@ -72,7 +72,8 @@ priv struct Heap {
     sequence: u64 = 0
     pass: u64 = 1
     sampling: bool = false
-    sampled: SampledStatus = SampledStatus {}
+    suppress_sampled: bool = false
+    availability: GraphAvailability = GraphAvailability {}
     pending_read: bool = false
     loading: bool = false
     failure: Value = Value {}
@@ -207,35 +208,33 @@ priv fn member(h: Heap, v: Value, key: u64) -> Place {
     }
     Place { owner: v.ref_id, index: size(h, v), key, draft: v.draft }
 }
-priv fn sample_status(mut h: Heap, loading: bool, failure: Value) {
-    if !h.sampling || h.tracking { return }
-    // A later pending operand cannot replace an earlier lexical failure.
-    // Preserve pending already sampled before that failure, including when
-    // the enclosing catch discharges it.
-    if h.failure.ref_id == 0 { h.sampled.loading = h.sampled.loading || loading }
-    if h.sampled.failure.ref_id == 0 && failure.ref_id != 0 {
-        h.sampled.failure = failure
-        h.sampled.before = h.reads.len()
-    }
+priv fn graph_availability(mut h: Heap, loading: bool, failure: Value) {
+    if !h.sampling || (!h.tracking && h.suppress_sampled) { return }
+    // Preserve the first unavailable operand, but still discover all
+    // ordinary dependencies. A discharged failure cannot leak a later
+    // operand's pending status into the result of its catch.
+    if h.availability.loading || h.availability.failure.ref_id != 0 { return }
+    if failure.ref_id != 0 { h.availability.failure = failure }
+    else if loading { h.availability.loading = true }
 }
 priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
     let pending = at.draft || draft
     let o = h.objects[at.owner]
     if at.index == 0 && o.failure.ref_id != 0 && h.failure.ref_id == 0 { h.failure = o.failure }
+    if at.index == 0 { graph_availability(mut h, o.loading, o.failure) }
     if at.index == 0 && (!h.tracking || h.listening) {
-        sample_status(mut h, o.loading, o.failure)
         if h.recording && !draft { record_reader(mut h, at.owner) }
         if o.waiting { h.pending_read = true }
         if o.loading { h.loading = true }
     }
     if at.index >= o.fields.len() || (!pending && at.index >= o.fields.len() - o.added) {
-        if h.tracking && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true, draft: pending }) }
+        if h.tracking && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true, draft: pending, loading: o.loading, failure: o.failure.ref_id }) }
         return Value {}
     }
     let c = o.fields[at.index]
     let value = if pending { Value { draft: true, ..c.next } } else { c.value }
     if h.tracking {
-        h.reads.push(Read { at, version: c.version, failure: o.failure.ref_id, draft: pending, seen: value })
+        h.reads.push(Read { at, version: c.version, failure: o.failure.ref_id, draft: pending, seen: value, loading: o.loading })
     }
     // A field read through a store returns its nested proxy, not a fresh
     // object for the projection to reconcile. Identity follows the record.
@@ -287,7 +286,7 @@ priv fn mark(mut h: Heap, i: u64) {
         let read = h.objects[i].memo_reads[j]
         mark_read(mut h, read)
     }
-    mark(mut h, h.objects[i].sampled.failure.ref_id)
+    mark(mut h, h.objects[i].availability.failure.ref_id)
     if h.objects[i].forecast.valid {
         let value = h.objects[i].forecast.value
         let failure = h.objects[i].forecast.failure

@@ -1,0 +1,130 @@
+namespace clots_app
+
+fn request_for(mut app:App,name:str)->u64{
+    let found=0u64
+    for req in app.requests{
+        if req.method==name{
+            assert req.site==0 && req.id!=0 && found==0
+            let call=to_call(mut app.heap,req)
+            assert (name=="readData" && call is .ReadData) || (name=="readOther" && call is .ReadOther)
+            found=req.id
+        }
+    }
+    found
+}
+fn deliver(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:u64,other:bool,failed:bool)
+    needs {ui.WindowHost,std.sys.Stdio}{
+    assert id!=0
+    let reply:HostReply=if other {
+        .ReadOther(if failed {.Err("B-error")}else{.Ok(3.0)})
+    }else{
+        .ReadData(if failed {.Err("A-error")}else{.Ok(2.0)})
+    }
+    let t=clots.Tape.new()
+    assert app.accept(id,move reply,mut t)
+    std.sys.Stdio.eprintln("REPLY id=$id other=$other failed=$failed accepted=true")
+    settle(mut app,mut w,c,mut t)
+}
+fn edge_sample(app:App,name:str,memo:Value,phase:str) needs {std.sys.Stdio}{
+    // Diagnostic actual memo edges: independently generated declaration order.
+    // Never infer subscription from matching visible values alone.
+    let reads=app.heap.objects[memo.ref_id].memo_reads
+    let a=false
+    let b=false
+    let tick=false
+    for read in reads {
+        if read.at.owner==app.root.s1.ref_id {tick=true}
+        if read.at.owner==app.root.s2.ref_id {a=true}
+        if read.at.owner==app.root.s3.ref_id {b=true}
+    }
+    std.sys.Stdio.eprintln("EDGE $phase | $name | tick=$tick | a=$a | b=$b | count=${reads.len()}")
+}
+fn observe(mut app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str,a:u64,b:u64)
+    needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    assert text_handle(w.r,"Tick ")==old[0]
+    assert node(w.r,"Tick")==old[1] && node(w.r,"RetryA")==old[2] && node(w.r,"RetryB")==old[3]
+    assert request_for(mut app,"readData")==a && request_for(mut app,"readOther")==b
+    assert app.requests.len()==(if a==0 {0u64}else{1u64})+(if b==0 {0u64}else{1u64})
+    let tick=value_at(w.r,old[0])
+    let data=value_at(w.r,text_handle(w.r,"A "))
+    let other=value_at(w.r,text_handle(w.r,"B "))
+    let left=value_at(w.r,text_handle(w.r,"sampledLeft "))
+    let right=value_at(w.r,text_handle(w.r,"sampledRight "))
+    let tracked=value_at(w.r,text_handle(w.r,"trackedLeft "))
+    let uncaught=value_at(w.r,text_handle(w.r,"uncaught "))
+    let trackedUncaught=value_at(w.r,text_handle(w.r,"trackedUncaught "))
+    std.sys.Stdio.eprintln("FRAME $phase | $tick | $data | $other | $left | $right | $tracked | $uncaught | $trackedUncaught | a=$a b=$b revision=${app.revision}")
+    let qa=app.heap.objects[app.root.s2.ref_id]
+    let qb=app.heap.objects[app.root.s3.ref_id]
+    std.sys.Stdio.eprintln("STATUS $phase | av=${qa.fields[0].version} aload=${qa.loading} aerror=${qa.failure.ref_id} | bv=${qb.fields[0].version} bload=${qb.loading} berror=${qb.failure.ref_id}")
+    edge_sample(app,"sampledLeft",app.root.s4,phase)
+    edge_sample(app,"sampledRight",app.root.s5,phase)
+    edge_sample(app,"trackedLeft",app.root.s6,phase)
+    edge_sample(app,"uncaught",app.root.s7,phase)
+    edge_sample(app,"trackedUncaught",app.root.s8,phase)
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let arm=std.sys.Env.arg(0)??""
+        assert arm=="reject-first" || arm=="pending-first" || arm=="healthy-first" || arm=="healthy-reverse" || arm=="no-tick-healthy" || arm=="no-tick-rejected-a" || arm=="no-tick-rejected-b" || arm=="caught-first-recover-a-then-b"
+        let reverse=arm=="pending-first" || arm=="healthy-reverse" || arm=="no-tick-rejected-b"
+        let no_early_tick=arm=="no-tick-healthy" || arm=="no-tick-rejected-a" || arm=="no-tick-rejected-b"
+        let recover_early=arm=="caught-first-recover-a-then-b"
+        let app=App.new()
+        let w=clots.Loop.new()
+        let c=app_catalog()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let old:Vec<clots.Handle>=[text_handle(w.r,"Tick "),node(w.r,"Tick"),node(w.r,"RetryA"),node(w.r,"RetryB")]
+        let a=request_for(mut app,"readData")
+        let b=request_for(mut app,"readOther")
+        assert a!=0 && b!=0 && a!=b
+        observe(mut app,w,old,"Initial",a,b)
+        if reverse{
+            deliver(mut app,mut w,c,b,true,arm=="pending-first" || arm=="no-tick-rejected-b")
+            observe(mut app,w,old,"First",a,0)
+        }else{
+            deliver(mut app,mut w,c,a,false,arm=="reject-first" || arm=="no-tick-rejected-a" || recover_early)
+            observe(mut app,w,old,"First",0,b)
+        }
+        if !no_early_tick{
+            press(mut app,mut w,c,"Tick")
+            if reverse{observe(mut app,w,old,"FirstTick",a,0)}else{observe(mut app,w,old,"FirstTick",0,b)}
+        }
+        if recover_early{
+            press(mut app,mut w,c,"RetryA")
+            let a2=request_for(mut app,"readData")
+            assert a2!=0 && a2!=a && a2!=b
+            observe(mut app,w,old,"RetryA",a2,b)
+            deliver(mut app,mut w,c,a2,false,false)
+            observe(mut app,w,old,"LandedA",0,b)
+        }
+        if reverse{deliver(mut app,mut w,c,a,false,false)}else{deliver(mut app,mut w,c,b,true,false)}
+        observe(mut app,w,old,"Second",0,0)
+        if arm=="reject-first"{
+            press(mut app,mut w,c,"RetryA")
+            let a2=request_for(mut app,"readData")
+            assert a2!=0 && a2!=a && a2!=b
+            observe(mut app,w,old,"RetryA",a2,0)
+            deliver(mut app,mut w,c,a2,false,false)
+            observe(mut app,w,old,"LandedA",0,0)
+        }
+        press(mut app,mut w,c,"Tick")
+        observe(mut app,w,old,"SecondTick",0,0)
+        if arm=="pending-first"{
+            press(mut app,mut w,c,"RetryB")
+            let b2=request_for(mut app,"readOther")
+            assert b2!=0 && b2!=a && b2!=b
+            observe(mut app,w,old,"RetryB",0,b2)
+            deliver(mut app,mut w,c,b2,true,false)
+            observe(mut app,w,old,"LandedB",0,0)
+            press(mut app,mut w,c,"Tick")
+            observe(mut app,w,old,"FinalTick",0,0)
+        }
+        assert app.requests.is_empty()
+        std.sys.Stdio.eprintln("COMPLETE sampled-left $arm")
+        0u8
+    }
+}

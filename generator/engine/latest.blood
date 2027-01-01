@@ -18,8 +18,9 @@ priv fn latest_input_changed(mut app: App, r: Read, speculative: bool) -> bool {
     let count = o.fields.len() - if draft { 0u64 } else { o.added }
     if r.extent { return count != r.version }
     if r.latest || (speculative && r.at.index == 0 && o.memo.site != 0) {
+        let loading = o.loading
         let (value, failure) = latest_value(mut app, Value { ref_id: r.at.owner })
-        return !unchanged(app.heap, value, r.seen) || (r.failure != failure.ref_id && (speculative || r.caught))
+        return !unchanged(app.heap, value, r.seen) || r.failure != failure.ref_id || (!speculative && r.loading != loading)
     }
     let at = r.at
     if r.absent && at.key != 0 {
@@ -27,7 +28,10 @@ priv fn latest_input_changed(mut app: App, r: Read, speculative: bool) -> bool {
         return false
     }
     if r.absent || at.index >= count { return (at.index >= count) != r.absent }
-    if (speculative || r.caught) && at.index == 0 && r.failure != o.failure.ref_id { return true }
+    // Ordinary graph evaluation records availability, so a tracked status
+    // change must re-evaluate even when the underlying value stays equal.
+    if !speculative && at.index == 0 && (r.loading != o.loading || r.failure != o.failure.ref_id) { return true }
+    if speculative && at.index == 0 && r.failure != o.failure.ref_id { return true }
     let c = o.fields[at.index]
     if !draft { return c.version != r.version }
     if o.signal { return !unchanged(app.heap, r.seen, c.next) }
@@ -70,10 +74,10 @@ priv fn latest_value(mut app: App, source: Value) -> (Value, Value) {
         let outside_reads = std.mem.replace(mut app.heap.reads, [])
         let outside_tracking = app.heap.tracking
         let outside_failure = app.heap.failure
-        let outside_sample = app.heap.sampled
+        let outside_availability = app.heap.availability
         let outside_sampling = app.heap.sampling
         app.heap.sampling = false
-        app.heap.sampled = SampledStatus {}
+        app.heap.availability = GraphAvailability {}
         app.heap.tracking = true
         app.heap.failure = Value {}
         let value = evaluate_latest(mut app, callback)
@@ -81,7 +85,7 @@ priv fn latest_value(mut app: App, source: Value) -> (Value, Value) {
         let reads = std.mem.replace(mut app.heap.reads, move outside_reads)
         app.heap.tracking = outside_tracking
         app.heap.failure = outside_failure
-        app.heap.sampled = outside_sample
+        app.heap.availability = outside_availability
         app.heap.sampling = outside_sampling
         app.heap.objects[i].memo = move callback
         // Publishes and previews have separate observations but share the
@@ -120,11 +124,11 @@ priv fn latest_source(mut app: App, source: Value) -> Value {
     let o = app.heap.objects[source.ref_id]
     let backed = o.backed
     if failure.ref_id != 0 && app.heap.failure.ref_id == 0 { app.heap.failure = failure }
+    graph_availability(mut app.heap, o.loading, failure)
     if app.heap.tracking && source.ref_id != 0 {
         app.heap.reads.push(Read { at: offset(source, 0), version: o.fields[0].version,
-            draft: true, latest: true, seen: value, failure: failure.ref_id })
+            draft: true, latest: true, seen: value, failure: failure.ref_id, loading: o.loading })
     } else {
-        sample_status(mut app.heap, o.loading, failure)
         app.heap.pending_read = app.heap.pending_read || o.waiting
         app.heap.loading = app.heap.loading || o.loading
         // Solid's untracked verdict read joins an already-open flush

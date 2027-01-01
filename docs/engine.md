@@ -347,14 +347,18 @@ imperative latest and peek reads carry failure, while pending? is a verdict, not
 failed snapshot. The graph's ordinary failure values and reactive catches retain
 their own read protocol.
 
-A graph memo records the sampled availability of untracked reads separately from
-its tracked input edges. An initial pending sample persists until an independent
-tracked input reevaluates the memo; landing the sampled question alone does not
-invalidate it. An unhandled sampled error is retained and rooted like a value,
-while a lexical catch discharges its own sampled failure. A later sampled
-pending operand does not mask an earlier lexical failure. This finite contract
-does not implement every mixed tracked/sample absence order
-or composite pending verdict (see current limits).
+An ordinary graph memo records the first unavailable operand in lexical order
+(pending or failed) separately from its ordinary tracked input edges. Catch
+consumes only its own first failure, while pending escapes it. A later pending
+operand cannot hide an earlier caught failure, nor a later failure overtake
+an earlier pending operand. Ordinary tracked dependencies still invalidate
+when their availability changes even if their value stays equal; a sampled
+`peek` adds no such edge. An initial pending sample persists until an independent
+tracked input reevaluates the memo. Other ordinary dependencies may still cause
+that reevaluation: an earlier unavailability does not discard their edges.
+Unhandled sampled errors are retained and rooted like values. The finite
+contract does not establish all speculative/latest availability orderings,
+composite pending verdict or held publication (see current limits).
 
 An explicit action whose failure is not caught is refused by the pinned checker.
 For an admitted plain callback or effect apply, an uncaught named snapshot failure

@@ -1343,3 +1343,88 @@ failed at the exact same assertion on both the prior tree and candidate
 (missing list.flatMap/list.reduce rows); no claim of source census
 coverage or repair. Strict reader types and exact public Todo generation
 passed.
+
+
+### Lexical graph availability independent of subscription (T16)
+
+The previous T13 sampled-left one-frame diagnostic is part of a broader
+ordinary graph rule. Two independently gated question reads exercise both
+lexical orders, caught and uncaught sampled-left, sampled-right, and caught
+and uncaught fully tracked-left. A and B have direct status/data controls;
+only Tick is an independent external input. Repeated pinned RX reference
+44 checkpoints across eight arms (SHA-256
+`ef96fbf1d73934890add06041227eab7b07e5ae281b0283d35330558f1f68439`).
+Actual no-early-Tick reference proves that B's later accepted result can
+re-evaluate a memo whose earlier sampled A was pending/failed; dropping B's
+ordinary dependency is not a valid solution. No sampled A edge appears in
+the three sampled memos. Baseline test-only 4a0d80c on 60a2fed compiled all
+44 checkpoints, with eleven comparable wrong frames: tracked pending could
+mask caught earlier failure; uncaught later error could overtake earlier
+pending. Actual raw SHA-256
+`add36d7d6b65e1a16dea36c655d77b5cc1dc179c255ea9309c93d16f450e349c`.
+
+A separate prior ownership/publication diagnostic is deliberately retained:
+`caught-first-recover-a-then-b` / `LandedA` displays A2 natively while
+independent RX retains A-error with B held. The actual sampled-left result
+now retains -8 in that frame, but dependent tracked results cannot be
+compared against a different underlying A state; the tuple is not counted
+as lexical acceptance. Both final B acceptance frames show A2/B3 and all
+five views 5. No changes to stage/publish/netting or held-value ownership.
+
+Product 43186bb replaces the old sampled-only availability with a first
+unavailable graph result shared by ordinary and sampled reads, independently
+of dependency collection. A lexical catch resets, discharges its own first
+error, and propagates pending to the enclosing scope. `watch` keeps the
+existing tracked inputs and waiting influence but uses the stored result
+availability. Tracked status changes invalidate ordinary evaluation even
+when the source value stays equal. Actual initial A rejection verifies
+unchanged value version 0, loading true to false, failure reference zero
+to a real error, and immediate fully tracked uncaught A-error. Speculative
+calculation remains a separate path. Removed now-unused per-read caught
+marker; no app-specific dispatch or captured-error identity special case.
+
+Actual native product 43 comparable / 43 exact and one excluded diagnostic;
+raw SHA-256 `ac953bd05aa547c45ee9b271e610bfe3df141c839c813f659416bbd9bf382040`.
+Compiled restoration of the prior tracked loading union and late-sampled
+loading guard reproduces all eleven exact prior frame discrepancies; raw
+`065478e994c38f1d01336faf01f598da2a849605cd9e9143dcc70c427101e202`.
+A separate compiled ordinary status-change invalidation omission produces
+six exact frame discrepancies, including a correctly observed initial
+tracked A rejection now remaining pending despite the direct A error and
+unchanged value version. Unaffected healthy arms and actual request/edge
+controls remain correct; raw
+`dd8a90252f23df64f2a34c7239ed45acf9a66b59b072d1cfba5fb9ace7c4d9bc`.
+No compile refusal or generic trap counts as a witness. Reviewable exact
+normal, mutant and excluded rows are under tests/native-sampled-left.
+
+The prior T13 compiled mutation witnesses are preserved on the new
+availability path: exact two sampled pending-to-undefined frames
+`3d76b675a451300e54762ff4e45fd724b11f37051d8ede8785c5c3205cc86091` and
+three historical late sampled pending masks
+`cdad5cdc492fe8e55ea1ef02f6a30511040b2c2a8491d5955dd1a56d0c4583ec`.
+This is a finite ordinary graph availability proof, not every direct UI
+expression, composite pending verdict, speculative/latest or ownership
+schedule, browser parity, or a claimed shipped app regression.
+
+
+The entire existing graph-peek normal command now passes all 90 native
+checkpoints across 12 arms against all 90 independent reference checkpoints,
+including the ten original positive arms, the T14 seeded arm and the
+formerly excluded sampled-left 11 (old held-other Tick displays Sample A).
+All twelve mismatch arrays empty. Raw SHA-256
+`de84525968f01322dc3c063f53105cf9608519915d80d6bbd54eb19d8dabf530`.
+This promotes that exact diagnostic only, not the separate LandedA
+ownership observation from the new mixed fixture.
+
+Focused adjacent verification also passed without product changes: existing
+first-paint normal seeded/unseeded 54 actual frames and authority exact
+(`f061e8cb6f8e77f991035c2f5f45dafbebb5e260331d22424d28c035a712b7e2`),
+standing-question pending verdict 42 actual frames, including actual
+status edge and held data controls
+(`a0a5e823d52265a3d5594f1c6717884e5033f0cf17ceb294680833d3a7d5f995`),
+and separate typed stream verdict 11 actual checkpoints including one
+canceled packet
+(`97270b9f3405aac705b729f1e884bdd33bc41bee9cfa9458bf2b188ef4cd28e0`).
+Strict pinned reader types and two exact public Todo source regenerations
+passed. Prior 122-command gate prefix plus three new mixed lexical commands
+makes 125; full gate execution remains separate from these focused runs.
