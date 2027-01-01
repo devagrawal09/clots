@@ -1097,3 +1097,66 @@ typed classes/finally/explicit throws, external error reporting, physical
 host transport or desktop presentation. A two-question case whose inner
 catch itself awaits again was checker-admitted and evaluated by the pinned
 reference, but its native execution is deferred and no conformance is claimed.
+
+### Graph peek retains sampled availability without subscribing
+
+RX E-5 and R-f-4 distinguish an untracked reactive read from the absence of
+a value. The previous entry's graph diagnostic is now a separate finite
+contract. The authored pending sample remains pending until an independently
+tracked input runs the memo; a reply alone is not an input, and a caught error
+must not turn the unavailable sample into undefined.
+
+On baseline product tree b142dcb7384ab5ad3c6e04bf712efbd0c58990d9 (test-only
+29d8e51), actual generated native replay produced pending-to-undefined sample
+failures in peek-tick (2), peek-only (6), and uncaught peek-tick (5).
+The tracked control matched. The first-paint default arm also failed its
+independent Data control, not just the sample. Baseline raw SHA-256
+`6c601f8ba53ca02b12a2fdacb0634467c4f69ba88a641b296c09e3ee234c6523`.
+Expanded native baseline b593466 (after correcting test-only Blood proof
+types) compiled every arm and observed all 32 frames with independent data and
+request controls matching but 2+2+3+3 sample mismatches. Raw SHA-256
+`7f1daabc4eeb0d5f40c7227f7fa2db9ab404add80ab41a73bf60e702be72f01b`.
+
+The implementation retains SampledStatus in the memo, without creating
+reactive edges. Its loading value and lexically selected failure (including
+its position relative to ordinary tracked reads) are stored across draws.
+Lexical graph catch restores the sampled failure scope; collection roots the
+retained failure. Forecast evaluation isolates the ambient sampling scope.
+No mutation of staged-write netting or application-specific handling.
+
+The first candidate passed 56 native checkpoints but independent review
+found a separate composition: `str(data+peek(other)) catch(e)=>e.message`.
+Baseline 1a7d8ff completed the 28 mixed/unused checkpoints; tracked-left and
+unused controls matched, sampled-left failed precisely one held frame.
+On candidate 1e06fac, tracked-left acquired three real regressions: the
+sample stayed pending rather than A when data rejected while other was
+held, on Tick, and after other rejected. No data/request mismatch.
+Baseline and candidate raw hashes respectively
+`f073313db16e4ee784c3ab885612810e59251f819225fb8474183b34a1a82ca8` and
+`547bb1db971dc79f16b022742b3ef67b13a3c6af4f45091a6d5912872492e4e3`.
+The correction avoids accumulating a later sampled loading after a lexical
+failure already exists, while preserving earlier sampled loading. It does
+not solve generalized first-absence ordering in the tracked path.
+
+Product 24526f0/tree 5c7a380a6284221b5255f9029dd2ab3673bcf4a5 matched all
+73 actual native checkpoints across ten positive arms. All three independent
+pinned RX runs (90 reference checkpoints) also passed. Raw SHA-256
+`52b2b136fa4fcf12b56ab91eab32187ead8892fd68548d2a0690a24def6c71ca`.
+The two excluded diagnostic arms were separately compiled and rerun for 17
+native frames. Sampled-left still fails exactly the prior frame, and the
+first-paint seed still differs at initial Data7 and the sample. The sampled
+value changes from undefined to pending, not to the unimplemented seed.
+Diagnostic raw SHA-256
+`cb059689398be78e4b69e37c31d68d969380f0dfb64eaa90567e03d10aca4d07`.
+
+With an independently written comparison, actual compiled mutations of
+sampled loading and its later-operand guard yielded respectively the exact
+two pending-to-undefined and three caught-error masking mismatches. All
+17 mutation checkpoints actually ran; unaffected controls and later frames
+matched. Both mutation wrappers exited zero only after exact witness
+assertions. Raw SHA-256
+`598870799736458e2719c48bc5c6c63fe1d7930f4585d407c11317c26721a495`.
+The original optional graph diagnostic was not a shipped-app regression;
+the current synthetic native contract does not claim all pending verdicts,
+speculative availability and all mixed tracked/peek orderings. See
+tests/native-graph-peek/README.md for reproduction and explicit exclusions.

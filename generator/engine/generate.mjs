@@ -47,7 +47,11 @@ function emitCell(r, cell, emit) {
     emit.ask(e,env,source,body);
     return [`if fresh ${block(body)}`, `app.heap.roots.push(${source}.ref_id)`];
   }
-  if (memo) body.push('let outside_failure = app.heap.failure', 'app.heap.failure = Value {}', 'app.heap.tracking = true');
+  if (memo) body.push('let outside_failure = app.heap.failure',
+    'let outside_sample = app.heap.sampled', 'let outside_sampling = app.heap.sampling',
+    'let outside_loading = app.heap.loading', 'let outside_pending = app.heap.pending_read',
+    'app.heap.failure = Value {}', 'app.heap.sampled = SampledStatus {}', 'app.heap.sampling = true',
+    'app.heap.tracking = true');
   let result = emit.expr(e, env, body);
   if (memo && !key) {
     body.push(`let promoted = if fresh { ${result} } else { promote_forecast(mut app.heap, ${source}, ${result}) }`);
@@ -58,12 +62,15 @@ function emitCell(r, cell, emit) {
       `let projected = project(mut app.heap, old, ${result}, ${emit.key(key)})`);
     result = 'projected';
   }
-  if (memo) body.push('app.heap.tracking = false', 'app.heap.failure = outside_failure');
+  if (memo) body.push('let sampled = app.heap.sampled', 'app.heap.sampled = outside_sample',
+    'app.heap.sampling = outside_sampling', 'app.heap.loading = outside_loading',
+    'app.heap.pending_read = outside_pending', 'app.heap.tracking = false', 'app.heap.failure = outside_failure');
   body.push(`if fresh ${block([`${source} = allocate(mut app.heap, .Record)`, `app.heap.objects[${source}.ref_id].signal = true`,
     ...(memo ? [`app.heap.objects[${source}.ref_id].memo = ${emit.memo(e,env)}`] : []),
     ...(!memo ? [`app.heap.objects[${source}.ref_id].backed = ${result}.tag is .List | .Record`] : []),
     `put(mut app.heap, ${source}, 0, ${result})`])} else { store(mut app.heap, offset(${source}, 0), ${result}) }`);
-  if (memo) body.push(`app.heap.objects[${source}.ref_id].memo_reads = std.mem.replace(mut app.heap.reads, [])`);
+  if (memo) body.push(`app.heap.objects[${source}.ref_id].sampled = sampled`,
+    `app.heap.objects[${source}.ref_id].memo_reads = std.mem.replace(mut app.heap.reads, [])`);
   return [`if fresh${memo ? ` || memo_changed(mut app, ${source})` : ` && ${source}.ref_id == 0`} ${block(body)}`,
     `app.heap.roots.push(${source}.ref_id)`, ...(memo ? [`watch(mut app.heap, ${source})`, `observe_memo(mut app.heap, ${source}, ${r.path}.floor)`] : [])];
 }

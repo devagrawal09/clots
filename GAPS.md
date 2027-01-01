@@ -29,10 +29,13 @@ by name rather than silently approximated.
 - Ordinary imperative failed reads have an untyped catch path; typed catches, finally,
   explicit throw lowering and external uncaught/panic reporting policy remain outside
   the measured slice. The initial pending snapshot without a committed value is not
-  tested by this contract. Separately, the existing graph memo with an untracked peek
-  of an initially pending question can display undefined rather than remain pending
-  until a tracked guard changes; this was observed on both the previous and new
-  generator. See the imperative snapshot verification entry; no graph fix is claimed.
+  tested by this contract. Untracked graph memo peek now retains sampled pending
+  and error outcomes without subscribing (see the graph-peek verification entry).
+  The mixed sampled-left failure with a later tracked question still in its initial
+  load can still show pending instead of the caught error, and an authored async
+  first-paint default is not lowered correctly. Both have actual nonconforming
+  diagnostic replays. Composite pending? verdicts and speculative availability
+  ordering are not covered by this fix.
 - OpenCode is a synthetic-tested canonical loopback adapter with optional launch-scoped
   Basic authentication and explicit older history (five nonempty pages per
   current window). No complete/automatic history crawling, all cursor-cycle

@@ -1,0 +1,355 @@
+[
+  {
+    "arm": "tracked-left",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingOther pendingSample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked-left",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data error AOther pendingSample A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked-left",
+    "i": 2,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data error AOther pendingSample A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked-left",
+    "i": 3,
+    "op": "land",
+    "target": "other",
+    "v": "B",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 1Data error AOther error BSample A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked-left",
+    "i": 4,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data error AOther error BSample A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked-left",
+    "i": 5,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 2Data error AOther error BSample A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked-left",
+    "i": 6,
+    "op": "land",
+    "target": "data",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Other error BSample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked-left",
+    "i": 7,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 3Data 42Other error BSample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked-left",
+    "i": 8,
+    "op": "handler",
+    "target": "refresh other",
+    "frames": [
+      {
+        "frame": "Tick 3Data 42Other error BSample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked-left",
+    "i": 9,
+    "op": "land",
+    "target": "other",
+    "v": 8,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 3Data 42Other 8Sample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked-left",
+    "i": 10,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 4Data 42Other 8Sample 50",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "sampled-left",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingOther pendingSample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "sampled-left",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data error AOther pendingSample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "sampled-left",
+    "i": 2,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data error AOther pendingSample A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "sampled-left",
+    "i": 3,
+    "op": "land",
+    "target": "other",
+    "v": "B",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 1Data error AOther error BSample A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "sampled-left",
+    "i": 4,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data error AOther error BSample A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "sampled-left",
+    "i": 5,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 2Data error AOther error BSample A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "sampled-left",
+    "i": 6,
+    "op": "land",
+    "target": "data",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Other error BSample A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "sampled-left",
+    "i": 7,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 3Data 42Other error BSample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "sampled-left",
+    "i": 8,
+    "op": "handler",
+    "target": "refresh other",
+    "frames": [
+      {
+        "frame": "Tick 3Data 42Other error BSample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "sampled-left",
+    "i": 9,
+    "op": "land",
+    "target": "other",
+    "v": 8,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 3Data 42Other 8Sample 50",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "sampled-left",
+    "i": 10,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 4Data 42Other 8Sample 50",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "unconsumed",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "unconsumed",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data error A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "unconsumed",
+    "i": 2,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data error A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "unconsumed",
+    "i": 3,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Data error A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "unconsumed",
+    "i": 4,
+    "op": "land",
+    "target": "data",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1Data 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "unconsumed",
+    "i": 5,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42",
+        "effects": []
+      }
+    ]
+  }
+]

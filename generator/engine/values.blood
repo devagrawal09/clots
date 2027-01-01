@@ -29,6 +29,13 @@ priv struct Cell {
     guessed: bool = false
     guess: Value = Value {}
 }
+// The availability of a snapshot is part of its value, not a subscription.
+@derive(Copy)
+priv struct SampledStatus {
+    loading: bool = false
+    failure: Value = Value {}
+    before: u64 = 0
+}
 priv struct Object {
     string: str = ""
     units: Vec<u16> = []
@@ -47,6 +54,7 @@ priv struct Object {
     failure: Value = Value {}
     memo: Callback = Callback {}
     memo_reads: Vec<Read> = []
+    sampled: SampledStatus = SampledStatus {}
     forecast: Forecast = Forecast {}
     live: bool = false
     vacant: bool = false
@@ -63,6 +71,8 @@ priv struct Heap {
     audience: Vec<Reader> = []
     sequence: u64 = 0
     pass: u64 = 1
+    sampling: bool = false
+    sampled: SampledStatus = SampledStatus {}
     pending_read: bool = false
     loading: bool = false
     failure: Value = Value {}
@@ -195,11 +205,23 @@ priv fn member(h: Heap, v: Value, key: u64) -> Place {
     }
     Place { owner: v.ref_id, index: size(h, v), key, draft: v.draft }
 }
+priv fn sample_status(mut h: Heap, loading: bool, failure: Value) {
+    if !h.sampling || h.tracking { return }
+    // A later pending operand cannot replace an earlier lexical failure.
+    // Preserve pending already sampled before that failure, including when
+    // the enclosing catch discharges it.
+    if h.failure.ref_id == 0 { h.sampled.loading = h.sampled.loading || loading }
+    if h.sampled.failure.ref_id == 0 && failure.ref_id != 0 {
+        h.sampled.failure = failure
+        h.sampled.before = h.reads.len()
+    }
+}
 priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
     let pending = at.draft || draft
     let o = h.objects[at.owner]
     if at.index == 0 && o.failure.ref_id != 0 && h.failure.ref_id == 0 { h.failure = o.failure }
     if at.index == 0 && (!h.tracking || h.listening) {
+        sample_status(mut h, o.loading, o.failure)
         if h.recording && !draft { record_reader(mut h, at.owner) }
         if o.waiting { h.pending_read = true }
         if o.loading { h.loading = true }
@@ -263,6 +285,7 @@ priv fn mark(mut h: Heap, i: u64) {
         let read = h.objects[i].memo_reads[j]
         mark_read(mut h, read)
     }
+    mark(mut h, h.objects[i].sampled.failure.ref_id)
     if h.objects[i].forecast.valid {
         let value = h.objects[i].forecast.value
         let failure = h.objects[i].forecast.failure

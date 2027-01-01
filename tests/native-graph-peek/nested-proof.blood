@@ -1,0 +1,93 @@
+namespace clots_app
+
+fn request_for(mut app:App,name:str)->u64{
+    for req in app.requests{
+        if req.method==name{
+            assert req.site==0 && req.id!=0
+            let call=to_call(mut app.heap,req)
+            assert (name=="readData" && call is .ReadData) || (name=="readOther" && call is .ReadOther)
+            return req.id
+        }
+    }
+    assert false
+    0u64
+}
+fn deliver(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:u64,other:bool,failed:bool)
+    needs {ui.WindowHost}{
+    let reply:HostReply=if other {
+        .ReadOther(if failed {.Err("B")}else{.Ok(8.0)})
+    }else{
+        .ReadData(if failed {.Err("A")}else{.Ok(42.0)})
+    }
+    let t=clots.Tape.new()
+    assert app.accept(id,move reply,mut t)
+    settle(mut app,mut w,c,mut t)
+}
+fn observe(app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str)
+    needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    assert text_handle(w.r,"Tick ")==old[0]
+    assert node(w.r,"Tick")==old[1] && node(w.r,"Retry")==old[2] && node(w.r,"RetryOther")==old[3]
+    let data=value_at(w.r,text_handle(w.r,"Data "))
+    let other=value_at(w.r,text_handle(w.r,"Other "))
+    let sample=value_at(w.r,text_handle(w.r,"Sample "))
+    let tick=value_at(w.r,old[0])
+    std.sys.Stdio.eprintln("FRAME $phase | $tick | $data | $other | $sample | requests=${app.requests.len()}")
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let arm=std.sys.Env.arg(0)??""
+        let mixed=arm=="tracked-left"||arm=="sampled-left"
+        let right=arm=="nested-right-first"||mixed
+        let app=App.new()
+        let w=clots.Loop.new()
+        let c=app_catalog()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let old:Vec<clots.Handle>=[text_handle(w.r,"Tick "),node(w.r,"Tick"),node(w.r,"Retry"),node(w.r,"RetryOther")]
+        let a=request_for(mut app,"readData")
+        let b=request_for(mut app,"readOther")
+        assert a!=b && app.requests.len()==2
+        observe(app,w,old,"Initial")
+        if right{
+            deliver(mut app,mut w,c,a,false,true)
+            assert request_for(mut app,"readOther")==b
+        }else{
+            deliver(mut app,mut w,c,b,true,true)
+            assert request_for(mut app,"readData")==a
+        }
+        observe(app,w,old,"First")
+        if mixed{
+            press(mut app,mut w,c,"Tick")
+            assert request_for(mut app,"readOther")==b
+            observe(app,w,old,"WhileOtherHeld")
+        }
+        if right{deliver(mut app,mut w,c,b,true,true)}
+        else{deliver(mut app,mut w,c,a,false,true)}
+        assert app.requests.is_empty()
+        observe(app,w,old,"Second")
+        press(mut app,mut w,c,"Tick")
+        observe(app,w,old,"Tick")
+        press(mut app,mut w,c,"Retry")
+        let a2=request_for(mut app,"readData")
+        assert a2!=a && a2!=b
+        observe(app,w,old,"Held")
+        deliver(mut app,mut w,c,a2,false,false)
+        assert app.requests.is_empty()
+        observe(app,w,old,"Landed")
+        press(mut app,mut w,c,"Tick")
+        observe(app,w,old,"TickAgain")
+        press(mut app,mut w,c,"RetryOther")
+        let b2=request_for(mut app,"readOther")
+        assert b2!=a2 && b2!=a && b2!=b
+        observe(app,w,old,"OtherHeld")
+        deliver(mut app,mut w,c,b2,true,false)
+        assert app.requests.is_empty()
+        observe(app,w,old,"OtherLanded")
+        press(mut app,mut w,c,"Tick")
+        observe(app,w,old,"FinalTick")
+        assert app.requests.is_empty()
+        0u8
+    }
+}

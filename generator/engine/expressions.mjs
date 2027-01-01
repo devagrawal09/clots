@@ -131,7 +131,13 @@ export function emitter(plan) {
           const priorFailure = emit('app.heap.failure');
           expr(e.e,env,out,draft,active);
           out.push(`app.heap.failure = ${priorFailure}`);
-        } else sub(e.e);
+        } else {
+          const sampled = emit('app.heap.sampled'), tracking = emit('app.heap.tracking');
+          sub(e.e);
+          // A graph verdict owns the inner peek's absence. A surrounding
+          // peek of the verdict itself still samples that absence.
+          out.push(`if ${tracking} { app.heap.sampled = ${sampled} }`);
+        }
         const test = emit('flag(app.heap.pending_read)');
         out.push(`app.heap.pending_read = ${prior} || app.heap.pending_read`);
         return test;
@@ -149,9 +155,11 @@ export function emitter(plan) {
           return emit(catchFailure(body,fallback));
         }
         const prior = emit('app.heap.failure'), start = emit('app.heap.reads.len()');
-        out.push('app.heap.failure = Value {}');
+        const sampled = emit('app.heap.sampled');
+        out.push('app.heap.failure = Value {}', 'app.heap.sampled.failure = Value {}');
         const value = sub(e.e), reason = emit('app.heap.failure');
         out.push(`app.heap.failure = ${prior}`,
+          `app.heap.sampled.failure = ${sampled}.failure`, `app.heap.sampled.before = ${sampled}.before`,
           `for i in ${start}..app.heap.reads.len() { app.heap.reads[i].caught = true }`);
         const fallback = [], inner = new Map(env);
         if (e.name) {

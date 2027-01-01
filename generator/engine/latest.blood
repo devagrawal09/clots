@@ -70,6 +70,10 @@ priv fn latest_value(mut app: App, source: Value) -> (Value, Value) {
         let outside_reads = std.mem.replace(mut app.heap.reads, [])
         let outside_tracking = app.heap.tracking
         let outside_failure = app.heap.failure
+        let outside_sample = app.heap.sampled
+        let outside_sampling = app.heap.sampling
+        app.heap.sampling = false
+        app.heap.sampled = SampledStatus {}
         app.heap.tracking = true
         app.heap.failure = Value {}
         let value = evaluate_latest(mut app, callback)
@@ -77,6 +81,8 @@ priv fn latest_value(mut app: App, source: Value) -> (Value, Value) {
         let reads = std.mem.replace(mut app.heap.reads, move outside_reads)
         app.heap.tracking = outside_tracking
         app.heap.failure = outside_failure
+        app.heap.sampled = outside_sample
+        app.heap.sampling = outside_sampling
         app.heap.objects[i].memo = move callback
         // Publishes and previews have separate observations but share the
         // original edge positions until their actual reads diverge.
@@ -118,6 +124,7 @@ priv fn latest_source(mut app: App, source: Value) -> Value {
         app.heap.reads.push(Read { at: offset(source, 0), version: o.fields[0].version,
             draft: true, latest: true, seen: value, failure: failure.ref_id })
     } else {
+        sample_status(mut app.heap, o.loading, failure)
         app.heap.pending_read = app.heap.pending_read || o.waiting
         app.heap.loading = app.heap.loading || o.loading
         // Solid's untracked verdict read joins an already-open flush

@@ -1,0 +1,367 @@
+[
+  {
+    "arm": "peek-tick",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingSample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-tick",
+    "i": 1,
+    "op": "land",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data error ASample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-tick",
+    "i": 2,
+    "op": "handler",
+    "v": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample -8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-tick",
+    "i": 3,
+    "op": "handler",
+    "v": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample -8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-tick",
+    "i": 4,
+    "op": "land",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1Data 42Sample -8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-tick",
+    "i": 5,
+    "op": "handler",
+    "v": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Sample 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingSample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked",
+    "i": 1,
+    "op": "land",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data error ASample -8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked",
+    "i": 2,
+    "op": "handler",
+    "v": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample -8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked",
+    "i": 3,
+    "op": "handler",
+    "v": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample -8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked",
+    "i": 4,
+    "op": "land",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1Data 42Sample 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "tracked",
+    "i": 5,
+    "op": "handler",
+    "v": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Sample 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-only",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingSample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-only",
+    "i": 1,
+    "op": "land",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data error ASample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-only",
+    "i": 2,
+    "op": "handler",
+    "v": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-only",
+    "i": 3,
+    "op": "handler",
+    "v": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-only",
+    "i": 4,
+    "op": "land",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1Data 42Sample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-only",
+    "i": 5,
+    "op": "handler",
+    "v": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Sample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-tick-no-catch",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingSample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-tick-no-catch",
+    "i": 1,
+    "op": "land",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data error ASample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-tick-no-catch",
+    "i": 2,
+    "op": "handler",
+    "v": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample error A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-tick-no-catch",
+    "i": 3,
+    "op": "handler",
+    "v": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample error A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-tick-no-catch",
+    "i": 4,
+    "op": "land",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1Data 42Sample error A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-tick-no-catch",
+    "i": 5,
+    "op": "handler",
+    "v": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Sample 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-seeded",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data 7Sample 7",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-seeded",
+    "i": 1,
+    "op": "land",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data error ASample 7",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-seeded",
+    "i": 2,
+    "op": "handler",
+    "v": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample -8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-seeded",
+    "i": 3,
+    "op": "handler",
+    "v": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample -8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-seeded",
+    "i": 4,
+    "op": "land",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1Data 42Sample -8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "peek-seeded",
+    "i": 5,
+    "op": "handler",
+    "v": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Sample 42",
+        "effects": []
+      }
+    ]
+  }
+]

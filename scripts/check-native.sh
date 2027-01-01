@@ -142,3 +142,8 @@ node --conditions=browser tests/native-serialized-memo/check.mjs mutant-read
 # Failed imperative snapshots: independent RX conformance and exact compiled fault.
 node --conditions=browser tests/native-imperative-snapshot/check.mjs native
 node --conditions=browser tests/native-imperative-snapshot/check.mjs mutant-read
+
+# Untracked graph availability, including lexical mixed-read controls and faults.
+node --conditions=browser tests/native-graph-peek/check.mjs all
+node --conditions=browser tests/native-graph-peek/check.mjs mutant-loading
+node --conditions=browser tests/native-graph-peek/check.mjs mutant-late

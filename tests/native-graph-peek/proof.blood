@@ -1,0 +1,60 @@
+namespace clots_app
+
+fn request_id(mut app:App)->u64{
+    assert app.requests.len()==1
+    let req=app.requests[0]
+    assert req.site==0 && to_call(mut app.heap,req) is .ReadData
+    assert req.id!=0
+    req.id
+}
+fn deliver(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:u64,failed:bool)
+    needs {ui.WindowHost}{
+    let reply:HostReply=if failed {.ReadData(.Err("A"))} else {.ReadData(.Ok(42.0))}
+    let t=clots.Tape.new()
+    assert app.accept(id,move reply,mut t)
+    settle(mut app,mut w,c,mut t)
+    assert app.requests.is_empty()
+}
+fn observe(app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str,composed:bool,unconsumed:bool)
+    needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    assert text_handle(w.r,"Tick ")==old[0]
+    assert node(w.r,"Tick")==old[1] && node(w.r,"Retry")==old[2]
+    let data=value_at(w.r,text_handle(w.r,"Data "))
+    let sample=if unconsumed { "" } else { value_at(w.r,text_handle(w.r,"Sample ")) }
+    let tick=value_at(w.r,old[0])
+    let extra=if composed { let down=value_at(w.r,text_handle(w.r,"Downstream ")); let probed=value_at(w.r,text_handle(w.r,"Probed ")); " | $down | $probed" } else { "" }
+    std.sys.Stdio.eprintln("FRAME $phase | $tick | $data | $sample$extra | requests=${app.requests.len()}")
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let arm=std.sys.Env.arg(0)??""
+        let healthy=arm=="healthy-first"
+        let composed=arm=="memo-consumer"
+        let unconsumed=arm=="unconsumed"
+        let app=App.new()
+        let w=clots.Loop.new()
+        let c=app_catalog()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let old:Vec<clots.Handle>=[text_handle(w.r,"Tick "),node(w.r,"Tick"),node(w.r,"Retry")]
+        let first=request_id(mut app)
+        observe(app,w,old,"Initial",composed,unconsumed)
+        deliver(mut app,mut w,c,first,!healthy)
+        observe(app,w,old,"Rejected",composed,unconsumed)
+        press(mut app,mut w,c,"Tick")
+        assert app.requests.is_empty()
+        observe(app,w,old,"Tick",composed,unconsumed)
+        press(mut app,mut w,c,"Retry")
+        let next=request_id(mut app)
+        assert next!=first
+        observe(app,w,old,"Held",composed,unconsumed)
+        deliver(mut app,mut w,c,next,healthy)
+        observe(app,w,old,"Landed",composed,unconsumed)
+        press(mut app,mut w,c,"Tick")
+        assert app.requests.is_empty()
+        observe(app,w,old,"TickAgain",composed,unconsumed)
+        0u8
+    }
+}

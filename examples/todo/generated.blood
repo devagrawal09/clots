@@ -726,11 +726,15 @@ priv fn adopt_place(mut h: Heap, at: Place) {
 }
 priv fn watch(mut h: Heap, output: Value) {
     let c = Computation { output: output.ref_id }
-    let loading = false
+    let sampled = h.objects[output.ref_id].sampled
+    let loading = sampled.loading
     let failure = Value {}
     let waiting = false
     for i in 0..h.objects[output.ref_id].memo_reads.len() {
         let r = h.objects[output.ref_id].memo_reads[i]
+        if failure.ref_id == 0 && sampled.failure.ref_id != 0 && sampled.before <= i {
+            failure = sampled.failure
+        }
         if !r.latest && !r.draft { c.inputs.push(r.at) }
         if r.at.index != 0 { continue }
         let o = h.objects[r.at.owner]
@@ -740,6 +744,7 @@ priv fn watch(mut h: Heap, output: Value) {
             failure = if r.latest { Value { tag: .String, ref_id: r.failure } } else { o.failure }
         }
     }
+    if failure.ref_id == 0 { failure = sampled.failure }
     h.objects[output.ref_id].loading = loading
     h.objects[output.ref_id].failure = failure
     h.objects[output.ref_id].waiting = waiting
@@ -933,6 +938,10 @@ priv fn latest_value(mut app: App, source: Value) -> (Value, Value) {
         let outside_reads = std.mem.replace(mut app.heap.reads, [])
         let outside_tracking = app.heap.tracking
         let outside_failure = app.heap.failure
+        let outside_sample = app.heap.sampled
+        let outside_sampling = app.heap.sampling
+        app.heap.sampling = false
+        app.heap.sampled = SampledStatus {}
         app.heap.tracking = true
         app.heap.failure = Value {}
         let value = evaluate_latest(mut app, callback)
@@ -940,6 +949,8 @@ priv fn latest_value(mut app: App, source: Value) -> (Value, Value) {
         let reads = std.mem.replace(mut app.heap.reads, move outside_reads)
         app.heap.tracking = outside_tracking
         app.heap.failure = outside_failure
+        app.heap.sampled = outside_sample
+        app.heap.sampling = outside_sampling
         app.heap.objects[i].memo = move callback
         // Publishes and previews have separate observations but share the
         // original edge positions until their actual reads diverge.
@@ -981,6 +992,7 @@ priv fn latest_source(mut app: App, source: Value) -> Value {
         app.heap.reads.push(Read { at: offset(source, 0), version: o.fields[0].version,
             draft: true, latest: true, seen: value, failure: failure.ref_id })
     } else {
+        sample_status(mut app.heap, o.loading, failure)
         app.heap.pending_read = app.heap.pending_read || o.waiting
         app.heap.loading = app.heap.loading || o.loading
         // Solid's untracked verdict read joins an already-open flush
@@ -1064,6 +1076,13 @@ priv struct Cell {
     guessed: bool = false
     guess: Value = Value {}
 }
+// The availability of a snapshot is part of its value, not a subscription.
+@derive(Copy)
+priv struct SampledStatus {
+    loading: bool = false
+    failure: Value = Value {}
+    before: u64 = 0
+}
 priv struct Object {
     string: str = ""
     units: Vec<u16> = []
@@ -1082,6 +1101,7 @@ priv struct Object {
     failure: Value = Value {}
     memo: Callback = Callback {}
     memo_reads: Vec<Read> = []
+    sampled: SampledStatus = SampledStatus {}
     forecast: Forecast = Forecast {}
     live: bool = false
     vacant: bool = false
@@ -1098,6 +1118,8 @@ priv struct Heap {
     audience: Vec<Reader> = []
     sequence: u64 = 0
     pass: u64 = 1
+    sampling: bool = false
+    sampled: SampledStatus = SampledStatus {}
     pending_read: bool = false
     loading: bool = false
     failure: Value = Value {}
@@ -1230,11 +1252,23 @@ priv fn member(h: Heap, v: Value, key: u64) -> Place {
     }
     Place { owner: v.ref_id, index: size(h, v), key, draft: v.draft }
 }
+priv fn sample_status(mut h: Heap, loading: bool, failure: Value) {
+    if !h.sampling || h.tracking { return }
+    // A later pending operand cannot replace an earlier lexical failure.
+    // Preserve pending already sampled before that failure, including when
+    // the enclosing catch discharges it.
+    if h.failure.ref_id == 0 { h.sampled.loading = h.sampled.loading || loading }
+    if h.sampled.failure.ref_id == 0 && failure.ref_id != 0 {
+        h.sampled.failure = failure
+        h.sampled.before = h.reads.len()
+    }
+}
 priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
     let pending = at.draft || draft
     let o = h.objects[at.owner]
     if at.index == 0 && o.failure.ref_id != 0 && h.failure.ref_id == 0 { h.failure = o.failure }
     if at.index == 0 && (!h.tracking || h.listening) {
+        sample_status(mut h, o.loading, o.failure)
         if h.recording && !draft { record_reader(mut h, at.owner) }
         if o.waiting { h.pending_read = true }
         if o.loading { h.loading = true }
@@ -1298,6 +1332,7 @@ priv fn mark(mut h: Heap, i: u64) {
         let read = h.objects[i].memo_reads[j]
         mark_read(mut h, read)
     }
+    mark(mut h, h.objects[i].sampled.failure.ref_id)
     if h.objects[i].forecast.valid {
         let value = h.objects[i].forecast.value
         let failure = h.objects[i].forecast.failure
@@ -2070,12 +2105,23 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
     app.heap.roots.push(app.root.s1.ref_id)
     if fresh || memo_changed(mut app, app.root.s2) {
         let outside_failure = app.heap.failure
+        let outside_sample = app.heap.sampled
+        let outside_sampling = app.heap.sampling
+        let outside_loading = app.heap.loading
+        let outside_pending = app.heap.pending_read
         app.heap.failure = Value {}
+        app.heap.sampled = SampledStatus {}
+        app.heap.sampling = true
         app.heap.tracking = true
         let v15 = fetch(mut app.heap, offset(app.root.s1, 0), false)
         let v16 = member(app.heap, v15, 37)
         let v17 = fetch(mut app.heap, v16, false)
         let promoted = if fresh { v17 } else { promote_forecast(mut app.heap, app.root.s2, v17) }
+        let sampled = app.heap.sampled
+        app.heap.sampled = outside_sample
+        app.heap.sampling = outside_sampling
+        app.heap.loading = outside_loading
+        app.heap.pending_read = outside_pending
         app.heap.tracking = false
         app.heap.failure = outside_failure
         if fresh {
@@ -2084,6 +2130,7 @@ priv fn draw_1(mut app: App, mut t: clots.Tape) {
             app.heap.objects[app.root.s2.ref_id].memo = Callback { site: 1, saved: [app.root.s1] }
             put(mut app.heap, app.root.s2, 0, promoted)
         } else { store(mut app.heap, offset(app.root.s2, 0), promoted) }
+        app.heap.objects[app.root.s2.ref_id].sampled = sampled
         app.heap.objects[app.root.s2.ref_id].memo_reads = std.mem.replace(mut app.heap.reads, [])
     }
     app.heap.roots.push(app.root.s2.ref_id)

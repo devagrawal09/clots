@@ -1,0 +1,406 @@
+[
+  {
+    "arm": "healthy-first",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingSample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "healthy-first",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 0Data 42Sample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "healthy-first",
+    "i": 2,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data 42Sample 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "healthy-first",
+    "i": 3,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Data 42Sample 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "healthy-first",
+    "i": 4,
+    "op": "land",
+    "target": "data",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "healthy-first",
+    "i": 5,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data error ASample -8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "memo-consumer",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingSample pendingDownstream pendingProbed pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "memo-consumer",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data error ASample pendingDownstream pendingProbed pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "memo-consumer",
+    "i": 2,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample -8Downstream -16Probed -8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "memo-consumer",
+    "i": 3,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample -8Downstream -16Probed -8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "memo-consumer",
+    "i": 4,
+    "op": "land",
+    "target": "data",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1Data 42Sample -8Downstream -16Probed -8",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "memo-consumer",
+    "i": 5,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Sample 42Downstream 84Probed 42",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-left-first",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingOther pendingSample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-left-first",
+    "i": 1,
+    "op": "land",
+    "target": "other",
+    "v": "B",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingOther error BSample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-left-first",
+    "i": 2,
+    "op": "land",
+    "target": "data",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data error AOther error BSample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-left-first",
+    "i": 3,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data error AOther error BSample A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-left-first",
+    "i": 4,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Data error AOther error BSample A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-left-first",
+    "i": 5,
+    "op": "land",
+    "target": "data",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1Data 42Other error BSample A",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-left-first",
+    "i": 6,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Other error BSample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-left-first",
+    "i": 7,
+    "op": "handler",
+    "target": "refresh other",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Other error BSample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-left-first",
+    "i": 8,
+    "op": "land",
+    "target": "other",
+    "v": 8,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Other 8Sample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-left-first",
+    "i": 9,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 3Data 42Other 8Sample 50",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-right-first",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingOther pendingSample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-right-first",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data error AOther pendingSample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-right-first",
+    "i": 2,
+    "op": "land",
+    "target": "other",
+    "v": "B",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data error AOther error BSample pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-right-first",
+    "i": 3,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data error AOther error BSample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-right-first",
+    "i": 4,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Data error AOther error BSample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-right-first",
+    "i": 5,
+    "op": "land",
+    "target": "data",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1Data 42Other error BSample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-right-first",
+    "i": 6,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Other error BSample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-right-first",
+    "i": 7,
+    "op": "handler",
+    "target": "refresh other",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Other error BSample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-right-first",
+    "i": 8,
+    "op": "land",
+    "target": "other",
+    "v": 8,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Other 8Sample B",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "nested-right-first",
+    "i": 9,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 3Data 42Other 8Sample 50",
+        "effects": []
+      }
+    ]
+  }
+]
