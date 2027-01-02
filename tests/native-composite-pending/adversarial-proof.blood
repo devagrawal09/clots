@@ -1,0 +1,118 @@
+namespace clots_app
+fn request_for(mut app:App,name:str)->u64{
+    let found=0u64
+    for req in app.requests{
+        if req.method==name{
+            assert req.id!=0 && req.site==0 && found==0
+            let call=to_call(mut app.heap,req)
+            assert (name=="readData" && call is .ReadData) || (name=="readOther" && call is .ReadOther)
+            found=req.id
+        }
+    }
+    found
+}
+fn deliver(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:u64,other:bool,failed:bool) needs {ui.WindowHost,std.sys.Stdio}{
+    assert id!=0
+    let reply:HostReply=if other{.ReadOther(if failed{.Err("B")}else{.Ok(3.0)})}else{.ReadData(if failed{.Err("A")}else{.Ok(2.0)})}
+    let t=clots.Tape.new()
+    assert app.accept(id,move reply,mut t)
+    std.sys.Stdio.eprintln("REPLY id=$id other=$other failed=$failed accepted=true")
+    settle(mut app,mut w,c,mut t)
+}
+fn edge(mut app:App,name:str,memo:Value,phase:str) needs {std.sys.Stdio}{
+    let reads=app.heap.objects[memo.ref_id].memo_reads
+    let a=false
+    let b=false
+    let derived=false
+    let choice=false
+    let verdict=false
+    let ordinaryData=false
+    let probeReads=0u64
+    let verdictOwner=app.heap.objects[app.root.s3.ref_id].fields[QUESTION_VERDICT_SLOT].value.ref_id
+    for read in reads{
+        if read.probe{probeReads+=1}
+        if read.at.owner==app.root.s3.ref_id{a=true;ordinaryData=ordinaryData||!read.probe}
+        if read.at.owner==app.root.s4.ref_id{b=true;ordinaryData=ordinaryData||!read.probe}
+        if read.at.owner==app.root.s5.ref_id{derived=true;ordinaryData=ordinaryData||!read.probe}
+        if read.at.owner==app.root.s2.ref_id{choice=true;ordinaryData=ordinaryData||!read.probe}
+        if read.at.owner==verdictOwner{verdict=true;ordinaryData=ordinaryData||!read.probe}
+    }
+    std.sys.Stdio.eprintln("EDGE $phase | $name | a=$a | b=$b | derived=$derived | choose=$choice | verdict=$verdict | ordinary=$ordinaryData | probes=$probeReads | count=${reads.len()}")
+}
+fn observe(mut app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str,a:u64,b:u64) needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    assert text_handle(w.r,"Tick ")==old[0] && text_handle(w.r,"ChooseA ")==old[1]
+    assert node(w.r,"Tick")==old[2] && node(w.r,"Choose")==old[3] && node(w.r,"RetryA")==old[4] && node(w.r,"RetryB")==old[5]
+    assert request_for(mut app,"readData")==a && request_for(mut app,"readOther")==b
+    assert app.requests.len()==(if a==0{0u64}else{1u64})+(if b==0{0u64}else{1u64})
+    let tick=value_at(w.r,old[0])
+    let choose=value_at(w.r,old[1])
+    let left=value_at(w.r,text_handle(w.r,"A "))
+    let right=value_at(w.r,text_handle(w.r,"B "))
+    let derived=value_at(w.r,text_handle(w.r,"Derived "))
+    let both=value_at(w.r,text_handle(w.r,"Both "))
+    let outer=value_at(w.r,text_handle(w.r,"Outer "))
+    let ordinary=value_at(w.r,text_handle(w.r,"Ordinary "))
+    let nested=value_at(w.r,text_handle(w.r,"Nested "))
+    let caught=value_at(w.r,text_handle(w.r,"Caught "))
+    let branch=value_at(w.r,text_handle(w.r,"Branch "))
+    let derivedPending=value_at(w.r,text_handle(w.r,"DerivedPending "))
+    std.sys.Stdio.eprintln("FRAME $phase | $tick | $choose | $left | $right | $derived | $both | $outer | $ordinary | $nested | $caught | $branch | $derivedPending | a=$a b=$b revision=${app.revision}")
+    edge(mut app,"both",app.root.s6,phase)
+    edge(mut app,"outer",app.root.s7,phase)
+    edge(mut app,"ordinary",app.root.s8,phase)
+    edge(mut app,"nested",app.root.s9,phase)
+    edge(mut app,"caught",app.root.s10,phase)
+    edge(mut app,"branch",app.root.s11,phase)
+    edge(mut app,"derived",app.root.s12,phase)
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let mode=std.sys.Env.arg(0)??""
+        assert mode=="failure"||mode=="reverse"
+        let reverse=mode=="reverse"
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let old:Vec<clots.Handle>=[text_handle(w.r,"Tick "),text_handle(w.r,"ChooseA "),node(w.r,"Tick"),node(w.r,"Choose"),node(w.r,"RetryA"),node(w.r,"RetryB")]
+        let a=request_for(mut app,"readData")
+        let b=request_for(mut app,"readOther")
+        assert a!=0 && b!=0 && a!=b
+        observe(mut app,w,old,"Initial",a,b)
+        if reverse{deliver(mut app,mut w,c,b,true,false);observe(mut app,w,old,"First",a,0)}
+        else{deliver(mut app,mut w,c,a,false,true);observe(mut app,w,old,"First",0,b)}
+        press(mut app,mut w,c,"Choose")
+        if reverse{observe(mut app,w,old,"Choose",a,0);deliver(mut app,mut w,c,a,false,false)}
+        else{observe(mut app,w,old,"Choose",0,b);deliver(mut app,mut w,c,b,true,false)}
+        observe(mut app,w,old,"Second",0,0)
+        press(mut app,mut w,c,"Tick")
+        observe(mut app,w,old,"Tick",0,0)
+        if reverse{
+            press(mut app,mut w,c,"Choose")
+            observe(mut app,w,old,"ChooseAgain",0,0)
+            press(mut app,mut w,c,"RetryB")
+            let retry=request_for(mut app,"readOther")
+            assert retry!=0 && retry!=a && retry!=b
+            observe(mut app,w,old,"Retry",0,retry)
+            deliver(mut app,mut w,c,retry,true,true)
+            observe(mut app,w,old,"Landed",0,0)
+        }else{
+            press(mut app,mut w,c,"RetryA")
+            let retry=request_for(mut app,"readData")
+            assert retry!=0 && retry!=a && retry!=b
+            observe(mut app,w,old,"Retry",retry,0)
+            deliver(mut app,mut w,c,retry,false,false)
+            observe(mut app,w,old,"Landed",0,0)
+            press(mut app,mut w,c,"Choose")
+            observe(mut app,w,old,"ChooseAgain",0,0)
+        }
+        press(mut app,mut w,c,"Tick")
+        observe(mut app,w,old,"FinalTick",0,0)
+        assert app.requests.is_empty()
+        std.sys.Stdio.eprintln("COMPLETE adversarial $mode")
+        0u8
+    }
+}

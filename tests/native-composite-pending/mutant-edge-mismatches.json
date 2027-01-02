@@ -1,0 +1,50 @@
+[
+  {
+    "arm": "composite",
+    "sequence": "minimal",
+    "i": 2,
+    "phase": "FRAME First",
+    "wanted": "Tick 1Data 42Sample false",
+    "got": "Tick 1Data 42Sample true"
+  },
+  {
+    "arm": "composite",
+    "sequence": "first-failure",
+    "i": 1,
+    "phase": "FRAME First",
+    "wanted": "Tick 0Data error ASample false",
+    "got": "Tick 0Data error ASample true"
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 1,
+    "phase": "FRAME First",
+    "wanted": "Quantity 1Tick 0Quote 10Badge Review estimate",
+    "got": "Quantity 1Tick 0Quote 10Badge Calculating"
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 4,
+    "phase": "FRAME Failed",
+    "wanted": "Quantity 2Tick 1Quote error Quote-errorBadge Review estimate",
+    "got": "Quantity 2Tick 1Quote error Quote-errorBadge Calculating"
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 5,
+    "phase": "FRAME Retry",
+    "wanted": "Quantity 2Tick 1Quote error Quote-errorBadge Review estimate",
+    "got": "Quantity 2Tick 1Quote error Quote-errorBadge Calculating"
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 8,
+    "phase": "FRAME MoreAgain",
+    "wanted": "Quantity 2Tick 2Quote 20Badge Calculating",
+    "got": "Quantity 2Tick 2Quote 20Badge Review estimate"
+  }
+]

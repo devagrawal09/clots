@@ -60,6 +60,7 @@ priv fn rearm_stream_waits(mut app: App) {
         app.heap.changes[change].waiting -= 1
         app.streams[i].change = 0
         app.heap.objects[target.ref_id].waiting = false
+        app.heap.objects[target.ref_id].seed_held = false
         app.heap.objects[target.ref_id].loading = true
     }
 }

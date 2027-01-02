@@ -1,0 +1,33 @@
+import {readData,readOther} from "./api"
+export default component App(){
+ source tick := 0
+ source chooseA := true
+ a = await readData()
+ b = await readOther()
+ derived = a*2
+ both = tick>=0 ? pending? (peek(a)+peek(b)) : false
+ outer = tick>=0 ? peek(pending? (peek(a)+peek(b))) : false
+ ordinary = tick>=0 ? pending? (a+b) : false
+ nested = tick>=0 ? pending? peek(pending? a) : false
+ caught = tick>=0 ? pending? (peek(a) catch(e)=>0) : false
+ branch = pending? (chooseA ? peek(a) : peek(b))
+ derivedPending = tick>=0 ? pending? peek(derived) : false
+ <box>
+ <button label="Tick" onActivate={()=>{tick:=n=>n+1}}/>
+ <button label="Choose" onActivate={()=>{chooseA:=!chooseA}}/>
+ <button label="RetryA" onActivate={()=>{refresh a}}/>
+ <button label="RetryB" onActivate={()=>{refresh b}}/>
+ <text value={"Tick "+str(tick)}/>
+ <text value={"ChooseA "+str(chooseA)}/>
+ {errored fallback(e){<text value={"A error "+e.message}/>}{ {loading fallback{<text value="A pending"/>}{<text value={"A "+str(a)}/>} } }}
+ {errored fallback(e){<text value={"B error "+e.message}/>}{ {loading fallback{<text value="B pending"/>}{<text value={"B "+str(b)}/>} } }}
+ {errored fallback(e){<text value={"Derived error "+e.message}/>}{ {loading fallback{<text value="Derived pending"/>}{<text value={"Derived "+str(derived)}/>} } }}
+ {errored fallback(e){<text value={"Both error "+e.message}/>}{ {loading fallback{<text value="Both pending"/>}{<text value={"Both "+str(both)}/>} } }}
+ {errored fallback(e){<text value={"Outer error "+e.message}/>}{ {loading fallback{<text value="Outer pending"/>}{<text value={"Outer "+str(outer)}/>} } }}
+ {errored fallback(e){<text value={"Ordinary error "+e.message}/>}{ {loading fallback{<text value="Ordinary pending"/>}{<text value={"Ordinary "+str(ordinary)}/>} } }}
+ {errored fallback(e){<text value={"Nested error "+e.message}/>}{ {loading fallback{<text value="Nested pending"/>}{<text value={"Nested "+str(nested)}/>} } }}
+ {errored fallback(e){<text value={"Caught error "+e.message}/>}{ {loading fallback{<text value="Caught pending"/>}{<text value={"Caught "+str(caught)}/>} } }}
+ {errored fallback(e){<text value={"Branch error "+e.message}/>}{ {loading fallback{<text value="Branch pending"/>}{<text value={"Branch "+str(branch)}/>} } }}
+ {errored fallback(e){<text value={"DerivedPending error "+e.message}/>}{ {loading fallback{<text value="DerivedPending pending"/>}{<text value={"DerivedPending "+str(derivedPending)}/>} } }}
+ </box>
+}

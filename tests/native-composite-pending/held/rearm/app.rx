@@ -1,0 +1,15 @@
+import {readData} from "./api"
+export default component App(){
+ source quantity := 1
+ quote = await readData(quantity)
+ composite = pending? peek(quote)
+ named = pending? quote
+ <box>
+ <button label="More" onActivate={()=>{quantity:=n=>n+1}}/>
+ <button label="Retry" onActivate={()=>{refresh quote}}/>
+ <text value={"Quantity "+str(quantity)}/>
+ {errored fallback(e){<text value={"Quote error "+e.message}/>}{ {loading on(quantity) fallback{<text value="Quote pending"/>}{<text value={"Quote "+str(quote)}/>}} }}
+ {errored fallback(e){<text value={"Composite error "+e.message}/>}{ {loading fallback{<text value="Composite pending"/>}{<text value={"Composite "+str(composite)}/>}} }}
+ {errored fallback(e){<text value={"Named error "+e.message}/>}{ {loading fallback{<text value="Named pending"/>}{<text value={"Named "+str(named)}/>}} }}
+ </box>
+}

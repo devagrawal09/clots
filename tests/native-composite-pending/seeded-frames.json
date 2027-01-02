@@ -1,0 +1,124 @@
+[
+  {
+    "arm": "probe",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Quantity 1Quote 7Derived 14Composite falseNamed falseDerivedProbe false",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "probe",
+    "i": 1,
+    "op": "handler",
+    "target": "quantity:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 1Quote 7Derived 14Composite trueNamed falseDerivedProbe true",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "probe",
+    "i": 2,
+    "op": "land",
+    "target": "quote",
+    "v": 7,
+    "frames": [
+      {
+        "frame": "Quantity 2Quote 7Derived 14Composite falseNamed falseDerivedProbe false",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "probe",
+    "i": 3,
+    "op": "handler",
+    "target": "quantity:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 2Quote 7Derived 14Composite trueNamed trueDerivedProbe true",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "probe",
+    "i": 4,
+    "op": "land",
+    "target": "quote",
+    "v": 9,
+    "frames": [
+      {
+        "frame": "Quantity 3Quote 9Derived 18Composite falseNamed falseDerivedProbe false",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "no-probe",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Quantity 1Quote 7Derived 14",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "no-probe",
+    "i": 1,
+    "op": "handler",
+    "target": "quantity:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 1Quote 7Derived 14",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "no-probe",
+    "i": 2,
+    "op": "land",
+    "target": "quote",
+    "v": 7,
+    "frames": [
+      {
+        "frame": "Quantity 2Quote 7Derived 14",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "no-probe",
+    "i": 3,
+    "op": "handler",
+    "target": "quantity:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 2Quote 7Derived 14",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "no-probe",
+    "i": 4,
+    "op": "land",
+    "target": "quote",
+    "v": 9,
+    "frames": [
+      {
+        "frame": "Quantity 3Quote 9Derived 18",
+        "effects": []
+      }
+    ]
+  }
+]

@@ -1,0 +1,264 @@
+[
+  {
+    "arm": "failure",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0ChooseA trueA pendingB pendingDerived pendingBoth trueOuter trueOrdinary trueNested trueCaught trueBranch trueDerivedPending true",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "arm": "failure",
+    "i": 1,
+    "op": "land",
+    "target": "a",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0ChooseA trueA error AB pendingDerived error ABoth trueOuter trueOrdinary trueNested falseCaught falseBranch falseDerivedPending false",
+        "effects": []
+      }
+    ],
+    "held": [
+      "b"
+    ]
+  },
+  {
+    "arm": "failure",
+    "i": 2,
+    "op": "handler",
+    "target": "chooseA:=!chooseA",
+    "frames": [
+      {
+        "frame": "Tick 0ChooseA falseA error AB pendingDerived error ABoth trueOuter trueOrdinary trueNested falseCaught falseBranch trueDerivedPending false",
+        "effects": []
+      }
+    ],
+    "held": [
+      "b"
+    ]
+  },
+  {
+    "arm": "failure",
+    "i": 3,
+    "op": "land",
+    "target": "b",
+    "v": 3,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 0ChooseA falseA error AB 3Derived error ABoth falseOuter trueOrdinary falseNested falseCaught falseBranch falseDerivedPending false",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "failure",
+    "i": 4,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1ChooseA falseA error AB 3Derived error ABoth falseOuter falseOrdinary falseNested falseCaught falseBranch falseDerivedPending false",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "failure",
+    "i": 5,
+    "op": "handler",
+    "target": "refresh a",
+    "frames": [
+      {
+        "frame": "Tick 1ChooseA falseA error AB 3Derived error ABoth falseOuter falseOrdinary falseNested falseCaught falseBranch falseDerivedPending false",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a"
+    ]
+  },
+  {
+    "arm": "failure",
+    "i": 6,
+    "op": "land",
+    "target": "a",
+    "v": 2,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1ChooseA falseA 2B 3Derived 4Both falseOuter falseOrdinary falseNested falseCaught falseBranch falseDerivedPending false",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "failure",
+    "i": 7,
+    "op": "handler",
+    "target": "chooseA:=!chooseA",
+    "frames": [
+      {
+        "frame": "Tick 1ChooseA trueA 2B 3Derived 4Both falseOuter falseOrdinary falseNested falseCaught falseBranch falseDerivedPending false",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "failure",
+    "i": 8,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2ChooseA trueA 2B 3Derived 4Both falseOuter falseOrdinary falseNested falseCaught falseBranch falseDerivedPending false",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "reverse",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0ChooseA trueA pendingB pendingDerived pendingBoth trueOuter trueOrdinary trueNested trueCaught trueBranch trueDerivedPending true",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "arm": "reverse",
+    "i": 1,
+    "op": "land",
+    "target": "b",
+    "v": 3,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 0ChooseA trueA pendingB 3Derived pendingBoth trueOuter trueOrdinary trueNested trueCaught trueBranch trueDerivedPending true",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a"
+    ]
+  },
+  {
+    "arm": "reverse",
+    "i": 2,
+    "op": "handler",
+    "target": "chooseA:=!chooseA",
+    "frames": [
+      {
+        "frame": "Tick 0ChooseA falseA pendingB 3Derived pendingBoth trueOuter trueOrdinary trueNested trueCaught trueBranch falseDerivedPending true",
+        "effects": []
+      }
+    ],
+    "held": [
+      "a"
+    ]
+  },
+  {
+    "arm": "reverse",
+    "i": 3,
+    "op": "land",
+    "target": "a",
+    "v": 2,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 0ChooseA falseA 2B 3Derived 4Both falseOuter trueOrdinary falseNested falseCaught falseBranch falseDerivedPending false",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "reverse",
+    "i": 4,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1ChooseA falseA 2B 3Derived 4Both falseOuter falseOrdinary falseNested falseCaught falseBranch falseDerivedPending false",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "reverse",
+    "i": 5,
+    "op": "handler",
+    "target": "chooseA:=!chooseA",
+    "frames": [
+      {
+        "frame": "Tick 1ChooseA trueA 2B 3Derived 4Both falseOuter falseOrdinary falseNested falseCaught falseBranch falseDerivedPending false",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "reverse",
+    "i": 6,
+    "op": "handler",
+    "target": "refresh b",
+    "frames": [
+      {
+        "frame": "Tick 1ChooseA trueA 2B 3Derived 4Both falseOuter falseOrdinary falseNested falseCaught falseBranch falseDerivedPending false",
+        "effects": []
+      }
+    ],
+    "held": [
+      "b"
+    ]
+  },
+  {
+    "arm": "reverse",
+    "i": 7,
+    "op": "land",
+    "target": "b",
+    "v": "B",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 1ChooseA trueA 2B error BDerived 4Both falseOuter falseOrdinary falseNested falseCaught falseBranch falseDerivedPending false",
+        "effects": []
+      }
+    ],
+    "held": []
+  },
+  {
+    "arm": "reverse",
+    "i": 8,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2ChooseA trueA 2B error BDerived 4Both falseOuter falseOrdinary falseNested falseCaught falseBranch falseDerivedPending false",
+        "effects": []
+      }
+    ],
+    "held": []
+  }
+]

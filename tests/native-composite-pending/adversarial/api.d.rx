@@ -1,0 +1,2 @@
+export pure fn readData():Promise<number>
+export pure fn readOther():Promise<number>

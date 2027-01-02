@@ -1,0 +1,68 @@
+namespace clots_app
+fn request_id(mut app:App,arg:f64)->u64{
+    assert app.requests.len()==1
+    let req=app.requests[0]
+    assert req.id!=0 && req.site==0
+    if to_call(mut app.heap,req) is .ReadData(n){assert n==arg}else{assert false}
+    req.id
+}
+fn deliver(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:u64,arg:f64,value:f64,failed:bool) needs {ui.WindowHost,std.sys.Stdio}{
+    assert id==request_id(mut app,arg)
+    let t=clots.Tape.new()
+    assert app.accept(id,.ReadData(if failed {.Err("Quote-error")}else{.Ok(value)}),mut t)
+    std.sys.Stdio.eprintln("REPLY id=$id arg=$arg failed=$failed accepted=true")
+    settle(mut app,mut w,c,mut t)
+}
+fn observe(mut app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str,id:u64,arg:f64) needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    assert text_handle(w.r,"Quantity ")==old[0] && text_handle(w.r,"Tick ")==old[1]
+    assert node(w.r,"More")==old[2] && node(w.r,"Tick")==old[3] && node(w.r,"Retry")==old[4]
+    if id!=0{assert request_id(mut app,arg)==id}else{assert app.requests.is_empty()}
+    let quantity=value_at(w.r,old[0])
+    let tick=value_at(w.r,old[1])
+    let quote=value_at(w.r,text_handle(w.r,"Quote "))
+    // Quote fixture-specific view observation; no engine branching.
+    // PROBE_OBSERVATION
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let old:Vec<clots.Handle>=[text_handle(w.r,"Quantity "),text_handle(w.r,"Tick "),node(w.r,"More"),node(w.r,"Tick"),node(w.r,"Retry")]
+        let a=request_id(mut app,1.0)
+        observe(mut app,w,old,"Initial",a,1.0)
+        deliver(mut app,mut w,c,a,1.0,10.0,false)
+        observe(mut app,w,old,"First",0,0.0)
+        press(mut app,mut w,c,"More")
+        let b=request_id(mut app,2.0)
+        assert b!=a
+        observe(mut app,w,old,"More",b,2.0)
+        press(mut app,mut w,c,"Tick")
+        observe(mut app,w,old,"HeldTick",b,2.0)
+        deliver(mut app,mut w,c,b,2.0,0.0,true)
+        observe(mut app,w,old,"Failed",0,0.0)
+        press(mut app,mut w,c,"Retry")
+        let retry=request_id(mut app,2.0)
+        assert retry!=a && retry!=b
+        observe(mut app,w,old,"Retry",retry,2.0)
+        press(mut app,mut w,c,"Tick")
+        observe(mut app,w,old,"RetryTick",retry,2.0)
+        deliver(mut app,mut w,c,retry,2.0,20.0,false)
+        observe(mut app,w,old,"Recovered",0,0.0)
+        press(mut app,mut w,c,"More")
+        let d=request_id(mut app,3.0)
+        assert d!=a && d!=b && d!=retry
+        observe(mut app,w,old,"MoreAgain",d,3.0)
+        deliver(mut app,mut w,c,d,3.0,30.0,false)
+        observe(mut app,w,old,"Final",0,0.0)
+        press(mut app,mut w,c,"Tick")
+        observe(mut app,w,old,"FinalTick",0,0.0)
+        assert app.requests.is_empty()
+        std.sys.Stdio.eprintln("COMPLETE quote")
+        0u8
+    }
+}

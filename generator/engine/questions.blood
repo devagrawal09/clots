@@ -11,7 +11,7 @@ priv struct Request {
     change: u64 = 0
 }
 @derive(Copy)
-priv struct QuestionInput { at: Place, read: Value, extent: bool }
+priv struct QuestionInput { at: Place, read: Value, extent: bool, probe: bool = false, loading: bool = false, waiting: bool = false }
 
 // An ordinary question read outside a re-armed boundary still holds the
 // publication. Follow memo dependencies, not lexical question references.
@@ -24,7 +24,7 @@ priv fn record_reader(mut h: Heap, i: u64) {
     }
     for j in 0..h.objects[i].memo_reads.len() {
         let read = h.objects[i].memo_reads[j]
-        if read.at.index == 0 && !read.latest && !read.draft { record_reader(mut h, read.at.owner) }
+        if read.at.index == 0 && !read.latest && !read.draft && !read.probe { record_reader(mut h, read.at.owner) }
     }
 }
 priv fn rearmed(mut app: App, target: Value) -> bool {
@@ -51,6 +51,7 @@ priv fn rearm_waits(mut app: App) {
         app.heap.changes[change].waiting -= 1
         app.requests[i].change = 0
         app.heap.objects[target.ref_id].waiting = false
+        app.heap.objects[target.ref_id].seed_held = false
         app.heap.objects[target.ref_id].loading = true
     }
 }
@@ -73,9 +74,11 @@ priv fn question_inputs(mut h: Heap, target: Value) -> Option<u64> {
     for i in 0..h.objects[target.ref_id].inputs.len() {
         let input = h.objects[target.ref_id].inputs[i]
         let now = input_value(mut h, input.at, input.extent)
-        if unchanged(h, now, input.read) { continue }
+        let owner = h.objects[input.at.owner]
+        let status = input.probe && input.at.index == 0 && (input.loading != owner.loading || input.waiting != probe_waiting(h, input.at.owner))
+        if unchanged(h, now, input.read) && !status { continue }
         changed = true
-        if input.at.index < h.objects[input.at.owner].fields.len() {
+        if !input.probe && input.at.index < owner.fields.len() {
             let id = h.objects[input.at.owner].fields[input.at.index].change
             group = join_changes(mut h, group, id)
         }
@@ -88,7 +91,7 @@ priv fn capture_question_inputs(mut app: App, target: Value) {
     app.heap.objects[target.ref_id].inputs.clear()
     for r in reads {
         let read = input_value(mut app.heap, r.at, r.extent)
-        app.heap.objects[target.ref_id].inputs.push(QuestionInput { at: r.at, read, extent: r.extent })
+        app.heap.objects[target.ref_id].inputs.push(QuestionInput { at: r.at, read, extent: r.extent, probe: r.probe, loading: r.loading, waiting: r.waiting })
     }
 }
 // The value slot and request authority are independent. A first-paint
@@ -131,6 +134,7 @@ priv fn question_wait(mut app: App, target: Value, group: u64, dependency: bool)
     if fallback { change = 0 }
     if change != 0 { app.heap.changes[change].waiting += 1 }
     app.heap.objects[target.ref_id].waiting = change != 0 && !first_paint
+    app.heap.objects[target.ref_id].seed_held = change != 0 && first_paint
     app.heap.objects[target.ref_id].loading = fallback || status == QUESTION_PENDING
     // An input-driven new question has a pending verdict after its first
     // answer, even if there is no healthy committed value to hold. An
@@ -163,6 +167,7 @@ priv fn suspend_action(mut app: App, site: u64, method: str, move args: Vec<Valu
 }
 priv fn land_question(mut app: App, target: Value, ok: bool, value: Value, mut t: clots.Tape) {
     app.heap.objects[target.ref_id].waiting = false
+    app.heap.objects[target.ref_id].seed_held = false
     app.heap.objects[target.ref_id].loading = false
     let failure = if ok { Value {} } else { value }
     app.heap.objects[target.ref_id].failure = failure

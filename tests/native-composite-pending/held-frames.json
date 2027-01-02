@@ -1,0 +1,271 @@
+[
+  {
+    "arm": "transfer",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Quantity 1Quote pendingComposite trueNamed pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "transfer",
+    "i": 1,
+    "op": "land",
+    "target": "quote",
+    "v": 10,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Quantity 1Quote 10Composite falseNamed false",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "transfer",
+    "i": 2,
+    "op": "handler",
+    "target": "quantity:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 1Quote 10Composite trueNamed true",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "transfer",
+    "i": 3,
+    "op": "handler",
+    "target": "refresh quote",
+    "frames": [
+      {
+        "frame": "Quantity 1Quote 10Composite trueNamed false",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "transfer",
+    "i": 4,
+    "op": "land",
+    "target": "quote",
+    "v": 20,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Quantity 2Quote 20Composite falseNamed false",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Quantity 1Quote pendingComposite trueNamed pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm",
+    "i": 1,
+    "op": "land",
+    "target": "quote",
+    "v": 10,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Quantity 1Quote 10Composite falseNamed false",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm",
+    "i": 2,
+    "op": "handler",
+    "target": "quantity:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 2Quote pendingComposite trueNamed true",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm",
+    "i": 3,
+    "op": "land",
+    "target": "quote",
+    "v": 20,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Quantity 2Quote 20Composite falseNamed false",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm",
+    "i": 4,
+    "op": "handler",
+    "target": "quantity:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 3Quote pendingComposite trueNamed true",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm",
+    "i": 5,
+    "op": "land",
+    "target": "quote",
+    "v": "E",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Quantity 3Quote error EComposite falseNamed false",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm",
+    "i": 6,
+    "op": "handler",
+    "target": "refresh quote",
+    "frames": [
+      {
+        "frame": "Quantity 3Quote error EComposite falseNamed false",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm",
+    "i": 7,
+    "op": "land",
+    "target": "quote",
+    "v": 30,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Quantity 3Quote 30Composite falseNamed false",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm-no-probe",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Quantity 1Quote pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm-no-probe",
+    "i": 1,
+    "op": "land",
+    "target": "quote",
+    "v": 10,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Quantity 1Quote 10",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm-no-probe",
+    "i": 2,
+    "op": "handler",
+    "target": "quantity:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 2Quote pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm-no-probe",
+    "i": 3,
+    "op": "land",
+    "target": "quote",
+    "v": 20,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Quantity 2Quote 20",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm-no-probe",
+    "i": 4,
+    "op": "handler",
+    "target": "quantity:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 3Quote pending",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm-no-probe",
+    "i": 5,
+    "op": "land",
+    "target": "quote",
+    "v": "E",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Quantity 3Quote error E",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm-no-probe",
+    "i": 6,
+    "op": "handler",
+    "target": "refresh quote",
+    "frames": [
+      {
+        "frame": "Quantity 3Quote error E",
+        "effects": []
+      }
+    ]
+  },
+  {
+    "arm": "rearm-no-probe",
+    "i": 7,
+    "op": "land",
+    "target": "quote",
+    "v": 30,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Quantity 3Quote 30",
+        "effects": []
+      }
+    ]
+  }
+]

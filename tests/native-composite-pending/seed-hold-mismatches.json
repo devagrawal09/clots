@@ -1,0 +1,16 @@
+[
+  {
+    "arm": "probe",
+    "i": 1,
+    "phase": "FRAME SeedHeld",
+    "wanted": "Quantity 1Quote 7Derived 14Composite trueNamed falseDerivedProbe true",
+    "got": "Quantity 1Quote 7Derived 14Composite falseNamed falseDerivedProbe false"
+  },
+  {
+    "arm": "probe",
+    "i": 2,
+    "phase": "FRAME StaleIgnored",
+    "wanted": "Quantity 1Quote 7Derived 14Composite trueNamed falseDerivedProbe true",
+    "got": "Quantity 1Quote 7Derived 14Composite falseNamed falseDerivedProbe false"
+  }
+]

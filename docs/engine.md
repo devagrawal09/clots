@@ -319,8 +319,15 @@ exposes true even if the accepted value is an error, while an explicit
 quiet re-ask exposes false even when it transfers a held ordinary change.
 Accepted success or failure clears the verdict independently of data
 equality. The probe is not an ordinary reader for loading re-arm; ordinary
-data reads retain their existing hold policy. General composite/derived
-pending propagation and `affects` remain planned. Loading catches first suspension,
+data reads retain their existing hold policy. An admitted composite
+`pending?` read has its own probe scope, observing unanswered and held
+actual reads without propagating their failure/loading or ordinary holds.
+`pending? peek(value)` acquires a probe-lane dependency; an enclosing
+`peek(pending? value)` instead samples the verdict without a dependency.
+On a seeded standing question, composite status observes a real held
+first-value request even when the named verdict and ordinary waiting
+are false. Direct named nonstanding/derived/member verdicts, general
+path-specific pending propagation and `affects` remain limited/planned. Loading catches first suspension,
 then keeps content on refresh. With `loading on(key)` a new run of the key expression reopens the fallback while waiting (even if its result repeats),
 unless an ordinary outside reader holds the change. The child keeps its state while out of view.
 Errors reach the nearest boundary with their frame and remain through retry until recovery.

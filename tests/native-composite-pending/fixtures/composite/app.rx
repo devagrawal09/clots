@@ -1,0 +1,13 @@
+import {readData} from "./api"
+export default component App(){
+ source tick := 0
+ data = await readData()
+ sample = tick>=0 ? (pending? peek(data)) : false
+ <box>
+ <button label="Tick" onActivate={()=>{tick:=n=>n+1}}/>
+ <button label="Retry" onActivate={()=>{refresh data}}/>
+ <text value={"Tick "+str(tick)}/>
+ {errored fallback(err){<text value={"Data error "+err.message}/>}{ {loading fallback{<text value="Data pending"/>}{<text value={"Data "+str(data)}/>}} }}
+ {errored fallback(err){<text value={"Sample error "+err.message}/>}{ {loading fallback{<text value="Sample pending"/>}{<text value={"Sample "+str(sample)}/>}} }}
+ </box>
+}

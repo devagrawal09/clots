@@ -1,0 +1,11 @@
+import {readData} from "./api"
+export default component App(){
+ source quantity := 1
+ quote = await readData(quantity)
+ <box>
+ <button label="More" onActivate={()=>{quantity:=n=>n+1}}/>
+ <button label="Retry" onActivate={()=>{refresh quote}}/>
+ <text value={"Quantity "+str(quantity)}/>
+ {errored fallback(e){<text value={"Quote error "+e.message}/>}{ {loading on(quantity) fallback{<text value="Quote pending"/>}{<text value={"Quote "+str(quote)}/>}} }}
+ </box>
+}

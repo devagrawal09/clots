@@ -1,0 +1,75 @@
+namespace clots_app
+fn request_id(mut app:App)->u64{
+    assert app.requests.len()==1
+    let req=app.requests[0]
+    assert req.id!=0 && req.site==0 && to_call(mut app.heap,req) is .ReadData
+    req.id
+}
+fn deliver(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:u64,failed:bool) needs {ui.WindowHost,std.sys.Stdio}{
+    assert id==request_id(mut app)
+    let t=clots.Tape.new()
+    assert app.accept(id,.ReadData(if failed {.Err("A")}else{.Ok(42.0)}),mut t)
+    std.sys.Stdio.eprintln("REPLY id=$id failed=$failed accepted=true")
+    settle(mut app,mut w,c,mut t)
+}
+fn observe(mut app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str,id:u64) needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    assert text_handle(w.r,"Tick ")==old[0] && node(w.r,"Tick")==old[1] && node(w.r,"Retry")==old[2]
+    if id!=0{assert request_id(mut app)==id}else{assert app.requests.is_empty()}
+    let tick=value_at(w.r,old[0])
+    let data=value_at(w.r,text_handle(w.r,"Data "))
+    let sample=value_at(w.r,text_handle(w.r,"Sample "))
+    std.sys.Stdio.eprintln("FRAME $phase | $tick | $data | $sample | id=$id revision=${app.revision}")
+    // Actual data and verdict owners for this declared memo, not a
+    // substitute test signal. The source-only check pins binding order.
+    let dataOwner=app.root.s2.ref_id
+    let statusOwner=app.heap.objects[dataOwner].fields[QUESTION_VERDICT_SLOT].value.ref_id
+    let reads=app.heap.objects[app.root.s3.ref_id].memo_reads
+    let dataRead=false
+    let statusRead=false
+    let tickRead=false
+    let probeData=false
+    let ordinaryData=false
+    for read in reads{
+        if read.at.owner==dataOwner{dataRead=true;if read.probe{probeData=true}else{ordinaryData=true}}
+        if read.at.owner==statusOwner{statusRead=true}
+        if read.at.owner==app.root.s1.ref_id{tickRead=true}
+    }
+    std.sys.Stdio.eprintln("EDGE $phase | data=$dataRead | verdict=$statusRead | tick=$tickRead | probe=$probeData | ordinary=$ordinaryData | count=${reads.len()}")
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let arm=std.sys.Env.arg(0)??""
+        assert arm=="minimal" || arm=="first-failure"
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let old:Vec<clots.Handle>=[text_handle(w.r,"Tick "),node(w.r,"Tick"),node(w.r,"Retry")]
+        let id=request_id(mut app)
+        observe(mut app,w,old,"Initial",id)
+        if arm=="minimal"{
+            press(mut app,mut w,c,"Tick")
+            observe(mut app,w,old,"InitialTick",id)
+        }
+        deliver(mut app,mut w,c,id,arm=="first-failure")
+        observe(mut app,w,old,"First",0)
+        press(mut app,mut w,c,"Tick")
+        observe(mut app,w,old,"FirstTick",0)
+        press(mut app,mut w,c,"Retry")
+        let next=request_id(mut app)
+        assert next!=id
+        observe(mut app,w,old,"Retry",next)
+        press(mut app,mut w,c,"Tick")
+        observe(mut app,w,old,"RetryTick",next)
+        deliver(mut app,mut w,c,next,arm=="minimal")
+        observe(mut app,w,old,"Final",0)
+        press(mut app,mut w,c,"Tick")
+        observe(mut app,w,old,"FinalTick",0)
+        assert app.requests.is_empty()
+        std.sys.Stdio.eprintln("COMPLETE composite pending $arm")
+        0u8
+    }
+}

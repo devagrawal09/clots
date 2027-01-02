@@ -1,0 +1,81 @@
+namespace clots_app
+fn request_id(mut app:App,arg:f64,excluded:u64=0,count:u64=1)->u64{
+    assert app.requests.len()==count
+    let found=0u64
+    for req in app.requests{
+        assert req.id!=0 && req.site==0
+        if to_call(mut app.heap,req) is .ReadData(n){assert n==arg}else{assert false}
+        if req.id!=excluded{assert found==0;found=req.id}
+    }
+    assert found!=0
+    found
+}
+fn deliver(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:u64,arg:f64,value:f64,failed:bool) needs {ui.WindowHost,std.sys.Stdio}{
+    assert id==request_id(mut app,arg)
+    let t=clots.Tape.new()
+    assert app.accept(id,.ReadData(if failed{.Err("E")}else{.Ok(value)}),mut t)
+    std.sys.Stdio.eprintln("REPLY id=$id arg=$arg failed=$failed accepted=true")
+    settle(mut app,mut w,c,mut t)
+}
+fn observe(mut app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str,id:u64,arg:f64,stale:u64=0) needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    assert text_handle(w.r,"Quantity ")==old[0] && node(w.r,"More")==old[1] && node(w.r,"Retry")==old[2]
+    if id==0{assert app.requests.is_empty()}
+    else{assert request_id(mut app,arg,stale,if stale==0{1u64}else{2u64})==id}
+    let quantity=value_at(w.r,old[0])
+    let quote=value_at(w.r,text_handle(w.r,"Quote "))
+    // PROBE_OBSERVATION
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let mode=std.sys.Env.arg(0)??""
+        assert mode=="transfer"||mode=="rearm"||mode=="rearm-no-probe"
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let old:Vec<clots.Handle>=[text_handle(w.r,"Quantity "),node(w.r,"More"),node(w.r,"Retry")]
+        let a=request_id(mut app,1.0)
+        observe(mut app,w,old,"Initial",a,1.0)
+        deliver(mut app,mut w,c,a,1.0,10.0,false)
+        observe(mut app,w,old,"First",0,0.0)
+        press(mut app,mut w,c,"More")
+        let b=request_id(mut app,2.0)
+        assert b!=a
+        observe(mut app,w,old,"More",b,2.0)
+        if mode=="transfer"{
+            press(mut app,mut w,c,"Retry")
+            let current=request_id(mut app,2.0,b,2)
+            assert current!=a && current!=b
+            observe(mut app,w,old,"QuietTransfer",current,2.0,b)
+            let rev=app.revision
+            let denied=clots.Tape.new()
+            assert !app.accept(b,.ReadData(.Ok(999.0)),mut denied)
+            assert denied.sealed_revision()==0 && app.revision==rev && w.revision==rev
+            std.sys.Stdio.eprintln("STALE id=$b accepted=false revision=$rev")
+            observe(mut app,w,old,"StaleIgnored",current,2.0)
+            deliver(mut app,mut w,c,current,2.0,20.0,false)
+            observe(mut app,w,old,"Final",0,0.0)
+        }else{
+            deliver(mut app,mut w,c,b,2.0,20.0,false)
+            observe(mut app,w,old,"Second",0,0.0)
+            press(mut app,mut w,c,"More")
+            let d=request_id(mut app,3.0)
+            assert d!=a && d!=b
+            observe(mut app,w,old,"MoreAgain",d,3.0)
+            deliver(mut app,mut w,c,d,3.0,0.0,true)
+            observe(mut app,w,old,"Failed",0,0.0)
+            press(mut app,mut w,c,"Retry")
+            let retry=request_id(mut app,3.0)
+            assert retry!=a && retry!=b && retry!=d
+            observe(mut app,w,old,"Retry",retry,3.0)
+            deliver(mut app,mut w,c,retry,3.0,30.0,false)
+            observe(mut app,w,old,"Final",0,0.0)
+        }
+        assert app.requests.is_empty()
+        std.sys.Stdio.eprintln("COMPLETE held $mode")
+        0u8
+    }
+}

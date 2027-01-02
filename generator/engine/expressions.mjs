@@ -90,6 +90,14 @@ export function emitter(plan) {
     while (type?.kind === 'optional') type = type.item;
     return type?.kind;
   }
+  // RX's direct probe resolves a named node (including member/index/latest
+  // access). Composite expressions have their own collection scope.
+  function probeNode(e, env) {
+    if (binding(e, env)?.source) return true;
+    if (e.k === 'member' || e.k === 'index') return probeNode(e.o, env);
+    if (e.k === 'latest') return probeNode(e.e, env);
+    return false;
+  }
   function expr(e, env, out, draft = false, active = new Set(), failure) {
     const sub = (x, lines = out) => expr(x, env, lines, draft, active, failure);
     const emit = code => letVar(out, code);
@@ -129,6 +137,20 @@ export function emitter(plan) {
         // pending expressions keep the existing general probe path.
         const target = binding(e.e,env);
         if (target?.question) return emit(`read_question_verdict(mut app.heap, ${target.source})`);
+        if (!probeNode(e.e, env)) {
+          const outer = emit('app.heap.probe'), availability = emit('app.heap.availability');
+          const error = emit('app.heap.failure'), loading = emit('app.heap.loading'), pending = emit('app.heap.pending_read');
+          out.push('app.heap.probe = CompositeProbe { active: true, subscribe: app.heap.tracking }',
+            'app.heap.availability = GraphAvailability {}', 'app.heap.failure = Value {}',
+            'app.heap.loading = false', 'app.heap.pending_read = false');
+          // Collect actual value reads without transferring an ordinary
+          // hold or their unavailable/error status to the verdict reader.
+          expr(e.e,env,out,draft,active);
+          const result = emit('flag(app.heap.probe.pending || app.heap.availability.loading)');
+          out.push(`app.heap.probe = ${outer}`, `app.heap.availability = ${availability}`,
+            `app.heap.failure = ${error}`, `app.heap.loading = ${loading}`, `app.heap.pending_read = ${pending}`);
+          return result;
+        }
         const prior = emit('app.heap.pending_read');
         out.push('app.heap.pending_read = false');
         if (failure) {

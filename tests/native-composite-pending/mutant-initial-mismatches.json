@@ -1,0 +1,34 @@
+[
+  {
+    "arm": "composite",
+    "sequence": "minimal",
+    "i": 0,
+    "phase": "FRAME Initial",
+    "wanted": "Tick 0Data pendingSample true",
+    "got": "Tick 0Data pendingSample false"
+  },
+  {
+    "arm": "composite",
+    "sequence": "minimal",
+    "i": 1,
+    "phase": "FRAME InitialTick",
+    "wanted": "Tick 1Data pendingSample true",
+    "got": "Tick 1Data pendingSample false"
+  },
+  {
+    "arm": "composite",
+    "sequence": "first-failure",
+    "i": 0,
+    "phase": "FRAME Initial",
+    "wanted": "Tick 0Data pendingSample true",
+    "got": "Tick 0Data pendingSample false"
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 0,
+    "phase": "FRAME Initial",
+    "wanted": "Quantity 1Tick 0Quote pendingBadge Calculating",
+    "got": "Quantity 1Tick 0Quote pendingBadge Review estimate"
+  }
+]

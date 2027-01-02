@@ -1428,3 +1428,76 @@ canceled packet
 Strict pinned reader types and two exact public Todo source regenerations
 passed. Prior 122-command gate prefix plus three new mixed lexical commands
 makes 125; full gate execution remains separate from these focused runs.
+
+### T17 — composite pending observation without ordinary hold
+
+Pinned RX's composite pending operator collects actual reads, even inside
+an inner peek; an outer untracked peek of the verdict is different. Give
+a composite status observation its own probe dependency, independent of
+ordinary source availability, lexical failures, and held-reader
+ownership. A seeded first-paint question can have a real held request
+without ordinary waiting or a true named standing verdict; composite
+status observes that existing hold, including through a derived owner.
+No new request authority, publish/netting, named verdict, or rearm rule
+is introduced.
+
+Four independent pinned-reference fixture sets (fresh Runtime, twice):
+52 minimal/outer-peek/quote/no-probe frames, 18 mixed/branch/derived
+frames, 21 held/quiet-transfer/rearm frames, and ten seed/equal-answer
+frames. Native adds three separately observed obsolete physical replies:
+104 actual compiled checkpoints, 101 independent reference checkpoints.
+The exact pre-product tests complete, with 32 wrong probe rows (30
+independent reference differences and two stale duplicates), no ordinary
+control differences. The baseline commits and raw receipts are in
+tests/native-composite-pending/README.md. Product293a369 introduces the
+probe scope and separate read kind; product5b9dcea adds observational
+first-paint hold status. Branch-switch edge retirement, outer-peek absence,
+ordinary-reader exclusion, no-probe comparisons, and actual typed
+request/stale/equal-answer authority are checked, not inferred from text
+alone. Equal first answer does not change the data version.
+
+Final product focused native primary52 and adversarial18 pass, receipts
+`14d58be96cec19f276d738f9d20d63173ea18fab428fec46fa7e9f095ee3ee34`
+and `c9fe70c8d70519935e528a9e28cccb25b06347b37d7e347c92d24b2e3ff032f0`.
+Held22 pass `a78b607fe5b630543a0e97b2fb3dea158197397974601e812e13c376bbff88cb`.
+Seed12 pass `4b67206da9a3d384533fd872e2919c9110e0faeb645028f9f85ab69515c3900a`.
+All mismatch arrays are empty, including the independent ordinary
+comparators and named standing verdict. The seeded physical stale
+response is denied and the current equal value accepted.
+
+Scope is finite: direct nonstanding/derived/member named probes retain
+their existing separate path; speculative/latest, path-specific
+held-source semantics, direct composite host argument scheduling, and
+all ownership schedules are not proven. T16's independent ownership
+diagnostic stays excluded. No held-write-back change, browser or stock
+app regression claim.
+
+Compiled negative controls on the final product require the exact
+predeclared semantic difference records, not a crash or compiler
+failure. Initial-availability omission reaches all52 checkpoints and
+four wrong initial rows
+(`4c09f0767762a16795a6f526bdd3b8c317160c205acbf99f7de4c73363af67f0`);
+missing sampled probe edge reaches all52 and six wrong post-delivery or
+re-ask rows
+(`7b241586c660662c9010932fafc2eef2eb91c43016caf6b4857aa7986afa8f2a`);
+recursive probe reader mistakenly counted as ordinary reaches all16
+selected rearm and no-probe rows, with two wrong ordinary ownership
+rows and no-probe comparator exact
+(`8c6ae26ead3350edfcaecad70aece7e9603dfd7cfecee943c5a2d92b8cc03ad0`).
+Seed-hold observation omission reaches all12 with exactly the seed-held
+reference divergence and its stale duplicate, ordinary/named controls
+exact (`126a1fc71cd240bc3a22c9c2b2e54f2c14535e6775617e27b5f3274066be9839`).
+Prior T16 43 comparable rows still exact, one historical independent
+ownership diagnostic (LandedA while B held) remains exact separately
+(`db04daf1e35693745112f467254e2fef5d11b0ee40686a246f4bce205239297c`).
+
+Adjacent focused native regression commands on the same product pass:
+all 12 graph-peek arms, 90 checkpoints, mismatch arrays empty
+(`2b4560776f0eb885632778d010886fbbe188f9f9227fbe093fb47a467a191572`);
+first-paint54 (`a1d6356f9bf80e6b56d4e2db4dc3d2580c34e982b5be012a01a768e7be0c5fca`);
+standing-question42 (`63ab4f3e2557310ca8ce3362bf548fe62e0d83813aad91faaf23386c28ef4693`);
+typed stream11 (`ee4a8b93a88bf78ed3b8b8892a8e0780ff40894c2cff966d4b0cde8cb86aba9b`).
+Pinned frontend strict typecheck and two deterministic public Todo
+regenerations pass. Exact prior125 gate prefix plus eight new commands
+makes133; full native gate execution is separate from these focused
+receipts.

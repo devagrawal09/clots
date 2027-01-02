@@ -1,0 +1,18 @@
+[
+  {
+    "arm": "rearm",
+    "i": 2,
+    "phase": "FRAME More",
+    "reference": 2,
+    "wanted": "Quantity 2Quote pendingComposite trueNamed true",
+    "got": "Quantity 1Quote 10Composite trueNamed true"
+  },
+  {
+    "arm": "rearm",
+    "i": 4,
+    "phase": "FRAME MoreAgain",
+    "reference": 4,
+    "wanted": "Quantity 3Quote pendingComposite trueNamed true",
+    "got": "Quantity 2Quote 20Composite trueNamed true"
+  }
+]

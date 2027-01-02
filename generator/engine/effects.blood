@@ -90,7 +90,8 @@ priv fn notification(h: Heap, observer: Observer, future: bool) -> Vec<u64> {
                 let value = if forecast { o.forecast.value } else if read.latest && o.fields[i].guessed { o.fields[i].guess } else { o.fields[i].next }
                 if o.signal { !unchanged(h, value, read.seen) } else { !same_store_value(h, value, read.seen) }
             } else { o.fields[i].version != read.version }
-        if !different && o.failure.ref_id == read.failure { continue }
+        let status = read.probe && i == 0 && (read.loading != o.loading || read.waiting != probe_waiting(h, read.at.owner))
+        if !different && !status && o.failure.ref_id == read.failure { continue }
         let rank: Vec<u64> = []
         if forecast && !o.forecast.observer.rank.is_empty() {
             rank.push(o.forecast.observer.rank[0])
@@ -124,7 +125,7 @@ priv fn subscribe(mut h: Heap, old: Observer, reads: Vec<Read>, floor: u64, futu
         let position = 0u64
         for link in old.links {
             let prev = link.read
-            if prev.at.owner == read.at.owner && prev.at.index == read.at.index && prev.at.key == read.at.key && prev.extent == read.extent {
+            if prev.at.owner == read.at.owner && prev.at.index == read.at.index && prev.at.key == read.at.key && prev.extent == read.extent && prev.probe == read.probe {
                 position = link.position
                 break
             }

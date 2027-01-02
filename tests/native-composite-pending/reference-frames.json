@@ -1,0 +1,756 @@
+[
+  {
+    "arm": "composite",
+    "sequence": "minimal",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingSample true",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "composite",
+    "sequence": "minimal",
+    "i": 1,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data pendingSample true",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "composite",
+    "sequence": "minimal",
+    "i": 2,
+    "op": "land",
+    "target": "data",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1Data 42Sample false",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "composite",
+    "sequence": "minimal",
+    "i": 3,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Sample false",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "composite",
+    "sequence": "minimal",
+    "i": 4,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Sample false",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "composite",
+    "sequence": "minimal",
+    "i": 5,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 3Data 42Sample false",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "composite",
+    "sequence": "minimal",
+    "i": 6,
+    "op": "land",
+    "target": "data",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 3Data error ASample false",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "composite",
+    "sequence": "minimal",
+    "i": 7,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 4Data error ASample false",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "composite",
+    "sequence": "first-failure",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingSample true",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "composite",
+    "sequence": "first-failure",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data error ASample false",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "composite",
+    "sequence": "first-failure",
+    "i": 2,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample false",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "composite",
+    "sequence": "first-failure",
+    "i": 3,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample false",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "composite",
+    "sequence": "first-failure",
+    "i": 4,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data error ASample false",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "composite",
+    "sequence": "first-failure",
+    "i": 5,
+    "op": "land",
+    "target": "data",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Sample false",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "composite",
+    "sequence": "first-failure",
+    "i": 6,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 3Data 42Sample false",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "outer",
+    "sequence": "minimal",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingSample pending",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "outer",
+    "sequence": "minimal",
+    "i": 1,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data pendingSample pending",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "outer",
+    "sequence": "minimal",
+    "i": 2,
+    "op": "land",
+    "target": "data",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 1Data 42Sample pending",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "outer",
+    "sequence": "minimal",
+    "i": 3,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Sample false",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "outer",
+    "sequence": "minimal",
+    "i": 4,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Sample false",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "outer",
+    "sequence": "minimal",
+    "i": 5,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 3Data 42Sample false",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "outer",
+    "sequence": "minimal",
+    "i": 6,
+    "op": "land",
+    "target": "data",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 3Data error ASample false",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "outer",
+    "sequence": "minimal",
+    "i": 7,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 4Data error ASample false",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "outer",
+    "sequence": "first-failure",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Tick 0Data pendingSample pending",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "outer",
+    "sequence": "first-failure",
+    "i": 1,
+    "op": "land",
+    "target": "data",
+    "v": "A",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Tick 0Data error ASample pending",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "outer",
+    "sequence": "first-failure",
+    "i": 2,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample false",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "outer",
+    "sequence": "first-failure",
+    "i": 3,
+    "op": "handler",
+    "target": "refresh data",
+    "frames": [
+      {
+        "frame": "Tick 1Data error ASample false",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "outer",
+    "sequence": "first-failure",
+    "i": 4,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 2Data error ASample false",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "outer",
+    "sequence": "first-failure",
+    "i": 5,
+    "op": "land",
+    "target": "data",
+    "v": 42,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Tick 2Data 42Sample false",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "outer",
+    "sequence": "first-failure",
+    "i": 6,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Tick 3Data 42Sample false",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Quantity 1Tick 0Quote pendingBadge Calculating",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 1,
+    "op": "land",
+    "target": "quote",
+    "v": 10,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Quantity 1Tick 0Quote 10Badge Review estimate",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 2,
+    "op": "handler",
+    "target": "more()",
+    "frames": [
+      {
+        "frame": "Quantity 1Tick 0Quote 10Badge Calculating",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 3,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 1Tick 1Quote 10Badge Calculating",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 4,
+    "op": "land",
+    "target": "quote",
+    "v": "Quote-error",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Quantity 2Tick 1Quote error Quote-errorBadge Review estimate",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 5,
+    "op": "handler",
+    "target": "refresh quote",
+    "frames": [
+      {
+        "frame": "Quantity 2Tick 1Quote error Quote-errorBadge Review estimate",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 6,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 2Tick 2Quote error Quote-errorBadge Review estimate",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 7,
+    "op": "land",
+    "target": "quote",
+    "v": 20,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Quantity 2Tick 2Quote 20Badge Review estimate",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 8,
+    "op": "handler",
+    "target": "more()",
+    "frames": [
+      {
+        "frame": "Quantity 2Tick 2Quote 20Badge Calculating",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 9,
+    "op": "land",
+    "target": "quote",
+    "v": 30,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Quantity 3Tick 2Quote 30Badge Review estimate",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "quote-probe",
+    "sequence": "quote",
+    "i": 10,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 3Tick 3Quote 30Badge Review estimate",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "quote-no-probe",
+    "sequence": "quote",
+    "i": 0,
+    "op": "start",
+    "frames": [
+      {
+        "frame": "Quantity 1Tick 0Quote pending",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "quote-no-probe",
+    "sequence": "quote",
+    "i": 1,
+    "op": "land",
+    "target": "quote",
+    "v": 10,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Quantity 1Tick 0Quote 10",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "quote-no-probe",
+    "sequence": "quote",
+    "i": 2,
+    "op": "handler",
+    "target": "more()",
+    "frames": [
+      {
+        "frame": "Quantity 1Tick 0Quote 10",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "quote-no-probe",
+    "sequence": "quote",
+    "i": 3,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 1Tick 1Quote 10",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "quote-no-probe",
+    "sequence": "quote",
+    "i": 4,
+    "op": "land",
+    "target": "quote",
+    "v": "Quote-error",
+    "f": true,
+    "frames": [
+      {
+        "frame": "Quantity 2Tick 1Quote error Quote-error",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "quote-no-probe",
+    "sequence": "quote",
+    "i": 5,
+    "op": "handler",
+    "target": "refresh quote",
+    "frames": [
+      {
+        "frame": "Quantity 2Tick 1Quote error Quote-error",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "quote-no-probe",
+    "sequence": "quote",
+    "i": 6,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 2Tick 2Quote error Quote-error",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "quote-no-probe",
+    "sequence": "quote",
+    "i": 7,
+    "op": "land",
+    "target": "quote",
+    "v": 20,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Quantity 2Tick 2Quote 20",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "quote-no-probe",
+    "sequence": "quote",
+    "i": 8,
+    "op": "handler",
+    "target": "more()",
+    "frames": [
+      {
+        "frame": "Quantity 2Tick 2Quote 20",
+        "effects": []
+      }
+    ],
+    "holding": true
+  },
+  {
+    "arm": "quote-no-probe",
+    "sequence": "quote",
+    "i": 9,
+    "op": "land",
+    "target": "quote",
+    "v": 30,
+    "f": false,
+    "frames": [
+      {
+        "frame": "Quantity 3Tick 2Quote 30",
+        "effects": []
+      }
+    ],
+    "holding": false
+  },
+  {
+    "arm": "quote-no-probe",
+    "sequence": "quote",
+    "i": 10,
+    "op": "handler",
+    "target": "tick:=n=>n+1",
+    "frames": [
+      {
+        "frame": "Quantity 3Tick 3Quote 30",
+        "effects": []
+      }
+    ],
+    "holding": false
+  }
+]

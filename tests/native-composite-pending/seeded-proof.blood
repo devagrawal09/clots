@@ -1,0 +1,79 @@
+namespace clots_app
+fn request_for(mut app:App,arg:f64)->u64{
+    let found=0u64
+    for req in app.requests{
+        assert req.id!=0 && req.site==0
+        if to_call(mut app.heap,req) is .ReadData(n){if n==arg{assert found==0;found=req.id}}else{assert false}
+    }
+    found
+}
+fn deliver(mut app:App,mut w:clots.Loop,c:clots.Catalog,id:u64,arg:f64,value:f64) needs {ui.WindowHost,std.sys.Stdio}{
+    assert id==request_for(mut app,arg) && app.requests.len()==1
+    let t=clots.Tape.new()
+    assert app.accept(id,.ReadData(.Ok(value)),mut t)
+    std.sys.Stdio.eprintln("REPLY id=$id arg=$arg value=$value accepted=true")
+    settle(mut app,mut w,c,mut t)
+}
+fn observe(mut app:App,w:clots.Loop,old:Vec<clots.Handle>,phase:str,id:u64,arg:f64,held:bool,stale:u64=0) needs {std.sys.Stdio}{
+    assert app.revision==w.revision && w.ready()
+    assert text_handle(w.r,"Quantity ")==old[0] && node(w.r,"More")==old[1]
+    if id==0{assert app.requests.is_empty()}
+    else{
+        assert id==request_for(mut app,arg)
+        assert app.requests.len()==(if stale==0{1u64}else{2u64})
+        let found=false
+        for req in app.requests{
+            if req.id==id{
+                assert !found;found=true
+                assert (req.change!=0)==held
+                if held{assert app.heap.changes[leader(app.heap,req.change)].waiting!=0}
+                std.sys.Stdio.eprintln("AUTHORITY $phase id=$id change=${req.change} held=$held")
+            }else{assert req.id==stale && req.change==0}
+        }
+        assert found
+    }
+    let quantity=value_at(w.r,old[0])
+    let quote=value_at(w.r,text_handle(w.r,"Quote "))
+    let derived=value_at(w.r,text_handle(w.r,"Derived "))
+    let q=app.heap.objects[app.root.s2.ref_id]
+    let d=app.heap.objects[app.root.s3.ref_id]
+    std.sys.Stdio.eprintln("STATUS $phase dataVersion=${q.fields[0].version} questionState=${q.fields[1].value.d} waiting=${q.waiting} loading=${q.loading} derivedWaiting=${d.waiting} seedHeld=${q.seed_held} derivedSeedHeld=${d.seed_held}")
+    // PROBE_OBSERVATION
+}
+pub fn main()->u8{
+    provide {ui.WindowHost,std.sys.SystemStdio,std.sys.SystemEnv}{
+        let app=App.new()
+        let c=app_catalog()
+        let w=clots.Loop.new()
+        let t=clots.Tape.new()
+        app.start(mut t)
+        settle(mut app,mut w,c,mut t)
+        let old:Vec<clots.Handle>=[text_handle(w.r,"Quantity "),node(w.r,"More")]
+        let a=request_for(mut app,1.0)
+        assert a!=0
+        observe(mut app,w,old,"Initial",a,1.0,false)
+        let version=app.heap.objects[app.root.s2.ref_id].fields[0].version
+        press(mut app,mut w,c,"More")
+        let b=request_for(mut app,2.0)
+        assert b!=0 && b!=a && request_for(mut app,1.0)==a
+        observe(mut app,w,old,"SeedHeld",b,2.0,true,a)
+        let rev=app.revision
+        let denied=clots.Tape.new()
+        assert !app.accept(a,.ReadData(.Ok(999.0)),mut denied)
+        assert denied.sealed_revision()==0 && app.revision==rev && w.revision==rev
+        std.sys.Stdio.eprintln("STALE id=$a accepted=false revision=$rev")
+        observe(mut app,w,old,"StaleIgnored",b,2.0,true)
+        deliver(mut app,mut w,c,b,2.0,7.0)
+        assert app.heap.objects[app.root.s2.ref_id].fields[0].version==version
+        observe(mut app,w,old,"EqualAccepted",0,0.0,false)
+        press(mut app,mut w,c,"More")
+        let d=request_for(mut app,3.0)
+        assert d!=0 && d!=a && d!=b
+        observe(mut app,w,old,"AnsweredHeld",d,3.0,true)
+        deliver(mut app,mut w,c,d,3.0,9.0)
+        observe(mut app,w,old,"Final",0,0.0,false)
+        assert app.requests.is_empty()
+        std.sys.Stdio.eprintln("COMPLETE seeded")
+        0u8
+    }
+}

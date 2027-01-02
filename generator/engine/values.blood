@@ -11,7 +11,8 @@ priv struct Place { owner: u64, index: u64, key: u64 = 0, draft: bool = false }
 @derive(Copy)
 priv struct Read {
     at: Place, version: u64, failure: u64 = 0, extent: bool = false, absent: bool = false,
-    draft: bool = false, latest: bool = false, seen: Value = Value {}, loading: bool = false
+    draft: bool = false, latest: bool = false, seen: Value = Value {}, loading: bool = false,
+    probe: bool = false, waiting: bool = false
 }
 @derive(Copy)
 priv struct Cell {
@@ -36,6 +37,14 @@ priv struct GraphAvailability {
     loading: bool = false
     failure: Value = Value {}
 }
+// A composite verdict observes actual reads in a separate lane. Its
+// outer tracking scope, not an inner peek, owns the probe subscription.
+@derive(Copy)
+priv struct CompositeProbe {
+    active: bool = false
+    subscribe: bool = false
+    pending: bool = false
+}
 priv struct Object {
     string: str = ""
     units: Vec<u16> = []
@@ -48,6 +57,9 @@ priv struct Object {
     influence: u64 = 0
     inputs: Vec<QuestionInput> = []
     waiting: bool = false
+    // A first-paint value stays available even while its request owns a
+    // change. Retain that observed hold for composite verdicts only.
+    seed_held: bool = false
     ticket: u64 = 0
     projection: u64 = 0
     loading: bool = false
@@ -73,6 +85,7 @@ priv struct Heap {
     pass: u64 = 1
     sampling: bool = false
     suppress_sampled: bool = false
+    probe: CompositeProbe = CompositeProbe {}
     availability: GraphAvailability = GraphAvailability {}
     pending_read: bool = false
     loading: bool = false
@@ -197,7 +210,7 @@ priv fn size(h: Heap, v: Value) -> u64 {
 priv fn read_size(mut h: Heap, v: Value) -> u64 {
     let n = size(h, v)
     if h.tracking && v.ref_id != 0 {
-        h.reads.push(Read { at: offset(v, 0), version: n, extent: true, draft: v.draft })
+        h.reads.push(Read { at: offset(v, 0), version: n, extent: true, draft: v.draft, probe: h.probe.active })
     }
     n
 }
@@ -217,24 +230,37 @@ priv fn graph_availability(mut h: Heap, loading: bool, failure: Value) {
     if failure.ref_id != 0 { h.availability.failure = failure }
     else if loading { h.availability.loading = true }
 }
+priv fn probe_waiting(h: Heap, owner: u64) -> bool {
+    let o = h.objects[owner]
+    o.waiting || o.seed_held
+}
+// Only signal roots are equation/standing-value reads; a field or extent
+// may still be a normally tracked value dependency of a composite.
+priv fn probe_read(mut h: Heap, node: bool, loading: bool, waiting: bool) -> bool {
+    if !h.probe.active || !node { return false }
+    h.probe.pending = h.probe.pending || loading || waiting
+    h.probe.subscribe
+}
 priv fn fetch(mut h: Heap, at: Place, draft: bool) -> Value {
     let pending = at.draft || draft
     let o = h.objects[at.owner]
+    let probe_wait = probe_waiting(h, at.owner)
+    let probe_edge = probe_read(mut h, at.index == 0 && o.signal, o.loading, probe_wait)
     if at.index == 0 && o.failure.ref_id != 0 && h.failure.ref_id == 0 { h.failure = o.failure }
     if at.index == 0 { graph_availability(mut h, o.loading, o.failure) }
     if at.index == 0 && (!h.tracking || h.listening) {
-        if h.recording && !draft { record_reader(mut h, at.owner) }
+        if h.recording && !draft && !h.probe.active { record_reader(mut h, at.owner) }
         if o.waiting { h.pending_read = true }
         if o.loading { h.loading = true }
     }
     if at.index >= o.fields.len() || (!pending && at.index >= o.fields.len() - o.added) {
-        if h.tracking && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true, draft: pending, loading: o.loading, failure: o.failure.ref_id }) }
+        if (h.tracking || probe_edge) && at.owner != 0 { h.reads.push(Read { at, version: 0, absent: true, draft: pending, loading: o.loading, failure: o.failure.ref_id, probe: h.probe.active, waiting: probe_wait }) }
         return Value {}
     }
     let c = o.fields[at.index]
     let value = if pending { Value { draft: true, ..c.next } } else { c.value }
-    if h.tracking {
-        h.reads.push(Read { at, version: c.version, failure: o.failure.ref_id, draft: pending, seen: value, loading: o.loading })
+    if h.tracking || probe_edge {
+        h.reads.push(Read { at, version: c.version, failure: o.failure.ref_id, draft: pending, seen: value, loading: o.loading, probe: h.probe.active, waiting: probe_wait })
     }
     // A field read through a store returns its nested proxy, not a fresh
     // object for the projection to reconcile. Identity follows the record.

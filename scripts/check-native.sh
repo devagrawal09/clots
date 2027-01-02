@@ -172,3 +172,13 @@ node --conditions=browser tests/native-list-coercion/check.mjs mutant-concat
 node --conditions=browser tests/native-sampled-left/check.mjs native
 node --conditions=browser tests/native-sampled-left/check.mjs mutant-order
 node --conditions=browser tests/native-sampled-left/check.mjs mutant-status
+
+# Composite verdict lane, no ordinary hold, first-paint authority and exact faults.
+node --conditions=browser tests/native-composite-pending/check.mjs native
+node --conditions=browser tests/native-composite-pending/check-adversarial.mjs native
+node --conditions=browser tests/native-composite-pending/check-held.mjs native
+node --conditions=browser tests/native-composite-pending/check-seeded.mjs native
+node --conditions=browser tests/native-composite-pending/check.mjs mutant-initial
+node --conditions=browser tests/native-composite-pending/check.mjs mutant-edge
+node --conditions=browser tests/native-composite-pending/check-held.mjs mutant-reader
+node --conditions=browser tests/native-composite-pending/check-seeded.mjs mutant-seed-hold

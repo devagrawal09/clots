@@ -1,0 +1,18 @@
+import {readData} from "./api"
+export default component App(){
+ source quantity := 1
+ source quote = await readData(quantity) -> 7
+ derived = quote*2
+ composite = pending? peek(quote)
+ named = pending? quote
+ derivedProbe = pending? peek(derived)
+ <box>
+ <button label="More" onActivate={()=>{quantity:=n=>n+1}}/>
+ <text value={"Quantity "+str(quantity)}/>
+ {errored fallback(e){<text value={"Quote error "+e.message}/>}{ {loading fallback{<text value="Quote pending"/>}{<text value={"Quote "+str(quote)}/>}} }}
+ {errored fallback(e){<text value={"Derived error "+e.message}/>}{ {loading fallback{<text value="Derived pending"/>}{<text value={"Derived "+str(derived)}/>}} }}
+ {errored fallback(e){<text value={"Composite error "+e.message}/>}{ {loading fallback{<text value="Composite pending"/>}{<text value={"Composite "+str(composite)}/>}} }}
+ {errored fallback(e){<text value={"Named error "+e.message}/>}{ {loading fallback{<text value="Named pending"/>}{<text value={"Named "+str(named)}/>}} }}
+ {errored fallback(e){<text value={"DerivedProbe error "+e.message}/>}{ {loading fallback{<text value="DerivedProbe pending"/>}{<text value={"DerivedProbe "+str(derivedProbe)}/>}} }}
+ </box>
+}

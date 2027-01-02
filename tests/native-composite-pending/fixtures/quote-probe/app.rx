@@ -1,0 +1,19 @@
+import {readData} from "./api"
+export default component Quote(){
+ source quantity := 1
+ source tick := 0
+ source quote = await readData(quantity)
+ working = tick>=0 ? (pending? peek(quote)) : false
+ badge = working ? "Calculating" : "Review estimate"
+ action more(){quantity:=n=>n+1}
+ <box>
+ <text value="Order estimate"/>
+ <button label="More" onActivate={()=>{more()}}/>
+ <button label="Tick" onActivate={()=>{tick:=n=>n+1}}/>
+ <button label="Retry" onActivate={()=>{refresh quote}}/>
+ <text value={"Quantity "+str(quantity)}/>
+ <text value={"Tick "+str(tick)}/>
+ {errored fallback(err){<text value={"Quote error "+err.message}/>}{ {loading fallback{<text value="Quote pending"/>}{<text value={"Quote "+str(quote)}/>}} }}
+ {errored fallback(err){<text value={"Badge error "+err.message}/>}{ {loading fallback{<text value="Badge pending"/>}{<text value={"Badge "+badge}/>}} }}
+ </box>
+}

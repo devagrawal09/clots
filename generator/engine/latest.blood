@@ -17,6 +17,7 @@ priv fn latest_input_changed(mut app: App, r: Read, speculative: bool) -> bool {
     let draft = speculative || r.draft
     let count = o.fields.len() - if draft { 0u64 } else { o.added }
     if r.extent { return count != r.version }
+    if r.probe && r.at.index == 0 && (r.loading != o.loading || r.waiting != probe_waiting(app.heap, r.at.owner)) { return true }
     if r.latest || (speculative && r.at.index == 0 && o.memo.site != 0) {
         let loading = o.loading
         let (value, failure) = latest_value(mut app, Value { ref_id: r.at.owner })
@@ -76,6 +77,8 @@ priv fn latest_value(mut app: App, source: Value) -> (Value, Value) {
         let outside_failure = app.heap.failure
         let outside_availability = app.heap.availability
         let outside_sampling = app.heap.sampling
+        let outside_probe = app.heap.probe
+        app.heap.probe = CompositeProbe {}
         app.heap.sampling = false
         app.heap.availability = GraphAvailability {}
         app.heap.tracking = true
@@ -87,6 +90,7 @@ priv fn latest_value(mut app: App, source: Value) -> (Value, Value) {
         app.heap.failure = outside_failure
         app.heap.availability = outside_availability
         app.heap.sampling = outside_sampling
+        app.heap.probe = outside_probe
         app.heap.objects[i].memo = move callback
         // Publishes and previews have separate observations but share the
         // original edge positions until their actual reads diverge.
@@ -114,6 +118,7 @@ priv fn adopt_latest(mut h: Heap, source: Value) {
     if !h.objects[i].forecast.active || unchanged(h, h.objects[i].forecast.value, h.objects[i].fields[0].value) { return }
     for j in 0..h.objects[i].forecast.reads.len() {
         let r = h.objects[i].forecast.reads[j]
+        if r.probe { continue }
         if r.latest { adopt_latest(mut h, Value { ref_id: r.at.owner }) }
         else { adopt_place(mut h, r.at) }
     }
@@ -125,15 +130,17 @@ priv fn latest_source(mut app: App, source: Value) -> Value {
     let backed = o.backed
     if failure.ref_id != 0 && app.heap.failure.ref_id == 0 { app.heap.failure = failure }
     graph_availability(mut app.heap, o.loading, failure)
-    if app.heap.tracking && source.ref_id != 0 {
+    let probe_wait = probe_waiting(app.heap, source.ref_id)
+    let probe_edge = probe_read(mut app.heap, o.signal, o.loading, probe_wait)
+    if (app.heap.tracking || probe_edge) && source.ref_id != 0 {
         app.heap.reads.push(Read { at: offset(source, 0), version: o.fields[0].version,
-            draft: true, latest: true, seen: value, failure: failure.ref_id, loading: o.loading })
+            draft: true, latest: true, seen: value, failure: failure.ref_id, loading: o.loading, probe: app.heap.probe.active, waiting: probe_wait })
     } else {
         app.heap.pending_read = app.heap.pending_read || o.waiting
         app.heap.loading = app.heap.loading || o.loading
         // Solid's untracked verdict read joins an already-open flush
         // transaction (D-7); in a plain event turn it is only a snapshot.
-        if has_transaction(app.heap) { adopt_latest(mut app.heap, source) }
+        if !app.heap.probe.active && has_transaction(app.heap) { adopt_latest(mut app.heap, source) }
     }
     if backed && (value.tag is .List | .Record) { app.heap.objects[value.ref_id].backed = true }
     value
@@ -162,7 +169,8 @@ priv fn promote_forecast(mut h: Heap, source: Value, value: Value) -> Value {
         let a = f.reads[i]
         let b = h.reads[i]
         if a.at.owner != b.at.owner || a.at.index != b.at.index || a.at.key != b.at.key ||
-            a.extent != b.extent || a.absent != b.absent || a.failure != b.failure { return value }
+            a.extent != b.extent || a.absent != b.absent || a.failure != b.failure || a.probe != b.probe { return value }
+        if a.probe && (a.loading != b.loading || a.waiting != b.waiting) { return value }
         if a.extent && a.version != b.version { return value }
         if !same_store_value(h, a.seen, b.seen) { return value }
     }
